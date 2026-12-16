@@ -67,6 +67,25 @@ describe('shops content', () => {
     expect(fetcher.mock.calls.some(([url]) => url.includes('/auth/me') || url.includes('/unregistered'))).toBe(false);
   });
 
+  it('drops the old empty result during a new search and after a failed read', async () => {
+    const user = userEvent.setup();
+    let finish!: (response: Response) => void;
+    const fetcher = api(async () => json({}));
+    fetcher.mockResolvedValueOnce(json([]));
+    await mount();
+    await screen.findByText(/没有符合条件的店铺/);
+    fetcher.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+    await user.type(screen.getByRole('searchbox', { name: '店铺搜索' }), 'TEST');
+    await user.click(screen.getByRole('button', { name: '搜索' }));
+    await waitFor(() => expect(finish).toBeDefined());
+    expect(screen.queryByText(/没有符合条件的店铺/)).toBeNull();
+    await act(async () => finish(json({}, 500)));
+    await screen.findByText('列表读取失败');
+    expect(screen.queryByText(/没有符合条件的店铺/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: '搜索' }));
+    expect(await screen.findByText(shop.shop_id)).toBeVisible();
+  });
+
   it('sends the selected source, App and OAuth filters and clears them with the search on reset', async () => {
     // The management-view test keeps the 502-total pagination fixture.
     const fetcher = api(async () => { throw new Error('TEST no commands'); }, 1);

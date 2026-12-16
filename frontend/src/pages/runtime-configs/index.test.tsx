@@ -42,6 +42,26 @@ async function review() { fireEvent.click(screen.getByRole('button', { name: '�
 beforeEach(() => { window.history.replaceState(null, '', '/tts/v2/pages/runtime-configs'); });
 afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe('runtime config guided workflow', () => {
+  it('keeps missing lists distinct from successful empty lists', async () => {
+    const fetcher = api();
+    let finish!: (response: Response) => void;
+    const hold = () => fetcher.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+    hold();
+    render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>);
+    expect(screen.queryByText(/暂无配置/)).toBeNull();
+    await act(async () => finish(json({ items: [] })));
+    expect(await screen.findByText(/暂无配置/)).toBeVisible();
+    hold();
+    await userEvent.click(screen.getByRole('button', { name: '管理凭证' }));
+    expect(screen.queryByText('暂无凭证')).toBeNull();
+    await act(async () => finish(json({}, 500)));
+    await screen.findByText('读取未完成');
+    expect(screen.queryByText('暂无凭证')).toBeNull();
+    fetcher.mockResolvedValueOnce(json({ items: [] }));
+    await userEvent.click(screen.getByRole('button', { name: '重试读取' }));
+    expect(await screen.findByText('暂无凭证')).toBeVisible();
+  });
+
   it('shows published content before editing without unrelated forms', async () => {
     api(); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await open(); expect(screen.queryByLabelText('配置内容 JSON 文本')).toBeNull(); expect(screen.queryByRole('form')).toBeNull(); fireEvent.click(screen.getByRole('button', { name: '继续编辑草稿' })); await revealJsonText(); expect(text()).not.toHaveAttribute('readonly'); expect(text()).toHaveValue('{\n  "enabled": false\n}');
   });
