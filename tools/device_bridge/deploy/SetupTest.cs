@@ -76,7 +76,8 @@ internal static class SetupTest {
         Directory.CreateDirectory(folder);
         try {
             Extract(folder);
-            var info = new ProcessStartInfo(Shell, "-NoLogo -NoProfile -NonInteractive -File \"" +
+            // Only the signed release uses a process-scoped policy. Group Policy still takes precedence.
+            var info = new ProcessStartInfo(Shell, "-NoLogo -NoProfile -NonInteractive @POLICY@-File \"" +
                 Path.Combine(folder,"setup.ps1") + "\" -Mode " + mode + " -AllowDevelopment -InstallDir \"" + path + "\"" + (mode=="Apply"||mode=="Uninstall"?" -LaunchTray":"") + (relocate?" -Relocate":"") + (open?" -OpenWindow":"") + (!login?" -NoLoginTray":""));
             info.WorkingDirectory = folder;
             info.UseShellExecute = false;
@@ -102,7 +103,8 @@ internal static class SetupTest {
                         throw new Exception("请选择本机 NTFS 固定磁盘下的有效目录，安装路径最长 135 个字符。");
                     if (error.Contains("UNTRUSTED_") || error.Contains("INSTALL_DIR_OCCUPIED"))
                         throw new Exception("目录已有文件、权限不安全或含重定向，请更换安装位置。");
-                    if (error.Contains("PSSecurityException"))
+                    if (error.Contains("PSSecurityException") ||
+                        (error.Contains("SecurityError") && error.Contains("UnauthorizedAccess")))
                         throw new Exception("系统策略限制安装脚本运行，请联系管理员。");
                     throw new Exception(error.Length == 0 ? "安装脚本返回 " + p.ExitCode : error.Substring(0,Math.Min(error.Length,900)));
                 }

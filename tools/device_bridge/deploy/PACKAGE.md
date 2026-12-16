@@ -12,7 +12,7 @@ Windows x64 从 2.0.18 内部版起支持空闲更新。首次覆盖安装后沿
 
 ## Windows
 
-安装向导使用系统自带的 Windows PowerShell 5.1 x64，无需安装 PowerShell 7。需要允许执行安装脚本的系统策略和管理员权限。设备助手使用 Windigo 原生 Windows 控件，无需额外安装浏览器运行时。交互安装时保存未提交的设置，按提示关闭旧托盘。静默调用需先退出托盘。在解压目录运行 powershell.exe -NoProfile -File ./setup.ps1 -TrustedThumbprint 受信发布者指纹。内部版通过固定的发布者证书验证签名清单和文件，首次安装可能出现 Windows 未知发布者提示。测试包使用 -AllowDevelopment 代替指纹，仅限测试机。
+安装向导使用系统自带的 Windows PowerShell 5.1 x64，无需安装 PowerShell 7。正式 EXE 在校验内置包摘要后，仅为安装子进程指定 RemoteSigned，兼容 Windows 默认 Restricted 环境，无需手动配置或更改用户、计算机策略。仍需管理员授权，组织组策略优先。设备助手使用 Windigo 原生 Windows 控件，无需额外安装浏览器运行时。交互安装时保存未提交的设置，按提示关闭旧托盘。静默调用需先退出托盘。在解压目录运行 powershell.exe -NoProfile -File ./setup.ps1 -TrustedThumbprint 受信发布者指纹。内部版通过固定的发布者证书验证签名清单和文件，首次安装可能出现 Windows 未知发布者提示。测试包使用 -AllowDevelopment 代替指纹，仅限测试机。
 
 默认打开安装确认窗口。静默参数 -Mode DryRun、Apply、Check、Repair、Rollback 或 Uninstall。安装目录为 Program Files 下的 TtsDeviceAgent，身份位于 ProgramData，卸载保留身份和操作员组。交互安装和更新在服务健康检查后通过桌面启动托盘，EXE 可取消登录启动和安装后打开窗口。未注册时同账户提权可直接进入管理窗口，也可稍后注册。静默 Apply 默认不打开桌面，需要时显式传 -LaunchTray。交互安装或更新默认将当前桌面用户加入本机 TtsDeviceAgentUsers，无需单独确认。静默安装未指定 -LaunchTray 时不自动授权。服务启动时读取直接用户成员，若组无法枚举或使用嵌套组，需重新登录。组成员变动后重启服务并重新登录以刷新访问权限。操作员能查看、暂停和断开。管理操作需右键托盘并选「以管理员身份打开管理窗口」，使用结束后关闭该窗口。
 

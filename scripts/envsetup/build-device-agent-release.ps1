@@ -21,8 +21,16 @@ $v=[version]$version
 $hash=(Get-FileHash -LiteralPath $zip.FullName).Hash.ToLowerInvariant()
 & "$PSScriptRoot/build-device-agent-test-exe.ps1" -Package $zip.FullName -ExpectedSHA256 $hash -OutputDirectory $out -InternalRelease
 $exe=Join-Path $out "TTS-Device-Agent-$version-Windows-x64-Setup.exe"
-$check=Start-Process -FilePath $exe -ArgumentList '--check','--internal' -Wait -PassThru -WindowStyle Hidden
-if ($check.ExitCode) {throw 'INSTALLER_CHECK_FAILED'}
+# Exercise the actual EXE with inherited Restricted policy without changing the signing host.
+$info=[Diagnostics.ProcessStartInfo]::new($exe,'--check --internal')
+$info.UseShellExecute=$false
+$info.CreateNoWindow=$true
+$info.Environment['PSExecutionPolicyPreference']='Restricted'
+$check=[Diagnostics.Process]::Start($info)
+try {
+    $check.WaitForExit()
+    if ($check.ExitCode) {throw 'INSTALLER_CHECK_FAILED_RESTRICTED'}
+} finally { $check.Dispose() }
 $issued=[DateTimeOffset]::UtcNow
 $meta=[ordered]@{
     product='TtsDeviceAgent';platform='windows-amd64';channel='stable';protocol=1
