@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 import zipfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -22,6 +23,7 @@ from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
 from tts_erp_v2.api.deps import get_session, require_cookie_csrf, require_role_at_least
+from tts_erp_v2.api.v2.media import CaptionUploadIn
 from tts_erp_v2.db.models.media import DigitalHuman
 from tts_erp_v2.db.models.runninghub import (
     CloudQuota,
@@ -55,9 +57,17 @@ from tts_erp_v2.runninghub.repository import (
     request_termination,
 )
 from tts_erp_v2.runninghub.workflow import SPEC, WorkflowError, digest, validate_graph
-from tts_erp_v2.storage.minio_client import MinioConfigError
+from tts_erp_v2.storage.minio_client import MinioConfigError, ObjectNotFound
 
 SessionDep = Annotated[Session, Depends(get_session)]
+
+
+class ArtifactCaptionUploadOut(BaseModel):
+    artifact_id: str = Field(serialization_alias="artifactId")
+    object_key: str
+    upload_url: str
+    upload_expires_at: datetime
+    required_headers: dict[str, str]
 
 
 class SafeInputRoute(APIRoute):
@@ -755,6 +765,56 @@ def retry(job_id: str, session: SessionDep) -> dict:
     return job_detail(job.id, session)
 
 
+def _caption_artifact(session: Session, job_id: str, artifact_id: str) -> GenerationArtifact:
+    job = _job(session, job_id)
+    artifact = session.get(GenerationArtifact, artifact_id)
+    if artifact is None or artifact.attempt_id != job.current_attempt_id or artifact.kind != "final":
+        raise HTTPException(404, "ARTIFACT_NOT_FOUND")
+    return artifact
+
+
+@router.post("/jobs/{job_id}/artifacts/{artifact_id}/caption/upload-url", response_model=ArtifactCaptionUploadOut, status_code=201)
+def create_artifact_caption_upload_url(
+    job_id: str, artifact_id: str, body: CaptionUploadIn, session: SessionDep,
+) -> ArtifactCaptionUploadOut:
+    artifact = _caption_artifact(session, job_id, artifact_id)
+    store = get_store()
+    key = f"{artifact.object_key}.captions.vtt"
+    return ArtifactCaptionUploadOut(
+        artifact_id=artifact.id,
+        object_key=key,
+        upload_url=store.presign_put(artifact.bucket, key),
+        upload_expires_at=datetime.now(UTC) + store.default_expiry,
+        required_headers={"Content-Type": "text/vtt"},
+    )
+
+
+@router.post("/jobs/{job_id}/artifacts/{artifact_id}/caption/confirm")
+def confirm_artifact_caption(
+    job_id: str, artifact_id: str, body: CaptionUploadIn, session: SessionDep,
+) -> dict:
+    artifact = _caption_artifact(session, job_id, artifact_id)
+    store = get_store()
+    key = f"{artifact.object_key}.captions.vtt"
+    try:
+        meta = store.stat(artifact.bucket, key)
+        content = store.get_bytes(artifact.bucket, key)
+    except ObjectNotFound:
+        raise HTTPException(409, "CAPTION_NOT_FOUND") from None
+    if meta["size"] != body.size_bytes or meta["size"] != len(content):
+        raise HTTPException(409, "CAPTION_SIZE_MISMATCH")
+    if not (content.startswith((b"WEBVTT", b"\xef\xbb\xbfWEBVTT"))):
+        raise HTTPException(400, "INVALID_WEBVTT")
+    artifact.caption_object_key = key
+    artifact.caption_language = body.language
+    session.commit()
+    return {
+        "artifactId": artifact.id,
+        "captionLanguage": artifact.caption_language,
+        "captionUrl": store.url(artifact.bucket, key),
+    }
+
+
 @router.get("/jobs/{job_id}/artifacts")
 def artifacts(job_id: str, session: SessionDep) -> dict:
     job = _job(session, job_id)
@@ -767,6 +827,8 @@ def artifacts(job_id: str, session: SessionDep) -> dict:
             GenerationArtifact.sha256,
             GenerationArtifact.bucket,
             GenerationArtifact.object_key,
+            GenerationArtifact.caption_object_key,
+            GenerationArtifact.caption_language,
         ).where(GenerationArtifact.attempt_id == job.current_attempt_id)
     ).all()
     store = get_store()
@@ -778,6 +840,8 @@ def artifacts(job_id: str, session: SessionDep) -> dict:
                 "spec": row.spec,
                 "sha256": row.sha256,
                 "url": store.url(row.bucket, row.object_key),
+                "captionUrl": store.url(row.bucket, row.caption_object_key) if row.caption_object_key else None,
+                "captionLanguage": row.caption_language,
             }
             for row in rows
         ]

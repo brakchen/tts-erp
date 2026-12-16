@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 from tts_erp_v2.accounts import service
 from tts_erp_v2.accounts.passwords import PasswordPolicyError
 from tts_erp_v2.api.v2 import frontend_pages
+from tts_erp_v2.api.v2.browser_security import new_nonce, nonce_tags, security_headers
 from tts_erp_v2.middleware import session_auth
 from tts_erp_v2.middleware.access_log import _key_prefix
 
@@ -140,7 +141,9 @@ def login_page(request: Request) -> Response:
       login_logger.warning("result=login_page_store_unavailable")
   if "login" in frontend_pages.MIGRATED_PAGE_IDS:
     return frontend_pages.render_frontend_page(request, "login", login_next_path=next_url)
-  return HTMLResponse(_LOGIN_HTML.replace("__NEXT__", _html.escape(next_url)))
+  nonce = new_nonce()
+  content = nonce_tags(_LOGIN_HTML.replace("__NEXT__", _html.escape(next_url)), nonce)
+  return HTMLResponse(content, headers=security_headers(prefix, nonce))
 
 
 @router.post("/login")
@@ -250,7 +253,7 @@ def me(request: Request) -> dict:
 
     with get_session_factory()() as db:
       credential = service.authenticate_session_token(db, raw)
-  except Exception as exc:  # noqa: BLE001 — auth store unreachable
+  except Exception as exc:
     login_logger.warning("result=me_store_unavailable error=%s", type(exc).__name__)
     raise HTTPException(
       status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

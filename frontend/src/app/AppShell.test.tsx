@@ -114,6 +114,19 @@ describe('AppShell', () => {
     expect(screen.getByText('订单')).toBeVisible();
   });
 
+  it('offers a keyboard skip link to the main page heading without stealing initial focus', async () => {
+    const user = userEvent.setup();
+    renderShell();
+    const skip = screen.getByRole('link', { name: '跳到主要内容' });
+    const heading = screen.getByRole('heading', { level: 1, name: '拦截记录' });
+    expect(skip).toHaveAttribute('href', '#erp-page-title');
+    expect(heading).toHaveAttribute('id', 'erp-page-title');
+    expect(heading).toHaveAttribute('tabindex', '-1');
+    expect(heading).not.toHaveFocus();
+    await user.tab();
+    expect(skip).toHaveFocus();
+  });
+
   it('renders only server navigation with real prefixed hrefs, long labels and current-page semantics', async () => {
     renderShell();
     const navigation = screen.getByRole('navigation', { name: '主导航' });

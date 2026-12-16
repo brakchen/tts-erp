@@ -238,6 +238,71 @@ def _upload_one(api_client_focused, key: str, **body) -> int:
     return int(r.json()["asset_id"])
 
 
+def _ready_video(api_client_focused, key: str) -> int:
+    asset_id = _upload_one(api_client_focused, key, filename="TEST_caption.mp4", contentType="video/mp4")
+    response = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/confirm", headers={"Authorization": f"Bearer {key}"}
+    )
+    assert response.status_code == 200, response.text
+    return asset_id
+
+
+def test_caption_upload_confirm_and_readback(api_client_focused, readwrite_key, readonly_key, fake_store):
+    asset_id = _ready_video(api_client_focused, readwrite_key)
+    write = {"Authorization": f"Bearer {readwrite_key}"}
+    content = b"WEBVTT\n\n00:00.000 --> 00:01.000\nTEST caption"
+    fake_store.stat.return_value["size"] = len(content)
+    body = {"sizeBytes": len(content), "language": "zh-CN"}
+    ticket = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/caption/upload-url", headers=write, json=body
+    )
+    assert ticket.status_code == 201, ticket.text
+    assert ticket.json()["object_key"].endswith(".captions.vtt")
+    assert ticket.json()["required_headers"] == {"Content-Type": "text/vtt"}
+    fake_store.get_bytes.return_value = content
+    confirmed = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/caption/confirm", headers=write, json=body
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["captionLanguage"] == "zh-CN"
+    assert confirmed.json()["captionUrl"].startswith("http://127.0.0.1:9000/")
+    detail = api_client_focused.get(
+        f"/v2/media/assets/{asset_id}", headers={"Authorization": f"Bearer {readonly_key}"}
+    )
+    assert detail.status_code == 200
+    assert detail.json()["captionLanguage"] == "zh-CN"
+    assert detail.json()["captionUrl"]
+
+
+def test_caption_confirm_rejects_invalid_webvtt(api_client_focused, readwrite_key, fake_store):
+    asset_id = _ready_video(api_client_focused, readwrite_key)
+    write = {"Authorization": f"Bearer {readwrite_key}"}
+    content = b"not a caption"
+    fake_store.stat.return_value["size"] = len(content)
+    body = {"sizeBytes": len(content), "language": "zh-CN"}
+    assert api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/caption/upload-url", headers=write, json=body
+    ).status_code == 201
+    fake_store.get_bytes.return_value = content
+    response = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/caption/confirm", headers=write, json=body
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "INVALID_WEBVTT"
+    detail = api_client_focused.get(f"/v2/media/assets/{asset_id}", headers=write)
+    assert detail.json()["captionUrl"] is None
+
+
+def test_caption_upload_requires_readwrite(api_client_focused, readwrite_key, readonly_key):
+    asset_id = _ready_video(api_client_focused, readwrite_key)
+    response = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/caption/upload-url",
+        headers={"Authorization": f"Bearer {readonly_key}"},
+        json={"sizeBytes": 1024, "language": "zh-CN"},
+    )
+    assert response.status_code == 403
+
+
 def test_video_packs_share_assets_and_preserve_originals(
     api_client_focused, readwrite_key, readonly_key, fake_store
 ):

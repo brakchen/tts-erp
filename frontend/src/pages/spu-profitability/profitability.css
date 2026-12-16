@@ -112,13 +112,14 @@
 .erp-profit-product img { object-fit: contain; }
 .erp-profit-product > button { flex: 0 0 48px; }
 
+.erp-profit-product-facts .erp-metric-hint { min-width: 0; min-height: 0; height: auto; padding: 0; border: 0; border-radius: 3px; background: transparent; font-size: inherit; line-height: inherit; letter-spacing: inherit; cursor: pointer; }
 .erp-profit-title { display: block; width: 100%; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: start; color: var(--ink); font-weight: 600; }
 .erp-profit-no-image { flex: 0 0 48px; color: var(--muted); font-size: 11px; }
 .erp-profit-flags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-.erp-profit-flags span { border: 1px solid var(--rule); border-radius: 4px; padding: 1px 4px; font-size: 11px; }
-.erp-profit-flags span[data-flag=missing-cost], .erp-profit-flags span[data-flag=high-refund] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--rule)); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
-.erp-profit-flags span[data-flag=ad-delivery] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--rule)); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
-.erp-profit-flags span[data-flag=loss] { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--rule)); background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
+.erp-profit-flags > span { border: 1px solid var(--rule); border-radius: 4px; padding: 1px 4px; font-size: 11px; }
+.erp-profit-flags > span[data-flag=missing-cost], .erp-profit-flags > span[data-flag=high-refund] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--rule)); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
+.erp-profit-flags > span[data-flag=ad-delivery] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--rule)); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+.erp-profit-flags > span[data-flag=loss] { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--rule)); background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
 .erp-spu-pending { color: var(--warn); font-size: 12px; }
 .erp-spu-apply-pending { box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 65%, transparent); }
 [data-page-profile] summary { cursor: pointer; color: var(--ink-soft); }

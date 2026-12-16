@@ -23,6 +23,7 @@ from fastapi.responses import HTMLResponse
 from tts_erp_v2.access._context import user_pages_var
 from tts_erp_v2.accounts.pages import navigation_pages, page_capabilities
 from tts_erp_v2.api.deps import require_role_at_least
+from tts_erp_v2.api.v2.browser_security import new_nonce, nonce_tags, security_headers
 
 # Sole activation owner for reviewed content candidates, not a traffic switch.
 # Candidate/native acceptance and same-version publication remain separate.
@@ -404,7 +405,9 @@ window.__vite_plugin_react_preamble_installed__ = true;
 {entry_script}
 </body>
 </html>'''
-    return HTMLResponse(html, status_code=status_code, headers=_CACHE_CONTROL)
+    nonce = new_nonce()
+    headers = {**_CACHE_CONTROL, **security_headers(str(bootstrap.get("rootPath", "")), nonce)}
+    return HTMLResponse(nonce_tags(html, nonce), status_code=status_code, headers=headers)
 
 
 # Auxiliary document metadata never adds permissions or navigation to PAGES.

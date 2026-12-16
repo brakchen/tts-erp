@@ -14,6 +14,7 @@ _EXEMPT_PATHS = {
     "/v2/auth/login",
     "/v2/auth/logout",
     "/v2/auth/me",
+    "/v2/browser-security/reports",
     "/v2/oauth/tiktok/callback",
     "/static/",
 }

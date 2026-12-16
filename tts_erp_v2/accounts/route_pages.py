@@ -598,6 +598,13 @@ RULES: tuple[RoutePageRule, ...] = (
         "豁免：登录 / 登出 / 会话 / 改密（handler 自校验会话）",
     ),
     RoutePageRule(
+        frozenset({"POST"}),
+        "/v2/browser-security/reports",
+        (),
+        (),
+        "豁免：浏览器 CSP 违规上报，无页面语义且仅记录脱敏日志",
+    ),
+    RoutePageRule(
         ALL_METHODS, "/v2/order-sync/", (), (), "豁免：order-data-sync 插件端点"
     ),
     RoutePageRule(

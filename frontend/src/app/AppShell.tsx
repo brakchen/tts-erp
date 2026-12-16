@@ -93,6 +93,7 @@ export default function AppShell({ bootstrap, title, description, actions, child
 
   return (
     <div className="erp-shell flex min-h-dvh min-w-0">
+      <a href="#erp-page-title" className="erp-skip-link">跳到主要内容</a>
       <Toast.Provider placement={isDesktop ? 'bottom' : 'top'} />
       {hasNavigation && isDesktop && !collapsed && (
         <aside id={navigationId} className="erp-sidebar sticky top-0 max-h-dvh shrink-0 overflow-y-auto">
@@ -134,10 +135,10 @@ export default function AppShell({ bootstrap, title, description, actions, child
               <Breadcrumbs className="erp-header-breadcrumb" aria-label="页面位置">
                 <Breadcrumbs.Item href={homeHref}>运营工作台</Breadcrumbs.Item>
                 {activeNavigation?.group && <Breadcrumbs.Item>{activeNavigation.group}</Breadcrumbs.Item>}
-                <Breadcrumbs.Item><h1 className="erp-header-title break-words">{title}</h1></Breadcrumbs.Item>
+                <Breadcrumbs.Item><h1 id="erp-page-title" tabIndex={-1} className="erp-header-title break-words">{title}</h1></Breadcrumbs.Item>
               </Breadcrumbs>
             ) : (
-              <h1 className="erp-header-title break-words">{title}</h1>
+              <h1 id="erp-page-title" tabIndex={-1} className="erp-header-title break-words">{title}</h1>
             )}
             {description && <p className="text-muted break-words">{description}</p>}
           </div>

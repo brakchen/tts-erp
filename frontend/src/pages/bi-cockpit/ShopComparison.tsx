@@ -86,7 +86,7 @@ export function ComparisonTable({ data, shopPk, loading, failed, rowCount = 4 }:
     return missing.length > 0 ? [`${row.name}：${missing.join('，')}，受影响的指标显示为 —。`] : [];
   }) : [];
   return <section aria-label="店铺经营对比" className="min-w-0 space-y-3">
-    <h1 className="text-lg font-semibold">店铺经营对比</h1>
+    <h2 className="text-lg font-semibold">店铺经营对比</h2>
     <div aria-busy={loading} className="grid min-w-0 gap-3">
       {loading || failed ? <ComparisonSkeleton rowCount={rowCount} isLoading={loading} /> : data && rows.length === 0 && <p>当前没有可展示的店铺</p>}
       {!loading && data && rows.length > 0 && <>
@@ -94,20 +94,26 @@ export function ComparisonTable({ data, shopPk, loading, failed, rowCount = 4 }:
           <table className="w-full whitespace-nowrap text-center text-sm tabular-nums">
             <caption className="sr-only">店铺各项指标的本期值</caption>
             <thead className="bg-default/40 text-center"><tr><th scope="col" className="sticky left-0 z-10 bg-surface px-2">店铺</th>
-              {columns.map(k => <th scope="col" key={k} title={k === 'forecast' ? forecastProfitNote : undefined} className="px-2 py-2">{metrics[k]}</th>)}</tr></thead>
+              {columns.map(k => <th scope="col" key={k} className="px-2 py-2">{metrics[k]}</th>)}</tr></thead>
             <tbody>{rows.map(row => <tr key={row.shopPk ?? 'all'} className={'border-t border-default ' + (row.shopPk === null ? 'bg-default/30 font-semibold' : '')}>
-              <th scope="row" className="sticky left-0 z-10 max-w-36 truncate bg-surface px-2 text-left" title={row.name}>{row.name}</th>
+              <th scope="row" className="sticky left-0 z-10 max-w-36 truncate bg-surface px-2 text-left" aria-label={row.name}>{row.name}</th>
               {columns.map(k => {
                 const n = valueOf(row.current[k]);
                 const quality = k === 'forecast' ? displayForecastQuality(row.forecast_quality) : undefined;
-                return <td key={k} className="px-2 py-0.5 leading-tight" title={quality?.detail}>
-                  <span title={k === 'procurement' ? `出单件数 × 所属商品维护价，缺价按 ${data.defaultPurchaseUnitCost} 元/件` : k === 'cost' ? '采购成本 + 取消全损货本 + 广告成本' : undefined} className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
+                return <td key={k} className="px-2 py-0.5 leading-tight">
+                  <span className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
+                  {quality && <span className="block text-xs font-normal text-muted">{quality.detail}</span>}
                   {quality && <span className="block text-xs font-normal text-muted">{[quality.coverage, quality.estimated].filter(Boolean).join(' · ')}</span>}
                   {quality?.missing && <span className="block text-xs font-semibold text-danger">{quality.missing}</span>}
                 </td>;
               })}</tr>)}</tbody>
           </table>
         </div>
+        <details className="text-sm text-muted"><summary className="cursor-pointer">查看指标口径</summary>
+          <p>{forecastProfitNote}</p>
+          <p>采购成本：出单件数 × 所属商品维护价，缺价按 {data.defaultPurchaseUnitCost} 元/件。</p>
+          <p>总成本：采购成本 + 取消全损货本 + 广告成本。</p>
+        </details>
         {notes.map(note => <p key={note} className="text-xs text-muted">{note}</p>)}
       </>}
     </div>

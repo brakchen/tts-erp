@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { decodeDeviceControlSession, deviceBridgeUrl, scrcpyServerUrl } from './websocket-adb';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { decodeDeviceControlSession, deviceBridgeUrl, scrcpyServerUrl, WebSocketServerConnector } from './websocket-adb';
 
 const valid = {
   bridgeUrl: 'https://devices.example.com',
@@ -11,6 +11,8 @@ const valid = {
   mode: 'hold',
   automationBusy: false,
 };
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('device control session', () => {
   it('accepts a complete session', () => {
@@ -30,15 +32,45 @@ describe('device control session', () => {
     }
   });
 
-  it('builds websocket and scrcpy-server URLs without losing the bridge path', () => {
-    expect(deviceBridgeUrl('https://devices.example.com/base/', 'a.b')).toBe(
-      'wss://devices.example.com/base/bridge?token=a.b',
+  it('builds websocket and scrcpy-server URLs without credentials in the query', () => {
+    expect(deviceBridgeUrl('https://devices.example.com/base/')).toBe(
+      'wss://devices.example.com/base/bridge',
     );
-    expect(deviceBridgeUrl('http://127.0.0.1:15038', 'a b')).toBe(
-      'ws://127.0.0.1:15038/bridge?token=a%20b',
+    expect(deviceBridgeUrl('http://127.0.0.1:15038')).toBe(
+      'ws://127.0.0.1:15038/bridge',
     );
-    expect(scrcpyServerUrl('https://devices.example.com/base', 'a.b')).toBe(
-      'https://devices.example.com/base/scrcpy-server?token=a.b',
+    expect(scrcpyServerUrl('https://devices.example.com/base')).toBe(
+      'https://devices.example.com/base/scrcpy-server',
     );
+  });
+
+  it('authenticates a new websocket with a first-frame token instead of its URL', async () => {
+    const sockets: FakeWebSocket[] = [];
+    class FakeWebSocket {
+      static readonly OPEN = 1;
+      readonly url: string;
+      binaryType = '';
+      readyState = 0;
+      onopen: (() => void) | null = null;
+      onmessage: ((event: { data: unknown }) => void) | null = null;
+      onclose: ((event: { code: number }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(url: string) {
+        this.url = url;
+        sockets.push(this);
+        queueMicrotask(() => { this.readyState = 1; this.onopen?.(); });
+      }
+      send(data: unknown) {
+        const auth = JSON.parse(String(data));
+        expect(auth).toEqual({ type: 'authenticate', token: 'TEST_secret' });
+        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ type: 'authenticated' }) }));
+      }
+      close() { this.onclose?.({ code: 1000 }); }
+    }
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const connector = new WebSocketServerConnector('wss://devices.example.com/bridge', 'TEST_secret');
+    const connection = await connector.connect();
+    expect(sockets[0].url).not.toContain('TEST_secret');
+    await connection.close();
   });
 });

@@ -173,11 +173,12 @@ describe('RunningHub workbench and write boundaries', () => {
       return json(batch);
     });
     vi.stubGlobal('fetch', api(continueBatch, () => [batch], (path) => path.endsWith('/artifacts')
-      ? json({ items: [{ id: 'TEST_video', kind: 'final', url: 'https://example.test/first.mp4' }] }) : undefined));
+      ? json({ items: [{ id: 'TEST_video', kind: 'final', url: 'https://example.test/first.mp4', captionUrl: 'https://example.test/first.vtt', captionLanguage: 'zh-CN' }] }) : undefined));
     render(<><RunningHub {...props} /><Toast.Provider /></>);
     await user.click(await screen.findByRole('button', { name: '查看首段 ' + batch.id }));
     const detail = await screen.findByRole('dialog', { name: '查看首段' });
     expect(await within(detail).findByLabelText('首段成片', { selector: 'video' })).toHaveAttribute('src', 'https://example.test/first.mp4');
+    expect(within(detail).getByText('首段成片').closest('section')?.querySelector('track')).toHaveAttribute('src', 'https://example.test/first.vtt');
     expect(within(detail).getByRole('button', { name: '打包下载 ZIP' })).toBeDisabled();
     await user.click(within(detail).getByRole('button', { name: '继续生成剩余 2 段' }));
     const confirm = within(detail).getByRole('button', { name: '确认继续生成' });

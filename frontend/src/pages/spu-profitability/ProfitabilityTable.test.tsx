@@ -11,7 +11,7 @@ const props = {
 };
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-it('formats server rates, ROI estimates and status flags', () => {
+it('formats server rates, ROI estimates and status flags', async () => {
   const rows = ['0.5973', '0.0000', '1.0000', null].map((value, i) => ({
     ...base, spu_pk: String(i), spu_id: 'TEST_' + i, effective_order_rate: value,
     uses_default_unit_cost: i === 0, ad_delivery: [{ code: 'active' }, { code: 'inactive' }, { code: 'unobserved' }, undefined][i],
@@ -21,7 +21,8 @@ it('formats server rates, ROI estimates and status flags', () => {
   expect([...container.querySelectorAll('tbody [data-field="effective_order_rate"]')].map(el => el.textContent)).toEqual(['59.73%', '0.00%', '100.00%', '—']);
   expect(screen.getAllByText('已上架')).toHaveLength(4);
   expect(screen.getByText('投广中')).toBeVisible();
-  expect(screen.getByText('缺成本')).toHaveAttribute('title', 'TEST_cost');
+  await userEvent.click(screen.getByRole('button', { name: '查看缺成本口径，缺成本' }));
+  expect(await screen.findByRole('dialog', { name: '缺成本口径' })).toHaveTextContent('TEST_cost');
   expect(screen.getByText('≈1.50')).toBeVisible();
 });
 
@@ -41,6 +42,16 @@ it('copies exact IDs and zooms without selecting the row', async () => {
   const url = '/TEST_image';
   render(<ProfitabilityTable {...props} showShops rows={[{ ...base, shop_name: 'TEST_shop', main_image_url: url }]} />);
   expect(screen.getByText('TEST_shop')).toBeVisible();
+  const title = screen.getByRole('button', { name: '查看商品标题口径，TEST 商品' });
+  expect(title).toBeVisible();
+  title.focus();
+  await user.keyboard('{Enter}');
+  expect(await screen.findByRole('dialog', { name: '商品标题口径' })).toHaveTextContent('TEST 商品');
+  await user.keyboard('{Escape}');
+  title.focus();
+  await user.keyboard(' ');
+  expect(await screen.findByRole('dialog', { name: '商品标题口径' })).toBeVisible();
+  await user.keyboard('{Escape}');
   await user.click(screen.getByLabelText('复制商品 ID TEST_SPU'));
   expect(await navigator.clipboard.readText()).toBe('TEST_SPU');
   await user.click(screen.getByLabelText('放大图片 TEST_SPU'));
@@ -53,12 +64,14 @@ it('preserves V15 coverage, loss styling, remote sort and focused header', async
   const rows = [{ ...base, net_profit: '-3.40', profit_status: 'loss', forecast_quality }];
   const view = render(<ProfitabilityTable {...props} rows={rows} modelProfit />);
   const label = screen.getByText('预测净利润 · V15');
-  expect(label.title).toContain('按订单创建日');
+  expect(label.closest('[aria-description]')).toHaveAttribute('aria-description', expect.stringContaining('按订单创建日'));
   expect(sortLabel('net_profit', true)).toBe(label.textContent);
   const partial = screen.getByText('-3.40');
   expect(partial).toHaveClass('text-danger');
-  expect(partial).toHaveTextContent(/3.40.*覆盖 25.00%.*补估 1 单.*部分汇总 · 2 单未计入/);
-  expect(partial.title).toMatch(/1\/4 单，含取消/);
+  expect(partial.parentElement).toHaveTextContent(/3.40.*覆盖 25.00%.*补估 1 单.*部分汇总 · 2 单未计入/);
+  await userEvent.click(partial);
+  expect(await screen.findByRole('dialog', { name: '预测净利润口径' })).toHaveTextContent(/1\/4 单，含取消/);
+  await userEvent.keyboard('{Escape}');
   await userEvent.click(label);
   expect(props.onSort).toHaveBeenCalledWith('net_profit', 'desc');
   view.rerender(<ProfitabilityTable {...props} rows={[{...base, net_profit:'0.00'}]} />);

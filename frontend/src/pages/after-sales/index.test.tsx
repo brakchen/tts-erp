@@ -30,7 +30,11 @@ describe('after-sales page', () => {
     expect(await within(table).findByText('黑色 3XL ×1')).toBeVisible();
     expect(within(table).queryByText(/TEST_<script> polo /)).toBeNull();
     expect(within(table).getByText('SPU TEST_SPU_1')).toBeVisible();
-    expect(within(table).getByRole('img', { name: 'TEST_<script> polo 主图' })).toHaveAttribute('src', '/tts/static/TEST_after_sales.webp');
+    const thumbnail = within(table).getByRole('img', { name: 'TEST_<script> polo 主图' });
+    expect(thumbnail).toHaveAttribute('src', '/tts/static/TEST_after_sales.webp');
+    expect(thumbnail).toHaveAttribute('loading', 'lazy');
+    expect(thumbnail).toHaveAttribute('width', '48');
+    expect(thumbnail).toHaveAttribute('height', '48');
     expect(document.querySelector('script')).toBeNull();
     expect(within(table).getByText('退货退款')).toBeVisible();
     expect(within(table).getByText('订单取消')).toBeVisible();

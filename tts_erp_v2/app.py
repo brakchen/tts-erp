@@ -51,6 +51,7 @@ from tts_erp_v2.api.v2 import (
     alibaba_sync,
     analytics,
     auth,
+    browser_security,
     buy_assistant,
     commerce,
     daily_video,
@@ -97,6 +98,7 @@ DEFAULT_CORS_ALLOW_HEADERS = [
 
 
 def _build_routes(app: FastAPI) -> None:
+    app.include_router(browser_security.router)
     app.include_router(commerce.router)
     app.include_router(reporting.router)
     # Read-only source-shaped browser for plugin.ad_daily advertising facts.

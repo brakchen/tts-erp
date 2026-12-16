@@ -34,6 +34,8 @@ class MediaObjectStore(Protocol):
 
     def stat(self, object_key: str) -> dict: ...
 
+    def get_bytes(self, object_key: str) -> bytes: ...
+
     def remove(self, object_key: str) -> None: ...
 
     def ensure_bucket(self) -> None: ...
@@ -65,6 +67,9 @@ class MinioMediaStore:
 
     def stat(self, object_key: str) -> dict:
         return self._client.stat(object_key)
+
+    def get_bytes(self, object_key: str) -> bytes:
+        return self._client.get_bytes(object_key)
 
     def remove(self, object_key: str) -> None:
         self._client.remove(object_key)

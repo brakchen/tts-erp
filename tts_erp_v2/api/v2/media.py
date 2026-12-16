@@ -100,6 +100,19 @@ class ConfirmOut(BaseModel):
     url_expires_at: datetime | None = None
 
 
+class CaptionUploadIn(BaseModel):
+    size_bytes: int = Field(ge=1, le=1024 * 1024, alias="sizeBytes")
+    language: str = Field(default="zh-CN", min_length=2, max_length=35, pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+
+
+class CaptionUploadOut(BaseModel):
+    asset_id: int
+    object_key: str
+    upload_url: str
+    upload_expires_at: datetime
+    required_headers: dict[str, str]
+
+
 class AssetOut(BaseModel):
     model_config = {"populate_by_name": True}
 
@@ -117,6 +130,8 @@ class AssetOut(BaseModel):
     created_at: datetime
     url: str | None = None
     url_expires_at: datetime | None = None
+    caption_url: str | None = Field(default=None, serialization_alias="captionUrl")
+    caption_language: str | None = Field(default=None, serialization_alias="captionLanguage")
     usage_count: int | None = Field(default=None, alias="usageCount")
 
 
@@ -246,6 +261,7 @@ def _asset_out(
         created_at=asset.created_at,
         url=url,
         url_expires_at=expires_at,
+        caption_language=asset.caption_language,
         usage_count=usage_count,
     )
 
@@ -288,7 +304,16 @@ def _asset_preview(asset: MediaAsset) -> tuple[str | None, datetime | None]:
 def _asset_with_preview(
     asset: MediaAsset, *, usage_count: int | None = None
 ) -> AssetOut:
-    return _asset_out(asset, *_asset_preview(asset), usage_count=usage_count)
+    output = _asset_out(asset, *_asset_preview(asset), usage_count=usage_count)
+    if asset.caption_object_key:
+        try:
+            output.caption_url, _ = _presigned_get(get_store(), asset.caption_object_key)
+        except Exception as error:  # noqa: BLE001 — captions remain optional metadata
+            logger.warning(
+                "media caption URL unavailable",
+                extra={"asset_id": asset.id, "error_type": type(error).__name__},
+            )
+    return output
 
 
 def _human_out_with(
@@ -646,6 +671,66 @@ def update_asset(
     return _asset_with_preview(asset)
 
 
+# --- Video captions ----------------------------------------------------------
+
+
+def _caption_asset(sess: Session, asset_id: int) -> MediaAsset:
+    asset = repository.get_asset(sess, asset_id)
+    if asset is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"asset not found: {asset_id}")
+    if asset.kind != AssetKind.VIDEO.value or asset.status != AssetStatus.READY.value:
+        raise HTTPException(status.HTTP_409_CONFLICT, "CAPTION_REQUIRES_READY_VIDEO")
+    return asset
+
+
+def _caption_key(asset: MediaAsset) -> str:
+    return f"{asset.object_key}.captions.vtt"
+
+
+@router.post("/assets/{asset_id}/caption/upload-url", response_model=CaptionUploadOut, status_code=status.HTTP_201_CREATED)
+def create_caption_upload_url(
+    asset_id: int, body: CaptionUploadIn, request: Request,
+    sess: Annotated[Session, Depends(get_session)],
+) -> CaptionUploadOut:
+    require_role_at_least(request, "readwrite")
+    _csrf(request)
+    asset = _caption_asset(sess, asset_id)
+    store = _required_store()
+    key = _caption_key(asset)
+    return CaptionUploadOut(
+        asset_id=asset.id,
+        object_key=key,
+        upload_url=store.presign_put(key, "text/vtt"),
+        upload_expires_at=datetime.now(UTC) + store.default_expiry,
+        required_headers={"Content-Type": "text/vtt"},
+    )
+
+
+@router.post("/assets/{asset_id}/caption/confirm", response_model=AssetOut)
+def confirm_caption(
+    asset_id: int, body: CaptionUploadIn, request: Request,
+    sess: Annotated[Session, Depends(get_session)],
+) -> AssetOut:
+    require_role_at_least(request, "readwrite")
+    _csrf(request)
+    asset = _caption_asset(sess, asset_id)
+    store = _required_store()
+    key = _caption_key(asset)
+    try:
+        meta = store.stat(key)
+        content = store.get_bytes(key)
+    except ObjectNotFound:
+        raise HTTPException(status.HTTP_409_CONFLICT, "CAPTION_NOT_FOUND") from None
+    if meta["size"] != body.size_bytes or meta["size"] != len(content):
+        raise HTTPException(status.HTTP_409_CONFLICT, "CAPTION_SIZE_MISMATCH")
+    if not (content.startswith((b"WEBVTT", b"\xef\xbb\xbfWEBVTT"))):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "INVALID_WEBVTT")
+    asset.caption_object_key = key
+    asset.caption_language = body.language
+    sess.commit()
+    return _asset_with_preview(asset)
+
+
 # --- DELETE /assets/{id} -----------------------------------------------------
 
 
@@ -663,17 +748,20 @@ def delete_asset(
     if asset is repository.DeleteAssetError.ASSET_IN_USE:
         raise HTTPException(status.HTTP_409_CONFLICT, "ASSET_IN_USE")
     if asset is not None:
-        try:
-            get_store().remove(asset.object_key)
-        except Exception as e:  # noqa: BLE001 — best-effort
-            logger.warning(
-                "object removal failed for soft-deleted asset",
-                extra={
-                    "asset_id": asset_id,
-                    "object_key": asset.object_key,
-                    "error": str(e),
-                },
-            )
+        for object_key in [asset.object_key, asset.caption_object_key]:
+            if object_key is None:
+                continue
+            try:
+                get_store().remove(object_key)
+            except Exception as e:  # noqa: BLE001 — best-effort
+                logger.warning(
+                    "object removal failed for soft-deleted asset",
+                    extra={
+                        "asset_id": asset_id,
+                        "object_key": object_key,
+                        "error": str(e),
+                    },
+                )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

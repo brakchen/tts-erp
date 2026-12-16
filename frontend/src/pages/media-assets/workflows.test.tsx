@@ -258,7 +258,12 @@ it('keeps selections across searches and retries only the remaining asset after 
   const thumbnails = within(card!).getAllByRole('img', { name: '图片预览 ' + asset.filename })
     .filter((image) => image.closest('details') === null);
   expect(thumbnails).toHaveLength(1);
-  for (const thumbnail of thumbnails) expect(thumbnail).toBeVisible();
+  for (const thumbnail of thumbnails) {
+    expect(thumbnail).toBeVisible();
+    expect(thumbnail).toHaveAttribute('loading', 'lazy');
+    expect(thumbnail).toHaveAttribute('width', '640');
+    expect(thumbnail).toHaveAttribute('height', '360');
+  }
   const details = card!.querySelector('details');
   expect(details).not.toBeNull();
   expect(details).not.toHaveAttribute('open');
@@ -998,6 +1003,7 @@ it('previews the selected local file before upload and releases URLs on replacem
   expect(preview).toHaveAttribute('src', 'blob:TEST_local_2');
   expect(preview).toHaveAttribute('controls');
   expect(preview).toHaveAttribute('preload', 'metadata');
+  expect(preview).not.toHaveAttribute('loading');
   expect(preview).toHaveAttribute('playsinline');
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:TEST_local_1');
   fireEvent.error(preview);

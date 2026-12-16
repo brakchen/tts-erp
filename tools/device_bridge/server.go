@@ -111,36 +111,78 @@ func (s *server) handleCloseSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleBridge(w http.ResponseWriter, r *http.Request) {
-	if origin := r.Header.Get("Origin"); origin != "" {
-		if _, ok := s.cfg.AllowedOrigins[origin]; !ok {
-			http.Error(w, "Forbidden", http.StatusForbidden)
-			return
-		}
+	origin := r.Header.Get("Origin")
+	if _, ok := s.cfg.AllowedOrigins[origin]; !ok {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
 	}
 
-	payload, ok := verifyToken(s.cfg.Secret, tokenFrom(r), tokenAudience, "", time.Now())
+	rawToken := tokenFrom(r)
+	if rawToken == "" {
+		s.handleBridgeFirstFrame(w, r)
+		return
+	}
+	payload, ok := verifyToken(s.cfg.Secret, rawToken, tokenAudience, "", time.Now())
 	if !ok {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
 
-	// Connect to the ADB Server before upgrading so a missing ADB Server is a
-	// plain 502 instead of an accepted socket that immediately closes. A short
-	// retry covers `adb kill-server` / `adb start-server` windows without
-	// keeping the browser handshake waiting for long.
 	adb, err := s.dialADB()
 	if err != nil {
 		s.logger.Printf("adb connect failed after %d attempts: %v", adbDialAttempts, err)
 		http.Error(w, "Bad Gateway", http.StatusBadGateway)
 		return
 	}
-
 	ws, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		_ = adb.Close()
 		return
 	}
+	s.relayAuthenticated(ws, adb, payload)
+}
 
+func (s *server) handleBridgeFirstFrame(w http.ResponseWriter, r *http.Request) {
+	ws, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	ws.SetReadLimit(4096)
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var authentication struct {
+		Type  string `json:"type"`
+		Token string `json:"token"`
+	}
+	if err := ws.ReadJSON(&authentication); err != nil || authentication.Type != "authenticate" {
+		_ = ws.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(4003, "authentication required"), time.Now().Add(time.Second))
+		_ = ws.Close()
+		return
+	}
+	payload, ok := verifyToken(s.cfg.Secret, authentication.Token, tokenAudience, "", time.Now())
+	if !ok {
+		_ = ws.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(4003, "authentication failed"), time.Now().Add(time.Second))
+		_ = ws.Close()
+		return
+	}
+	_ = ws.SetReadDeadline(time.Time{})
+	adb, err := s.dialADB()
+	if err != nil {
+		_ = ws.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, "adb unavailable"), time.Now().Add(time.Second))
+		_ = ws.Close()
+		return
+	}
+	if err := ws.WriteJSON(map[string]string{"type": "authenticated"}); err != nil {
+		_ = adb.Close()
+		_ = ws.Close()
+		return
+	}
+	s.relayAuthenticated(ws, adb, payload)
+}
+
+func (s *server) relayAuthenticated(ws *websocket.Conn, adb net.Conn, payload *tokenPayload) {
 	sid := payload.Sid
 	serial := payload.Serial
 	s.registry.add(sid, serial, ws)

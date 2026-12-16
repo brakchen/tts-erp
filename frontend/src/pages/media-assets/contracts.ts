@@ -17,6 +17,8 @@ export interface Asset {
   createdAt: string;
   url: string | null;
   urlExpiresAt: string | null;
+  captionUrl: string | null;
+  captionLanguage: string | null;
   usedBy: AssetReference[] | null;
   usedByPacks?: PackReference[];
   usageCount: Count | null;
@@ -141,6 +143,8 @@ export function decodeAsset(value: unknown): Asset {
     createdAt: text(row.created_at),
     url: nullableText(row.url),
     urlExpiresAt: nullableText(row.url_expires_at),
+    captionUrl: nullableText(row.captionUrl),
+    captionLanguage: nullableText(row.captionLanguage),
     usedBy: decodeReferences(row.used_by),
     ...(row.usedByPacks !== undefined && { usedByPacks: row.usedByPacks.map(decodePackReference) }),
     usageCount: row.usageCount === null || row.usageCount === undefined ? null : count(row.usageCount),

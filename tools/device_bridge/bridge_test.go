@@ -125,12 +125,19 @@ func wsURL(t *testing.T, serverURL, token string) string {
 	}
 	parsed.Scheme = "ws"
 	parsed.Path = "/bridge"
-	parsed.RawQuery = "token=" + url.QueryEscape(token)
+	if token != "" {
+		parsed.RawQuery = "token=" + url.QueryEscape(token)
+	} else {
+		parsed.RawQuery = ""
+	}
 	return parsed.String()
 }
 
 func dial(t *testing.T, serverURL, token string, header http.Header) (*websocket.Conn, *http.Response, error) {
 	t.Helper()
+	if header == nil {
+		header = http.Header{"Origin": []string{"https://erp.example.com"}}
+	}
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
 	return dialer.Dial(wsURL(t, serverURL, token), header)
 }
@@ -194,7 +201,12 @@ func TestScrcpyServerRequiresToken(t *testing.T) {
 	}
 
 	token := controlToken(t, "sid-1", "TESTPHONE")
-	response, err = http.Get(server.URL + "/scrcpy-server?token=" + url.QueryEscape(token))
+	request, err := http.NewRequest(http.MethodGet, server.URL+"/scrcpy-server", nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	response, err = http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
@@ -202,6 +214,57 @@ func TestScrcpyServerRequiresToken(t *testing.T) {
 	body, _ := io.ReadAll(response.Body)
 	if response.StatusCode != http.StatusOK || string(body) != "TEST_scrcpy_bytes" {
 		t.Fatalf("status=%d body=%q", response.StatusCode, body)
+	}
+}
+
+func TestBridgeFirstFrameAuthentication(t *testing.T) {
+	server, _ := newTestBridge(t)
+	conn, _, err := dial(t, server.URL, "", nil)
+	if err != nil {
+		t.Fatalf("dial bridge without query token: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	token := controlToken(t, "sid-first-frame", "TESTPHONE")
+	if err := conn.WriteJSON(map[string]string{"type": "authenticate", "token": token}); err != nil {
+		t.Fatalf("write authentication: %v", err)
+	}
+	var acknowledgement map[string]string
+	if err := conn.ReadJSON(&acknowledgement); err != nil {
+		t.Fatalf("read authentication acknowledgement: %v", err)
+	}
+	if acknowledgement["type"] != "authenticated" {
+		t.Fatalf("acknowledgement = %v", acknowledgement)
+	}
+	echo(t, conn, "first-frame")
+	echo(t, conn, strings.Repeat("TEST_large_frame", 1024))
+}
+
+func TestBridgeFirstFrameRejectsInvalidToken(t *testing.T) {
+	server, _ := newTestBridge(t)
+	conn, _, err := dial(t, server.URL, "", nil)
+	if err != nil {
+		t.Fatalf("dial bridge without query token: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := conn.WriteJSON(map[string]string{"type": "authenticate", "token": "bad.token"}); err != nil {
+		t.Fatalf("write authentication: %v", err)
+	}
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("expected authentication failure close")
+	}
+}
+
+func TestBridgeRejectsMissingOrigin(t *testing.T) {
+	server, _ := newTestBridge(t)
+	conn, response, err := dial(t, server.URL, controlToken(t, "sid-no-origin", "TESTPHONE"), http.Header{})
+	if conn != nil {
+		_ = conn.Close()
+	}
+	if err == nil {
+		t.Fatal("expected handshake failure")
+	}
+	if response == nil || response.StatusCode != http.StatusForbidden {
+		t.Fatalf("response = %v", response)
 	}
 }
 

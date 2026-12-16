@@ -31,7 +31,9 @@ function asset(overrides: Record<string, unknown> = {}) {
 
 describe('media asset wire contracts', () => {
   it('decodes one asset', () => {
-    const row = decodeAsset(asset());
+    const row = decodeAsset(asset({ captionUrl: 'https://media.test/caption.vtt', captionLanguage: 'zh-CN' }));
+    expect(row.captionUrl).toBe('https://media.test/caption.vtt');
+    expect(row.captionLanguage).toBe('zh-CN');
     expect(row.assetId).toBe('12');
     expect(row.kind).toBe('image');
     expect(row.sizeBytes).toBe(2048);

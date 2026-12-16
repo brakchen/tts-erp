@@ -102,7 +102,7 @@ describe('business cockpit page', () => {
     expect(screen.queryByRole('heading', { name: '数据质量' })).not.toBeInTheDocument();
     // 同步进度已上移到全局 header，页面内不再渲染该卡片。
     expect(screen.queryByRole('region', { name: '数据同步进度' })).toBeNull();
-    expect(screen.getByRole('heading', { name: '店铺经营对比', level: 1 })).toBeVisible();
+    expect(screen.getByRole('heading', { name: '店铺经营对比', level: 2 })).toBeVisible();
     expect(screen.queryByText('BUSINESS COCKPIT')).not.toBeInTheDocument();
     expect(screen.queryByText(/金额与口径由服务端计算/)).not.toBeInTheDocument();
 

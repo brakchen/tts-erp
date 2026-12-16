@@ -27,7 +27,7 @@ it('shows comparison placeholders on entry and period changes, and ends them on 
   const skeleton = () => document.querySelector('[data-comparison-skeleton]');
   expect(skeleton()).toBeVisible();
   expect(skeleton()?.parentElement).toHaveAttribute('aria-busy', 'true');
-  expect(screen.getByRole('heading', { name: '店铺经营对比' })).toBeVisible();
+  expect(screen.getByRole('heading', { level: 2, name: '店铺经营对比' })).toBeVisible();
   await act(async () => { finish(new Response(JSON.stringify({ rows: [] }))); });
   expect(screen.getByText('当前没有可展示的店铺')).toBeVisible();
   expect(skeleton()).toBeNull();
@@ -109,9 +109,10 @@ it('renders a read-only table without selection, deltas or extra requests', asyn
   // 负值标红，缺值显示 —。
   const allRow = within(table).getByRole('row', { name: /全部店铺/ });
   expect(within(allRow).getByText('-5')).toHaveClass('text-danger');
-  const forecast = within(table).getByRole('columnheader', { name: '预测净利' });
-  expect(forecast.title).toMatch(/订单创建日.*已结算实际利润.*未结算订单的 V15 盘中预测.*昨日 V15 客观预测.*广告费/);
-  expect(screen.queryByText(forecast.title)).toBeNull();
+  expect(within(table).getByRole('columnheader', { name: '预测净利' })).toBeVisible();
+  const definitions = screen.getByText('查看指标口径').closest('details')!;
+  expect(definitions).toHaveTextContent(/订单创建日.*已结算实际利润.*未结算订单的 V15 盘中预测.*昨日 V15 客观预测.*广告费/);
+  expect(definitions).toHaveTextContent(/采购成本 \+ 取消全损货本 \+ 广告成本/);
   expect(within(allRow).getAllByRole('cell').at(-1)).toHaveTextContent('—');
   const modelShop = within(table).getByRole('row', { name: /5店-TEST/ });
   expect(within(modelShop).getAllByRole('cell').at(-1)).toHaveTextContent('127.25');
@@ -140,7 +141,7 @@ it('shows server coverage including cancellations and keeps a partially valued p
   expect(within(partial).getByText('127.25')).toBeVisible();
   expect(within(partial).getByText('覆盖 62.50% · 补估 2 单')).toBeVisible();
   expect(within(partial).getByText('部分汇总 · 1 单未计入')).toBeVisible();
-  expect(within(partial).getByTitle(/5\/8 单，含取消/)).toBeVisible();
+  expect(within(partial).getByText(/5\/8 单，含取消/)).toBeVisible();
   expect(within(table).getByText('无法估值 · 1 单未计入')).toBeVisible();
 });
 

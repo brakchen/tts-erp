@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import unicodedata
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +85,19 @@ class ObjectStore:
 
     def url(self, bucket: str, key: str) -> str:
         return self.client.with_bucket(bucket).presign_get(key)[0]
+
+    def presign_put(self, bucket: str, key: str) -> str:
+        return self.client.with_bucket(bucket).presign_put(key, "text/vtt")
+
+    def stat(self, bucket: str, key: str) -> dict:
+        return self.client.with_bucket(bucket).stat(key)
+
+    def get_bytes(self, bucket: str, key: str) -> bytes:
+        return self.client.with_bucket(bucket).get_bytes(key)
+
+    @property
+    def default_expiry(self) -> timedelta:
+        return self.client.default_expiry
 
     def fetch_artifact(self, artifact: Any, destination: Path) -> None:
         bound = self.client.with_bucket(artifact.bucket)

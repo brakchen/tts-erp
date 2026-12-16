@@ -58,7 +58,7 @@ export default function HumanMaterials({ bootstrap, id, revision, canWrite, onBa
           </ol>
         </nav>
       </div>
-      <h1 tabIndex={-1} ref={heading}>{human ? human.name + '的素材' : '素材管理'}</h1>
+      <h2 tabIndex={-1} ref={heading}>{human ? human.name + '的素材' : '素材管理'}</h2>
     </header>
     <ReadStatus title="数字人档案" loading={read.loading} error={read.error} onRetry={read.retry} />
     {human && <>

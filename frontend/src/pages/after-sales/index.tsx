@@ -227,7 +227,7 @@ export function Cases({ bootstrap,extra,revision=0 }: PageProps & {extra:string;
             const lineImage = line.imageUrl && !brokenImages[line.imageUrl] ? line.imageUrl : null;
             return <div key={line.externalCaseLineId ?? index} className="flex items-center gap-2">
               {lineImage
-                ? <Button className="erp-table-action" variant="ghost" aria-label={`放大图片${line.spuId ? ` SPU ${line.spuId}` : ''}`} onPress={() => setImage(lineImage)}><img loading="lazy" decoding="async" src={lineImage} alt={`${line.productName ?? '商品'} 主图`} className="h-12 w-12 object-contain" onError={() => setBrokenImages((previous) => ({ ...previous, [lineImage]: true }))} /></Button>
+                ? <Button className="erp-table-action" variant="ghost" aria-label={`放大图片${line.spuId ? ` SPU ${line.spuId}` : ''}`} onPress={() => setImage(lineImage)}><img loading="lazy" decoding="async" width={48} height={48} src={lineImage} alt={`${line.productName ?? '商品'} 主图`} className="h-12 w-12 object-contain" onError={() => setBrokenImages((previous) => ({ ...previous, [lineImage]: true }))} /></Button>
                 : <span>暂无图片</span>}
               <div className="min-w-0">
                 <p>{lineTitle(line)}</p>

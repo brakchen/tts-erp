@@ -11,7 +11,8 @@ ERP 页面（每日发布 / 设备绑定）
   │  POST .../device-control/session/{sid}/token   ← 断线重连时续签令牌
   ▼
 浏览器 Tango 客户端（@yume-chan/adb / adb-scrcpy / WebCodecs）
-  │  wss://devices.daqiangplatform.com/bridge?token=...
+  │  wss://devices.daqiangplatform.com/bridge
+  │  首帧 {"type":"authenticate","token":"..."}
   ▼
 生产机 Nginx（TLS + WebSocket）→ frps → frpc
   ▼
@@ -233,7 +234,7 @@ proxy_send_timeout 1h;
 proxy_buffering off;
 ```
 
-`$connection_upgrade` 来自 `conf.d/00-websocket-map.conf`。`access_log off;` 避免 `?token=` 进入日志。
+`$connection_upgrade` 来自 `conf.d/00-websocket-map.conf`。过渡期内旧客户端仍可能携带 `?token=`，因此继续 `access_log off;`。
 
 ```bash
 nginx -t
@@ -244,10 +245,16 @@ systemctl reload nginx
 
 公网入口不绑定访问者 IP（出口 IP 会变化）：
 
-1. **ERP 令牌**：`/bridge` 和 `/scrcpy-server` 都要求 ERP 签发的 120 秒 HMAC 令牌；`/healthz` 是唯一无令牌探针。
-2. **Origin 校验**：桥接校验 WebSocket `Origin` 必须精确匹配 `DEVICE_BRIDGE_ALLOWED_ORIGINS`，浏览器跨站不能直接调用。
-3. **日志**：Nginx `access_log off`，避免 `?token=` 进入日志。
+1. **ERP 令牌**：`/bridge` 和 `/scrcpy-server` 都要求 ERP 签发的 120 秒 HMAC 令牌；`/healthz` 是唯一无令牌探针。新客户端在 WebSocket 首帧认证，scrcpy 下载使用 `Authorization: Bearer`，不再把令牌放进 URL。
+2. **Origin 校验**：桥接要求 WebSocket `Origin` 精确匹配 `DEVICE_BRIDGE_ALLOWED_ORIGINS`；缺失或不匹配返回 `403`。
+3. **日志**：过渡期旧客户端仍可能使用 `?token=`，Nginx 继续 `access_log off`，避免旧 URL 进入日志。
 4. 如需额外网络门禁，可选 VPN 或身份感知代理；不要依赖会变化的访问者 IP 白名单。
+
+### 5.1 认证迁移发布顺序
+
+1. 先更新 Windows 桥接。新版桥接同时接受旧 query/Bearer 协议和新首帧协议。
+2. 再发布 ERP 前端。新版前端只使用首帧认证和 Bearer 下载，不再生成带令牌的 URL。
+3. 首帧最多 4 KiB、等待 5 秒；认证失败 close code `4003`，认证成功前不会拨号 ADB。旧 query 协议只保留一个发布过渡期，后续版本删除。
 
 ### 6. 配置桥接允许来源
 
@@ -349,7 +356,7 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 ## 安全边界
 
 - 令牌是 HMAC 签名，不写入数据库；ERP 访问日志不应记录请求体。
-- `?token=` 不应出现在 Nginx access log；示例关闭该 server 的访问日志。
+- 新前端不再生成 `?token=`；过渡期旧 URL 仍可能存在，示例继续关闭该 server 的访问日志。
 - 桥接服务转发的是原始 ADB Server 会话，令牌持有者理论上可以操作该 ADB Server 上的其他设备。只向 admin/readwrite 操作者发放令牌，并保持桥接仅监听 `127.0.0.1`；公网入口由 HMAC 令牌 + Origin 校验保护。
 - 不把 ADB 密钥、令牌、`.env` 或设备账号写入仓库、聊天记录或截图。
 - 不在公网直接暴露 `15038`；只暴露 Nginx 的 443。frps 的 TCP 远端端口 6010 由防火墙保持仅本机可用。

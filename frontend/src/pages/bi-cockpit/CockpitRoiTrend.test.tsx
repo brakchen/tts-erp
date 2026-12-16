@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import CockpitRoiTrend from './CockpitRoiTrend';
 import { buildRoiOption } from './roi-option';
@@ -52,6 +52,11 @@ describe('cockpit ROI trend chart', () => {
     expect(Array.isArray(option.yAxis)).toBe(false);
     expect(option.yAxis.type).toBe('value');
     expect(option.series.every((series) => series.yAxisIndex === 0)).toBe(true);
+    const alternative = screen.getByRole('table', { name: '每日 ROI 数据' });
+    expect(within(alternative).getByText('2026-11-01')).toBeInTheDocument();
+    expect(within(alternative).getByText('3.75')).toBeInTheDocument();
+    expect(within(alternative).getByText('1.95')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /四个 ROI/ })).toHaveAttribute('aria-details', alternative.id);
   });
 
   it('shows single-day ROI points without adding markers to multi-day trends', () => {

@@ -148,6 +148,7 @@ function App({ bootstrap }: { bootstrap: FrontendBootstrap }): ReactElement {
     // A new location starts at the top; the first render keeps the server page.
     if (rendered.current !== renderKey) {
       rendered.current = renderKey;
+      document.getElementById('erp-page-title')?.focus({ preventScroll: true });
       window.scrollTo(0, 0);
     }
   }, [title, renderKey]);

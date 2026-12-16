@@ -23,7 +23,7 @@ export interface Job {
   identity: { skuId: string; originalFilename: string; humanName: string; templateName: string; clip: number; archivePath: string };
   attempts?: Attempt[];
 }
-export interface Artifact { id: string; kind: string; url: string; spec: Record<string, unknown> }
+export interface Artifact { id: string; kind: string; url: string; spec: Record<string, unknown>; captionUrl?: string | null; captionLanguage?: string | null }
 export const statuses: Record<string, string> = {
   PLANNED: '待启动', ACTIVE: '派发中', PAUSED: '已暂停', PREPARING: '准备素材', SUBMITTING: '提交中',
   QUEUED: '云端排队', RUNNING: '云端生成', DOWNLOADING: '下载中', FINALIZING: '成片处理中',

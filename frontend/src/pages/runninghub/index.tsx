@@ -13,12 +13,14 @@ import { canTerminateBatch, statuses, templateLabel } from './contracts';
 import { Check, Choice, Field, SelectTile, WorkModal } from './controls';
 import { errorText, useRead } from './requests';
 import { useOperationToast } from '../../shared/operation-toast';
+import CaptionUpload from '../../shared/CaptionUpload';
 import TemplateEditor from './TemplateEditor';
 import './runninghub.css';
 
-function ClipPreview({ jobId, root, first }: { jobId: string; root: string; first: boolean }) {
+function ClipPreview({ jobId, root, first, canWrite = false }: { jobId: string; root: string; first: boolean; canWrite?: boolean }) {
   const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [caption, setCaption] = useState<{ url: string; language: string }>();
   const artifacts = useRead<{ items: Artifact[] }>(root, '/v2/runninghub/jobs/' + jobId + '/artifacts', revision);
   const final = artifacts.data?.items.find((item) => item.kind === 'final');
   const title = first ? '首段成片' : '成片预览';
@@ -32,7 +34,11 @@ function ClipPreview({ jobId, root, first }: { jobId: string; root: string; firs
       <Button size="sm" variant="secondary" onPress={() => { setFailed(false); setRevision((n) => n + 1); }}>重新读取成片</Button>
     </div>}
     {final && !failed && <video aria-label={title} className="mx-auto max-h-72 max-w-full" controls playsInline
-      preload="metadata" src={final.url} onError={() => setFailed(true)} />}
+      width={576} height={1024} preload="metadata" src={final.url} onError={() => setFailed(true)}>
+      {(caption?.url ?? final.captionUrl) && <track kind="captions" src={caption?.url ?? final.captionUrl!} srcLang={caption?.language ?? final.captionLanguage ?? 'zh-CN'} label="字幕" default />}
+    </video>}
+    {final && !(caption?.url ?? final.captionUrl) && <p className="text-sm text-muted">未提供字幕</p>}
+    {final && canWrite && <CaptionUpload root={root} path={`/v2/runninghub/jobs/${jobId}/artifacts/${final.id}/caption`} idField="artifact_id" onComplete={setCaption} />}
     {final && <a className="underline" href={final.url} target="_blank" rel="noreferrer">下载{title === '首段成片' ? title : '成片'}</a>}
   </section>;
 }
@@ -65,6 +71,7 @@ function JobDetail({ jobId, root, revision, canWrite, admin, stopping, run }: {
   const [taskId, setTaskId] = useState('');
   const [note, setNote] = useState('');
   const [notCreated, setNotCreated] = useState(false);
+  const [captions, setCaptions] = useState<Record<string, { url: string; language: string }>>({});
   const job = detail.data;
   return <section className="space-y-3 rounded-xl border p-4" aria-label="单任务详情">
     <h3 className="erp-section-heading">单任务详情</h3>
@@ -82,7 +89,11 @@ function JobDetail({ jobId, root, revision, canWrite, admin, stopping, run }: {
       <ReadToast title="读取失败" error={artifacts.error} />
       {artifacts.data?.items.map((item) => <div key={item.id} className="space-y-2">
         <p>{item.kind === 'final' ? '校验成片' : '原始生成视频'}</p>
-        {item.kind === 'final' && <video className="max-h-96 max-w-full" controls preload="metadata" src={item.url} />}
+        {item.kind === 'final' && <video aria-label={`成片预览 ${job.identity.originalFilename}`} className="max-h-96 max-w-full" controls preload="none" {...({ loading: 'lazy' } as any)} width={576} height={1024} src={item.url}>
+          {(captions[item.id]?.url ?? item.captionUrl) && <track kind="captions" src={captions[item.id]?.url ?? item.captionUrl!} srcLang={captions[item.id]?.language ?? item.captionLanguage ?? 'zh-CN'} label="字幕" default />}
+        </video>}
+        {item.kind === 'final' && !(captions[item.id]?.url ?? item.captionUrl) && <p className="text-sm text-muted">未提供字幕</p>}
+        {item.kind === 'final' && canWrite && <CaptionUpload root={root} path={`/v2/runninghub/jobs/${jobId}/artifacts/${item.id}/caption`} idField="artifact_id" onComplete={(caption) => setCaptions((current) => ({ ...current, [item.id]: caption }))} />}
         <a className="underline" href={item.url} target="_blank" rel="noreferrer">下载{item.kind === 'final' ? '成片' : '原始视频'}</a>
       </div>)}
       {job.attempts?.map((attempt) => <details key={attempt.id}><summary>Attempt {attempt.number} · {attempt.cloudStatus ?? '尚未受理'} · {attempt.taskId ?? '无云端 ID'}</summary>
@@ -514,7 +525,7 @@ export default function RunningHub({ bootstrap }: PageProps) {
                 {!!selectedBatch.templates?.length && <div className="sm:col-span-2"><dt>模板版本</dt>
                   <dd className="break-all">{selectedBatch.templates.map(templateLabel).join('、')}</dd></div>}
               </dl>
-              {!archiveView && selectedBatch.previewJobId && <ClipPreview key={selectedBatch.previewJobId}
+              {!archiveView && selectedBatch.previewJobId && <ClipPreview canWrite={canWrite} key={selectedBatch.previewJobId}
                 jobId={selectedBatch.previewJobId} root={root} first={firstClipReady} />}
               <p>{Object.entries(selectedBatch.counts).map(([key, count]) => (statuses[key] ?? key) + ' ' + count).join(' / ')}</p>
               {selectedBatch.error && <p role="status">{selectedBatch.error}。暂停只停止新提交，已受理任务继续处理。</p>}
