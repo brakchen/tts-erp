@@ -33,6 +33,7 @@ from tts_erp_v2.device_agents import tickets
 from tts_erp_v2.publishing.daily.domain import DailyError
 from tts_erp_v2.publishing.daily.repository import (
     database_now,
+    maintenance,
     manual_task_busy,
     queue_event,
 )
@@ -170,6 +171,8 @@ def issue_session(session: Session, actor: str, params: dict) -> dict:
     _lock_device_slot(session, serial)
     from tts_erp_v2.db.models.device_routes import DeviceRoute
 
+    if maintenance(session, serial):
+        raise DailyError("AGENT_UPDATING", 409)
     if _target(session, params) != (serial, source):
         raise DailyError("DEVICE_CONTROL_PREEMPTED", 409)
     route = session.get(DeviceRoute, serial, populate_existing=True)

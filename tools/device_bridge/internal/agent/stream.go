@@ -10,7 +10,7 @@ import (
 )
 
 func (c *Controller) allowed(serial string) bool {
-	if c.State != "connected" || !c.Policy || c.Local.Paused || c.targets[serial] == "" {
+	if time.Now().Before(c.update.maintenance) || c.State != "connected" || !c.Policy || c.Local.Paused || c.targets[serial] == "" {
 		return false
 	}
 	selected, _ := c.Local.reporting(c.Seen)
@@ -85,6 +85,7 @@ func (c *Controller) OpenStream(parent context.Context, id control.Identity, act
 		c.slots = map[string]*streamSlot{}
 	}
 	slot := &streamSlot{ctx: ctx, SID: id.SID, Serial: id.Serial, Actor: actor}
+	c.update.idleSince = time.Now()
 	c.slots[id.Serial] = slot
 	var session *control.Session
 	slot.stop = func(sid string) {

@@ -60,6 +60,7 @@ from tts_erp_v2.publishing.daily.repository import (
     holds_for_action,
     idempotent,
     lock_resources,
+    maintenance,
     manual_device_busy,
     own_action,
     queue_event,
@@ -913,7 +914,8 @@ def _claim_candidate(session: Session, owner: DailyExecutionSession, action: Dai
     any resource rows already taken, and PostgreSQL releases advisory locks
     acquired after it. Callers move on to the next candidate.
     """
-    if any(key.startswith("device:") and not try_lock_device_slot(session, key.removeprefix("device:"))
+    if any(key.startswith("device:") and (not try_lock_device_slot(session, key.removeprefix("device:"))
+           or maintenance(session, key.removeprefix("device:")))
            for key in action.resources):
         return False
     input_value, input_hash = action.input, action.input_hash

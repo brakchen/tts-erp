@@ -15,7 +15,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -209,9 +209,16 @@ def active_device_control(session: Session, serial: str) -> DailyDeviceControlLe
     ))
 
 
+def maintenance(session: Session, serial: str, owner=None) -> bool:
+    return bool(session.scalar(text("""
+        SELECT 1 FROM publishing.agent_maintenance WHERE serial=:serial
+        AND agent_id IS DISTINCT FROM CAST(:owner AS uuid) AND expires_at>clock_timestamp()
+    """), {"serial":serial,"owner":owner}))
+
+
 def manual_device_busy(session: Session, serial: str) -> bool:
     """Legacy manual publishing or an active browser-control session owns it."""
-    return manual_task_busy(session, serial) or active_device_control(session, serial) is not None
+    return maintenance(session, serial) or manual_task_busy(session, serial) or active_device_control(session, serial) is not None
 
 
 def holds_for_action(session: Session, action: DailyAction) -> list[DailyHold]:

@@ -21,6 +21,7 @@ from tts_erp_v2.device_agents.gateway import Hub, run_db
 from tts_erp_v2.device_agents.gateway import router as channels
 from tts_erp_v2.device_agents.heartbeat import router as reports
 from tts_erp_v2.device_agents.relay import router as streams
+from tts_erp_v2.device_agents.updates import router as updates
 
 PREFIX = "/v2/device-agents"
 LIMIT = 256 * 1024
@@ -101,6 +102,7 @@ def create_app(*, enabled: bool) -> FastAPI:
     service.include_router(router, prefix=PREFIX)
     service.include_router(lifecycle, prefix=PREFIX)
     service.include_router(reports, prefix=PREFIX)
+    service.include_router(updates, prefix=PREFIX)
     service.include_router(configuration, prefix=PREFIX)
 
     @service.get(PREFIX + "/health")

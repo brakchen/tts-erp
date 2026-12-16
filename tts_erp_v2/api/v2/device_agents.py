@@ -33,6 +33,7 @@ from tts_erp_v2.db.models.security import ApiKey
 from tts_erp_v2.device_agents.boots import Command, clear_channel
 from tts_erp_v2.device_agents.policy import Assignment, assign, materialize
 from tts_erp_v2.device_agents.routes import Approval, approve, read_hosts
+from tts_erp_v2.device_agents.updates import Rollout
 from tts_erp_v2.publishing.daily.repository import advisory_lock, database_now
 
 
@@ -389,6 +390,18 @@ def hosts(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
     return read_hosts(session, limit, offset)
+
+
+@router.get("/updates")
+def release_status(session: SessionDep) -> dict:
+    from tts_erp_v2.device_agents.updates import console
+    return console(session)
+
+
+@router.post("/updates")
+def release_control(body: Rollout, request: Request, session: SessionDep) -> dict:
+    from tts_erp_v2.device_agents.updates import publish
+    return publish(session, body, str(request.scope["user_id"]))
 
 
 @router.get("/{agentId}")

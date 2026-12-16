@@ -225,8 +225,11 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 				c.stopAll()
 			}
 		}}
+		base, auth := m.Base(), m.ChannelAuthorization()()
+		updated := make(chan struct{})
+		go func() { defer close(updated); c.updateLoop(child, base, auth) }()
 		go func() { defer close(done); client.Run(child) }()
-		return func() { stop(); <-done }
+		return func() { stop(); <-done; <-updated }
 	}
 	stopChannel := startChannel()
 	defer func() { stopChannel() }()

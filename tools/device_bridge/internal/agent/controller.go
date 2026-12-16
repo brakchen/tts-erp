@@ -20,6 +20,7 @@ import (
 )
 
 type Controller struct {
+	update                                  updateState
 	SyncError                               string
 	recent                                  []string
 	latest                                  map[string]string
@@ -89,9 +90,38 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		return nil, bad
 	}
 	switch r.Op {
+	case "update.check":
+		c.update.wanted = true
+		return true, nil
+	case "update.defer":
+		c.update.deferUntil = time.Now().Add(time.Hour)
+		c.update.ready = nil
+		return true, nil
+	case "update.editing":
+		c.update.busyUntil = time.Now().Add(15 * time.Second)
+		c.update.ready = nil
+		return true, nil
+	case "update.pending":
+		return c.update.ready, nil
+	case "update.claim":
+		u := &c.update
+		if u.ready == nil || u.claim == nil || !c.idle(time.Now()) || time.Since(u.idleSince) < time.Minute {
+			return nil, bad
+		}
+		// Do not hold the controller lock during network I/O.
+		pending, prepare := u.ready, u.claim
+		c.mu.Unlock()
+		ok := prepare(ctx)
+		c.mu.Lock()
+		if !ok || ctx.Err() != nil || u.ready != pending || !c.idle(time.Now()) || time.Since(u.idleSince) < time.Minute {
+			return nil, bad
+		}
+		u.maintenance = time.Now().Add(2 * time.Minute)
+		u.ready = nil
+		return pending, nil
 	case "status":
 		host, _ := os.Hostname()
-		return map[string]any{"state": c.State, "syncError": c.SyncError, "gatewayOnline": c.ChannelID != "", "register": c.Register, "actorLabel": c.Actor, "sessionDevice": c.Serial,
+		return map[string]any{"clientVersion": enroll.Version, "updateMessage": c.update.message, "lastCheck": c.update.checked, "state": c.State, "syncError": c.SyncError, "gatewayOnline": c.ChannelID != "", "register": c.Register, "actorLabel": c.Actor, "sessionDevice": c.Serial,
 			"policyAllowed": c.State == "connected" && c.Policy, "verified": c.Verified, "receiptAt": c.AckAt, "receiptResult": c.Ack.Result, "receiptVersion": c.Ack.Target, "receiptReason": c.Ack.Reason, "pending": c.Pending, "hostname": host, "agentId": c.MaskedID, "lastReport": c.Last, "sessions": c.sessionList(), "activeSession": c.SID, "lastError": c.LastError, "appliedVersion": c.Applied, "targetVersion": c.Target, "presenceSeconds": c.Presence, "pollSeconds": c.Poll, "nextSync": c.Next, "paused": cfg.Paused, "localVersion": cfg.Version}, nil
 	case "config.show":
 		exe, _ := os.Executable()
