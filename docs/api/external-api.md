@@ -634,16 +634,18 @@ returns `text/markdown`; `?format=json` returns
 
 | Endpoint | Role | Notes |
 | --- | --- | --- |
-| `GET /v2/db/tables` | readonly | 列出可查询表的 schema、表名、列元数据。仅返回白名单表，已排除凭证/密钥/用户会话表并隐藏敏感列。 |
-| `GET /v2/db/query/{schema}/{table}` | readonly | 查询单表，返回 `{items, total, limit, offset}`。`limit` 默认 100、最大 500；支持 `offset`、`order_by`、`order`（`asc`/`desc`）。其余查询参数为列值等值过滤。 |
+| `GET /v2/db/tables` | readonly | 列出可查询表的 schema、表名、列元数据：`{items: [{schema, table, columns: [{name, type, nullable, primary_key}]}], total}`。仅返回白名单表，已排除凭证/密钥/用户会话表并隐藏敏感列。 |
+| `GET /v2/db/query/{schema}/{table}` | readonly | 查询单表，返回 `{schema, table, items, total, limit, offset}`。`limit` 默认 100（范围 1..500），`offset` 默认 0（≥0）；支持 `order_by`（可见列名）、`order`（`asc` 默认 / `desc`）。其余查询参数为列值等值过滤；不指定 `order_by` 时按主键列排序。 |
 
 安全边界：
 
 - 仅支持白名单内的单表查询、等值过滤、排序与分页；**不支持 raw SQL、任意表达式或任何写操作**。
-- 以下表被排除，不可列出或查询：`integration.credentials`、`integration.tiktok_app_credentials`、`security.api_keys`、`security.user_sessions`、`security.users`。
-- 列名含 `password`、`token`、`api key`、`secret`、`credential`、`cipher`、`encrypted` 等敏感词的列会同时从表和元数据与查询结果中隐藏（大小写不敏感）。
+- 排除 schema：`information_schema`、`public`、`pg_*`。
+- 以下表被排除，不可列出或查询（返回 404）：`integration.credentials`、`integration.tiktok_app_credentials`、`security.api_keys`、`security.user_sessions`、`security.users`。
+- 表名或列名含 `password`、`token`、`api_key`、`secret`、`credential`、`cipher`、`encrypted`、`cookie` 等敏感词的会被排除（大小写不敏感子串匹配）：敏感表整表不可见/不可查询；隐藏列同时从表元数据和查询结果中移除，也不能作为过滤或排序列（422）。
+- 不可查询或不存在表返回 404；未知/隐藏过滤列、未知 `order_by`、非法列值、非法分页或 `order` 返回 422。
 - 凭证访问仍只通过 `tts_erp_v2/proxy/token_service.py`；该端点不提供解密或读取凭证的旁路。
-- 金额等字段沿用后端字符串格式；调用方不要在本地重算财务公式。
+- 金额（Decimal）沿用后端字符串格式，时间使用 ISO-8601 字符串；调用方不要在本地重算财务公式。
 
 ```bash
 curl -sS -H "Authorization: Bearer $TTS_ERP_RO_KEY" \

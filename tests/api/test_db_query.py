@@ -235,7 +235,7 @@ def test_query_serializes_decimal_datetime_and_supports_typed_filter(
     assert isinstance(row["payment_amount"], str)
     assert row["payment_amount"] == "12.3400"
     assert isinstance(row["order_time"], str)
-    assert row["order_time"].startswith("2026-01-02T03:04:05")
+    assert row["order_time"] == "2026-01-02T03:04:05+00:00"
     assert row["status"] == "PAID"
     assert isinstance(row["id"], int)
 

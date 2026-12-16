@@ -24,7 +24,7 @@ PostgreSQL / 同步数据
 - 服务器只发出 GET 请求，所有工具都是只读的；业务公式、日期窗口、阈值和权限保留在后端。
 - 工具把后端返回值作为文本原样返回（仅压缩 JSON 空白和超长截断），不在 MCP 侧重算财务口径。
 - HTTP 传输为 stateless JSON（`stateless_http=True`、`json_response=True`），请求路径固定为 `/mcp`，不需要会话粘性或 SSE 长连接缓冲。
-- 服务器进程的自行日志写到 stderr，stdio 模式避免污染协议 stdout。
+- 启动提示与配置错误写到 stderr；stdio 模式不在 stdout 输出额外日志，避免污染协议流。
 
 ## 鉴权边界
 
@@ -185,19 +185,21 @@ server {
 
 | 端点 | 角色 | 说明 |
 | --- | --- | --- |
-| `GET /v2/db/tables` | readonly | 列出允许查询的表及列元数据。只返回白名单内且非敏感的表和列。 |
-| `GET /v2/db/query/{schema}/{table}` | readonly | 查询单表。支持 `limit`（默认 100，最大 500）、`offset`、`order_by`、`order`（`asc`/`desc`），其余查询参数按列等值过滤。返回 `{items, total, limit, offset}`。 |
+| `GET /v2/db/tables` | readonly | 列出可查询的表及列元数据，返回 `{items: [{schema, table, columns: [{name, type, nullable, primary_key}]}], total}`。只返回白名单内且非敏感的表和列；没有可见列的表不列出。 |
+| `GET /v2/db/query/{schema}/{table}` | readonly | 查询单表，返回 `{schema, table, items, total, limit, offset}`。`limit` 默认 100（范围 1..500）、`offset` 默认 0（≥0）、`order_by`（可见列名）、`order` 默认 `asc`（`asc`/`desc`）；其余查询参数按列等值过滤。未指定 `order_by` 时按主键列排序。 |
 
 约束：
 
 - 仅支持单表等值过滤、排序和分页，**不支持 raw SQL、表达式过滤或写操作**（无 INSERT/UPDATE/DELETE/DDL）。
-- 表名、列名由后端白名单校验；不在可查询清单中的表或列会返回错误。
+- 表名、列名由后端反射结果与白名单校验。不可查询、不存在、敏感表或排除 schema 返回 404；未知或隐藏的过滤列/排序列、非法过滤值、越界分页或非法 `order` 返回 422。
 - MCP 工具 `query_database_table(schema, table, filters, order_by, order, limit, offset)` 中，`filters` 是 `列名 -> 值` 的等值条件字典；若 `filters` 里出现 `limit`、`offset`、`order_by`、`order`，会被忽略，以同名显式参数为准。
-- 响应中的金额等字段保持后端原始字符串格式，不在客户端转浮点重算。
+- 响应中的金额（Decimal）保持字符串格式，时间序列化为 ISO-8601 字符串，JSON 列保持结构化值；不在客户端转浮点重算。
 
 ### 安全排除清单
 
-以下表不会出现在 `GET /v2/db/tables` 中，也不可通过 `GET /v2/db/query/{schema}/{table}` 查询：
+以下 schema 不暴露：`information_schema`、`public`、`pg_*`。
+
+以下表不会出现在 `GET /v2/db/tables` 中，也不可通过 `GET /v2/db/query/{schema}/{table}` 查询（返回 404）：
 
 - `integration.credentials`
 - `integration.tiktok_app_credentials`
@@ -205,7 +207,7 @@ server {
 - `security.user_sessions`
 - `security.users`
 
-以下敏感列会同时从表元数据和查询结果中隐藏（列名匹配 `password`、`token`、`api key`、`secret`、`credential`、`cipher`、`encrypted` 等敏感词，大小写不敏感）。凭证解析仍只走 `tts_erp_v2/proxy/token_service.py`，通用表查询不提供绕过路径。
+表名或列名命中敏感词（`password`、`token`、`api_key`、`secret`、`credential`、`cipher`、`encrypted`、`cookie`，大小写不敏感子串匹配）时同样排除：整表不列出且不可查询，敏感列同时从表元数据和查询结果中隐藏，且不能作为过滤或排序列（422）。凭证解析仍只走 `tts_erp_v2/proxy/token_service.py`，通用表查询不提供绕过路径。
 
 ### 过滤示例
 
@@ -270,7 +272,8 @@ curl -sS -X POST http://127.0.0.1:9879/mcp \
 | 工具返回 `无法连接 tts-erp API` | 检查 `TTS_ERP_BASE_URL`、ERP API 服务状态和网络连通性。 |
 | 工具返回 429 | 触发 ERP API 限流，降低调用频率或检查共享同一 ERP key 的其他客户端。 |
 | 工具文本末尾提示「响应过长已截断」 | 单次响应超过 50,000 字符；缩小 `limit`、增加过滤条件或改用分页。 |
-| 查询表提示表/列不可用 | 先调用 `list_database_tables` 确认白名单，敏感表和敏感列不会返回。 |
+| 查询表返回 404 | 表不存在、属于排除 schema/schema 不可见，或命中敏感表排除（如 `integration.credentials`）；先调用 `list_database_tables` 确认可查清单。 |
+| 查询表返回 422 | 过滤列或 `order_by` 不在可见列中（含敏感隐藏列）、列值类型不匹配、`limit`/`offset`/`order` 越界或非法。 |
 | stdio 客户端无法完成握手 | 确认 stdout 未被额外日志污染；启动错误在 stderr；确认 `cwd` 和 Python 路径正确。 |
 
 ## 测试说明
@@ -278,7 +281,8 @@ curl -sS -X POST http://127.0.0.1:9879/mcp \
 测试位于 `tests/mcp_server/`：
 
 - `test_client.py`：ERP 客户端环境变量优先级（`TTS_ERP_API_KEY` 优先于 `TTS_ERP_SERVICE_KEY`）、默认 base URL、Bearer 注入、空参数过滤、JSON 压缩、超长截断、401/403/404/422/网络错误映射、非 JSON 文本透传。
-- `test_server.py`：工具到 v2 端点的参数映射、工具 schema 不泄露密钥、后端错误转为 MCP `ToolError`、Bearer 中间件拒绝缺失/错误 token、缺少 API Key 或 MCP token 时退出码为 2、允许带 token 的 `--host 0.0.0.0` 外网绑定、stdio 握手与工具列表。
+- `test_server.py`：21 个工具到 v2 端点的参数映射（含 `list_database_tables` / `query_database_table` 的 `filters` 合并与保留参数优先级）、工具 schema 不泄露密钥、后端错误转为 MCP `ToolError`、Bearer 中间件拒绝缺失/错误 token、缺少 API Key 或 MCP token 时退出码为 2、允许带 token 的 `--host 0.0.0.0` 外网绑定、stdio 握手与工具列表。
+- `tests/api/test_db_query.py`：`/v2/db/*` 端点契约，覆盖 readonly key 访问、元数据字段、敏感表/列排除、过滤/分页/排序、404/422 边界与类型序列化。
 
 按仓库测试规则，测试须通过隔离入口运行，不得直接调用裸 pytest，也不要对生产形态数据库运行：
 
