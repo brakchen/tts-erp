@@ -309,6 +309,23 @@ describe('shops content', () => {
     expect(writes).toBe(1); expect(checks).toBe(0);
   });
 
+  it('keeps a changed search retryable when the read cooldown ends', async () => {
+    let finish!: (response: Response) => void;
+    const fetcher = api(async () => json({}));
+    fetcher.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+    await mount();
+    vi.useFakeTimers();
+    await act(async () => finish(json({}, 429, { 'Retry-After': '10' })));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'TEST' } });
+    fireEvent.submit(screen.getByRole('form', { name: '店铺筛选' }));
+    await act(async () => vi.advanceTimersByTimeAsync(11000).then(() => {}));
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const refresh = screen.getByRole('button', { name: '刷新店铺' });
+    expect(refresh).toBeEnabled();
+    await act(async () => { fireEvent.click(refresh); });
+    expect(fetcher.mock.calls[1][0]).toContain('q=TEST');
+  });
+
   it('does not let a confirmed registration bypass a list Retry-After and keeps one mutation', async () => {
     let reads = 0; let writes = 0; let releaseList!: (response: Response) => void;
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {

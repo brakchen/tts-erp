@@ -43,7 +43,8 @@ export default function Shops({ bootstrap }: PageProps) {
   const path = listPath(filters, offset);
   const [result, setList] = useState<{ path: string; loading: boolean; shops?: Shop[]; total?: number | null; error?: string }>({ path, loading: true });
   const [readBlocked, setReadBlocked] = useState(false);
-  const list = result.path === path ? result : { path, loading: !readBlocked };
+  // 冷却期间切换查询不会发请求，只有实际启动读取时才显示加载状态。
+  const list = result.path === path ? result : { path, loading: false, error: result.error };
   const [dialog, setDialog] = useState<{ kind: ShopFormKind; shop?: Shop }>();
   const [discardOpen, setDiscardOpen] = useState(false);
   const [pending, setPending] = useState<Record<string, boolean>>({});
