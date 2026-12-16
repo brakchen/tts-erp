@@ -453,6 +453,11 @@ Confirm-AgentPackage $next
             $registered=(Get-CimInstance Win32_Service -Filter "Name='TtsDeviceAgent'").PathName.Trim('"')
             if ($registered -eq (Join-Path $next 'agent.exe')) {
                 if ((Get-Service $name).Status -eq 'Stopped') { Start-Service $name }
+                elseif ($added) {
+                    # The pipe snapshots direct operator SIDs at service startup.
+                    # Refresh it after undoing this install's new membership.
+                    Restart-Service -Name $name
+                }
                 if ($LaunchTray) { $null=Start-AgentTray $next }
             } elseif ($registered -eq (Join-Path $current 'agent.exe')) {
                 # A failure before the SCM change needs no reconfiguration.
