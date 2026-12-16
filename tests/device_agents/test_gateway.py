@@ -263,7 +263,13 @@ def test_relay(db_session, monkeypatch):
                 key = {"type": "key", "key": "back", "seq": 1}
                 browser.send_json(key)
                 assert phone.receive_json() == key
-                browser.send_json(key | {"seq": 2, "serial": "TESTPHONE1"})
+                enter = {"type": "key", "key": "enter", "seq": 2}
+                browser.send_json(enter)
+                assert phone.receive_json() == enter
+                text = {"type": "text", "text": "A闹🙂", "seq": 3}
+                browser.send_json(text)
+                assert phone.receive_json() == text
+                browser.send_json(key | {"seq": 4, "serial": "TESTPHONE1"})
                 assert browser.receive()["code"] == 4004
                 assert channel.receive_json()["type"] == "close"
             with app.state.gateway_db() as db:
@@ -276,6 +282,54 @@ def test_relay(db_session, monkeypatch):
 CONFIG = b"\1" + bytes(8) + b"\0\0\0\1\x67"
 KEY = b"\2" + bytes(8) + b"\0\0\0\1\x65"
 DELTA = b"\3" + bytes(8) + b"\0\0\0\1\x41"
+
+
+def test_input_whitelist():
+    from tts_erp_v2.device_agents.relay import allow_input
+
+    for key in (
+        "back",
+        "home",
+        "recent",
+        "enter",
+        "backspace",
+        "delete",
+        "tab",
+        "escape",
+        "up",
+        "down",
+        "left",
+        "right",
+        "cursorHome",
+        "cursorEnd",
+        "pageUp",
+        "pageDown",
+        "insert",
+    ):
+        assert allow_input({"type": "key", "key": key, "seq": 1})
+    assert allow_input({"type": "text", "text": "A闹🙂", "seq": 1})
+    assert allow_input({"type": "text", "text": "🙂" * 300, "seq": 1})
+    assert not allow_input({"type": "text", "text": "A" * 301, "seq": 1})
+    assert not allow_input({"type": "text", "text": "", "seq": 1})
+    assert not allow_input({"type": "text", "text": "TEST\x00", "seq": 1})
+    assert not allow_input({"type": "text", "text": 1, "seq": 1})
+    assert not allow_input({"type": "text", "text": "TEST\ud800", "seq": 1})
+    assert not allow_input(
+        {"type": "text", "text": "TEST", "seq": 1, "serial": "TESTPHONE1"}
+    )
+    assert not allow_input({"type": "key", "key": "power", "seq": 1})
+    assert not allow_input({"type": "key", "key": "back", "text": "TEST", "seq": 1})
+    assert not allow_input(
+        {
+            "type": "touch",
+            "phase": "down",
+            "x": 0.5,
+            "y": 0.5,
+            "displayVersion": 1,
+            "seq": 1,
+            "text": "TEST",
+        }
+    )
 
 
 def test_bounded_video():
