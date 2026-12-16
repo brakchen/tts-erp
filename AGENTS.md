@@ -147,6 +147,7 @@ Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md
 | 测试与门禁 | `docs/guides/agent-testing.md`;已知常见失败见 `docs/guides/common-bugs.md` |
 | dumps 端点与 HTTP envelope | `docs/api/dumps-data-contract.md` |
 | 对外 API、角色、分页、schema | `docs/api/external-api.md`；端点清单（method/path/角色/参数/状态码/响应字段）见生成物 `docs/api/_generated/endpoints.md` |
+| MCP 服务器、外部 MCP 客户端与通用只读表查询 | `docs/guides/mcp-server.md` |
 | 同步批次、取消、中断与补跑 | `docs/architecture/process-architecture.md`、`docs/architecture/sync-transaction-boundaries.md`、`docs/ops/tts-erp.md` |
 | 财务中心、结算来源与 V15 | `docs/api/external-api.md`、`docs/business/spu-profitability.md`、`docs/business/profit-forecast-audit.md` |
 | 售后监控、广告采集、每日发布 | 按域看 `docs/ops/after-sales-v2.md`、`docs/ops/analytics-sync.md`、`docs/video-publish/daily/architecture.md` |

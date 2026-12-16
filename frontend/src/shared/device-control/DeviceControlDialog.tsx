@@ -1,3 +1,4 @@
+import { keyboardInput, textChunks, type AgentKey } from './keyboard';
 import { AgentStream, terminal } from './AgentStream';
 import { useLoadingToast } from '../read-toast';
 import { Alert, Button } from '@heroui/react';
@@ -18,7 +19,7 @@ import {
   WebGLVideoFrameRenderer,
 } from '@yume-chan/scrcpy-decoder-webcodecs';
 import { ReadableStream as TangoReadableStream, WritableStream as TangoWritableStream } from '@yume-chan/stream-extra';
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { ApiError, requestJson } from '../api/client';
 import { errorCopy } from '../api/error-copy';
 import { RECONNECT_MAX_ATTEMPTS, reconnectDelay, sessionReconnectable } from './reconnect';
@@ -158,6 +159,9 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
   const agent = useRef<AgentStream | undefined>(undefined);
   const runtime = useRef<Runtime | undefined>(undefined);
   const viewport = useRef<HTMLDivElement | null>(null);
+  const canvasHost = useRef<HTMLDivElement | null>(null);
+  const keyboardInputRef = useRef<HTMLInputElement | null>(null);
+  const textQueue = useRef<Promise<void>>(Promise.resolve());
   const preempted = useRef(false);
   const key = targetKey(target);
 
@@ -176,6 +180,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
     let failures = 0;
     const force = attempt.key === key ? attempt.force : false;
     preempted.current = false;
+    textQueue.current = Promise.resolve();
     setPhase('authorizing');
     setError(undefined);
     setSession(undefined);
@@ -312,7 +317,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
         built = { connector, adb, scrcpy, video, decoder, controller };
         runtime.current = built;
         released = true;
-        viewport.current?.replaceChildren(canvas);
+        canvasHost.current?.replaceChildren(canvas);
         setPhase('streaming');
         // Reset the retry budget only after the stream has stayed up briefly;
         // a flapping connection still exhausts the attempts.
@@ -364,11 +369,11 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
             current = next;
             setSession(current);
           }
-          if (!viewport.current) return;
+          if (!canvasHost.current) return;
           const stream = agent.current = new AgentStream();
           setPhase(failures ? 'reconnecting' : 'connecting');
           let stable: ReturnType<typeof setTimeout> | undefined;
-          const code = await stream.run(current, viewport.current, () => {
+          const code = await stream.run(current, canvasHost.current, () => {
             if (!here || preempted.current) return;
             setPhase('streaming');
             if (!stable) stable = setTimeout(() => { failures = 0; }, 5000);
@@ -560,8 +565,8 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
     }).catch(() => undefined);
   }
 
-  function press(keyCode: AndroidKeyCode) {
-    if (agent.current) { agent.current.key(keyCode === AndroidKeyCode.AndroidHome ? 'home' : 'recent'); return; }
+  function press(keyCode: AndroidKeyCode, agentKey?: AgentKey) {
+    if (agent.current) { agent.current.key(agentKey ?? (keyCode === AndroidKeyCode.AndroidHome ? 'home' : 'recent')); return; }
     const current = runtime.current;
     if (!current) return;
     void current.controller.injectKeyCode({
@@ -586,11 +591,34 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
       .catch(() => undefined);
   }
 
-  function sendText() {
+  function insertText(value: string) {
+    if (!value) return;
+    if (agent.current) {
+      agent.current.text(value);
+      return;
+    }
     const current = runtime.current;
-    const value = text.trim();
-    if (!current || !value) return;
-    void current.controller.injectText(value).then(() => setText('')).catch(() => undefined);
+    if (!current) return;
+    for (const chunk of textChunks(value)) {
+      textQueue.current = textQueue.current
+        .then(() => runtime.current === current ? current.controller.injectText(chunk) : undefined)
+        .catch(() => undefined);
+    }
+  }
+
+  function sendText() {
+    const value = text;
+    if (!value) return;
+    insertText(value);
+    setText('');
+  }
+
+  function onKeyboard(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const input = keyboardInput(event.nativeEvent);
+    if (!input) return;
+    event.preventDefault();
+    if (input.type === 'text') insertText(input.text);
+    else press(input.code, input.key);
   }
 
   function forceTakeover() {
@@ -626,9 +654,20 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
     </div>}
     <div
       ref={viewport}
-      className="relative min-h-0 flex-1 touch-none overflow-hidden rounded-lg bg-black"
+      className="relative min-h-0 flex-1 touch-none overflow-hidden rounded-lg bg-black focus-within:outline-2 focus-within:outline-offset-[-2px] focus-within:outline-white/70"
       onContextMenu={(event) => event.preventDefault()}
+      onKeyDown={onKeyboard}
+      onCompositionEnd={(event) => {
+        insertText(event.data);
+        if (keyboardInputRef.current) keyboardInputRef.current.value = '';
+      }}
+      onPaste={(event) => {
+        event.preventDefault();
+        const value = event.clipboardData.getData('text');
+        if (value) insertText(value);
+      }}
       onPointerDown={(event) => {
+        keyboardInputRef.current?.focus();
         event.currentTarget.setPointerCapture(event.pointerId);
         touch(AndroidMotionEventAction.Down, event);
       }}
@@ -639,20 +678,35 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
       onPointerLeave={(event) => {
         if (event.pointerType === 'mouse') touch(AndroidMotionEventAction.HoverExit, event);
       }}
-    />
-    {session?.transport !== 'agent-stream-v1' && <div className="flex flex-wrap items-center gap-2">
+    >
+      <div ref={canvasHost} className="absolute inset-0" />
+      <input
+        ref={keyboardInputRef}
+        className="absolute inset-0 h-full w-full cursor-none opacity-0"
+        aria-label="手机键盘输入"
+        autoComplete="off"
+        spellCheck={false}
+        disabled={phase !== 'streaming'}
+      />
+    </div>
+    <div className="flex flex-wrap items-center gap-2">
       <input
         className="h-10 min-w-64 flex-1 rounded-md border border-white/20 bg-white/10 px-3 text-white placeholder:text-white/40"
         value={text}
         onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); sendText(); } }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+            event.preventDefault();
+            sendText();
+          }
+        }}
         placeholder="输入文字后发送到手机当前输入框"
         aria-label="发送文字到手机"
         maxLength={500}
       />
-      <Button size="sm" variant="secondary" isDisabled={phase !== 'streaming' || !text.trim()} onPress={sendText}>发送文字</Button>
-      <span className="text-xs text-white/50">触控直接操作画面；返回/主页/回车在工具栏。</span>
-    </div>}
+      <Button size="sm" variant="secondary" isDisabled={phase !== 'streaming' || !text} onPress={sendText}>发送文字</Button>
+      <span className="text-xs text-white/50">画面聚焦后可用键盘直接输入；返回/主页/回车在工具栏。</span>
+    </div>
   </div>;
 }
 

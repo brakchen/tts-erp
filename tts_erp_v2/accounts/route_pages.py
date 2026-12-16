@@ -620,6 +620,13 @@ RULES: tuple[RoutePageRule, ...] = (
         ALL_METHODS, "/v2/fx/", (), (), "豁免：汇率缓存读取，无页面直接调用"
     ),
     RoutePageRule(
+        READ_METHODS,
+        "/v2/db/",
+        (),
+        (),
+        "豁免：MCP 通用只读表查询，无页面语义",
+    ),
+    RoutePageRule(
         READ_METHODS, "/v2/llm-context", (), (), "豁免：LLM agent 自描述端点"
     ),
     RoutePageRule(

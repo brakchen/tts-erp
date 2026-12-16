@@ -22,7 +22,11 @@ dependencies = [
     "tenacity>=9.1,<10",  # retry/backoff (Apache-2.0, https://github.com/jd/tenacity)
     "openpyxl==3.1.5",  # XLSX reader, MIT, https://openpyxl.readthedocs.io/
     "defusedxml==0.7.1",  # safe XML parsing for openpyxl, PSF, https://github.com/tiran/defusedxml
+    "mcp>=2.3,<3",  # Official MCP Python SDK, MIT, https://github.com/modelcontextprotocol/python-sdk
 ]
+
+[project.scripts]
+tts-erp-mcp = "tts_erp_v2.mcp_server.__main__:main"
 
 # 显式声明包发现：仓库是 flat-layout 且含多个非包目录（logs/setup/alembic/
 # handoff/tests），不声明的话 setuptools 会报 "Multiple top-level packages

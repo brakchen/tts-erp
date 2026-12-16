@@ -143,6 +143,19 @@ func (t transport) push(ctx context.Context, path string, data []byte) error {
 	return nil
 }
 
+func (t transport) wake(ctx context.Context) error {
+	c, e := t.open(ctx, "shell:su -c 'input keyevent 224; wm dismiss-keyguard' && echo TTS_WAKEUP_OK")
+	if e != nil {
+		return e
+	}
+	defer c.Close()
+	output, e := io.ReadAll(io.LimitReader(c, 128))
+	if e != nil || strings.TrimSpace(string(output)) != "TTS_WAKEUP_OK" {
+		return errTarget
+	}
+	return nil
+}
+
 type Session struct {
 	inputState
 	video, input, process net.Conn
@@ -202,6 +215,7 @@ func Open(parent context.Context, port int, serial string, targets map[string]st
 	if e != nil {
 		return nil, e
 	}
+	_ = t.wake(ctx)
 	exe, e := os.Executable()
 	if e != nil {
 		return nil, errTarget
