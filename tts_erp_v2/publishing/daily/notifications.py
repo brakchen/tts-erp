@@ -310,6 +310,69 @@ def deliver_one(session_factory, *, sender=send_https, feishu_sender=send_feishu
     return counted(outcome)
 
 
+def inventory_summary(session, actor, business_date=None):
+    """Allowlisted monitoring projection. Never include raw event payloads."""
+    from .inventory_read import overview
+
+    view = overview(session, actor, business_date)
+    report = {k: view[k] for k in ("businessDate", "batchId", "knownExpected", "unscanned")}
+    report["shops"] = []
+    report["alerts"] = []
+    for row in view["shops"]:
+        item = {k: row[k] for k in ("shopPk", "expected", "confirmed", "pendingVerification",
+                                    "unsent", "workState", "closeout")}
+        report["shops"].append(item)
+        reasons = set()
+        if row["primaryReason"]:
+            reasons.add(row["primaryReason"]["code"])
+        if item["expected"] is None:
+            reasons.add("UNSCANNED")
+        elif item["expected"] != sum(item[k] for k in ("confirmed", "pendingVerification", "unsent")):
+            reasons.add("COUNT_MISMATCH")
+        if item["pendingVerification"]:
+            reasons.add("PENDING_VERIFICATION")
+        if item["closeout"]["failed"]:
+            reasons.add("CLOSEOUT_FAILED")
+        if item["workState"] == "waiting_devices":
+            reasons.add("WAITING_DEVICES")
+        item["reasons"] = sorted(reasons)
+        for reason in item["reasons"]:
+            serials = row["waitingSerials"] if reason == "ORIGINAL_DEVICE_OFFLINE" else []
+            for serial in serials or [None]:
+                report["alerts"].append({"shopPk": item["shopPk"], "deviceSerial": serial,
+                                             "reasonCode": reason, "version": row["eventVersion"]})
+    return report
+
+
+def inventory_alerts(session, report, fake_sender=None):
+    """Run in an independent monitoring transaction. No configured external sink."""
+    from hashlib import sha256
+    from uuid import UUID
+
+    from tts_erp_v2.db.models.publishing_daily import DailyEventOutbox
+
+    if fake_sender is None:
+        return 0
+    sent = 0
+    for alert in report["alerts"]:
+        payload = dict(alert, businessDate=report["businessDate"])
+        key = "inventory:" + sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+        with session.begin_nested() as savepoint:
+            inserted = session.scalar(insert(DailyEventOutbox).values(
+                event_key=key, actor="system", kind="inventory.reminder", payload=payload,
+                batch_id=UUID(report["batchId"]) if report["batchId"] else None,
+            ).on_conflict_do_nothing(index_elements=["event_key"]).returning(DailyEventOutbox.id))
+            if inserted is None:
+                continue
+            try:
+                fake_sender(dict(payload, key=key))
+            except Exception:  # noqa: BLE001 - isolate notification callbacks
+                savepoint.rollback()
+                continue
+            sent += 1
+    return sent
+
+
 def notification_status(session):
     """Read-only, secret-free operational facts for CLI/API monitoring.
 

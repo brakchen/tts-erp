@@ -21,7 +21,7 @@ from ..execution_client import (
 from .process_tree import ProcessTree
 
 STEPS = {
-    "precheck_device": {"observe"}, "publish_one": {"prepare", "submit", "observe"},
+    "precheck_device": {"roster", "observe"}, "publish_one": {"ensure_account", "prepare", "submit", "observe"},
     "verify_submission": {"observe"}, "closeout_device": {"closeout"},
     "verify_human_resolution": {"human_resolution"},
 }
@@ -232,7 +232,11 @@ def _run_child(context: ActionContext, config: dict[str, Any]) -> dict[str, Any]
                 # From here on the child may act on the phone; every later
                 # failure is an uncertain effect, never a safe report.
                 granted.append(step_id)
-                send({"allow": True, "stepId": step_id})
+                permission = {"allow": True, "stepId": step_id}
+                if step_id == "submit" and context.action["input"].get("executionMode") == "inventory_v2":
+                    context.check()
+                    permission["deadline"] = context.submit_deadline
+                send(permission)
                 response = receive()
                 # A child that dies inside a granted step still names where it died.
                 if response.get("type") == "crash":
@@ -244,11 +248,11 @@ def _run_child(context: ActionContext, config: dict[str, Any]) -> dict[str, Any]
                     raise _ChildFailure("ADAPTER_STEP_RESULT_INVALID",
                                         {"raw": response, "reason": "STEP_RESULT_NOT_OBJECT"})
                 return result
-            result = context.step(step_id, perform, irreversible=step_id in {"submit", "create_once"})
-            if step_id == "submit" and result.get("submissionAttempted"):
+            result = context.step(step_id, perform, irreversible=step_id == "submit")
+            if step_id == "submit" and result.get("submissionAttempted") and not result.get("clickReturned"):
                 context.event("submission.observed", result, event_key="submission")
             if result.get("captchaDetected"):
-                safe_before_write = not bool(seen & {"submit", "create_once"})
+                safe_before_write = "submit" not in seen
                 if operation == "verify_submission":
                     safe_before_write = False  # Observation may follow an unknown write.
                 if operation in {"verify_human_resolution", "closeout_device"}:

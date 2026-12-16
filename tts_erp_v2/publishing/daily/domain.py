@@ -21,8 +21,8 @@ OPERATIONS = frozenset({
     "closeout_device", "verify_human_resolution",
 })
 STEPS = {
-    "precheck_device": {"observe", "read"},
-    "publish_one": {"prepare", "submit", "observe"},
+    "precheck_device": {"roster", "observe", "read"},
+    "publish_one": {"ensure_account", "prepare", "submit", "observe"},
     "verify_submission": {"observe", "read", "verify"},
     "closeout_device": {"closeout", "observe"},
     "verify_human_resolution": {"human_resolution", "observe"},
@@ -69,11 +69,25 @@ def require_identity(facts: dict, snapshot: dict) -> None:
         raise DailyError("DEVICE_IDENTITY_MISMATCH")
 
 
-def published_evidence(facts: dict, snapshot: dict, params: dict) -> str:
+def published_evidence(facts: dict, snapshot: dict, params: dict) -> str | None:
     require_evidence(params)
     require_identity(facts, snapshot)
+    if snapshot.get("executionMode") == "inventory_v2":
+        from .allocation import username_key
+        try:
+            matches = username_key(facts.get("observedAccount")) == username_key(snapshot.get("expectedAccount"))
+        except ValueError:
+            matches = False
+        if (not matches or not snapshot.get("runId") or not snapshot.get("publicationMarker")
+                or any(facts.get(k) != snapshot[k] for k in ("runId", "deviceSerial", "publicationMarker"))
+                or facts.get("uniqueMatch") is not True or facts.get("evidenceRunId") != snapshot["runId"]
+                or facts.get("evidenceRefs") != params["evidenceRefs"]
+                or facts.get("posted") is not True):
+            raise DailyError("INVALID_PUBLICATION_EVIDENCE")
     if facts.get("verdict") != "published":
         raise DailyError("PUBLICATION_NOT_VERIFIED")
+    if snapshot.get("executionMode") == "inventory_v2":
+        return None
     return require_text(facts, "platformVideoId", max_length=200)
 
 

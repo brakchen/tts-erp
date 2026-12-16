@@ -85,10 +85,27 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--max-runtime-seconds", type=float, default=21600)
     run.add_argument("--once", action="store_true", help="execute at most one action per phone")
     run.add_argument("--print-plan", action="store_true", help="print derived per-phone scopes and exit")
+    inventory = commands.add_parser("inventory-run", help="scan offline or run the ERP coordinator")
+    inventory.add_argument("--config", required=True)
+    inventory.add_argument("--date")
+    inventory.add_argument("--live", action="store_true")
+    inventory.add_argument("--once", action="store_true")
     args = parser.parse_args(argv)
     client: ExecutionClient | None = None
     try:
-        if args.command == "verify-evidence":
+        if args.command == "inventory-run":
+            from .coordinator import dry_run
+            from .coordinator import run as coordinate
+            settings = _read(args.config)
+            if args.live:
+                if args.journal is None or settings.get("allowCoordinator") is not True:
+                    raise ValueError("COORDINATOR_DISABLED")
+                result = coordinate(settings, args.journal, args.once)
+            else:
+                if not args.date:
+                    raise ValueError("DRY_RUN_DATE_REQUIRED")
+                result = dry_run(settings, args.date)
+        elif args.command == "verify-evidence":
             result = verify(args.archive)
         elif args.command in {"export-evidence", "archive-evidence"}:
             if args.journal is None:
@@ -105,8 +122,7 @@ def main(argv: list[str] | None = None) -> int:
             config = _read(args.config)
             plans = _store_plans(config, args.date)
             result = build_manifest(args.date, plans, request_id=args.request_id,
-                                    policy_version=config.get("policyVersion", "v1"),
-                                    link_enabled=config.get("linkEnabled", True))
+                                    policy_version=config.get("policyVersion", "v1"))
         elif args.command == "run":
             from .runner import device_scopes, run_devices
             planner, runner_config, adapter = _read(args.planner), _read(args.runner), _read(args.adapter)

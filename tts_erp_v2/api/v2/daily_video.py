@@ -13,7 +13,12 @@ from sqlalchemy.exc import OperationalError
 
 from tts_erp_v2.api.deps import SessionDep, require_cookie_csrf, require_role_at_least
 from tts_erp_v2.db.models.publishing_daily import DailyCommand, DailyExecutorGrant
-from tts_erp_v2.publishing.daily import device_control, read_model, service
+from tts_erp_v2.publishing.daily import (
+    device_control,
+    inventory_service,
+    read_model,
+    service,
+)
 from tts_erp_v2.publishing.daily.domain import OPERATIONS, DailyError, canonical_hash
 from tts_erp_v2.publishing.daily.repository import (
     add_event,
@@ -81,7 +86,8 @@ def call(session, request, operation: str, params: dict, *, write: bool = False)
     # cannot form. The retry below is a last-resort guard only.
     for attempt in range(2):
         try:
-            result = getattr(service, operation)(session, actor(request), params)
+            module = inventory_service if operation in {"commit_plan", "open_probe", "day_context", "begin_day", "scan_start", "scan_failed", "inventory"} else service
+            result = getattr(module, operation)(session, actor(request), params)
             if write:
                 session.commit()
                 # Audit events are queued inside the business transaction and
@@ -212,6 +218,16 @@ def events(request: Request, session: SessionDep, cursor: str | None = None,
     return call(session, request, "read_events", {"cursor": cursor, "batchId": batchId, "limit": limit})
 
 
+@router.get("/executor/day-context")
+def day_context(request: Request, session: SessionDep):
+    return call(session, request, "day_context", {})
+
+
+@router.post("/executor/days/begin")
+def begin_day(body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "begin_day", body, write=True)
+
+
 @router.post("/executor/sessions")
 def register(body: Payload, request: Request, session: SessionDep):
     return call(session, request, "register_execution_session", body, write=True)
@@ -324,10 +340,14 @@ def grant(body: Payload, request: Request, session: SessionDep):
     if (not isinstance(target, str) or not target.startswith(("user:", "key:")) or len(target) > 128
         or not isinstance(request_id, str) or not 1 <= len(request_id) <= 128
         or not isinstance(resources, list) or not all(isinstance(x, str) and 1 < len(x) <= 200 for x in resources)
-        or not isinstance(operations, list) or not all(isinstance(x, str) for x in operations) or not set(operations) <= OPERATIONS
+        or not isinstance(operations, list) or not all(isinstance(x, str) for x in operations) or not set(operations) <= OPERATIONS | {"coordinate_daily"}
         or not isinstance(shops, list) or not all(type(x) is int and x > 0 for x in shops)
         or type(body.get("enabled", True)) is not bool or type(body.get("expectedVersion")) is not int):
         raise HTTPException(422, {"code": "INVALID_GRANT"})
+    if "coordinate_daily" in operations or any(r.startswith("daily-shop:") for r in resources):
+        require_role_at_least(request, "admin")
+        if principal == target or any(r.startswith("daily-shop:") and r not in {f"daily-shop:{pk}" for pk in shops} for r in resources):
+            raise HTTPException(403, {"code": "INVALID_COORDINATOR_SCOPE"})
     digest = canonical_hash(body)
     lock_event_stream(session)
     session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
@@ -369,3 +389,68 @@ def grants(request: Request, session: SessionDep):
     return {"items": [{"actor": row.actor, "resources": row.resources, "operations": row.operations,
                        "shopPks": row.shop_pks, "enabled": row.enabled, "rowVersion": row.version}
                       for row in session.scalars(select(DailyExecutorGrant).order_by(DailyExecutorGrant.actor))]}
+
+
+@router.post("/executor/days/{batch_id}/shops/{shop_pk}/scan-start")
+def scan_start(batch_id: str, shop_pk: int, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "scan_start", {**body, "batchId": batch_id, "shopPk": shop_pk}, write=True)
+
+
+@router.post("/executor/days/{batch_id}/shops/{shop_pk}/scan-failed")
+def scan_failed(batch_id: str, shop_pk: int, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "scan_failed", {**body, "batchId": batch_id, "shopPk": shop_pk}, write=True)
+
+
+@router.post("/executor/days/{batch_id}/shops/{shop_pk}/inventory")
+def inventory(batch_id: str, shop_pk: int, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "inventory", {**body, "batchId": batch_id, "shopPk": shop_pk}, write=True)
+
+
+@router.post("/executor/days/{batch_id}/shops/{shop_pk}/probes")
+def open_probe(batch_id: str, shop_pk: int, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "open_probe", {**body, "batchId": batch_id, "shopPk": shop_pk}, write=True)
+
+
+@router.post("/executor/days/{batch_id}/shops/{shop_pk}/commit-plan")
+def commit_plan(batch_id: str, shop_pk: int, body: Payload, request: Request, session: SessionDep):
+    return call(session, request, "commit_plan", {**body, "batchId": batch_id, "shopPk": shop_pk}, write=True)
+
+
+def _inventory_response(request: Request, data: dict):
+    from fastapi import Response
+
+    stable = {k: v for k, v in data.items() if k not in {"updatedAt", "asOf"}}
+    tag = '"' + canonical_hash([actor(request), request.url.path, str(request.query_params), stable]) + '"'
+    headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(data, headers=headers)
+
+
+@router.get("/days")
+def inventory_days(request: Request, session: SessionDep, businessDate: str | None = None,
+                   shopPk: int | None = None, exceptions: bool = False, incomplete: bool = False):
+    from tts_erp_v2.publishing.daily.inventory_read import overview
+    allowed = request.scope.get("api_key_role") in {"readwrite", "admin"}
+    return _inventory_response(request, overview(session, actor(request), businessDate, shopPk, exceptions, incomplete,
+                                                 may_control=allowed))
+
+
+@router.get("/days/{batch_id}/shops/{shop_pk}")
+def inventory_shop(batch_id: str, shop_pk: int, request: Request, session: SessionDep, deviceSerial: str | None = None):
+    from tts_erp_v2.publishing.daily.inventory_read import check_shop, overview
+    batch = check_shop(session, actor(request), batch_id, shop_pk)
+    allowed = request.scope.get("api_key_role") in {"readwrite", "admin"}
+    data = overview(session, actor(request), batch.business_date.isoformat(), shop_pk, may_control=allowed)["shops"][0]
+    if deviceSerial:
+        data["deviceRuns"] = [d for d in data["deviceRuns"] if d["deviceSerial"] == deviceSerial]
+    return _inventory_response(request, data)
+
+
+@router.get("/days/{batch_id}/shops/{shop_pk}/items")
+def inventory_items(batch_id: str, shop_pk: int, request: Request, session: SessionDep,
+                    deviceSerial: str | None = None, accountSlot: int | None = None, productId: str | None = None,
+                    bucket: str | None = None, cursor: str | None = None, limit: int = 50):
+    from tts_erp_v2.publishing.daily.inventory_read import items
+    return _inventory_response(request, items(session, actor(request), batch_id, shop_pk, serial=deviceSerial,
+                               slot=accountSlot, product=productId, category=bucket, cursor=cursor, limit=limit))

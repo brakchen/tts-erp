@@ -83,6 +83,11 @@ def idempotent(session: Session, actor: str, operation: str, params: dict, execu
     return response
 
 
+def require_legacy(batch: DailyBatch) -> None:
+    if "executionMode" in batch.policy:
+        raise DailyError("EXECUTION_MODE_CONFLICT")
+
+
 def batch_get(session: Session, value: Any) -> DailyBatch:
     # Plain read: every command runs under idempotent()'s global
     # ``daily:event-stream`` advisory lock (the same lock claim_work's sweep
@@ -91,6 +96,7 @@ def batch_get(session: Session, value: Any) -> DailyBatch:
     row = session.scalar(select(DailyBatch).where(DailyBatch.id == identifier(value, "batchId")).execution_options(populate_existing=True))
     if row is None:
         raise DailyError("BATCH_NOT_FOUND", 404)
+    require_legacy(row)
     return row
 
 
@@ -110,15 +116,30 @@ def action_get(session: Session, value: Any, *, for_update: bool = False) -> tup
     return action, batch
 
 
-def execution_session(session: Session, actor: str, params: dict) -> DailyExecutionSession:
+def worker_scope(session: Session, grant: DailyExecutorGrant, resources: list, shops: list) -> None:
+    if len(resources) != 1 or len(shops) != 1 or not isinstance(resources[0], str) or not resources[0].startswith("device:"):
+        raise DailyError("SINGLE_DEVICE_REQUIRED", 422)
+    shop, resource = shops[0], resources[0]
+    if type(shop) is not int or shop not in grant.shop_pks or not {resource, f"daily-shop:{shop}"}.intersection(grant.resources):
+        raise DailyError("EXECUTOR_SCOPE_FORBIDDEN", 403)
+    binding = session.get(DailyDeviceBinding, resource[7:], populate_existing=True, with_for_update={"read": True})
+    if not binding or binding.deleted_at or not binding.enabled or binding.shop_pk != shop:
+        raise DailyError("EXECUTOR_SCOPE_CHANGED", 403)
+
+
+def execution_session(session: Session, actor: str, params: dict, *, protocol: str = "1") -> DailyExecutionSession:
     row = session.get(DailyExecutionSession, identifier(params.get("executionSessionId"), "executionSessionId"))
     token = params.get("sessionToken")
     if row is None or row.actor != actor or not isinstance(token, str) or not hmac.compare_digest(row.token_hash, hashlib.sha256(token.encode()).hexdigest()):
         raise DailyError("EXECUTION_SESSION_FORBIDDEN", 403)
-    grant = session.get(DailyExecutorGrant, actor)
+    if row.protocol_version != protocol:
+        raise DailyError("EXECUTOR_PROTOCOL_MISMATCH", 403)
+    grant = session.get(DailyExecutorGrant, actor, populate_existing=True)
     if grant is None or not grant.enabled or grant.version != row.grant_version:
         raise DailyError("EXECUTOR_GRANT_REVOKED", 403)
-    if not set(row.resources).issubset(grant.resources) or not set(row.operations).issubset(grant.operations) or not set(row.shop_pks).issubset(grant.shop_pks):
+    if protocol == "2":
+        worker_scope(session, grant, row.resources, row.shop_pks)
+    if (protocol == "1" and not set(row.resources).issubset(grant.resources)) or not set(row.operations).issubset(grant.operations) or not set(row.shop_pks).issubset(grant.shop_pks):
         raise DailyError("EXECUTOR_SCOPE_CHANGED", 403)
     return row
 

@@ -193,7 +193,7 @@ class DeviceRunner:
         if fresh:
             key = f"{key}:{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}"
         result = self.client.register(
-            request_key=key, clientInstance=self.scope["clientInstance"], protocolVersion="1",
+            request_key=key, clientInstance=self.scope["clientInstance"], protocolVersion=self.scope.get("protocolVersion", "1"),
             resources=self.scope["resources"], operations=self.scope["operations"],
             shopPks=self.scope["shopPks"],
         )
@@ -238,7 +238,8 @@ class DeviceRunner:
                 continue
             generation = action.get("ownerGeneration")
             session_id = record.get("sessionId")
-            if not session_id or f"{action_id}:{generation}:finish" in requests:
+            finish = requests.get(f"{action_id}:{generation}:finish", {})
+            if not session_id or "response" in finish:
                 continue
             if record.get("settledGeneration") == generation:
                 # Already observed as terminal on an earlier start; do not spend
@@ -255,6 +256,10 @@ class DeviceRunner:
                 with self.journal.transaction() as data:
                     data["actions"].setdefault(action_id, {})["settledGeneration"] = generation
             elif status == "orphaned":
+                if (action.get("input") or {}).get("executionMode") == "inventory_v2":
+                    # Restart alone cannot prove physical idleness or handback.
+                    self.status.update(lastError="ORIGINAL_DEVICE_PROOF_REQUIRED")
+                    continue
                 if attempts.get(action_id, 0) >= MAX_RECONCILE_ATTEMPTS:
                     continue
                 if self._reconcile(action_id, current, attempts.get(action_id, 0)):
@@ -309,11 +314,11 @@ class DeviceRunner:
                         pass
                     result = context.finish("unknown", reason_code=code)
                     return {"outcome": "unknown", "reasonCode": code,
-                            "finished": (result.get("action") or {}).get("status")}
+                            "finished": (result.get("action") or result).get("status")}
                 result = context.finish(observed["outcome"], reason_code=observed.get("reasonCode"),
                                         facts=observed.get("facts", {}), evidence_refs=observed.get("evidenceRefs", []))
                 return {"outcome": observed["outcome"], "reasonCode": observed.get("reasonCode"),
-                        "finished": (result.get("action") or {}).get("status")}
+                        "finished": (result.get("action") or result).get("status")}
         except ExecutionError as error:
             # The server no longer accepts this action (lease lost, control
             # lost); it stays for expiry/reconcile rather than being retried.
@@ -399,7 +404,7 @@ class DeviceRunner:
         except ExecutionError as error:
             self.status.update(state="error", lastError=error.code)
             return
-        finished = (result.get("action") or {}).get("status")
+        finished = (result.get("action") or result).get("status")
         if finished == "settled":
             self.done += 1
         elif finished == "blocked":

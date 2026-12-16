@@ -106,6 +106,14 @@ describe('daily-video-devices batch soft delete', () => {
   });
 });
 
+it('shows current capability separately from online presence and denies control without permission', async () => {
+  api(async () => json({}, 404));
+  mount(<DailyVideoDevices {...props} />);
+  const panel = await table();
+  expect((await panel.findAllByText(/主机未上报/)).length).toBeGreaterThan(0);
+  for (const button of panel.getAllByRole('button', {name: '远程操控'})) expect(button).toBeDisabled();
+});
+
 describe('客户机管理', () => {
   const admin = { ...props.bootstrap, roleCapabilities: { readwrite: true, admin: true } };
   const host = { agentId: 'TEST01', displayName: 'TEST主机', shopPks: [4], status: 'active' };

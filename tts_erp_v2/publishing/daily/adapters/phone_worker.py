@@ -8,11 +8,13 @@ import importlib
 import json
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from ..manifest import contained_file, file_hash
+from . import inventory_phone
 from .phone_controls import (
     CaptchaStop,
     capture_screenshot,
@@ -86,6 +88,11 @@ def main() -> int:
         def step(name: str, call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
             emit({"type": "step", "stepId": name})
             permission = json.loads(sys.stdin.readline())
+            if inventory and name == "submit":
+                deadline = permission.pop("deadline", 0)
+                inventory_phone.hardware(adb, serial)
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("STEP_GRANT_EXPIRED")
             if permission != {"allow": True, "stepId": name}:
                 raise RuntimeError("STEP_PERMISSION_INVALID")
             try:
@@ -113,6 +120,9 @@ def main() -> int:
             # Guard this actual cleanup exit in the isolated child, never its source.
             phone_api.configure(
                 restore_editor=lambda ui, nodes: restore_editor(ui, tree_has_auth_challenge, nodes))
+            inventory = payload.get("executionMode") == "inventory_v2"
+            if inventory:
+                inventory_phone.negotiate(phone_api)
             serial = payload["deviceSerial"]
             stage = "open_phone"
             phone = phone_api.open_phone(serial)
@@ -149,13 +159,17 @@ def main() -> int:
                     return {**facts, "verdict": "inconclusive",
                             "reasonCode": "RUN_ID_REQUIRED", **idle}
                 try:
+                    if inventory:
+                        inventory_phone.hardware(adb, serial)
+                        proof = inventory_phone.ui_observation(phone, payload, run_id)
+                        return {**facts, **proof, **idle_observation()}
                     code, state = phone.verify(run_id)
                 except Exception as error:  # noqa: BLE001 - the legacy phone API raises anything
                     # A missing submission marker, a dead run directory or a legacy
                     # crash all mean the post cannot be judged. The device still can.
                     return {**facts, "runId": run_id, "verdict": "inconclusive",
                             "reasonCode": "VERIFY_UNAVAILABLE",
-                            "verifyError": f"{type(error).__name__}: {error}", **idle}
+                            "verifyError": type(error).__name__ if inventory else f"{type(error).__name__}: {error}", **idle}
                 observation = publication_observation(state, None, code)
                 return {**facts, "runId": run_id, "legacyCode": code, **observation,
                         **idle,
@@ -166,6 +180,16 @@ def main() -> int:
                 if file_hash(video) != payload["sha256"]:
                     raise RuntimeError("MATERIAL_HASH_CHANGED")
                 remote = "erp_" + hashlib.sha256(payload["publicationKey"].encode()).hexdigest()[:32] + ".mp4"
+                if inventory:
+                    from ..manifest import CAPTION_FILES
+                    caption_path = next((video.parent / name for name in CAPTION_FILES
+                                         if (video.parent / name).is_file() and (video.parent / name).stat().st_size), None)
+                    if not caption_path or file_hash(contained_file(source, caption_path.relative_to(source).as_posix())) != payload["captionSha256"]:
+                        raise RuntimeError("CAPTION_HASH_CHANGED")
+                    facts.update(step("ensure_account", lambda: inventory_phone.ensure(
+                        phone, adb, serial, payload["expectedAccount"])))
+                    if not facts.get("accountVerified"):
+                        raise RuntimeError("ACCOUNT_IDENTITY_MISMATCH")
                 def prepare() -> dict[str, Any]:
                     _, captcha = read_tree(phone)
                     if captcha:
@@ -180,15 +204,19 @@ def main() -> int:
                         if captcha:
                             return {**facts, "captchaDetected": True, "noInFlight": True}
                         raise RuntimeError("PREPARE_NOT_CONFIRMED")
+                    if inventory:
+                        facts["publicationKey"] = payload["publicationKey"]
                     return {**facts, "runId": state["run_id"], "prepared": True}
                 facts.update(step("prepare", prepare))
                 run_id = facts["runId"]
+
                 # The phone tree records its submission marker BEFORE it clicks
                 # publish, so this grant checkpoint is the only place that click runs.
                 def before_submit(perform: Callable[[], Any]) -> Any:
                     def once() -> dict[str, Any]:
                         perform()
-                        return {**facts, "submissionAttempted": True, "runId": run_id}
+                        return {**facts, "submissionAttempted": True, "runId": run_id,
+                                **({"clickReturned": True} if inventory else {})}
                     return step("submit", once)
                 def before_observe(perform: Callable[[], Any]) -> Any:
                     def inspect_published() -> dict[str, Any]:
@@ -203,16 +231,21 @@ def main() -> int:
                 code, state = phone.publish(run_id, before_submit=before_submit,
                                             before_observe=before_observe)
                 facts.update(submissionAttempted=bool(state.get("submission_attempted_at")), legacyCode=code)
-                facts.update(publication_observation(state, None, code))
-                # A UI receipt without a platform ID cannot establish exact platform identity.
-                result = {"outcome": "submitted" if facts["submissionAttempted"] else "unknown", "facts": facts}
+                if inventory:
+                    facts.update(inventory_phone.ui_observation(phone, payload, run_id, published=(code, state)))
+                    facts.update(idle_observation())
+                    outcome = "published_verified" if facts["verdict"] == "published" else "unknown"
+                else:
+                    facts.update(publication_observation(state, None, code))
+                    outcome = "submitted" if facts["submissionAttempted"] else "unknown"
+                result = {"outcome": outcome, "facts": facts}
             elif operation == "verify_submission":
                 observed = step("observe", observe)
-                # This outcome reports UI evidence only. The server keeps identity
-                # unresolved until a strict marker scan supplies platformVideoId.
                 result = {"outcome": "published_verified" if observed["verdict"] == "published" else "unknown", "facts": observed}
             elif operation in {"precheck_device", "verify_human_resolution"}:
                 def inspect() -> dict[str, Any]:
+                    if inventory:
+                        inventory_phone.hardware(adb, serial)
                     tree, captcha = read_tree(phone)
                     if captcha:
                         return {**facts, "captchaDetected": True, "deviceReady": False,
@@ -235,8 +268,12 @@ def main() -> int:
                     # A hold-resolution check must not navigate, switch, or close a
                     # scene. Only accept the expected username already in this tree.
                     texts = {str(n.get("text", "")).strip().casefold() for n in tree.iter()}
-                    return {**facts, "captchaAbsent": True, **human_identity(payload, texts)}
+                    identity_input = {**payload, "noInFlight": tree_is_idle(tree)} if inventory else payload
+                    return {**facts, "captchaAbsent": True, **human_identity(identity_input, texts)}
                 observed = step("human_resolution" if operation == "verify_human_resolution" else "observe", inspect)
+                if inventory and operation == "precheck_device" and observed.get("deviceReady"):
+                    originals = observed["screenOriginals"]
+                    observed = step("roster", lambda: inventory_phone.roster(phone, adb, serial, originals))
                 passed = observed.get("deviceReady") if operation == "precheck_device" else observed.get("noInFlight")
                 result = {"outcome": ("precheck_passed" if operation == "precheck_device" else "human_verified") if passed else "blocked",
                           "facts": observed, "reasonCode": observed.get("reasonCode")}
@@ -245,7 +282,7 @@ def main() -> int:
                     _, captcha = read_tree(phone)
                     if captcha:
                         return {**facts, "captchaDetected": True, "noInFlight": True}
-                    return {**facts, **closeout(adb, serial, payload.get("screenOriginals"),
+                    return {**facts, "noInFlight": True, **closeout(adb, serial, payload.get("screenOriginals"),
                                                 lambda s, key: adb(s, ["shell", "input", "keyevent", key]))}
                 observed = step("closeout", finish_phone)
                 complete = all(observed.get(key) is True for key in ("appClosed", "homeVisible", "screenRestored", "screenOff"))

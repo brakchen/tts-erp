@@ -17,6 +17,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     Integer,
@@ -59,6 +60,7 @@ class DailyVideoTask(Base):
     __table_args__ = (
         CheckConstraint("recovery_round BETWEEN 0 AND 3", name="daily_video_round_check"),
         Index("uq_daily_platform_publication", "platform_video_id", unique=True, postgresql_where=text("platform_video_id IS NOT NULL")),
+        Index("ix_daily_device_status", "batch_id", "shop_pk", "device_serial", "publish_status"),
         Index("uq_daily_video_hash", "batch_id", "shop_pk", "video_hash", unique=True,
               postgresql_where=text("video_hash IS NOT NULL")),
         {"schema": "publishing"},
@@ -340,3 +342,67 @@ DAILY_TABLES = tuple(cls.__table__ for cls in (
     DailyDeviceBinding, DailyExecutionSession, DailyAction, DailyResourceLease, DailyHold,
     DailyEvent, DailyCommand, DailyNotification,
 ))
+
+
+class DailyShopRun(Base):
+    __tablename__ = "daily_shop_runs"
+    __table_args__ = (
+        CheckConstraint("scan_state IN ('pending','scanning','failed','ready')", name="daily_scan_state"),
+        CheckConstraint("scan_state <> 'ready' OR manifest_hash IS NOT NULL", name="daily_ready_hash"),
+        CheckConstraint("num_nonnulls(assigned_at, plan_hash, plan_snapshot) IN (0, 3)", name="daily_plan_complete"),
+        CheckConstraint("assigned_at IS NULL OR scan_state = 'ready'", name="daily_plan_ready"),
+        {"schema": "publishing"},
+    )
+    batch_id: Mapped[UUID] = mapped_column(ForeignKey("publishing.daily_batches.id", ondelete="RESTRICT"), primary_key=True)
+    shop_pk: Mapped[int] = mapped_column(ForeignKey("commerce.shops.id", ondelete="RESTRICT"), primary_key=True)
+    shop_name: Mapped[str] = mapped_column(Text)
+    scan_state: Mapped[str] = mapped_column(Text, server_default="pending")
+    scan_attempt: Mapped[int] = mapped_column(Integer, server_default="0")
+    scan_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    scan_error: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    manifest_hash: Mapped[str | None] = mapped_column(Text)
+    manifest_version: Mapped[int] = mapped_column(Integer, server_default="1")
+    probe_round: Mapped[int] = mapped_column(Integer, server_default="0")
+    probe_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    probe_snapshot: Mapped[dict] = mapped_column(JSONB, server_default="{}")
+    device_blocks: Mapped[dict] = mapped_column(JSONB, server_default="{}")
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    plan_hash: Mapped[str | None] = mapped_column(Text)
+    plan_snapshot: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    block_code: Mapped[str | None] = mapped_column(Text)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    close_reason: Mapped[str | None] = mapped_column(Text)
+    row_version: Mapped[int] = mapped_column(Integer, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), onupdate=text("now()"))
+
+
+class DailyInventoryItem(Base):
+    __tablename__ = "daily_inventory_items"
+    __table_args__ = (
+        ForeignKeyConstraint(["batch_id", "shop_pk"], ["publishing.daily_shop_runs.batch_id",
+                             "publishing.daily_shop_runs.shop_pk"], ondelete="RESTRICT"),
+        UniqueConstraint("batch_id", "shop_pk", "source_id", "relative_path", name="uq_daily_inventory_path"),
+        UniqueConstraint("batch_id", "shop_pk", "product_id", "video_index", name="uq_daily_inventory_video"),
+        UniqueConstraint("task_id", name="uq_daily_inventory_task"),
+        CheckConstraint("product_order > 0 AND video_index > 0 AND device_order > 0", name="daily_inventory_order"),
+        CheckConstraint("(task_id IS NULL) = (device_order IS NULL)", name="daily_inventory_pair"),
+        CheckConstraint("issue_code IS NULL OR task_id IS NULL", name="daily_inventory_issue"),
+        Index("ix_daily_inventory_order", "batch_id", "shop_pk", "product_order", "video_index"),
+        {"schema": "publishing"},
+    )
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    batch_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True))
+    shop_pk: Mapped[int] = mapped_column(BigInteger)
+    source_id: Mapped[str] = mapped_column(Text)
+    relative_path: Mapped[str] = mapped_column(Text)
+    product_id: Mapped[str] = mapped_column(Text)
+    product_order: Mapped[int] = mapped_column(Integer)
+    video_index: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str | None] = mapped_column(Text)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    material: Mapped[dict] = mapped_column(JSONB, server_default="{}")
+    issue_code: Mapped[str | None] = mapped_column(Text)
+    issue_detail: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    task_id: Mapped[UUID | None] = mapped_column(ForeignKey("publishing.daily_video_tasks.id", ondelete="RESTRICT"))
+    device_order: Mapped[int | None] = mapped_column(Integer)

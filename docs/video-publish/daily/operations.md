@@ -23,7 +23,7 @@
 | 已提交 | 已发生提交尝试，不代表平台确认存在 |
 | 提交待确认 | 保留原提交身份继续核验，不是自动重发的许可 |
 | 平台已确认 | 服务端已收录发布核验事实 |
-| 音乐异常 / 待确认 | 与平台存在、商品挂链分别记录；不因原声异常重新投稿 |
+| 音乐异常 / 待确认 | 与平台发布状态分别记录；不因原声异常重新投稿 |
 | 设备收尾 | 单独记录恢复设置、退出应用及熄屏等规定动作；批次结束不能代替收尾证据 |
 | 部分完成 / 待人工 / 等待执行者 | 均不能解释为全部完成 |
 
@@ -131,6 +131,54 @@ python -m tts_erp_v2.publishing.daily.operations --notification-age-seconds 300 
 异常期间保留 batchId、actionId、incidentId、核对时间及私有 journal 位置。需要跨机审阅时按 [证据归档合同](skill-integration.md#协议和恢复) 导出选定回执与批准附件，验证归档后交接；不复制含 session secret 的整份 journal。旧提交未知优先走核验，验证码优先走人工，恢复写操作仍由明确的服务端允许动作决定。
 
 部署、旧 cron 退役、按天扩容与回退采用 [rollout.md](rollout.md)。本轮用户延期独立权限隔离，日常入口分工不是凭据不能越权建批的技术保证。
+
+### 每日清单模式隔离
+
+DAILY_INVENTORY_ENABLED 和 DAILY_INVENTORY_SUBMIT 默认关闭，仅值 1 表示开启，后者依赖前者。本阶段没有 v2 提交入口。旧建批接口不接受 executionMode。服务端依据已存 policy.executionMode 隔离新模式，旧命令冲突返回 409 EXECUTION_MODE_CONFLICT，旧执行器跳过新任务。关停时保留历史批次，禁止当日作废重建。
+
+### 协调授权和业务日
+
+仅管理员可另行授予 coordinate_daily 或 daily-shop:<shopPk>，禁止自授予。协调端用 Bearer 调用 GET /v2/daily-video/executor/day-context 和 POST /v2/daily-video/executor/days/begin，后者提交 requestId、businessDate、protocolVersion 数字 2 和 hostId。会话注册仍只上送一条具体 device:<serial>，并限定一个店。协调权限不可作为动作领取。
+
+DAILY_INVENTORY_ENABLED 默认关闭。启用前明确设置 DAILY_INVENTORY_SHOPS（逗号分隔店主键）、DAILY_INVENTORY_TZ（IANA 时区）、DAILY_INVENTORY_START（当地 HH:MM），可选 DAILY_INVENTORY_STOP 提前截止，否则次日零点截止。上线前核对 day-context 店集合与配置全集，缺店先检查 grant。首次建批后冻结店范围和时段。同日已作废的旧批次若有任务或执行痕迹，拒绝切换。
+
+### 清单写入
+
+在 /v2/daily-video/executor/days/{batch_id}/shops/{shop_pk}/ 下依次 POST scan-start（expectedVersion）、inventory（attempt、schemaVersion=1、manifestHash、items），失败时 POST scan-failed（attempt、code）。每次均携带 requestId，重放保持请求体一致。服务端按规范 JSON 重算摘要，已冻结内容不可替换。DAILY_INVENTORY_MAX_BYTES 为解析后 JSON 大小上限，离线默认 1048576 字节，部署前与网关限制核对。超限 413，客户端需登记失败。重试间隔 30、120、300 秒，之后维持 300 秒直至截止。
+
+### 手机 v2 适配
+
+每机独立进程。仅通过 phone_api 协商 roster、switch_by_username、expected_identity、click_receipt、verify_by_run_id、ui_publication_result 版本 1。预检先 observe 再 roster，核对 ro.serialno 并记录屏幕设置，退出时验证设置、首页和熄屏。发布准备前须 ensure_account 复读。手机子模块固定在 59473499224a5f06e59fc64c42365dc3fb5e8f53。旧执行端缺少上述能力时拒绝新流程。
+
+POST 同店路径 probes 携带 requestId、manifestHash。兼容主线使用 90 秒内 ADB 在线报告作为线索，预检等待 120 秒，无候选 30 秒后复查。运行主机需具备 precheck_device 与 publish_one 的设备授权。已领取动作到期不强制释放设备。
+
+POST 同店路径 commit-plan 提交 requestId、manifestHash、probeRound。仍在预检或等待设备时不得在客户端生成分配。assigned 后只读取已冻结的 planHash 与设备快照。
+
+v2 会话沿用 claim 与 heartbeat。每会话固定一个具体设备，领取时竞争设备资源，10 秒心跳，租约期限以服务端响应为准。控制被撤销或心跳失败后停止执行，禁止从其他会话重放点击。
+
+v2 提交需同时开启两道开关，默认均关闭。按顺序记录 ensure_account、prepare 和 submit 的 observation。许可最长 5 秒，执行端预留 250 毫秒并在点击前复核心跳。进程重启或许可不确定时不重用。submitted_at 采用服务端收到可信点击回执的时间，不能作为作品确认凭证。
+
+失联动作按原 actionId 对账。协调主体提交 executorStopped、noInFlight、controlReturned、原机序列号和 evidenceRefs，禁止仅按超时释放。首次发布直接读取手机 CLI 原有 published_verified 状态和 posted 成功回执，复查只运行原机 verify。原提交、运行、账号、唯一文案标记和日志引用一致才计入已确认。核验无需视频 ID、TikTok 官方接口或相关授权。仅点击或核验失败保留待核，确认设备空闲后按 15、60、180 秒有界复查，禁止自动重发。evidenceOnly 补证保留设备隔离。
+
+停用、改绑或删除后，已分配的设备当日阻断，即使重新绑定也不解除。ack 只记接手。交还后提交 request-recheck 时带 expectedVersion、controlReturned=true，观察当前账号并独立检查在途状态。远控不强占 v2 租约。
+
+沿用 sweep_active_batches 推进 v2。到 stopAt 不再领新发布，已授权未澄清的任务保留待核。只给实际执行的设备创建独立收尾，缺少原始设置或恢复失败单独记录，不回退作品状态。
+
+GET /v2/daily-video/days 可传 businessDate、shopPk、exceptions、incomplete。详情 /days/{batch_id}/shops/{shop_pk}，文件列表追加 /items，支持 deviceSerial、accountSlot、productId、bucket、cursor、limit（1–200）。沿用页面门，按用户或密钥对应的启用 grant.shop_pks 限定店范围，无授权返回空列表。ETag 按可见结果计算。旧模式无清单时分母为空。
+
+### Windows 协调端
+
+python -m tts_erp_v2.publishing.daily.client_cli inventory-run --config local.json --date 2026-12-15 只做离线扫描。local.json 含 hostId、sources 数组，每个来源配置 sourceId、allowedRoot、datePattern、directoryTemplate、shopFolders，不配置手机。默认 concurrency 为 8。常驻模式必须额外指定全局 --journal 私有持久路径和子命令 --live，配置 allowCoordinator=true 及 adapter，沿用 TTS_ERP_URL 和受保护的 TTS_ERP_EXECUTOR_TOKEN。每环境统一日志目录以使单实例锁生效。由 Windows 独立任务托管，退出聊天不影响常驻进程；本次未安装或启动常驻任务。每台设备的授权应覆盖预检、发布、核验、人工复查及收尾。关闭协调与提交开关直至指针、实机和审核通过。
+
+当日详情和绑定页按 serial 使用同一远控租约。已迁移设备按设备助手的当前绑定、主机心跳和设备上报判断在线。助手断线或路由冲突时不回退旧桥接。旧桥接设备未上报主机时显示未知。在线仍须通过发布预检，清单执行或隔离期间禁止强抢。历史详情不提供当前远控入口。
+
+### 停发与恢复演练
+
+默认 DAILY_INVENTORY_ENABLED=0、DAILY_INVENTORY_SUBMIT=0。紧急停发先关闭 SUBMIT，确认所有 API 进程生效并暂停批次，停止新增协调进程。已签发许可仍有不确定窗口，保留原机和日志，检查在途动作，不能直接重试。补证阶段保留 v2 服务，按 batchId、actionId、runId 查 publishing.daily_event_outbox、daily_events、daily_actions.result.evidenceRefs 和原主机受保护的 journal。核实旧执行器停止、无在途、控制已交还后再在原机 reconcile。重启沿用同一业务日和 journal，核对 planHash。回退前清空在途并保留数据库和证据，关闭 ENABLED，禁止旧程序接管和手工补发。
+
+在独立观察事务调用 notifications.inventory_summary，按未知分母、待核、原机等待、未发原因和收尾失败排查，结合 operations_status 查看失联和积压。inventory_alerts 仅注入假接收器，未配置直接跳过。提醒时限、渠道、对象待定。
+
+离线验收见 tests/publishing_daily/test_inventory_flow.py，覆盖三店并行清点、7 号店两机顺序、原机恢复和隔日补证。test_inventory_plan.py 用独立事务竞争提交和远控。协调进程通过 scanConcurrency 和 concurrency 分开限制扫描与设备执行。重启仅重放未确认事件和结束回执，不据此证明原机已空闲。真机回执、设备助手及 Windows 无人值守仍需单独验收。
 
 ## 安卓助手试点
 

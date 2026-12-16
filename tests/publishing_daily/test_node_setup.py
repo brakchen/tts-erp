@@ -21,10 +21,7 @@ def config_for(root: Path) -> dict:
         "runner": {"clientInstance": "TEST-node", "shopPks": [4], "operations": sorted(node_setup.OPERATIONS),
                    "resources": ["device:TEST-phone"]},
         "adapter": {"allowExecution": False, "lockDirectory": str(root / "locks"),
-                    "sources": {"TEST-shop4-{businessDate}": source}, "legacyPhoneRoot": str(root / "legacy"),
-                    "nodeExecutable": str(root / "node.exe"),
-                    "ziniaoExecutable": str(root / "ziniao.exe"),
-                    "stores": {"4": {"storeId": "TEST-store", "expectedName": "TEST-shop"}}}}
+                    "sources": {"TEST-shop4-{businessDate}": source}, "legacyPhoneRoot": str(root / "legacy")}}
 
 
 def test_prepare_dry_run_creates_nothing_and_apply_is_idempotent(tmp_path):
@@ -85,7 +82,7 @@ def test_configuration_rejects_unsafe_or_inconsistent_inputs(tmp_path, mutation,
         node_setup.render_config(config, "2026-11-30")
 
 
-def test_check_reads_only_files_and_metadata_and_rejects_windows_cmd(tmp_path, monkeypatch):
+def test_check_reads_only_files_and_metadata_and_validates_phone_api(tmp_path, monkeypatch):
     config = config_for(tmp_path)
     (tmp_path / "materials/2026-11-30").mkdir(parents=True)
     legacy = tmp_path / "legacy"
@@ -94,8 +91,6 @@ def test_check_reads_only_files_and_metadata_and_rejects_windows_cmd(tmp_path, m
     # passes, because the check only reads the declared contract version.
     (legacy / "phone_api.py").write_text(
         "API_VERSION = 1\nraise RuntimeError('must not import legacy modules')\n", encoding="utf-8")
-    for name in ("node.exe", "ziniao.exe", "ziniao.cmd", "run.js"):
-        (tmp_path / name).write_text("TEST fixture; never executed")
     monkeypatch.setattr(node_setup, "WINDOWS", True)
     monkeypatch.setattr(node_setup.importlib.metadata, "version", lambda name: "3.7.0" if name == "uiautomator2" else "1.0")
     monkeypatch.setattr(node_setup.shutil, "which", lambda _: "TEST-adb")
@@ -105,9 +100,6 @@ def test_check_reads_only_files_and_metadata_and_rejects_windows_cmd(tmp_path, m
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     result = node_setup.check(config, "2026-11-30")
     assert result["ok"] and not result["deviceActionsRun"] and not result["ntfsAclVerified"]
-    del config["adapter"]["ziniaoExecutable"]
-    config["adapter"]["ziniaoNodeScript"] = str(tmp_path / "run.js")
-    assert node_setup.check(config, "2026-11-30")["ok"]
     # A tree that speaks another contract must be refused by the check, not by
     # the first phone action.
     (legacy / "phone_api.py").write_text("API_VERSION = 2\n", encoding="utf-8")

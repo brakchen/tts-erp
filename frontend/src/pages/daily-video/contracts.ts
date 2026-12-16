@@ -86,3 +86,29 @@ export const decodeBatches = (value: unknown) => page(value, decodeBatch);
 export const decodeHolds = (value: unknown) => page(value, decodeHold);
 export const decodeResources = (value: unknown) => page(value, decodeResource);
 export const decodeVideos = (value: unknown) => page(value, decodeVideo);
+
+interface InventoryCounts {
+  expected: number | null; confirmed: number | null; pendingVerification: number | null; unsent: number | null;
+  spuCount: number | null; progress: {percent: number} | null;
+}
+export interface ShopRow extends InventoryCounts {
+  shopPk: number; shopName: string; scanState: string; workState: string; hasException: boolean;
+  primaryReason: {code: string; label: string} | null;
+  devices: {bound: number; enabled: number; online: number; participating: number; withWork: number};
+  closeout: {done: number; total: number; failed: number};
+}
+export interface DailyOverview {
+  businessDate: string; batchId: string | null; mode: string; startState: string; updatedAt: string;
+  shops: ShopRow[]; knownExpected: number; unscanned: number;
+}
+export interface AccountRun extends InventoryCounts {slot: number; username: string}
+export interface DeviceRun extends InventoryCounts {
+  deviceSerial: string; machineLabel: string; machineIndex: number; accounts: AccountRun[];
+  current: {online: boolean; enabled: boolean} | null;
+}
+export interface InventoryItem {
+  publicationKey: string; productId: string; relativePath: string; deviceSerial: string | null;
+  expectedAccount: string | null; bucket: string; issueCode: string | null;
+  verifiedAt?: string | null; evidenceRefs?: string[];
+  musicStatus: string | null; deviceOrder: number | null;
+}

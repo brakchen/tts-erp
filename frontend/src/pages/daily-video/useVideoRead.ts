@@ -32,5 +32,13 @@ export function useVideoRead<T>(root: string, path: string | null, decode: (valu
     root, path, decode: (value) => decoder.current(value), revision, paused,
     etag: true, resumeAfterCooldown: false, intervalMs: 5_000, message: videoMessage,
   });
+  const last = useRef<{key: string; data: T} | null>(null);
+  const inventory = path?.startsWith('/v2/daily-video/days');
+  const forbidden = /401|403|404/.test(read.error ?? '');
+  useEffect(() => {
+    if (!inventory || forbidden || last.current?.key !== key) last.current = null;
+    if (inventory && read.data !== undefined) last.current = {key, data: read.data};
+  }, [key, inventory, forbidden, read.data]);
+  if (inventory && !forbidden && read.error && last.current?.key === key) return {...read, data: last.current.data};
   return read;
 }

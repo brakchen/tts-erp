@@ -6,6 +6,7 @@ import DeviceControlDialog, { type DeviceControlTarget } from '../../shared/devi
 import type { PageProps } from '../../shared/contracts';
 import { pathFor } from '../../shared/api/paths';
 import { useOperationToast } from '../../shared/operation-toast';
+import { Inventory } from './Inventory';
 import { useVideoRead } from './useVideoRead';
 import { BatchFacts, Facts, HoldCard, Pagination, ReadError } from './Facts';
 import { decodeBatch, decodeBatches, decodeHold, decodeHolds, decodeResources, decodeVideos, type Batch, type Hold } from './contracts';
@@ -106,6 +107,8 @@ function DailyVideoContent({ bootstrap }: PageProps) {
     {command.failure?.needsCheck && <section aria-label="核对原操作" className="erp-panel space-y-3"><p>{command.fact?.label}：查询当前状态后，再决定下一步。系统不会自动重新提交原操作。</p><Button isDisabled={command.pending || command.cooldown} onPress={() => { void checkFact(); }}>查询当前事实</Button></section>}
     {command.cooldown && <p role="status">操作暂时受限，等待结束后也不会自动重试。</p>}
 
+    <Inventory root={root} revision={revision} auto={auto} visible={visible}
+      control={canWrite ? (serial) => setControl({target: {deviceSerial: serial}, title: serial + ' 远程操控'}) : undefined} />
     <section aria-label="需要人工处理" className="erp-panel space-y-4">
       <h2 className="text-xl font-semibold">需要人工处理</h2>
       <p>验证码必须在手机上由人完成。接手、请求检查和通知投递状态分别记录。</p>

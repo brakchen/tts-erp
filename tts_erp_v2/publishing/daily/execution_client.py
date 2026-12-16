@@ -155,14 +155,15 @@ class ExecutionClient:
                 data["requests"][request_key] = old
             body = dict(old["body"])
         error: httpx.TransportError | None = None
-        for attempt in range(3):
+        one_shot = suffix.endswith("authorize-step") and payload.get("stepId") == "submit" and payload.get("protocolVersion") == 2
+        for attempt in range(1 if one_shot else 3):
             try:
                 # Same body and requestId on every retry: the server replays keys.
                 response = self.http.post(PREFIX.lstrip("/") + suffix, json=body)
                 break
             except httpx.TransportError as exc:
                 error = exc
-                if attempt < 2:
+                if not one_shot and attempt < 2:
                     time.sleep(1 + attempt * 2)
         else:
             raise ExecutionError("CONTROL_TRANSPORT_UNKNOWN") from error
@@ -266,6 +267,10 @@ class ActionContext:
         self.scope = f"{self.action_id}:{action['ownerGeneration']}"
         self.owner = {**client._session(session_id), "ownerGeneration": action["ownerGeneration"]}
         self.control_version = action["controlVersion"]
+        self.inventory = action["input"].get("executionMode") == "inventory_v2"
+        if self.inventory:
+            self.owner.update(protocolVersion=2, inputHash=action["inputHash"], controlVersion=self.control_version)
+        self.submit_deadline = 0.0
         self.lost = threading.Event()
         self._stop = threading.Event()
         self._heartbeat_thread: threading.Thread | None = None
@@ -369,6 +374,13 @@ class ActionContext:
             self.event("observation", {"stepId": step_id, "result": state["result"]},
                        event_key=f"step:{step_id}")
             return state["result"]
+        guarded = self.inventory and step_id == "submit"
+        if guarded:
+            with self.client.journal.transaction() as data:
+                if key in data["steps"]:
+                    raise UncertainEffect("STEP_RECONCILIATION_REQUIRED")
+                data["steps"][key] = {"status": "unknown", "irreversible": True}
+        sent = time.monotonic()
         grant = self._post("authorize-step", {"stepId": step_id,
             "inputHash": self.action.get("inputHash") or input_hash(self.action["input"]),
             "controlVersion": self.control_version}, f"authorize:{step_id}")
@@ -377,12 +389,17 @@ class ActionContext:
         if grant.get("ownerGeneration") != self.owner["ownerGeneration"] or grant.get("controlVersion") != self.control_version:
             raise ExecutionError("STEP_GRANT_SCOPE_MISMATCH")
         expires = datetime.fromisoformat(grant["expiresAt"])
+        if guarded:
+            duration = (expires - datetime.fromisoformat(grant["serverNow"])).total_seconds()
+            self.submit_deadline = sent + min(5, duration) - 0.25
+            if self.submit_deadline <= time.monotonic():
+                raise ExecutionError("STEP_GRANT_EXPIRED")
         if expires.tzinfo is None or expires <= datetime.now(UTC):
             raise ExecutionError("STEP_GRANT_EXPIRED")
         self.check()
         with self.client.journal.transaction() as data:
             previous = data["steps"].get(key)
-            if previous:
+            if previous and not guarded:
                 if previous["status"] == "finished":
                     return previous["result"]
                 raise UncertainEffect("STEP_RECONCILIATION_REQUIRED")
@@ -390,9 +407,13 @@ class ActionContext:
                                     "grantId": grant.get("grantId"), "startedAt": datetime.now(UTC).isoformat()}
         try:
             self.check()
-            if expires <= datetime.now(UTC):
+            if guarded:
+                self.heartbeat()
+            if expires <= datetime.now(UTC) or (guarded and time.monotonic() >= self.submit_deadline):
                 raise ExecutionError("STEP_GRANT_EXPIRED")
             result = operation()
+            if guarded:
+                result = {**result, "grantId": grant["grantId"]}
         except BaseException:
             with self.client.journal.transaction() as data:
                 data["steps"][key]["status"] = "unknown"
@@ -408,6 +429,8 @@ class ActionContext:
     def finish(self, outcome: str, *, reason_code: str | None = None,
                facts: dict[str, Any] | None = None, evidence_refs: list[str] | None = None) -> dict[str, Any]:
         evidence_refs = evidence_refs or [self.evidence(f"finish:{outcome}", facts or {})]
+        if self.inventory and facts and facts.get("verdict") == "published":
+            facts = {**facts, "evidenceRefs": evidence_refs}
         with self.client.journal.transaction() as data:
             sequence = max(int(self.action.get("lastSequence", 0)), max(
                 (r["body"]["sequence"] for r in data["events"].values()

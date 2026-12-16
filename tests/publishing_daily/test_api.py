@@ -172,3 +172,13 @@ def test_read_events_rejects_non_numeric_cursor(db_session):
     with pytest.raises(api.service.DailyError) as excinfo:
         api.service.read_events(db_session, "key:TEST_hash", {"cursor": "TEST_bad"})
     assert excinfo.value.code == "INVALID_CURSOR"
+
+
+def test_coordinator_grant_is_admin_only(db_session):
+    body = {"actor": "key:TEST_coordinator", "operations": ["coordinate_daily"], "resources": [],
+            "shopPks": [97121], "expectedVersion": 0, "requestId": "TEST_grant_coord"}
+    with client(db_session) as browser:
+        assert browser.post("/v2/daily-video/executor-grants", json=body).status_code == 403
+    with client(db_session, role="admin") as browser:
+        assert browser.post("/v2/daily-video/executor-grants", json=body).status_code == 200
+        assert browser.post("/v2/daily-video/executor-grants", json={**body, "actor": "key:TEST_key_hash"}).status_code == 403

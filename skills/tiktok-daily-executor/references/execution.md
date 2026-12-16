@@ -30,13 +30,13 @@ ERP 不扫描本机目录。若宿主尚未配置当日规划，执行会话遇�
 
 退出条件：连续 `--idle-exit-seconds` 没有可领工作、`--max-runtime-seconds` 到、`claim` 返回 `done`，或状态目录出现 `stop` 文件。停止请用 `stop` 文件，不要强杀进程；被强杀的 runner 会在下次启动时 `recover` 并 `reconcile` 遗留的 orphaned 动作。
 
-`claim` 在没有任何可领动作但存在阻塞时仍返回 `status: "wait"`，并带上 `blocked[]`；`reason` 是 `HOLD:<kind>`、`RESOURCE_QUARANTINED`、`STORE_PRECONDITION_NOT_PASSED`、`MANUAL_DEVICE_BUSY`、`PUBLISH_WINDOW_CLOSED` 或 `BATCH_LINKING`，`blocked[]` 给出对应的操作、批次、店铺和设备。`reason` 为 `NO_ELIGIBLE_WORK` 且没有 `blocked[]` 才表示确实没有工作。
+`claim` 在没有任何可领动作但存在阻塞时仍返回 `status: "wait"`，并带上 `blocked[]`；`reason` 是 `HOLD:<kind>`、`RESOURCE_QUARANTINED`、`STORE_PRECONDITION_NOT_PASSED`、`MANUAL_DEVICE_BUSY` 或 `PUBLISH_WINDOW_CLOSED`，`blocked[]` 给出对应的操作、批次、店铺和设备。`reason` 为 `NO_ELIGIBLE_WORK` 且没有 `blocked[]` 才表示确实没有工作。
 
 原子命令仍可用于排查：`register`、`claim`、`execute --live`、`recover`。每个新 claim 使用新 key；只有响应丢失重试同一请求才复用原 key。
 
-手机资源同时声明 `device:<serial>` 和所有 `account:<stable-id>`；浏览器资源同时声明 `browser:shop:<shopPk>` 与 `link:global`。声明是服务端持久 grant 的子集，客户端不能凭配置获得权限。`run` 从 planner 的账号→设备映射推导每台机的子集，任何未在 runner 配置中声明的资源或店铺都会在注册前失败。
+手机资源声明 `device:<serial>`。声明是服务端持久 grant 的子集，客户端不能凭配置获得权限。`run` 从 planner 的账号→设备映射推导每台机的子集，任何未在 runner 配置中声明的资源或店铺都会在注册前失败。
 
-手机 prepare→submit→observe 整段占设备，长动作自动续租；挂链只按 read→create_once→verify 执行。客户端退出码 0 只代表协议调用完成，成功以服务端业务状态为准。`wait/hold/done` 使用 reason、retryAfterSeconds 决定等待或汇报，不自行补造动作。
+手机 prepare→submit→observe 整段占设备，长动作自动续租。客户端退出码 0 只代表协议调用完成，成功以服务端业务状态为准。`wait/hold/done` 使用 reason、retryAfterSeconds 决定等待或汇报，不自行补造动作。
 
 ## 失联、未知结果与验证码
 

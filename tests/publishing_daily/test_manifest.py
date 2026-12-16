@@ -48,6 +48,10 @@ def test_whole_product_assignment_keeps_offline_share_and_stable_identity(tmp_pa
     assert before["publicationMarker"] == after["publicationMarker"]
     manifest = build_manifest(DAY, [first])
     assert manifest["businessDate"] == DAY and manifest["storePlans"][0] == first
+    assert set(manifest) == {
+        "schemaVersion", "workflowKey", "businessDate", "timezone", "policyVersion",
+        "requestId", "storePlans", "sourceManifestHash",
+    }
 
 
 def test_multi_video_unresolved_caption_fails_instead_of_using_general_text(tmp_path):

@@ -183,6 +183,12 @@ def issue_session(session: Session, actor: str, params: dict) -> dict:
         # Fail before acquiring or preempting a lease when the gateway is disabled.
         tickets.gateway_url()
     hold = _active_hold(session, serial)
+    from tts_erp_v2.db.models.publishing_daily import DailyAction
+    lease = session.get(DailyResourceLease, f"device:{serial}")
+    if lease and lease.state != "idle" and lease.action_id:
+        active = session.get(DailyAction, lease.action_id)
+        if active and active.input.get("executionMode") == "inventory_v2":
+            raise DailyError("DEVICE_BUSY")
     automation_busy = _automation_busy(session, serial, hold)
     existing = session.get(DailyDeviceControlLease, serial, populate_existing=True)
     active_existing = existing is not None and existing.expires_at > now

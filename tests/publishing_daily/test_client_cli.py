@@ -17,7 +17,7 @@ def run_cli(*arguments):
            if key not in {"TTS_ERP_URL", "TTS_ERP_EXECUTOR_TOKEN"}}
     return subprocess.run(
         [sys.executable, "-m", "tts_erp_v2.publishing.daily.client_cli", *arguments],
-        capture_output=True, text=True, encoding="utf-8", timeout=15, env=env,
+        check=False, capture_output=True, text=True, encoding="utf-8", timeout=15, env=env,
     )
 
 

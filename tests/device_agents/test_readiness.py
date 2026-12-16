@@ -153,7 +153,9 @@ def test_readiness(db_session: Session, monkeypatch):
         x["online"] and x["canControl"] and x["transport"] == "agent-stream-v1"
         for x in result
     )
-    assert "agentId" not in items(False)[0]
+    assert all(x["connectionHost"] == node.display_name for x in result)
+    denied = items(False)[0]
+    assert "agentId" not in denied and denied["connectionHost"] is None and not denied["canControl"]
     phone = db.get(DeviceAgentObservation, (node.id, "TESTPHONE0"))
     route = db.get(DeviceRoute, "TESTPHONE0")
     binding = db.get(DailyDeviceBinding, "TESTPHONE0")
@@ -288,3 +290,24 @@ def test_readiness(db_session: Session, monkeypatch):
     monkeypatch.setenv("TTS_ERP_DEVICE_BRIDGE_SECRET", "TEST_" + "x" * 32)
     with pytest.raises(DailyError, match="DEVICE_NOT_BOUND"):
         issue_session(db, actor, {"deviceSerial": "TESTNONE", "force": True})
+
+
+def test_inventory_uses_registered_route_and_never_falls_back_to_legacy(db_session, monkeypatch):
+    from tts_erp_v2.db.models.publishing_daily import DailyDevicePresence
+    from tts_erp_v2.publishing.daily.inventory_probes import inventory_presence
+
+    db = db_session
+    now, _, node, _ = seed_ready(db, monkeypatch)
+    serial = "TESTPHONE0"
+    binding = db.get(DailyDeviceBinding, serial)
+    assert inventory_presence(db, [binding], now)[serial]
+    db.add(DailyDevicePresence(device_serial=serial, adb_state="device", reported_at=now))
+    route = db.get(DeviceRoute, serial)
+    for state in ("blocked", "conflict"):
+        route.state = state
+        db.flush()
+        assert not inventory_presence(db, [binding], now)[serial]
+    route.state = "active"
+    node.last_heartbeat_at = now - timedelta(seconds=91)
+    db.flush()
+    assert not inventory_presence(db, [binding], now)[serial]

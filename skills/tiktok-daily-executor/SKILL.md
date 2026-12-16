@@ -1,6 +1,6 @@
 ---
 name: tiktok-daily-executor
-description: 通过 tts-erp 规划每日视频批次，领取、执行和回传手机或挂链动作；用于已批准范围的定时唤醒、断线恢复、验证码处理后复查及证据归档。
+description: 通过 tts-erp 规划每日视频批次，领取、执行和回传手机动作；用于已批准范围的定时唤醒、断线恢复、验证码处理后复查及证据归档。
 ---
 
 使用宿主配置的私有 Python 运行 `-m tts_erp_v2.publishing.daily.client_cli`。安装后的全部参考文件在本 skill 内。首次接入 Windows 读 [本机准备](references/windows.md)；日常运行读 [规划与执行](references/execution.md)；导出审计资料读 [证据归档](references/evidence.md)。
@@ -13,7 +13,7 @@ description: 通过 tts-erp 规划每日视频批次，领取、执行和回传�
 2. 先跑 `run --print-plan` 核对每台手机的会话声明（资源、操作、店铺）。它不连服务端、不操作设备。
 3. 用 `run` 起常驻执行：每台手机一个 execution session，后台领取、执行、回传并写状态文件。同一台手机只允许一个 runner；第二个会被本机锁拒绝。
 4. 模型会话每档只负责启动、读状态文件和按 blocked 原因处理人工项；不要在模型 turn 内手工拼 claim/execute 循环，也不要让手机动作阻塞在会话里。
-5. 结束后以服务器批次状态为准。runner 退出只表示本机没有更多可领动作，不表示整批发布或挂链成功。
+5. 结束后以服务器批次状态为准。runner 退出只表示本机没有更多可领动作，不表示整批发布成功。
 
 验证码立即报告并保留手机现场。用户“已处理”只触发服务器派发的 `verify_human_resolution`，普通发布、切号、收尾继续受 hold 约束。
 

@@ -85,5 +85,6 @@
     "items": [],
     "nextCursor": null,
     "serverTime": "2026-11-29T09:00:00Z"
-  }
+  },
+  "inventory": {"businessDate": "2026-12-15", "mode": "inventory_v2", "batchId": null, "startState": "not_started", "startedAt": null, "updatedAt": "2026-12-15T08:00:00+08:00", "shops": [], "knownExpected": 0, "unscanned": 0}
 }

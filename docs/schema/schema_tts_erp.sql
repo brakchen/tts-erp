@@ -1187,6 +1187,41 @@ ALTER TABLE finance_next.settlement_transactions ALTER COLUMN id ADD GENERATED A
 );
 
 
+-- Name: shop_fee_rate_estimates; Type: TABLE; Schema: finance_next; Owner: -
+
+CREATE TABLE IF NOT EXISTS finance_next.shop_fee_rate_estimates (
+    id bigint NOT NULL,
+    shop_pk bigint NOT NULL,
+    calculated_on date NOT NULL,
+    lookback_days integer NOT NULL,
+    fee_rate numeric(8,6) NOT NULL,
+    kept_order_count integer CONSTRAINT shop_fee_rate_estimates_eligible_order_count_not_null NOT NULL,
+    kept_line_gmv numeric(20,4) CONSTRAINT shop_fee_rate_estimates_line_gmv_covered_not_null NOT NULL,
+    window_line_gmv numeric(20,4) CONSTRAINT shop_fee_rate_estimates_line_gmv_total_not_null NOT NULL,
+    kept_share numeric(8,6) CONSTRAINT shop_fee_rate_estimates_coverage_ratio_not_null NOT NULL,
+    total_fee numeric(20,4) NOT NULL,
+    currency text NOT NULL,
+    calculation_version text DEFAULT 'fee-v2'::text NOT NULL,
+    calculated_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_shop_fee_rate_est_kept_share CHECK (((kept_share >= (0)::numeric) AND (kept_share <= (1)::numeric))),
+    CONSTRAINT ck_shop_fee_rate_est_rate CHECK (((fee_rate >= (0)::numeric) AND (fee_rate <= (1)::numeric)))
+);
+
+
+-- Name: shop_fee_rate_estimates_id_seq; Type: SEQUENCE; Schema: finance_next; Owner: -
+
+ALTER TABLE finance_next.shop_fee_rate_estimates ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME finance_next.shop_fee_rate_estimates_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
 -- Name: shipments; Type: TABLE; Schema: fulfillment; Owner: -
 
 CREATE TABLE IF NOT EXISTS fulfillment.shipments (
@@ -3139,6 +3174,10 @@ CREATE TABLE IF NOT EXISTS publishing.daily_device_control_leases (
     expires_at timestamp with time zone NOT NULL,
     forced_from_session_id uuid,
     forced_at timestamp with time zone,
+    agent_id uuid,
+    agent_epoch bigint,
+    route_generation bigint,
+    channel_id uuid,
     CONSTRAINT daily_device_control_generation_check CHECK ((generation >= 1)),
     CONSTRAINT daily_device_control_serial_check CHECK ((device_serial ~ '^[A-Za-z0-9]{4,64}$'::text))
 );
@@ -3269,6 +3308,30 @@ CREATE TABLE IF NOT EXISTS publishing.daily_holds (
 );
 
 
+-- Name: daily_inventory_items; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.daily_inventory_items (
+    id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    shop_pk bigint NOT NULL,
+    source_id text NOT NULL,
+    relative_path text NOT NULL,
+    product_id text NOT NULL,
+    product_order integer NOT NULL,
+    video_index integer NOT NULL,
+    sha256 text,
+    size_bytes bigint,
+    material jsonb DEFAULT '{}'::jsonb NOT NULL,
+    issue_code text,
+    issue_detail jsonb,
+    task_id uuid,
+    device_order integer,
+    CONSTRAINT daily_inventory_issue CHECK (((issue_code IS NULL) OR (task_id IS NULL))),
+    CONSTRAINT daily_inventory_order CHECK (((product_order > 0) AND (video_index > 0) AND (device_order > 0))),
+    CONSTRAINT daily_inventory_pair CHECK (((task_id IS NULL) = (device_order IS NULL)))
+);
+
+
 -- Name: daily_notifications; Type: TABLE; Schema: publishing; Owner: -
 
 CREATE TABLE IF NOT EXISTS publishing.daily_notifications (
@@ -3304,6 +3367,38 @@ CREATE TABLE IF NOT EXISTS publishing.daily_resource_leases (
 );
 
 
+-- Name: daily_shop_runs; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.daily_shop_runs (
+    batch_id uuid NOT NULL,
+    shop_pk bigint NOT NULL,
+    shop_name text NOT NULL,
+    scan_state text DEFAULT 'pending'::text NOT NULL,
+    scan_attempt integer DEFAULT 0 NOT NULL,
+    scan_started_at timestamp with time zone,
+    scanned_at timestamp with time zone,
+    scan_error jsonb,
+    manifest_hash text,
+    manifest_version integer DEFAULT 1 NOT NULL,
+    probe_round integer DEFAULT 0 NOT NULL,
+    probe_deadline timestamp with time zone,
+    probe_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
+    device_blocks jsonb DEFAULT '{}'::jsonb NOT NULL,
+    assigned_at timestamp with time zone,
+    plan_hash text,
+    plan_snapshot jsonb,
+    block_code text,
+    closed_at timestamp with time zone,
+    close_reason text,
+    row_version integer DEFAULT 1 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT daily_plan_complete CHECK ((num_nonnulls(assigned_at, plan_hash, plan_snapshot) = ANY (ARRAY[0, 3]))),
+    CONSTRAINT daily_plan_ready CHECK (((assigned_at IS NULL) OR (scan_state = 'ready'::text))),
+    CONSTRAINT daily_ready_hash CHECK (((scan_state <> 'ready'::text) OR (manifest_hash IS NOT NULL))),
+    CONSTRAINT daily_scan_state CHECK ((scan_state = ANY (ARRAY['pending'::text, 'scanning'::text, 'failed'::text, 'ready'::text])))
+);
+
+
 -- Name: daily_video_tasks; Type: TABLE; Schema: publishing; Owner: -
 
 CREATE TABLE IF NOT EXISTS publishing.daily_video_tasks (
@@ -3322,6 +3417,216 @@ CREATE TABLE IF NOT EXISTS publishing.daily_video_tasks (
     last_error text,
     video_hash text,
     CONSTRAINT daily_video_round_check CHECK (((recovery_round >= 0) AND (recovery_round <= 3)))
+);
+
+
+-- Name: device_admin_requests; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.device_admin_requests (
+    actor text NOT NULL,
+    operation text NOT NULL,
+    request_id uuid NOT NULL,
+    body_hash text NOT NULL,
+    reply_json jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+-- Name: device_agent_acks; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.device_agent_acks (
+    agent_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    target_version bigint NOT NULL,
+    applied_version bigint NOT NULL,
+    result text NOT NULL,
+    reason_code text,
+    received_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+-- Name: device_agent_credentials; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.device_agent_credentials (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    agent_id uuid NOT NULL,
+    token_hash text NOT NULL,
+    issued_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    rotation_request_id uuid
+);
+
+
+-- Name: device_agent_enrollments; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.device_agent_enrollments (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    request_id uuid NOT NULL,
+    code_hash text NOT NULL,
+    shop_pks jsonb NOT NULL,
+    display_name text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    created_by text NOT NULL,
+    consumed_at timestamp with time zone,
+    agent_id uuid,
+    installation_id uuid,
+    redeem_request_id uuid,
+    redeem_hash text
+);
+
+
+-- Name: device_agent_events; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.device_agent_events (
+    id bigint NOT NULL,
+    event_type text NOT NULL,
+    target text NOT NULL,
+    actor text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    reason_code text,
+    request_id uuid,
+    sid uuid
+);
+
+
+-- Name: device_agent_events_id_seq; Type: SEQUENCE; Schema: publishing; Owner: -
+
+CREATE SEQUENCE IF NOT EXISTS publishing.device_agent_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+-- Name: device_agent_events_id_seq; Type: SEQUENCE OWNED BY; Schema: publishing; Owner: -
+
+ALTER SEQUENCE publishing.device_agent_events_id_seq OWNED BY publishing.device_agent_events.id;
+
+
+-- Name: device_agent_observations; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.device_agent_observations (
+    agent_id uuid NOT NULL,
+    device_serial text NOT NULL,
+    adb_state text NOT NULL,
+    present boolean NOT NULL,
+    remote_allowed boolean NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    epoch bigint NOT NULL,
+    seq bigint NOT NULL,
+    CONSTRAINT ck_device_agent_observations_sequence CHECK (((epoch >= 0) AND (seq >= 0))),
+    CONSTRAINT ck_device_agent_observations_state CHECK ((adb_state = ANY (ARRAY['device'::text, 'offline'::text, 'unauthorized'::text, 'unknown'::text])))
+);
+
+
+-- Name: device_agent_policies; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.device_agent_policies (
+    agent_id uuid NOT NULL,
+    source_key text,
+    assignment_version bigint DEFAULT 0 NOT NULL,
+    target_version bigint DEFAULT 0 NOT NULL,
+    applied_version bigint DEFAULT 0 NOT NULL,
+    last_ack_at timestamp with time zone,
+    last_result text,
+    reason_code text,
+    is_available boolean DEFAULT false NOT NULL,
+    CONSTRAINT ck_device_agent_policies_versions CHECK (((assignment_version >= 0) AND (target_version >= applied_version) AND (applied_version >= 0)))
+);
+
+
+-- Name: device_agent_requests; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.device_agent_requests (
+    agent_id uuid NOT NULL,
+    operation text NOT NULL,
+    request_id uuid NOT NULL,
+    body_hash text NOT NULL,
+    reply_json jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+-- Name: device_agent_revisions; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.device_agent_revisions (
+    agent_id uuid NOT NULL,
+    version bigint NOT NULL,
+    source_key text NOT NULL,
+    source_version bigint NOT NULL,
+    assignment_version bigint NOT NULL,
+    payload jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_device_agent_revisions_version CHECK ((version > 0))
+);
+
+
+-- Name: device_agent_shops; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.device_agent_shops (
+    agent_id uuid NOT NULL,
+    shop_pk bigint NOT NULL
+);
+
+
+-- Name: device_agent_tickets; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.device_agent_tickets (
+    ticket_hash text NOT NULL,
+    sid uuid NOT NULL,
+    generation bigint NOT NULL,
+    agent_id uuid NOT NULL,
+    route_generation bigint NOT NULL,
+    channel_id uuid NOT NULL,
+    actor text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    consumed_at timestamp with time zone
+);
+
+
+-- Name: device_agents; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.device_agents (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    installation_id uuid NOT NULL,
+    display_name text NOT NULL,
+    os text NOT NULL,
+    agent_version text NOT NULL,
+    status text DEFAULT 'active'::text NOT NULL,
+    epoch bigint DEFAULT 0 NOT NULL,
+    last_seq bigint DEFAULT 0 NOT NULL,
+    last_body_hash text,
+    last_reply_json jsonb,
+    last_heartbeat_at timestamp with time zone,
+    scan_state text,
+    last_success_at timestamp with time zone,
+    local_remote_allowed boolean DEFAULT false NOT NULL,
+    channel_id uuid,
+    channel_epoch bigint,
+    channel_seen_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    revoked_at timestamp with time zone,
+    CONSTRAINT ck_device_agents_scan CHECK ((scan_state = ANY (ARRAY['ok'::text, 'error'::text]))),
+    CONSTRAINT ck_device_agents_sequence CHECK (((epoch >= 0) AND (last_seq >= 0) AND (channel_epoch >= 0))),
+    CONSTRAINT ck_device_agents_status CHECK ((status = ANY (ARRAY['active'::text, 'revoked'::text])))
+);
+
+
+-- Name: device_routes; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.device_routes (
+    device_serial text NOT NULL,
+    agent_id uuid NOT NULL,
+    shop_pk bigint NOT NULL,
+    binding_version bigint NOT NULL,
+    generation bigint NOT NULL,
+    state text NOT NULL,
+    changed_by text NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_device_routes_generation CHECK ((generation > 0)),
+    CONSTRAINT ck_device_routes_state CHECK ((state = ANY (ARRAY['active'::text, 'conflict'::text, 'blocked'::text, 'legacy'::text])))
 );
 
 
@@ -4220,6 +4525,11 @@ ALTER TABLE ONLY config.enum_map ALTER COLUMN id SET DEFAULT nextval('config.enu
 ALTER TABLE ONLY config.runtime_config_revisions ALTER COLUMN id SET DEFAULT nextval('config.runtime_config_revisions_id_seq'::regclass);
 
 
+-- Name: device_agent_events id; Type: DEFAULT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_events ALTER COLUMN id SET DEFAULT nextval('publishing.device_agent_events_id_seq'::regclass);
+
+
 -- Name: case_lines case_lines_pkey; Type: CONSTRAINT; Schema: after_sales; Owner: -
 
 ALTER TABLE ONLY after_sales.case_lines
@@ -4548,6 +4858,18 @@ ALTER TABLE ONLY finance_next.settlement_transactions
 
 ALTER TABLE ONLY finance_next.settlement_transactions
     ADD CONSTRAINT settlement_transactions_statement_version_id_external_trans_key UNIQUE (statement_version_id, external_transaction_id);
+
+
+-- Name: shop_fee_rate_estimates shop_fee_rate_estimates_pkey; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.shop_fee_rate_estimates
+    ADD CONSTRAINT shop_fee_rate_estimates_pkey PRIMARY KEY (id);
+
+
+-- Name: shop_fee_rate_estimates shop_fee_rate_estimates_shop_pk_calculated_on_key; Type: CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.shop_fee_rate_estimates
+    ADD CONSTRAINT shop_fee_rate_estimates_shop_pk_calculated_on_key UNIQUE (shop_pk, calculated_on);
 
 
 -- Name: shipments shipments_pkey; Type: CONSTRAINT; Schema: fulfillment; Owner: -
@@ -5252,6 +5574,12 @@ ALTER TABLE ONLY publishing.daily_holds
     ADD CONSTRAINT daily_holds_pkey PRIMARY KEY (id);
 
 
+-- Name: daily_inventory_items daily_inventory_items_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_inventory_items
+    ADD CONSTRAINT daily_inventory_items_pkey PRIMARY KEY (id);
+
+
 -- Name: daily_notifications daily_notifications_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_notifications
@@ -5264,10 +5592,118 @@ ALTER TABLE ONLY publishing.daily_resource_leases
     ADD CONSTRAINT daily_resource_leases_pkey PRIMARY KEY (resource_key);
 
 
+-- Name: daily_shop_runs daily_shop_runs_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_shop_runs
+    ADD CONSTRAINT daily_shop_runs_pkey PRIMARY KEY (batch_id, shop_pk);
+
+
 -- Name: daily_video_tasks daily_video_tasks_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_video_tasks
     ADD CONSTRAINT daily_video_tasks_pkey PRIMARY KEY (id);
+
+
+-- Name: device_admin_requests device_admin_requests_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_admin_requests
+    ADD CONSTRAINT device_admin_requests_pkey PRIMARY KEY (actor, operation, request_id);
+
+
+-- Name: device_agent_acks device_agent_acks_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_acks
+    ADD CONSTRAINT device_agent_acks_pkey PRIMARY KEY (agent_id, request_id);
+
+
+-- Name: device_agent_credentials device_agent_credentials_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_credentials
+    ADD CONSTRAINT device_agent_credentials_pkey PRIMARY KEY (id);
+
+
+-- Name: device_agent_credentials device_agent_credentials_token_hash_key; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_credentials
+    ADD CONSTRAINT device_agent_credentials_token_hash_key UNIQUE (token_hash);
+
+
+-- Name: device_agent_enrollments device_agent_enrollments_code_hash_key; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_enrollments
+    ADD CONSTRAINT device_agent_enrollments_code_hash_key UNIQUE (code_hash);
+
+
+-- Name: device_agent_enrollments device_agent_enrollments_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_enrollments
+    ADD CONSTRAINT device_agent_enrollments_pkey PRIMARY KEY (id);
+
+
+-- Name: device_agent_enrollments device_agent_enrollments_request_id_key; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_enrollments
+    ADD CONSTRAINT device_agent_enrollments_request_id_key UNIQUE (request_id);
+
+
+-- Name: device_agent_events device_agent_events_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_events
+    ADD CONSTRAINT device_agent_events_pkey PRIMARY KEY (id);
+
+
+-- Name: device_agent_observations device_agent_observations_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_observations
+    ADD CONSTRAINT device_agent_observations_pkey PRIMARY KEY (agent_id, device_serial);
+
+
+-- Name: device_agent_policies device_agent_policies_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_policies
+    ADD CONSTRAINT device_agent_policies_pkey PRIMARY KEY (agent_id);
+
+
+-- Name: device_agent_requests device_agent_requests_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_requests
+    ADD CONSTRAINT device_agent_requests_pkey PRIMARY KEY (agent_id, operation, request_id);
+
+
+-- Name: device_agent_revisions device_agent_revisions_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_revisions
+    ADD CONSTRAINT device_agent_revisions_pkey PRIMARY KEY (agent_id, version);
+
+
+-- Name: device_agent_shops device_agent_shops_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_shops
+    ADD CONSTRAINT device_agent_shops_pkey PRIMARY KEY (agent_id, shop_pk);
+
+
+-- Name: device_agent_tickets device_agent_tickets_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_tickets
+    ADD CONSTRAINT device_agent_tickets_pkey PRIMARY KEY (ticket_hash);
+
+
+-- Name: device_agents device_agents_installation_id_key; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agents
+    ADD CONSTRAINT device_agents_installation_id_key UNIQUE (installation_id);
+
+
+-- Name: device_agents device_agents_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agents
+    ADD CONSTRAINT device_agents_pkey PRIMARY KEY (id);
+
+
+-- Name: device_routes device_routes_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_routes
+    ADD CONSTRAINT device_routes_pkey PRIMARY KEY (device_serial);
 
 
 -- Name: daily_actions uq_daily_action_logical; Type: CONSTRAINT; Schema: publishing; Owner: -
@@ -5304,6 +5740,24 @@ ALTER TABLE ONLY publishing.daily_event_outbox
 
 ALTER TABLE ONLY publishing.daily_events
     ADD CONSTRAINT uq_daily_event_sequence UNIQUE (action_id, sequence);
+
+
+-- Name: daily_inventory_items uq_daily_inventory_path; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_inventory_items
+    ADD CONSTRAINT uq_daily_inventory_path UNIQUE (batch_id, shop_pk, source_id, relative_path);
+
+
+-- Name: daily_inventory_items uq_daily_inventory_task; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_inventory_items
+    ADD CONSTRAINT uq_daily_inventory_task UNIQUE (task_id);
+
+
+-- Name: daily_inventory_items uq_daily_inventory_video; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_inventory_items
+    ADD CONSTRAINT uq_daily_inventory_video UNIQUE (batch_id, shop_pk, product_id, video_index);
 
 
 -- Name: daily_notifications uq_daily_notification_dedupe; Type: CONSTRAINT; Schema: publishing; Owner: -
@@ -5809,6 +6263,11 @@ CREATE INDEX IF NOT EXISTS component_by_code ON finance_next.settlement_componen
 -- Name: payouts_shop_paid; Type: INDEX; Schema: finance_next; Owner: -
 
 CREATE INDEX IF NOT EXISTS payouts_shop_paid ON finance_next.payouts USING btree (shop_pk, paid_at DESC);
+
+
+-- Name: shop_fee_rate_estimates_shop_pk_calculated_at_idx; Type: INDEX; Schema: finance_next; Owner: -
+
+CREATE INDEX IF NOT EXISTS shop_fee_rate_estimates_shop_pk_calculated_at_idx ON finance_next.shop_fee_rate_estimates USING btree (shop_pk, calculated_at);
 
 
 -- Name: stmt_payout; Type: INDEX; Schema: finance_next; Owner: -
@@ -6331,9 +6790,29 @@ CREATE INDEX IF NOT EXISTS ix_daily_actions_queued ON publishing.daily_actions U
 CREATE INDEX IF NOT EXISTS ix_daily_device_control_expires_at ON publishing.daily_device_control_leases USING btree (expires_at);
 
 
+-- Name: ix_daily_device_status; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_daily_device_status ON publishing.daily_video_tasks USING btree (batch_id, shop_pk, device_serial, publish_status);
+
+
 -- Name: ix_daily_event_outbox_pending; Type: INDEX; Schema: publishing; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_daily_event_outbox_pending ON publishing.daily_event_outbox USING btree (id) WHERE (published_at IS NULL);
+
+
+-- Name: ix_daily_inventory_order; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_daily_inventory_order ON publishing.daily_inventory_items USING btree (batch_id, shop_pk, product_order, video_index);
+
+
+-- Name: ix_device_agent_observations_device_serial; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_device_agent_observations_device_serial ON publishing.device_agent_observations USING btree (device_serial);
+
+
+-- Name: ix_device_agent_observations_observed_at; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_device_agent_observations_observed_at ON publishing.device_agent_observations USING btree (observed_at);
 
 
 -- Name: ix_publishing_daily_actions_batch_id; Type: INDEX; Schema: publishing; Owner: -
@@ -6369,6 +6848,11 @@ CREATE INDEX IF NOT EXISTS ix_video_publish_history ON publishing.video_publish_
 -- Name: ix_video_publish_queue; Type: INDEX; Schema: publishing; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_video_publish_queue ON publishing.video_publish_tasks USING btree (next_attempt_at, queued_at, id) WHERE ((status = 'pending'::text) AND (stage = ANY (ARRAY['queued'::text, 'waiting_device'::text])));
+
+
+-- Name: uq_agent_live_credential; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_agent_live_credential ON publishing.device_agent_credentials USING btree (agent_id) WHERE (revoked_at IS NULL);
 
 
 -- Name: uq_daily_active_hold; Type: INDEX; Schema: publishing; Owner: -
@@ -6604,6 +7088,11 @@ CREATE OR REPLACE TRIGGER trg_finance_settlement_statements_touch BEFORE UPDATE 
 -- Name: settlement_transactions trg_finance_settlement_transactions_touch; Type: TRIGGER; Schema: finance; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_finance_settlement_transactions_touch BEFORE UPDATE ON finance.settlement_transactions FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: shop_fee_rate_estimates trg_next_shop_fee_rate_estimates_touch; Type: TRIGGER; Schema: finance_next; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_next_shop_fee_rate_estimates_touch BEFORE UPDATE ON finance_next.shop_fee_rate_estimates FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
 -- Name: shipments trg_fulfillment_shipments_touch; Type: TRIGGER; Schema: fulfillment; Owner: -
@@ -7218,6 +7707,12 @@ ALTER TABLE ONLY finance_next.settlement_transactions
     ADD CONSTRAINT settlement_transactions_statement_version_id_currency_fkey FOREIGN KEY (statement_version_id, currency) REFERENCES finance_next.settlement_statements(id, currency);
 
 
+-- Name: shop_fee_rate_estimates shop_fee_rate_estimates_shop_pk_fkey; Type: FK CONSTRAINT; Schema: finance_next; Owner: -
+
+ALTER TABLE ONLY finance_next.shop_fee_rate_estimates
+    ADD CONSTRAINT shop_fee_rate_estimates_shop_pk_fkey FOREIGN KEY (shop_pk) REFERENCES commerce.shops(id) ON DELETE CASCADE;
+
+
 -- Name: shipments shipments_raw_record_id_fkey; Type: FK CONSTRAINT; Schema: fulfillment; Owner: -
 
 ALTER TABLE ONLY fulfillment.shipments
@@ -7506,6 +8001,18 @@ ALTER TABLE ONLY publishing.daily_holds
     ADD CONSTRAINT daily_holds_source_action_id_fkey FOREIGN KEY (source_action_id) REFERENCES publishing.daily_actions(id) ON DELETE RESTRICT;
 
 
+-- Name: daily_inventory_items daily_inventory_items_batch_id_shop_pk_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_inventory_items
+    ADD CONSTRAINT daily_inventory_items_batch_id_shop_pk_fkey FOREIGN KEY (batch_id, shop_pk) REFERENCES publishing.daily_shop_runs(batch_id, shop_pk) ON DELETE RESTRICT;
+
+
+-- Name: daily_inventory_items daily_inventory_items_task_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_inventory_items
+    ADD CONSTRAINT daily_inventory_items_task_id_fkey FOREIGN KEY (task_id) REFERENCES publishing.daily_video_tasks(id) ON DELETE RESTRICT;
+
+
 -- Name: daily_notifications daily_notifications_event_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_notifications
@@ -7530,10 +8037,94 @@ ALTER TABLE ONLY publishing.daily_resource_leases
     ADD CONSTRAINT daily_resource_leases_execution_session_id_fkey FOREIGN KEY (execution_session_id) REFERENCES publishing.daily_execution_sessions(id) ON DELETE RESTRICT;
 
 
+-- Name: daily_shop_runs daily_shop_runs_batch_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_shop_runs
+    ADD CONSTRAINT daily_shop_runs_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES publishing.daily_batches(id) ON DELETE RESTRICT;
+
+
+-- Name: daily_shop_runs daily_shop_runs_shop_pk_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.daily_shop_runs
+    ADD CONSTRAINT daily_shop_runs_shop_pk_fkey FOREIGN KEY (shop_pk) REFERENCES commerce.shops(id) ON DELETE RESTRICT;
+
+
 -- Name: daily_video_tasks daily_video_tasks_batch_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
 
 ALTER TABLE ONLY publishing.daily_video_tasks
     ADD CONSTRAINT daily_video_tasks_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES publishing.daily_batches(id) ON DELETE RESTRICT;
+
+
+-- Name: device_agent_acks device_agent_acks_agent_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_acks
+    ADD CONSTRAINT device_agent_acks_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES publishing.device_agents(id) ON DELETE RESTRICT;
+
+
+-- Name: device_agent_credentials device_agent_credentials_agent_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_credentials
+    ADD CONSTRAINT device_agent_credentials_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES publishing.device_agents(id) ON DELETE RESTRICT;
+
+
+-- Name: device_agent_enrollments device_agent_enrollments_agent_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_enrollments
+    ADD CONSTRAINT device_agent_enrollments_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES publishing.device_agents(id) ON DELETE RESTRICT;
+
+
+-- Name: device_agent_observations device_agent_observations_agent_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_observations
+    ADD CONSTRAINT device_agent_observations_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES publishing.device_agents(id) ON DELETE RESTRICT;
+
+
+-- Name: device_agent_policies device_agent_policies_agent_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_policies
+    ADD CONSTRAINT device_agent_policies_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES publishing.device_agents(id) ON DELETE RESTRICT;
+
+
+-- Name: device_agent_requests device_agent_requests_agent_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_requests
+    ADD CONSTRAINT device_agent_requests_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES publishing.device_agents(id) ON DELETE RESTRICT;
+
+
+-- Name: device_agent_revisions device_agent_revisions_agent_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_revisions
+    ADD CONSTRAINT device_agent_revisions_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES publishing.device_agents(id) ON DELETE RESTRICT;
+
+
+-- Name: device_agent_shops device_agent_shops_agent_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_shops
+    ADD CONSTRAINT device_agent_shops_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES publishing.device_agents(id) ON DELETE RESTRICT;
+
+
+-- Name: device_agent_shops device_agent_shops_shop_pk_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_shops
+    ADD CONSTRAINT device_agent_shops_shop_pk_fkey FOREIGN KEY (shop_pk) REFERENCES commerce.shops(id) ON DELETE RESTRICT;
+
+
+-- Name: device_agent_tickets device_agent_tickets_agent_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_agent_tickets
+    ADD CONSTRAINT device_agent_tickets_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES publishing.device_agents(id) ON DELETE RESTRICT;
+
+
+-- Name: device_routes device_routes_agent_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_routes
+    ADD CONSTRAINT device_routes_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES publishing.device_agents(id) ON DELETE RESTRICT;
+
+
+-- Name: device_routes device_routes_shop_pk_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.device_routes
+    ADD CONSTRAINT device_routes_shop_pk_fkey FOREIGN KEY (shop_pk) REFERENCES commerce.shops(id) ON DELETE RESTRICT;
 
 
 -- Name: video_publish_confirmations fk_video_publish_confirmation_task_id; Type: FK CONSTRAINT; Schema: publishing; Owner: -

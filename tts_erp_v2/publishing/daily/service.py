@@ -28,6 +28,7 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyExecutorGrant,
     DailyHold,
     DailyResourceLease,
+    DailyShopRun,
     DailyVideoTask,
 )
 from tts_erp_v2.device_agents.readiness import binding_status
@@ -62,8 +63,10 @@ from tts_erp_v2.publishing.daily.repository import (
     manual_device_busy,
     own_action,
     queue_event,
+    require_legacy,
     try_advisory_lock,
     try_lock_device_slot,
+    worker_scope,
 )
 from tts_erp_v2.publishing.daily.repository import (
     drain_events as _drain_events,
@@ -120,16 +123,61 @@ def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
     aliases = _shop_aliases(session, {row.shop_pk for row in rows})
     now = database_now(session)
     statuses = binding_status(session, rows, now, params.get("mayControl") is True)
+    from tts_erp_v2.db.models.publishing_daily import DailyDeviceControlLease
+
+    from .device_control import _config
+
+    try:
+        _config()
+        bridge = True
+    except DailyError:
+        bridge = False
+    serials = [r.device_serial for r in rows]
+    controlled = set(session.scalars(select(DailyDeviceControlLease.device_serial).where(
+        DailyDeviceControlLease.device_serial.in_(serials), DailyDeviceControlLease.expires_at > now)))
+    leases = {r.resource_key: (r.state, operation, mode) for r, operation, mode in session.execute(
+        select(DailyResourceLease, DailyAction.operation, DailyAction.input["executionMode"].astext).outerjoin(DailyAction, DailyAction.id == DailyResourceLease.action_id)
+        .where(DailyResourceLease.resource_key.in_(["device:" + x for x in serials])))}
+    grants = list(session.scalars(select(DailyExecutorGrant).where(DailyExecutorGrant.enabled.is_(True))))
     items = []
     for row in rows:
         item = _binding_wire(row, aliases.get(row.shop_pk))
         item.update(statuses[row.device_serial])
+        resource = "device:" + row.device_serial
+        state, operation, mode = leases.get(resource, ("idle", None, None))
+        granted = any(row.shop_pk in g.shop_pks and {"precheck_device", "publish_one"}.issubset(g.operations)
+                      and {resource, f"daily-shop:{row.shop_pk}"}.intersection(g.resources) for g in grants)
+        if mode == "inventory_v2" and state != "idle":
+            item.update(canControl=False, canForce=False, controlReason="INVENTORY_BUSY")
+        elif item["transport"] == "legacy" and item["canControl"] and (not bridge or not item["online"]):
+            item.update(canControl=False, controlReason="OFFLINE" if bridge else "DEVICE_BRIDGE_NOT_CONFIGURED")
+        item.update(connectionHost=item.get("agentName"),
+                    canPublish=False, publishAuthorized=bool(granted), currentOperation=operation,
+                    resourceState="remote" if row.device_serial in controlled else state,
+                    publishReason="UNAUTHORIZED" if not granted else "PRECHECK_REQUIRED")
         items.append(item)
     return {"items": items, "serverTime": iso(now)}
 
 
 def report_device_presence(session: Session, actor: str, params: dict) -> dict:
     return presence_report(session, actor, params)
+
+
+def _binding_runs(session: Session) -> list[DailyShopRun]:
+    return list(session.scalars(select(DailyShopRun).join(DailyBatch, DailyBatch.id == DailyShopRun.batch_id)
+                .where(DailyBatch.phase != "complete", DailyShopRun.closed_at.is_(None))
+                .order_by(DailyShopRun.batch_id, DailyShopRun.shop_pk)
+                .with_for_update(of=DailyShopRun).execution_options(populate_existing=True)))
+
+
+def _block_device(runs: list[DailyShopRun], binding: DailyDeviceBinding, reason: str, now) -> None:
+    serial = binding.device_serial
+    for run in runs:
+        if (run.shop_pk == binding.shop_pk and serial not in run.device_blocks
+                and any(d["deviceSerial"] == serial for d in (run.plan_snapshot or {}).get("devices", []))):
+            run.device_blocks = {**run.device_blocks, serial: {
+                "code": reason, "at": iso(now), "bindingVersion": binding.version, "operation": reason}}
+            run.row_version += 1
 
 
 def upsert_device_binding(session: Session, actor: str, params: dict) -> dict:
@@ -151,6 +199,7 @@ def upsert_device_binding(session: Session, actor: str, params: dict) -> dict:
         raise DailyError("EXPECTED_VERSION_REQUIRED", 422)
 
     def execute() -> dict:
+        runs = _binding_runs(session)
         advisory_lock(session, f"device-binding:{serial}")
         if session.get(ChannelAccount, shop) is None:
             raise DailyError("SHOP_NOT_FOUND", 422)
@@ -179,6 +228,8 @@ def upsert_device_binding(session: Session, actor: str, params: dict) -> dict:
             )
             session.add(row)
         else:
+            if row.shop_pk != shop or not enabled:
+                _block_device(runs, row, "REBOUND" if row.shop_pk != shop else "DISABLED", database_now(session))
             row.deleted_at = None
             row.shop_pk, row.machine_label, row.machine_index = shop, label, index
             row.enabled, row.updated_by = enabled, actor
@@ -232,6 +283,7 @@ def delete_device_bindings(session: Session, actor: str, params: dict) -> dict:
     items = _delete_items(params)
 
     def execute() -> dict:
+        runs = _binding_runs(session)
         for serial, _ in items:
             advisory_lock(session, f"device-binding:{serial}")
         rows = []
@@ -244,6 +296,7 @@ def delete_device_bindings(session: Session, actor: str, params: dict) -> dict:
             rows.append(row)
         deleted_at = database_now(session)
         for row in rows:
+            _block_device(runs, row, "DELETED", deleted_at)
             row.deleted_at, row.enabled, row.updated_by = deleted_at, False, actor
             row.version += 1
         session.flush()
@@ -362,20 +415,29 @@ def _shanghai_today() -> date:
     return datetime.now(ZoneInfo("Asia/Shanghai")).date()
 
 
+def inventory_flags() -> tuple[bool, bool]:
+    import os
+
+    enabled = os.getenv("DAILY_INVENTORY_ENABLED") == "1"
+    return enabled, enabled and os.getenv("DAILY_INVENTORY_SUBMIT") == "1"
+
+
 def _day_batch(session: Session, day: date, actor: str, *, policy_version: str = "v1",
                self_reported: bool = False) -> DailyBatch:
     """Return the workflow's root batch for one day, creating it once."""
     condition = (DailyBatch.workflow_key == WORKFLOW_KEY, DailyBatch.business_date == day,
                  DailyBatch.deleted_at.is_(None))
-    batch = session.scalar(select(DailyBatch).where(*condition))
-    if batch is not None:
-        if batch.policy_version != policy_version:
-            raise DailyError("FROZEN_POLICY_CONFLICT")
-        return batch
     advisory_lock(session, f"batch:{WORKFLOW_KEY}:{day.isoformat()}")
     batch = session.scalar(select(DailyBatch).where(*condition))
     if batch is not None:
+        require_legacy(batch)
+        if batch.policy_version != policy_version:
+            raise DailyError("FROZEN_POLICY_CONFLICT")
         return batch
+    if session.scalar(select(DailyBatch.id).where(
+        *condition[:2], DailyBatch.policy.op("?")("executionMode")
+    ).limit(1)):
+        raise DailyError("EXECUTION_MODE_CONFLICT")
     policy = {**DEFAULT_POLICY, **({"selfReported": True} if self_reported else {})}
     batch = DailyBatch(workflow_key=WORKFLOW_KEY, business_date=day, timezone="Asia/Shanghai",
                        policy_version=policy_version, policy=policy, created_by=actor)
@@ -393,6 +455,8 @@ def create_batch(session: Session, actor: str, params: dict) -> dict:
     path (kept for historical batches and their tests). New publishers never
     send one: they declare each video at send time.
     """
+    if "executionMode" in params or "executionMode" in (params.get("policy") or {}):
+        raise DailyError("EXECUTION_MODE_CONFLICT")
     raw = params.get("businessDate")
     if not isinstance(raw, str):
         raise DailyError("INVALID_BUSINESS_DATE", 422)
@@ -574,6 +638,7 @@ def get_batch(session: Session, actor: str, params: dict) -> dict:
     batch = session.get(DailyBatch, identifier(params.get("batchId"), "batchId"))
     if batch is None:
         raise DailyError("BATCH_NOT_FOUND", 404)
+    require_legacy(batch)
     return _summary(session, batch)
 
 
@@ -594,27 +659,36 @@ def register_execution_session(session: Session, actor: str, params: dict) -> di
     token = require_text(params, "sessionToken", max_length=1000)
     if len(token) < 32:
         raise DailyError("SESSION_TOKEN_TOO_SHORT", 422)
-    if str(params.get("protocolVersion", "1")) != "1":
+    protocol = str(params.get("protocolVersion", "1"))
+    if protocol not in {"1", "2"}:
         raise DailyError("UNSUPPORTED_PROTOCOL_VERSION", 422)
+    grant = session.get(DailyExecutorGrant, actor, populate_existing=True, with_for_update={"read": True})
+    if not grant or not grant.enabled:
+        raise DailyError("EXECUTOR_GRANT_REQUIRED", 403)
+    resources, operations, shops = (params.get(k, []) for k in ("resources", "operations", "shopPks"))
+    if not all(isinstance(v, list) for v in (resources, operations, shops)):
+        raise DailyError("INVALID_EXECUTOR_SCOPE", 422)
+    if any(not isinstance(v, str) for v in resources + operations) or any(type(v) is not int for v in shops):
+        raise DailyError("INVALID_EXECUTOR_SCOPE", 422)
+    if protocol == "2":
+        if not inventory_flags()[0]:
+            raise DailyError("INVENTORY_DISABLED", 403)
+        worker_scope(session, grant, resources, shops)
+    elif any(r.startswith("daily-shop:") for r in resources) or not set(resources).issubset(grant.resources):
+        raise DailyError("EXECUTOR_SCOPE_FORBIDDEN", 403)
+    if not set(operations).issubset(grant.operations) or not set(shops).issubset(grant.shop_pks):
+        raise DailyError("EXECUTOR_SCOPE_FORBIDDEN", 403)
+    if not resources or not operations or not shops or not set(operations).issubset(OPERATIONS):
+        raise DailyError("EMPTY_OR_UNSUPPORTED_EXECUTOR_SCOPE", 422)
+    previous = session.scalar(select(DailyExecutionSession).where(
+        DailyExecutionSession.actor == actor, DailyExecutionSession.request_id == params.get("requestId")))
+    if previous and previous.grant_version != grant.version:
+        raise DailyError("EXECUTOR_GRANT_REVOKED", 403)
 
     def execute() -> dict:
-        grant = session.get(DailyExecutorGrant, actor)
-        if grant is None or not grant.enabled:
-            raise DailyError("EXECUTOR_GRANT_REQUIRED", 403)
-        resources = params.get("resources", [])
-        operations = params.get("operations", [])
-        shops = params.get("shopPks", [])
-        if not all(isinstance(v, list) for v in (resources, operations, shops)):
-            raise DailyError("INVALID_EXECUTOR_SCOPE", 422)
-        if any(not isinstance(v, str) for v in resources + operations) or any(type(v) is not int for v in shops):
-            raise DailyError("INVALID_EXECUTOR_SCOPE", 422)
-        if not set(resources).issubset(grant.resources) or not set(operations).issubset(grant.operations) or not set(shops).issubset(grant.shop_pks):
-            raise DailyError("EXECUTOR_SCOPE_FORBIDDEN", 403)
-        if not resources or not operations or not shops or not set(operations).issubset(OPERATIONS):
-            raise DailyError("EMPTY_OR_UNSUPPORTED_EXECUTOR_SCOPE", 422)
         row = DailyExecutionSession(
             actor=actor, request_id=params["requestId"], token_hash=hashlib.sha256(token.encode()).hexdigest(),
-            client_instance=require_text(params, "clientInstance"), protocol_version="1",
+            client_instance=require_text(params, "clientInstance"), protocol_version=protocol,
             resources=sorted(set(resources)), operations=sorted(set(operations)), shop_pks=sorted(set(shops)), grant_version=grant.version,
         )
         session.add(row)
@@ -625,6 +699,10 @@ def register_execution_session(session: Session, actor: str, params: dict) -> di
 
 
 def _expire(session: Session, batch: DailyBatch) -> None:
+    if "executionMode" in batch.policy:
+        from .dispatch_v2 import expire
+        expire(session, batch)
+        return
     now = database_now(session)
     expired = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id, DailyAction.status.in_(["leased"]), DailyAction.lease_expires_at <= now)))
     if not expired:
@@ -717,6 +795,10 @@ def _advance(session: Session, batch: DailyBatch) -> None:
     tracks runs, their per-device closeouts, and terminal bookkeeping. Nothing
     here invents work or decides what should have been published.
     """
+    if "executionMode" in batch.policy:
+        from .dispatch_v2 import sweep
+        sweep(session, batch)
+        return
     if batch.phase == "complete" or batch.deleted_at is not None:
         return
     actions = list(session.scalars(select(DailyAction).where(DailyAction.batch_id == batch.id)))
@@ -803,6 +885,8 @@ def _ineligible_reason(session: Session, action: DailyAction, batch: DailyBatch,
     do can tell "no work" apart from "this store is blocked", without parsing
     batches or reading the database.
     """
+    if "executionMode" in batch.policy:
+        return "EXECUTION_MODE_CONFLICT"
     holds = holds_for_action(session, action)
     if holds:
         return "HOLD:" + ",".join(sorted({hold.kind for hold in holds}))
@@ -885,7 +969,7 @@ def _eligible(session: Session, action: DailyAction, batch: DailyBatch) -> bool:
 
 _REASON_PRIORITY = (
     "RESOURCE_QUARANTINED", "STORE_PRECONDITION_NOT_PASSED", "MANUAL_DEVICE_BUSY",
-    "PUBLISH_WINDOW_CLOSED", "BATCH_LINKING", "RESOURCE_BUSY",
+    "PUBLISH_WINDOW_CLOSED", "RESOURCE_BUSY",
 )
 # Bounded optimistic scan: losers of a race move on instead of retrying the
 # same row, so one poll never walks a whole day's queue.
@@ -921,7 +1005,7 @@ def _ensure_device_work(session: Session, owner: DailyExecutionSession, now) -> 
         ))
         # The runner announces the day itself; an absent or legacy batch is not
         # turned into self-reported work from here.
-        if batch is None or batch.policy.get("selfReported") is not True:
+        if batch is None or "executionMode" in batch.policy or batch.policy.get("selfReported") is not True:
             continue
         if batch.phase == "complete" or batch.deleted_at is not None:
             continue
@@ -962,6 +1046,10 @@ def _ensure_device_work(session: Session, owner: DailyExecutionSession, now) -> 
 
 
 def claim_work(session: Session, actor: str, params: dict) -> dict:
+    from . import dispatch_v2
+
+    if dispatch_v2.is_v2(session, params):
+        return dispatch_v2.claim(session, actor, params)
     owner = execution_session(session, actor, params)
 
     def execute() -> dict:
@@ -974,6 +1062,7 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
         if own is not None and own.lease_expires_at and own.lease_expires_at > database_now(session):
             batch = session.get(DailyBatch, own.batch_id)
             assert batch is not None
+            require_legacy(batch)
             return {"status": "action", "action": _action_wire(own, batch), **_time(session)}
 
         blocked: list[dict] = []
@@ -1070,6 +1159,10 @@ def claim_work(session: Session, actor: str, params: dict) -> dict:
 
 
 def heartbeat(session: Session, actor: str, params: dict) -> dict:
+    from . import dispatch_v2
+
+    if dispatch_v2.is_v2(session, params):
+        return dispatch_v2.heartbeat(session, actor, params)
     action, batch, owner = own_action(session, actor, params, for_update=True)
     now = database_now(session)
     resources = lock_resources(session, action.resources)
@@ -1084,6 +1177,10 @@ def heartbeat(session: Session, actor: str, params: dict) -> dict:
 
 
 def authorize_step(session: Session, actor: str, params: dict) -> dict:
+    from . import dispatch_v2
+
+    if dispatch_v2.is_v2(session, params):
+        return dispatch_v2.authorize(session, actor, params)
     execution_session(session, actor, params)
 
     def execute() -> dict:
@@ -1151,10 +1248,11 @@ def _captcha(session: Session, actor: str, action: DailyAction, batch: DailyBatc
         hold = DailyHold(batch_id=batch.id, source_action_id=action.id, kind="captcha", scope_type="device", scope_key=action.device_serial, created_by=actor, facts={"reasonCode": facts.get("reasonCode"), "evidenceRefs": evidence}, last_seen_at=now)
         session.add(hold)
         session.flush()
-        add_event(session, actor=actor, kind="captcha.required", batch_id=batch.id, action_id=action.id, incident_id=hold.id, payload={"incidentId": str(hold.id), "deviceSerial": action.device_serial, "shopPk": action.shop_pk, "reasonCode": facts.get("reasonCode"), "rowVersion": hold.version}, notify=True)
+        add_event(session, actor=actor, kind="captcha.required", batch_id=batch.id, action_id=action.id, incident_id=hold.id, payload={"incidentId": str(hold.id), "deviceSerial": action.device_serial, "shopPk": action.shop_pk, "reasonCode": facts.get("reasonCode"), "rowVersion": hold.version}, notify=batch.policy.get("executionMode") != "inventory_v2")
     else:
         hold.last_seen_at = now
-    batch.control_version += 1
+    if batch.policy.get("executionMode") != "inventory_v2":
+        batch.control_version += 1
     batch.row_version += 1
     action.status = "blocked"
     # The executor must positively report returning to a non-running boundary.
@@ -1169,6 +1267,10 @@ def _captcha(session: Session, actor: str, action: DailyAction, batch: DailyBatc
 
 
 def append_events(session: Session, actor: str, params: dict) -> dict:
+    from . import dispatch_v2
+
+    if dispatch_v2.is_v2(session, params):
+        return dispatch_v2.event(session, actor, params)
     owner = execution_session(session, actor, params)
     event_id = require_text(params, "eventId", max_length=200)
     call = {**params, "requestId": params.get("requestId", event_id)}
@@ -1221,6 +1323,10 @@ def _last_facts(session: Session, action: DailyAction, params: dict) -> dict:
 
 
 def finish_action(session: Session, actor: str, params: dict) -> dict:
+    from . import dispatch_v2
+
+    if dispatch_v2.is_v2(session, params):
+        return dispatch_v2.finish(session, actor, params)
     # Authenticate even a replay. An old session cannot use another session's
     # valid action ID to replay a successful response.
     execution_session(session, actor, params)
@@ -1303,7 +1409,7 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
             if facts.get("verdict") != "published":
                 raise DailyError("PUBLICATION_NOT_VERIFIED")
             # Phone UI can prove publication while exposing no item ID. Keep
-            # the identity unresolved until the strict marker scan supplies it.
+            # the identity unresolved until there is evidence of the item ID.
             platform_id = facts.get("platformVideoId") or video.platform_video_id
             if platform_id is not None:
                 platform_id = published_evidence({**facts, "platformVideoId": platform_id}, video.snapshot, params)
@@ -1383,7 +1489,8 @@ def finish_action(session: Session, actor: str, params: dict) -> dict:
 
 
 def get_action(session: Session, actor: str, params: dict) -> dict:
-    owner = execution_session(session, actor, params)
+    from .dispatch_v2 import is_v2
+    owner = execution_session(session, actor, params, protocol="2" if is_v2(session, params) else "1")
     action = session.get(DailyAction, identifier(params.get("actionId"), "actionId"))
     if action is None:
         raise DailyError("ACTION_NOT_FOUND", 404)
@@ -1457,6 +1564,7 @@ def void_batch(session: Session, actor: str, params: dict) -> dict:
             DailyBatch.id == identifier(params.get("batchId"), "batchId")))
         if batch is None or batch.deleted_at is not None:
             raise DailyError("BATCH_NOT_FOUND", 404)
+        require_legacy(batch)
         if expected != batch.row_version:
             raise DailyError("VERSION_CONFLICT")
         advisory_lock(session, f"batch:{batch.workflow_key}:{batch.business_date.isoformat()}")
@@ -1592,16 +1700,28 @@ def _incident_pair(session: Session, params: dict) -> tuple[DailyHold, DailyBatc
     initial = session.get(DailyHold, hid)
     if initial is None or initial.kind != "captcha" or initial.batch_id is None:
         raise DailyError("INCIDENT_NOT_FOUND", 404)
-    batch = batch_get(session, initial.batch_id)
-    hold = session.scalar(select(DailyHold).where(DailyHold.id == hid).execution_options(populate_existing=True))
+    batch = session.get(DailyBatch, initial.batch_id, with_for_update=True)
+    hold = session.scalar(select(DailyHold).where(DailyHold.id == hid).with_for_update().execution_options(populate_existing=True))
     assert hold is not None
+    if batch.policy.get("executionMode") == "inventory_v2" and type(params.get("rowVersion", params.get("expectedVersion"))) is not int:
+        raise DailyError("EXPECTED_VERSION_REQUIRED", 422)
     _version(params, hold.version)
     if hold.status == "resolved":
         raise DailyError("INCIDENT_ALREADY_RESOLVED")
     return hold, batch
 
 
+def _incident_access(session: Session, actor: str, params: dict) -> None:
+    from .inventory_read import visible
+    hold = session.get(DailyHold, identifier(params.get("incidentId", params.get("holdId")), "incidentId"))
+    if hold and hold.source_action_id:
+        source = session.get(DailyAction, hold.source_action_id)
+        if source and source.input.get("executionMode") == "inventory_v2" and source.shop_pk not in visible(session, actor):
+            raise DailyError("SHOP_SCOPE_FORBIDDEN", 403)
+
+
 def acknowledge_incident(session: Session, actor: str, params: dict) -> dict:
+    _incident_access(session, actor, params)
     def execute() -> dict:
         hold, batch = _incident_pair(session, params)
         if hold.status == "awaiting_human":
@@ -1613,6 +1733,7 @@ def acknowledge_incident(session: Session, actor: str, params: dict) -> dict:
 
 
 def request_recheck(session: Session, actor: str, params: dict) -> dict:
+    _incident_access(session, actor, params)
     def execute() -> dict:
         hold, batch = _incident_pair(session, params)
         if params.get("controlReturned") is not True:
@@ -1624,10 +1745,17 @@ def request_recheck(session: Session, actor: str, params: dict) -> dict:
         source = session.get(DailyAction, hold.source_action_id)
         if source is None:
             raise DailyError("INCIDENT_SOURCE_MISSING")
+        extras = {}
+        if batch.policy.get("executionMode") == "inventory_v2":
+            from .repository import manual_device_busy
+            if manual_device_busy(session, hold.scope_key):
+                raise DailyError("HUMAN_CONTROL_NOT_RETURNED")
+            extras = {"executionMode": "inventory_v2", "expectedAccount": source.input.get("expectedAccount"),
+                      "planHash": source.input.get("planHash")}
         hold.status = "resolution_check_requested"
         hold.requested_by = actor
         hold.version += 1
-        action = enqueue(session, batch=batch, operation="verify_human_resolution", logical_key=f"human:{hold.id}:{hold.version}", shop_pk=source.shop_pk, device_serial=hold.scope_key, resources=[f"device:{hold.scope_key}"], inputs={"incidentId": str(hold.id), "incidentVersion": hold.version, "deviceSerial": hold.scope_key})
+        action = enqueue(session, batch=batch, operation="verify_human_resolution", logical_key=f"human:{hold.id}:{hold.version}", shop_pk=source.shop_pk, device_serial=hold.scope_key, resources=[f"device:{hold.scope_key}"], inputs={**extras, "incidentId": str(hold.id), "incidentVersion": hold.version, "deviceSerial": hold.scope_key})
         hold.recheck_action_id = action.id
         add_event(session, actor=actor, kind="human.recheck_requested", batch_id=batch.id, incident_id=hold.id, payload={"incidentId": str(hold.id), "actionId": str(action.id), "rowVersion": hold.version})
         return {**_hold_wire(hold), **_time(session)}
@@ -1636,7 +1764,12 @@ def request_recheck(session: Session, actor: str, params: dict) -> dict:
 
 def read_events(session: Session, actor: str, params: dict) -> dict:
     advisory_lock(session, "event-stream")
-    query = select(DailyEvent).order_by(DailyEvent.id)
+    from .inventory_read import visible
+    shops = visible(session, actor)
+    v2 = select(DailyBatch.id).where(DailyBatch.policy["executionMode"].astext == "inventory_v2")
+    query = select(DailyEvent).where(or_(DailyEvent.batch_id.is_(None), DailyEvent.batch_id.not_in(v2),
+        DailyEvent.action_id.in_(select(DailyAction.id).where(DailyAction.shop_pk.in_(shops))),
+        DailyEvent.payload["shopPk"].astext.in_([str(k) for k in shops]))).order_by(DailyEvent.id)
     try:
         raw_cursor = params.get("cursor")
         cursor = 0 if raw_cursor is None else int(raw_cursor)
@@ -1662,6 +1795,11 @@ def retry_eligible(session: Session, actor: str, params: dict) -> dict:
 
 def reconcile_action(session: Session, actor: str, params: dict) -> dict:
     """Operator evidence gate; API exposes this only to the recovery role/readwrite."""
+    from .dispatch_v2 import reconcile
+    target = session.get(DailyAction, identifier(params.get("actionId")))
+    if target and target.input.get("executionMode") == "inventory_v2":
+        return reconcile(session, actor, params)
+
     def execute() -> dict:
         action, batch = action_get(session, params.get("actionId"))
         if action.status not in {"orphaned", "blocked", "settled"}:

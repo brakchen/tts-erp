@@ -24,7 +24,7 @@
 从 ERP 读取当前执行授权与动作；没有工作时按 retryAfterSeconds 结束，等待 harness 下次唤醒。
 只执行服务端领取的动作，使用冻结输入、会话 token、ownerGeneration、inputHash 和 controlVersion。
 按 skill 的持久 journal 和心跳流程执行；不可逆动作前必须取得步骤许可。
-若上次结果不确定，先查询原 action 和 journal，不重复提交发布或挂链创建。
+若上次结果不确定，先查询原 action 和 journal，不重复提交发布。
 验证码只上报证据并停止该设备，由人工处理。ack 不代表已解决。
 人工申请复查后只执行系统返回的 verify_human_resolution；不能凭聊天“好了”自行解锁。
 汇报 ERP 返回的逐维度统计、人工事项和下一步；不要把 submitted 算成 publishedVerified。
@@ -40,18 +40,16 @@
 | 对象 | 切换修改 |
 |---|---|
 | `.minimax` 中每日各店发布 cron prompt | 替换为统一 skill 入口，删除分配/日期/tag/三轮循环/设备恢复的自行决策；先禁用旧直接执行 cron，保留历史 |
-| 每日挂链 cron prompt | 领取系统的 scan/link/verify，不按当天目录自行开始整店挂链；已创建结果未知只能查读 |
 | 原手机发布 skill | 将可复用单视频动作放入受许可适配器；领取、租约和完成统计归统一 skill/API |
-| 原挂链 skill | 保留店铺识别与核对知识，创建操作只允许 create_once；页面读取重试不能包住创建写入 |
 | `.minimax/agents/mavis/memory/MEMORY.md` 及真正加载的相关 memory | 删除冲突的调度、设备绑定、运行中状态和恢复轮数副本；只保留系统入口、人工流程及已验证的操作知识 |
 | 历史 session、逐日归档与原始日志 | 保留只读，不批量重写成新系统历史，也不把未知项导入为待发 |
 
 ## Memory 最小替换段
 
 ```text
-每日 TikTok 发布与挂链以 tts-erp 每日发布控制台为任务真相源。
+每日 TikTok 发布以 tts-erp 每日发布控制台为任务真相源。
 执行入口为 tiktok-daily-executor skill；harness 定时唤醒后先查询 ERP。
-设备/账号/分配/发布和挂链状态/补发预算/验证码 hold 不在 memory 保存活动副本。
+设备/账号/分配/发布状态/补发预算/验证码 hold 不在 memory 保存活动副本。
 验证码必须人工处理，用户在页面交还控制并请求复查后，由系统允许的复查动作判定。
 交接只记录 batchId、incidentId、证据位置和系统页面链接；下次以最新服务器事实为准。
 ```
@@ -62,4 +60,4 @@
 
 先按 [rollout.md](rollout.md) 排空旧任务并记录禁用的 cron/job 标识，再安装完整 skill 包和配置两种 harness 入口。线上 `.minimax` 文件、实际加载副本、用户 webhook 与真机验收均是外部步骤；仓库中这些文档不是它们已变更的证据。
 
-长会话交接记录采用 `业务日期 / batchId / 最近核对时间 / 未解决 incidentId / 原 actionId / 私有 journal 位置 / 证据归档位置 / 下一次唤醒条件`。新会话先读取 ERP，再核验本地未回传收据。任务汇报逐项列出计划、提交待确认、平台确认、挂链确认、音乐例外、收尾及人工阻塞；`complete`、`partial`、仍在途分开，不用“程序退出正常”替代业务结论。历史事故的日期、设备、证据和修复版本继续保留在归档中，活动记忆只指向现行合同与未完成事项。
+长会话交接记录采用 `业务日期 / batchId / 最近核对时间 / 未解决 incidentId / 原 actionId / 私有 journal 位置 / 证据归档位置 / 下一次唤醒条件`。新会话先读取 ERP，再核验本地未回传收据。任务汇报逐项列出计划、提交待确认、平台确认、音乐例外、收尾及人工阻塞；`complete`、`partial`、仍在途分开，不用“程序退出正常”替代业务结论。历史事故的日期、设备、证据和修复版本继续保留在归档中，活动记忆只指向现行合同与未完成事项。
