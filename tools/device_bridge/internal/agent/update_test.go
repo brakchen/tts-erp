@@ -29,4 +29,7 @@ func TestUpdateClaim(t *testing.T) {
 	if !claim() || claim() || c.idle(time.Now()) {
 		t.Fatal("maintenance must exclude concurrent claims")
 	}
+	if _, e := c.handle(context.Background(), localapi.Request{Op: "pause"}); e == nil || e.Error() != "AGENT_UPDATING" {
+		t.Fatal("configuration changed during activation")
+	}
 }

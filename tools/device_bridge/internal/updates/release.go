@@ -127,6 +127,12 @@ func (m Metadata) Extract(data []byte, dir string) error {
 	if err = os.Mkdir(dir, 0755); err != nil {
 		return err
 	}
+	// Only clean up the directory exclusively created above.
+	defer func() {
+		if err != nil {
+			os.RemoveAll(dir)
+		}
+	}()
 	for n, b := range files {
 		p := filepath.Join(dir, n)
 		if err = os.MkdirAll(filepath.Dir(p), 0755); err != nil {

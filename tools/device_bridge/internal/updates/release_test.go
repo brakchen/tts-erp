@@ -77,3 +77,35 @@ func TestBuiltPackage(t *testing.T) {
 		t.Fatal("corrupted archive accepted")
 	}
 }
+
+func TestInterruptedSwitch(t *testing.T) {
+	root := t.TempDir()
+	j := Journal{ID: "attempt", Previous: filepath.Join(root, "versions", "previous"), Target: filepath.Join(root, "versions", "new"), Sequence: 200000018}
+	for _, powerLoss := range []bool{false, true} {
+		var calls []string
+		activate := func(dir string, base Journal) bool {
+			calls = append(calls, dir)
+			return dir == j.Previous
+		}
+		if powerLoss {
+			if j.Save(root) != nil {
+				t.Fatal("write failed")
+			}
+			restart, err := Read(root)
+			if err != nil || restart.Result != "" {
+				t.Fatal("missing pending journal")
+			}
+			restart.Recover(root, activate)
+		} else {
+			j.Switch(root, activate)
+		}
+		result, err := Read(root)
+		if err != nil || result.Result != "已回退" || result.Sequence != j.Sequence || calls[len(calls)-1] != j.Previous {
+			t.Fatal(result)
+		}
+	}
+	j.Switch(root, func(dir string, base Journal) bool { return dir == j.Target })
+	if result, err := Read(root); err != nil || result.Result != "已更新" {
+		t.Fatal(result)
+	}
+}

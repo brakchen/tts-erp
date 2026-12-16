@@ -120,16 +120,6 @@ func login(dir string) bool {
 	defer run.Close()
 	return run.SetStringValue(name, "\""+filepath.Join(dir, "tray.exe")+"\" --background") == nil
 }
-func restore(s *mgr.Service, root string, j updates.Journal) {
-	if filepath.Dir(j.Previous) != filepath.Join(root, "versions") {
-		return
-	}
-	j.Result = "恢复失败"
-	if (healthy(s, j.Previous, j) || activate(s, j.Previous, j)) && login(j.Previous) {
-		j.Result = "已回退"
-	}
-	j.Save(root)
-}
 func main() {
 	exe, e := os.Executable()
 	if e != nil {
@@ -171,8 +161,22 @@ func main() {
 	if !strings.EqualFold(filepath.Dir(current), filepath.Join(root, "versions")) {
 		return
 	}
+	activateDir := func(dir string, j updates.Journal) bool {
+		if dir == j.Previous && healthy(s, dir, j) {
+			return login(dir)
+		}
+		return activate(s, dir, j) && login(dir)
+	}
 	if recovering {
-		restore(s, root, j)
+		if current != j.Target && current != j.Previous {
+			return
+		}
+		if j.Result == "恢复失败" {
+			if st, err := s.Query(); err != nil || st.State != svc.Stopped {
+				return
+			}
+		}
+		j.Recover(root, activateDir)
 		return
 	}
 	if _, e = os.Stat(filepath.Join(current, "SHA256SUMS.p7s")); e != nil {
@@ -207,22 +211,16 @@ func main() {
 		j.Save(root)
 		return
 	}
-	var confirmed updates.Envelope
-	if !call("update.claim", &confirmed) || !bytes.Equal(confirmed.Body, pending.Body) {
+	var confirmed struct {
+		Release      updates.Envelope
+		LocalVersion int64
+		Paused       bool
+		AgentID      string
+	}
+	if !call("update.claim", &confirmed) || !bytes.Equal(confirmed.Release.Body, pending.Body) || confirmed.AgentID != state.AgentID {
 		os.RemoveAll(next)
 		return
 	}
-	if j.Save(root) != nil {
-		return
-	}
-	if !activate(s, next, j) || !login(next) {
-		restore(s, root, j)
-		return
-	}
-	if os.WriteFile(filepath.Join(root, "previous.txt"), []byte(current), 0644) != nil {
-		restore(s, root, j)
-		return
-	}
-	j.Result = "已更新"
-	j.Save(root)
+	j.LocalVersion, j.Paused = confirmed.LocalVersion, confirmed.Paused
+	j.Switch(root, activateDir)
 }

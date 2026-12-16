@@ -17,6 +17,10 @@ import (
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/updates"
 )
 
+func switchPending() bool {
+	j := updates.Installed()
+	return j.ID != "" && j.Result == ""
+}
 func updateResult() (string, string) { j := updates.Installed(); return j.Result, j.ID }
 func blockedUpdate(seq int64) bool   { return updates.Installed().Sequence >= seq }
 

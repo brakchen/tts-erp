@@ -42,3 +42,30 @@ func Installed() Journal {
 	j, _ := Read(filepath.Dir(filepath.Dir(filepath.Dir(exe))))
 	return j
 }
+
+type Activate func(dir string, j Journal) bool
+
+// The unfinished journal is deliberately left durable until the service,
+// login entry and rollback pointer all agree.
+func (j Journal) Switch(root string, activate Activate) {
+	if j.Save(root) != nil {
+		return
+	}
+	if !activate(j.Target, j) || os.WriteFile(filepath.Join(root, "previous.txt"), []byte(j.Previous), 0644) != nil {
+		j.Recover(root, activate)
+		return
+	}
+	j.Result = "已更新"
+	j.Save(root)
+}
+
+func (j Journal) Recover(root string, activate Activate) {
+	if filepath.Dir(j.Previous) != filepath.Join(root, "versions") {
+		return
+	}
+	j.Result = "恢复失败"
+	if activate(j.Previous, j) {
+		j.Result = "已回退"
+	}
+	j.Save(root)
+}

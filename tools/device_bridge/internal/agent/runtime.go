@@ -49,6 +49,12 @@ func Serve(ctx context.Context, dir string) error {
 		c.mu.Unlock()
 		stage := "身份同步"
 		err := m.Resume(ctx)
+		// A network outage during boot must not invalidate the local installation.
+		if id := m.AgentID(); err == nil && len(id) >= 6 {
+			c.mu.Lock()
+			c.MaskedID = "..." + id[len(id)-6:]
+			c.mu.Unlock()
+		}
 		if err == nil && m.Due() {
 			stage = "凭证轮换"
 			err = m.Rotate(ctx)

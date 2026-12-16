@@ -90,6 +90,12 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		return nil, bad
 	}
 	switch r.Op {
+	case "pause", "resume", "settings.set", "device.set", "enroll":
+		if time.Now().Before(c.update.maintenance) || switchPending() {
+			return nil, errors.New("AGENT_UPDATING")
+		}
+	}
+	switch r.Op {
 	case "update.check":
 		c.update.wanted = true
 		return true, nil
@@ -118,7 +124,7 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		}
 		u.maintenance = time.Now().Add(2 * time.Minute)
 		u.ready = nil
-		return pending, nil
+		return map[string]any{"release": pending, "localVersion": c.Local.Version, "paused": c.Local.Paused, "agentId": c.MaskedID}, nil
 	case "status":
 		host, _ := os.Hostname()
 		return map[string]any{"clientVersion": enroll.Version, "updateMessage": c.update.message, "lastCheck": c.update.checked, "state": c.State, "syncError": c.SyncError, "gatewayOnline": c.ChannelID != "", "register": c.Register, "actorLabel": c.Actor, "sessionDevice": c.Serial,
