@@ -18,11 +18,6 @@ import {
 
   type ShopOption,
 } from './contracts';
-import {
-  formatDateRange,
-  timezoneLabel,
-
-} from './format';
 
 function readFailure(error: unknown): string {
   if (!(error instanceof ApiError)) return '网络或响应不可用，请手动重试';
@@ -250,14 +245,10 @@ export default function BiCockpit({ bootstrap }: PageProps) {
                 <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.end} aria-invalid={!!dateError} onClick={openDatePicker} onChange={(event) => { setDraftRange((value) => ({ ...value, end: event.target.value })); setDraftPeriod(null); setDateError(''); }} />
               </TextField>
               <Button isDisabled={retryBlocked} onPress={runQuery}>查询</Button>
-              <p className="ml-auto text-sm text-muted">
-                {!loading && payload ? `${formatDateRange(payload.range.start, payload.range.end)} · ${timezoneLabel(payload.range.timezone, payload.range.timezone_source)}` : '—'}
-              </p>
             </div>
           </Card.Content>
         </Card>
         {!loading && payload && <ForecastSources value={payload.sources} quality={payload.forecast_quality} />}
-        {payload?.historyAt && <small>历史数据更新于 {new Date(payload.historyAt).toLocaleString()}</small>}
         <ComparisonTable data={payload?.comparison} loading={loading} failed={!!error} shopPk={shopPk} />
 
         <div aria-busy={loading} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-6">
@@ -267,8 +258,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
             <Card>
               <Card.Header>
                 <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">每日趋势</Card.Title>
-                <Card.Description>玫红色虚线为预测净利，按订单创建日统计，结算后更新为实际利润。空心菱形表示部分汇总，当日订单均无法估值时断线。悬停可查看覆盖率和补估单量。</Card.Description>
-                <Card.Description>{formatDateRange(payload.range.start, payload.range.end)} · {timezoneLabel(payload.range.timezone, payload.range.timezone_source)} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与金额范围</Card.Description>
               </Card.Header>
               <Card.Content><CockpitTrend rows={payload.series} /></Card.Content>
             </Card>
@@ -281,7 +270,6 @@ export default function BiCockpit({ bootstrap }: PageProps) {
                 <Button size="sm" variant="ghost" isDisabled={retryBlocked || (!roi && !roiError)}
                   onPress={() => setRoiRetry(v => v + 1)}>刷新 ROI</Button>
               </div>
-              {roi && <Card.Description>{formatDateRange(roi.range.start, roi.range.end)} · {timezoneLabel(roi.range.timezone, roi.range.timezone_source)}{roi.calculatedAt && ` · 更新于 ${new Date(roi.calculatedAt).toLocaleString()}`} · 点击图例可隐藏或显示曲线 · 滚轮或拖动滑块可缩放日期与 ROI 范围</Card.Description>}
             </Card.Header>
             <Card.Content>{roi ? <CockpitRoiTrend rows={roi.series} /> : <div aria-busy={!roiError} className="min-h-48">—</div>}</Card.Content>
           </Card>

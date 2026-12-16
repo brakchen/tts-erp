@@ -90,7 +90,6 @@ export function ComparisonTable({ data, shopPk, loading, failed, rowCount = 4 }:
     <div aria-busy={loading} className="grid min-w-0 gap-3">
       {loading || failed ? <ComparisonSkeleton rowCount={rowCount} isLoading={loading} /> : data && rows.length === 0 && <p>当前没有可展示的店铺</p>}
       {!loading && data && rows.length > 0 && <>
-        <p className="text-sm text-muted">{forecastProfitNote}</p>
         <div className="erp-table erp-table-scroll" tabIndex={0} role="region" aria-label="店铺经营对比表格滚动区域">
           <table className="w-full whitespace-nowrap text-center text-sm tabular-nums">
             <caption className="sr-only">店铺各项指标的本期值</caption>

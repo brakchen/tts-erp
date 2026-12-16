@@ -71,6 +71,9 @@ They must not determine eligibility, severity, state, threshold matches, sample 
 
 Read [`docs/guides/frontend-development.md`](docs/guides/frontend-development.md) before frontend work: free/open-source HeroUI first, one shared navigation/Header/Footer/application shell, page-specific content may be customized, minimal styling instead of deep component overrides. Use `frontend/src/app/` and `frontend/src/pages/` for the current React implementation.
 
+- 采集状态、覆盖率、缺失数量、数据时间和汇总范围等事实文案，必须先核对当前 API 处理器、响应契约和本次响应字段，只渲染后端提供的事实。禁止凭字段名、历史文档、示例数据或猜测补写「未采集」「无数据」「已完整」等状态；同页已有相反事实时不得保留冲突文案。改为 Toast、抽屉或弹窗不改变事实来源。
+- 正文只保留完成当前任务所需的短文案，避免重复展示公式、时间范围和操作说明。非关键状态提示复用共享 Toast，不为同一结果叠加多个提示。
+
 ### 核实现行行为
 
 - 页面以 `accounts/pages.py` 的 `navigation_pages`、`accounts/route_pages.py`、`access/_policy.py` 和实际挂载的路由为准（均在 `tts_erp_v2/` 下）。兼容跳转、插件权限与历史授权记录不能直接计为菜单。
