@@ -258,12 +258,10 @@ def _test_account_transactions(
 # ─── Existing happy-path coverage (updated to new endpoints) ───────
 
 
-@pytest.mark.parametrize("parallel", [False, True])
-def test_finance_payouts_statements_transactions_components(db_session, monkeypatch, parallel) -> None:
+def test_finance_payouts_statements_transactions_components(db_session) -> None:
     from scripts.oneoff_seed_finance_next import seed
     from tts_erp_v2.analytics.finance.acceptance import audit
 
-    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1" if parallel else "0")
     account = _make_account(db_session)
     proxy = FakeProxy(
         payouts_pages=[{"code": 0, "data": {"payments": [_payout_payload("PAY1")]}}],
@@ -326,18 +324,10 @@ def test_finance_payouts_statements_transactions_components(db_session, monkeypa
     assert len(components) == 1
     assert components[0].component_code == "FEE"
     assert components[0].amount == pytest.approx(2.50)
-    counts = audit(db_session, (account.id,))["counts"]
-    assert counts["statements"] == int(parallel)
-    if not parallel:
-        assert seed(db_session)["candidate_statements"] == 1
-        assert audit(db_session, (account.id,))["counts"] == counts
-        seed(db_session, apply=True)
-        from tts_erp_v2.analytics.finance.queries import Scope, query
-        assert query(db_session, "statement_check", Scope((account.id,))).one().check_state == "UNVERIFIED"
-    assert seed(db_session, apply=True)["candidate_statements"] == 0
     assert audit(db_session, (account.id,))["counts"] == {
-        "payouts": 1, "statements": 1, "transactions": int(parallel), "components": int(parallel)
+        "payouts": 1, "statements": 1, "transactions": 1, "components": 1
     }
+    assert seed(db_session, apply=True)["candidate_statements"] == 0
 
 
 def test_finance_zero_amount_component_written(db_session) -> None:
@@ -1251,6 +1241,7 @@ def test_finance_raw_records_deduped_and_hashed(db_session) -> None:
             db_session.execute(
                 select(RawRecord).where(
                     RawRecord.endpoint.like(endpoint_like),
+                    RawRecord.endpoint.not_like("finance_next/%"),
                     RawRecord.external_id == ext,
                 )
             ).scalars()
@@ -1283,6 +1274,17 @@ def test_finance_raw_records_deduped_and_hashed(db_session) -> None:
     ).scalar_one()
     assert payout.amount == pytest.approx(123_456)
     assert payout.raw_record_id == payout_rows[0].id
+    # Always-on dual write keeps its own deduped raw rows under finance_next/.
+    for like in ("finance_next/%/statements", "finance_next/%statement_transactions%"):
+        rows = list(
+            db_session.execute(
+                select(RawRecord).where(
+                    RawRecord.endpoint.like(like),
+                    RawRecord.external_id.in_(("STM_R1", "TXN_R1")),
+                )
+            ).scalars()
+        )
+        assert len(rows) == 1
 
 
 
@@ -1665,8 +1667,7 @@ def test_finance_center_parent_scopes(db_session):
     assert stale.value.status_code == 409
 
 
-def test_parallel_requires_transaction_list(monkeypatch):
-    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
+def test_transactions_require_transaction_list():
     pages = iter([{"code": 0, "data": {"statement_transactions": [{"id": "TEST_TX"}],
                                       "next_page_token": "more"}},
                   {"code": 0, "data": {}}])
@@ -1678,8 +1679,7 @@ def test_parallel_requires_transaction_list(monkeypatch):
         ))
 
 
-def test_parallel_bad_recheck_does_not_block_next(db_session, monkeypatch):
-    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
+def test_bad_recheck_does_not_block_next(db_session) -> None:
     shop = _make_account(db_session).id
     headers = [_statement_payload(f"TEST_SCAN_{i}") for i in range(2)]
     ids = [finance_job._save_statement_header(
@@ -1950,13 +1950,12 @@ def test_finance_reissued_statement_keeps_details_from_second_id(db_session) -> 
     ) == 0
 
 
-def test_finance_job_stores_reissued_statement_once(db_session, monkeypatch) -> None:
+def test_finance_job_stores_reissued_statement_once(db_session) -> None:
     """The job writes one statement (both schemas) for two upstream ids."""
     from sqlalchemy import text
 
     from tts_erp_v2.analytics.finance.queries import Scope, query
 
-    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
     account = _make_account(db_session)
     bill = {
         **_statement_payload("TEST_STMT_FIRST", payment_id="PAY_R1"),
