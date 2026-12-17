@@ -20,6 +20,7 @@
 .fc h3 {
   font-size: 16px;
   font-weight: 620;
+  overflow-wrap: anywhere;
 }
 .fc small,
 .fc-muted {
