@@ -20,7 +20,7 @@ Zabbix 继续拥有失联、业务停滞、事件去重、恢复和飞书通知�
 
 1. 按授权在 Zabbix 导入 [TTS Monitor 模板](zabbix-monitor.yaml)，关闭「删除缺失」。确认服务账号、主机组和允许来源。
 2. 通过 `GET /v2/commerce/channel-accounts?view=management&platform=tiktok&source=monitor` 核对登记店铺。首次遥测由 ERP 创建或匹配主机。确认技术名称与 Seller ID 对应。
-3. 检查 ERP 返回状态、Zabbix 对应项的接收时间与告警动作。浏览器不配置 Zabbix Token。旧公网直连网关以及 HP desk 上的服务重启步骤见[历史记录](../../archive/2026-12-15/plugins/monitor/zabbix-https-cutover.md)。
+3. 检查 ERP 返回状态、Zabbix 对应项的接收时间与告警动作。浏览器不配置 Zabbix Token。旧公网直连网关和旧测试机的服务重启步骤见[历史记录](../../archive/2026-12-15/plugins/monitor/zabbix-https-cutover.md)。
 
 ## 上报协议
 
@@ -46,6 +46,6 @@ Zabbix 继续拥有失联、业务停滞、事件去重、恢复和飞书通知�
 
 ## 旧直连方案的隔离验证记录（仅作历史参考）
 
-2026-11-05 在 HP Desk 上使用独立的 Zabbix 7.4.15 数据库和 Docker 网络完成验证。受限 Token 可写所属店铺并持久化中文店名，越权店铺和其他 API 方法被拒绝。扫描保持在线但停滞时，195 秒后送达一条告警。主动停止后停止心跳，161 秒后送达一条失联告警。重新发送停止心跳只恢复失联事件，重新运行也不提前恢复扫描事件。扫描收到真实进展后才恢复。两个故障各送达一次告警和一次恢复，接收端为隔离网络内的测试 Webhook。
+2026-11-05 在独立的 Zabbix 7.4.15 实例（独立数据库和 Docker 网络）完成验证。受限 Token 可写所属店铺并持久化中文店名，越权店铺和其他 API 方法被拒绝。扫描保持在线但停滞时，195 秒后送达一条告警。主动停止后停止心跳，161 秒后送达一条失联告警。重新发送停止心跳只恢复失联事件，重新运行也不提前恢复扫描事件。扫描收到真实进展后才恢复。两个故障各送达一次告警和一次恢复，接收端为隔离网络内的测试 Webhook。
 
 参考 [Zabbix 模板导入](https://www.zabbix.com/documentation/7.4/en/manual/xml_export_import/templates)、[上报 API](https://www.zabbix.com/documentation/7.4/en/manual/api/reference/history/push) 和 [恢复动作](https://www.zabbix.com/documentation/7.4/en/manual/config/notifications/action/recovery_operations)。

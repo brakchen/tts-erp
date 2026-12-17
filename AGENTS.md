@@ -14,7 +14,7 @@
 ## 2. Repository and production environment
 
 - Purpose: ingest TikTok Shop and Miaoshou data into PostgreSQL, expose read-oriented APIs, and run scheduled synchronization.
-- **生产应用机**（域名 `chen.daqiangplatform.com`，SSH 别名 `tts-erp-prod`）运行 ERP API、Sync Worker 和 Nginx。**生产 PostgreSQL 是云实例**（凭据见生产机 `/opt/tts-erp/.env`；直连数据库需登录 API 服务器后在服务器上操作）；MinIO 仍由 HP desk 承载。服务路径、发布和回退见 [部署手册](docs/ops/tts-erp.md)。
+- **生产应用机**（域名 `chen.daqiangplatform.com`，SSH 别名 `tts-erp-prod`）运行 ERP API、Sync Worker 和 Nginx。**生产 PostgreSQL 是云实例**（凭据见生产机 `/opt/tts-erp/.env`；直连数据库需登录 API 服务器后在服务器上操作）；**MinIO 也在该云主机**，浏览器经生产机 `/minio/` 代理访问。服务路径、发布和回退见 [部署手册](docs/ops/tts-erp.md)。
 
 ## 3. Non-negotiable safety boundaries
 

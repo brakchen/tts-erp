@@ -6,10 +6,10 @@
 | --- | --- |
 | 生产机（`85.189.59.112`，SSH 别名 `tts-erp-prod`；原 IP `207.57.126.199`，因供应商原因更换） | Nginx 接收 `https://chen.daqiangplatform.com/tts`，保留 `/tts` 前缀转给本机 `127.0.0.1:9878`。系统级 `tts-erp.service` 从 `/opt/tts-erp` 运行。系统级 `tts-erp-sync.service` 从 `/opt/tts-erp-sync/releases/<sha>` 运行。Nginx、frps、API、Sync Worker 均配置开机自启。 |
 | 云 PostgreSQL（凭据见生产机 `/opt/tts-erp/.env`） | 生产数据库。文档不记录直连地址；直连访问数据库需登录 API 服务器（`chen.daqiangplatform.com`，SSH 别名 `tts-erp-prod`）后在服务器上操作。白名单放行生产机；备份保留期与恢复点须核对云实例配置。原本地容器备份方案已归档，不能据此推断云库可恢复范围。 |
-| HP desk（`schan@192.168.31.223`，SSH 别名 `daqiang`） | 运行 MinIO、frpc 与本地测试用 PostgreSQL 容器(`postgres`,仅测试/开发库)。生产机经 frp 的 `127.0.0.1:6005` 访问 MinIO；`/minio/` 仍经 `:6008` 转到 HP desk 网关。 |
+| 云主机 MinIO（与云 PostgreSQL 同机） | 运行 MinIO 容器 `tts-erp-minio`（端口 9000），生产机的 `MINIO_ENDPOINT` 直连该服务；浏览器经 `https://chen.daqiangplatform.com/minio/` 由生产机 Nginx 代理访问。 |
 | 开发机 | 目前无专用测试机。手动验证时启动绑定 `127.0.0.1` 的临时实例。自动化测试使用 [隔离测试入口](../guides/agent-testing.md)。 |
 
-HP desk 的旧 API、Sync Worker 与手工发布 Worker 已停用，不作为回退目标。使用 `tts-erp-prod` 前核对 SSH 指向。主干、已部署版本和运行开关分别核实，见[运行状态与日志](#运行状态与日志)。
+使用 `tts-erp-prod` 前核对 SSH 指向。主干、已部署版本和运行开关分别核实，见[运行状态与日志](#运行状态与日志)。
 
 财务双写、读源切换与历史账单核实见[财务设计](../design/finance-direct.md)和[上线观察清单](rollout-followups.md)。不要从某个版本已合并推断旧财务链路已停写。
 
@@ -105,8 +105,7 @@ bash scripts/prod_deploy.sh "$previous_api_sha"
 bash scripts/prod_sync_deploy.sh --rollback "$previous_worker_sha"
 ```
 
-Worker 回退使用生产机上保留的完整 SHA 目录。HP desk 不再作为 Worker 回退目标
-（2026-12-12 起），任一时刻只运行生产机实例。
+Worker 回退使用生产机上保留的完整 SHA 目录，任一时刻只运行生产机实例。
 
 ## 运行状态与日志
 
@@ -131,7 +130,7 @@ systemctl list-timers '*logrotate*'
 | Sync Worker、frps | 由 systemd journal 轮转，分别用 `journalctl -u tts-erp-sync.service` 和 `journalctl -u frps.service` 查询。 |
 
 `/healthz` 返回 `service: "tts-erp-v2"` 表示 API 进程响应。Worker 发布后还应查看近期
-任务结果；依赖故障分别核对 PostgreSQL、MinIO 和 frp。
+任务结果；依赖故障分别核对 PostgreSQL 和 MinIO。
 
 采购价同步启停核验（2026-11-26 停用，2026-12-05 恢复）：`miaoshou.purchase_price_clean`
 已重新注册，每小时执行。Worker 发布完成后，确认本次启动的
@@ -164,10 +163,11 @@ Worker 资源核验（2026-12-11）：生产机已扩容至 4 GiB，系统识别
 
 ### 生产 MinIO 预签名
 
-生产机的 `MINIO_ENDPOINT=127.0.0.1:6005` 用于应用经 frp 访问 MinIO。
-浏览器经 `MINIO_PUBLIC_HOST` 的 `/minio` 路径访问时，HP desk 网关向 MinIO
-转发 `Host: 127.0.0.1:9000`。生产机的 `MINIO_PRESIGN_ENDPOINT=127.0.0.1:9000`
-用于匹配该请求头。改动后在资产管理中核对上传、播放和拖动进度。
+生产机的 `MINIO_ENDPOINT` 直连云主机 MinIO（端口 9000）。浏览器经
+`MINIO_PUBLIC_HOST=https://chen.daqiangplatform.com/minio` 访问时，生产机
+Nginx 的 `/minio/` 段（`/etc/nginx/snippets/proxy-to-aliyun-minio.conf`）转发到 MinIO；
+`MINIO_PRESIGN_ENDPOINT=chen.daqiangplatform.com` 用于匹配浏览器请求的 Host。
+改动后在资产管理中核对上传、播放和拖动进度。
 
 ## 每日视频控制系统的独立交付
 
@@ -228,7 +228,7 @@ Nginx 的 v1 死路由（`/css/`、`/js/`、`/assets/`、`/pi-web` 及兜底
 
 使用 Python 3.13+。安装依赖和启动回环实例的步骤见
 [测试指南](../guides/agent-testing.md#6-本地启动与手动验证)。`scripts/test_deploy.sh`
-对应退役的 HP desk 测试发布流程。自动化测试、模板刷新和残留临时库处理按测试指南执行。
+对应已退役的测试发布流程，不再用于当前环境。自动化测试、模板刷新和残留临时库处理按测试指南执行。
 
 ## 故障排查
 
@@ -239,7 +239,7 @@ Nginx 的 v1 死路由（`/css/`、`/js/`、`/assets/`、`/pi-web` 及兜底
 | TikTok `36009004 PageSize is required` | 核对 Request Body 字段和 [分页实测](../reference/tiktok-open-api-pagination.md)。 |
 | `?shop_id=` 没有过滤 | 从 `GET /v2/commerce/channel-accounts` 查内部 `shop_pk`。 |
 | 页面卡在"正在加载页面" | 占位符 20 秒看门狗会自动刷新一次；仍失败时按 F12 看资源请求状态。旧文档引用的 release 在 `/var/www/tts-erp-frontend/` 保留窗口内应可达，缺失说明被提前裁剪或 Nginx `alias` 未生效；对照"前端 release 资源"一节核对 `release.json` 指针与目录内容。 |
-| PostgreSQL 连接失败 | 应用对新建连接有 3 次重试（间隔 0.5s/1.5s）和 5s 建连超时。若日志持续出现 `database connect attempt` 或 `server closed the connection unexpectedly`，检查云库安全组/白名单、生产机到云库的网络，以及 `/opt/tts-erp/.env` 的 `TTS_ERP_DB_URL`。HP desk 的本地 `postgres` 容器只承载测试库，不再承载生产数据。 |
+| PostgreSQL 连接失败 | 应用对新建连接有 3 次重试（间隔 0.5s/1.5s）和 5s 建连超时。若日志持续出现 `database connect attempt` 或 `server closed the connection unexpectedly`，检查云库安全组/白名单、生产机到云库的网络，以及 `/opt/tts-erp/.env` 的 `TTS_ERP_DB_URL`。本地测试容器只承载测试库，不承载生产数据。 |
 | 同步数据未更新 | 查看生产机的 Worker journal 和 `integration.sync_jobs` 的近期结果。 |
 
 当前端点见 [外部 API](../api/external-api.md)，数据库结构见 [schema 索引](../schema/README.md)。

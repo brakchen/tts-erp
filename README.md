@@ -26,7 +26,7 @@
 | 运营人员 | 在 ERP 内维护采购价、关注集合、授权、配置和跟进记录 | 页面同时受角色和功能权限约束。提交跟进不会对店铺发起退款 |
 | 内容服务与设备 | 媒体文件存入 MinIO，RunningHub 处理生成任务，授权设备领取每日发布任务 | [资产库](docs/design/media-asset-library.md)、[换装视频](docs/api/runninghub.md)和[每日发布](docs/video-publish/daily/architecture.md)各有自己的任务与状态 |
 
-生产应用机运行 Nginx、FastAPI 和独立 Sync Worker。Nginx 提供版本化前端资源，业务数据存入云 PostgreSQL，MinIO 位于 HP desk。前端、API 和 Worker 的运行版本按[部署手册](docs/ops/tts-erp.md)核实。
+生产应用机运行 Nginx、FastAPI 和独立 Sync Worker。Nginx 提供版本化前端资源，业务数据存入云 PostgreSQL，MinIO 位于同一云主机。前端、API 和 Worker 的运行版本按[部署手册](docs/ops/tts-erp.md)核实。
 
 ### 对账前先确定三个范围
 
