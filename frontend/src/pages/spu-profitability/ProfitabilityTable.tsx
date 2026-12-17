@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Checkbox, Table, Tooltip } from '@heroui/react';
 import { useOperationToast } from '../../shared/operation-toast';
 import { displayForecastQuality } from '../../shared/forecast-quality';
@@ -81,43 +81,105 @@ const priceColumns = priceGroups.flatMap(([label, metric, prefix]) =>
     title: label + (kind === 'mean' ? '平均值' : '中位数'), metric, kind,
   })));
 
+function visibleColumns(modelProfit: boolean, prices: boolean) {
+  const metrics = columns.map(([title, field]) => ({
+    field, sortKey: field, title: modelProfit && field === 'net_profit' ? modelProfitLabel : title,
+  }));
+  return prices ? [...metrics, ...priceColumns] : metrics;
+}
+
+const RowDetails = memo(function RowDetails({ row, visible, showShops, modelProfit, meta, onZoom, toggle, saving }: {
+  row: ProfitRow; visible: ReturnType<typeof visibleColumns>; showShops?: boolean; modelProfit: boolean;
+  meta: RecordValue; onZoom: (url: string) => void; toggle?: Props['toggle']; saving?: boolean;
+}) {
+  return <>
+    <Table.Cell data-field="spu_id" className="erp-table-cell erp-profit-frozen">
+      <Product toggle={toggle} saving={saving} row={row} showShops={showShops} meta={meta} onZoom={onZoom} />
+    </Table.Cell>
+    {visible.map(col => {
+      const stats = 'metric' in col ? optionalRecord(optionalRecord(row.priceStats)[col.metric]) : {};
+      return <Table.Cell key={col.field} data-field={col.field} className="erp-table-cell erp-table-number">
+        {'metric' in col ? priceValue(stats[col.kind], col.metric === 'purchase' && stats.estimated === true)
+          : <Metric row={row} field={col.field} modelProfit={modelProfit} />}
+      </Table.Cell>;
+    })}
+  </>;
+});
+
+type SelectionStore = ReturnType<typeof createSelectionStore>;
+function createSelectionStore(initial: readonly string[]) {
+  let selected = new Set(initial);
+  const listeners = new Set<() => void>();
+  const notify = () => { for (const listener of listeners) listener(); };
+  return {
+    has(id: string) { return selected.has(id); },
+    count(ids: readonly string[]) { return ids.filter(id => selected.has(id)).length; },
+    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    replace(ids: readonly string[]) { selected = new Set(ids); notify(); },
+    update(id: string, picked: boolean) {
+      const next = new Set(selected);
+      if (picked) next.add(id); else next.delete(id);
+      selected = next; notify();
+    },
+  };
+}
+
+function SelectionCheckbox({ id, store, onChange }: { id: string; store: SelectionStore; onChange: (next: boolean) => void }) {
+  const picked = useSyncExternalStore(store.subscribe, () => store.has(id));
+  return <Checkbox slot={null} aria-label={`导出选择 ${id}`} isSelected={picked} onChange={onChange}>
+    <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
+  </Checkbox>;
+}
+
+function SelectionHeader({ ids, store, onChange }: { ids: readonly string[]; store: SelectionStore; onChange: (next: boolean) => void }) {
+  const count = useSyncExternalStore(store.subscribe, () => store.count(ids));
+  const all = count > 0 && count === ids.length;
+  const partial = count > 0 && count < ids.length;
+  return (
+    <Checkbox slot={null} aria-label="全选本页商品" isDisabled={!ids.length} isSelected={all} isIndeterminate={partial} onChange={onChange}>
+      <Checkbox.Content>
+        <Checkbox.Control>
+          <Checkbox.Indicator />
+        </Checkbox.Control>
+      </Checkbox.Content>
+    </Checkbox>
+  );
+}
+
 export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, prices, showShops, modelProfit = false, meta, selected, onSelect, onSort, onZoom }: Props) {
   // Selection is keyed by export ID across pages. Only change IDs on this page.
-  const picked = new Set(selected);
   const ids = [...new Set(rows.map(row => row.spu_id))];
-  const count = ids.filter(id => picked.has(id)).length;
+  const selection = useMemo(() => createSelectionStore(selected), []);
+  useEffect(() => { selection.replace(selected); }, [selection, selected]);
   const anchor = useRef<string | undefined>(undefined);
   const shiftClick = useRef(false);
   useEffect(() => { anchor.current = undefined; }, [rows]);
   useEffect(() => { if (!selected.length) anchor.current = undefined; }, [selected]);
+  const latest = useRef({ onSelect, onSort, onZoom, toggle }); latest.current = { onSelect, onSort, onZoom, toggle };
+  function updateSelection(id: string, picked: boolean) { selection.update(id, picked); latest.current.onSelect(id, picked); }
   function changeRowSelection(id: string, next: boolean) {
     const from = anchor.current;
     const ranged = shiftClick.current && from !== undefined && ids.includes(from);
     shiftClick.current = false;
     anchor.current = id;
-    if (!ranged) { onSelect(id, next); return; }
+    if (!ranged) { updateSelection(id, next); return; }
     const start = ids.indexOf(from);
     const end = ids.indexOf(id);
     for (const rangeId of ids.slice(Math.min(start, end), Math.max(start, end) + 1)) {
-      if (!picked.has(rangeId)) onSelect(rangeId, true);
+      if (!selection.has(rangeId)) updateSelection(rangeId, true);
     }
   }
-  const metrics = columns.map(([title, field]) => ({
-    field, sortKey: field, title: modelProfit && field === 'net_profit' ? modelProfitLabel : title,
-  }));
-  const visible = prices ? [...metrics, ...priceColumns] : metrics;
-  return <Table variant="secondary" className="erp-table">
+  const visible = useMemo(() => visibleColumns(modelProfit, prices), [modelProfit, prices]);
+  const stableToggle = useMemo(() => toggle ? (id: string, active: boolean, shopPk?: string) => latest.current.toggle!(id, active, shopPk) : undefined, [toggle !== undefined]);
+  const stableZoom = useMemo(() => (url: string) => latest.current.onZoom(url), []);
+  return useMemo(() => <Table variant="secondary" className="erp-table">
     <Table.ScrollContainer id="rows" className="erp-table-scroll erp-profit-grid" role="region" aria-label="商品明细表格滚动区域" tabIndex={0}>
       <Table.Content aria-label="SPU 盈利明细表" className="erp-table-content w-full"
         sortDescriptor={{ column: sort, direction: order === 'asc' ? 'ascending' : 'descending' }}
-        onSortChange={({ column, direction }) => onSort(String(column), direction === 'ascending' ? 'asc' : 'desc')}>
+        onSortChange={({ column, direction }) => latest.current.onSort(String(column), direction === 'ascending' ? 'asc' : 'desc')}>
         <Table.Header className="erp-table-head">
           <Table.Column id="pick" className="erp-table-column erp-profit-pick">
-            <Checkbox slot={null} aria-label="全选本页商品" isDisabled={!ids.length} isSelected={count > 0 && count === ids.length}
-              isIndeterminate={count > 0 && count < ids.length}
-              onChange={next => ids.forEach(id => { if (picked.has(id) !== next) onSelect(id, next); })}>
-              <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
-            </Checkbox>
+            <SelectionHeader ids={ids} store={selection} onChange={next => ids.forEach(id => { if (selection.has(id) !== next) updateSelection(id, next); })} />
           </Table.Column>
           <Table.Column id="spu_id" isRowHeader className="erp-table-column erp-profit-frozen">商品</Table.Column>
           {visible.map(({ field, title, sortKey }) =>
@@ -133,26 +195,19 @@ export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, 
               }}
             </Table.Column>)}
         </Table.Header>
-        <Table.Body className="erp-table-body">
-          {rows.map(row => <Table.Row key={row.spu_pk} id={row.spu_pk} className="erp-table-row">
+        <Table.Body className="erp-table-body" items={rows} dependencies={[visible, showShops, modelProfit, meta, stableToggle, saving, denied, onZoom]}>
+          {row => <Table.Row key={row.spu_pk} id={row.spu_pk} className="erp-table-row" onClickCapture={event => {
+            shiftClick.current = event.shiftKey;
+            if (!event.shiftKey || (event.target instanceof Element && event.target.closest('.erp-profit-pick'))) return;
+            event.preventDefault(); event.stopPropagation(); changeRowSelection(row.spu_id, true);
+          }}>
             <Table.Cell className="erp-table-cell erp-profit-pick" focusMode="child" onClickCapture={event => { shiftClick.current = event.shiftKey; }}>
-              <Checkbox slot={null} aria-label={`导出选择 ${row.spu_id}`} isSelected={picked.has(row.spu_id)} onChange={next => changeRowSelection(row.spu_id, next)}>
-                <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
-              </Checkbox>
+              <SelectionCheckbox id={row.spu_id} store={selection} onChange={next => changeRowSelection(row.spu_id, next)} />
             </Table.Cell>
-            <Table.Cell data-field="spu_id" className="erp-table-cell erp-profit-frozen">
-              <Product toggle={toggle} saving={saving || (showShops && !!row.shopPk && denied?.has(row.shopPk))} row={row} showShops={showShops} meta={meta} onZoom={onZoom} />
-            </Table.Cell>
-            {visible.map(col => {
-              const stats = 'metric' in col ? optionalRecord(optionalRecord(row.priceStats)[col.metric]) : {};
-              return <Table.Cell key={col.field} data-field={col.field} className="erp-table-cell erp-table-number">
-                {'metric' in col ? priceValue(stats[col.kind], col.metric === 'purchase' && stats.estimated === true)
-                  : <Metric row={row} field={col.field} modelProfit={modelProfit} />}
-              </Table.Cell>;
-            })}
-          </Table.Row>)}
+            <RowDetails row={row} visible={visible} showShops={showShops} modelProfit={modelProfit} meta={meta} onZoom={stableZoom} toggle={stableToggle} saving={saving || (showShops && !!row.shopPk && denied?.has(row.shopPk))} />
+          </Table.Row>}
         </Table.Body>
       </Table.Content>
     </Table.ScrollContainer>
-  </Table>;
+  </Table>, [rows, sort, order, visible, showShops, modelProfit, meta, stableToggle, saving, denied, stableZoom, selection]);
 }
