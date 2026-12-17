@@ -324,7 +324,7 @@ def test_overview_reports_seeded_runs(
 ) -> None:
     # TEST_ sellers are deliberately excluded by the production shop picker.
     monkeypatch.setattr(
-        "tts_erp_v2.api.v2.sync_status._list_tiktok_shops",
+        "tts_erp_v2.api.v2.sync_status._freshness._list_tiktok_shops",
         lambda session: [SyncJobShopOut(shop_pk=1, shop_id=SHOP_ID)],
     )
     response = api_client.get(

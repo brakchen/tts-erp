@@ -54,6 +54,7 @@ pytestmark = [
     pytest.mark.layer_unit,
 ]
 
+from tts_erp_v2.jobs import tiktok as tiktok_jobs_package
 from tts_erp_v2.jobs.tiktok import after_sales as after_sales_job
 from tts_erp_v2.jobs.tiktok import finance as finance_job
 from tts_erp_v2.jobs.tiktok import logistics as logistics_job
@@ -90,16 +91,22 @@ _EXPECTED_PAGING_JOBS = {"after_sales", "finance", "orders", "products"}
 
 
 def _tiktok_job_modules() -> dict[str, object]:
-    """Import every ``tts_erp_v2/jobs/tiktok/*.py`` module by its file stem."""
+    """Import every job module or package under ``tts_erp_v2/jobs/tiktok``."""
     import importlib
 
-    package_dir = Path(finance_job.__file__).resolve().parent
+    package_dir = Path(tiktok_jobs_package.__file__).resolve().parent
     modules: dict[str, object] = {}
-    for path in sorted(package_dir.glob("*.py")):
-        if path.stem == "__init__":
+    for path in sorted(package_dir.iterdir()):
+        if path.is_file() and path.suffix == ".py":
+            name = path.stem
+        elif path.is_dir() and (path / "__init__.py").is_file():
+            name = path.name
+        else:
             continue
-        modules[path.stem] = importlib.import_module(
-            f"tts_erp_v2.jobs.tiktok.{path.stem}"
+        if name == "__init__":
+            continue
+        modules[name] = importlib.import_module(
+            f"tts_erp_v2.jobs.tiktok.{name}"
         )
     return modules
 
