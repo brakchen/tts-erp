@@ -387,6 +387,7 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 | 设备一直显示“离线” | 桥接日志的 `presence:` 行、ERP API Key 是否 401、`TTS_ERP_API_URL` 是否正确、`adb devices` 是否有该设备 |
 | 画面突然中断、显示“连接中断，正在重连…” | 正常自动重连中；若 5 次后仍失败，检查 frpc/网络/桥接任务。被强抢时会显示“设备已被其他会话接管”并停止重连 |
 | 黑屏但已连接 | Chrome/Edge、HTTPS、scrcpy-server 是否已下载、`bridge.exe -fetch-server` 是否成功 |
+| 视频已连接但触控/按键无效 | 核对设备档案是否要求 root 输入；新助手须使用包含 root 控制修复的版本，并确认 Magisk 已授权 Shell |
 | 触控位置偏移 | 页面按视频宽高保持比例居中；刷新后重试，确认设备旋转已生效 |
 | `EADDRINUSE` / 端口占用 | 先 `Uninstall` 或结束监听 `15038` 的旧 `bridge.exe`；`Apply` 会尝试清理匹配进程 |
 | 任务不启动 | 用户未登录、`bridge.exe` 被移动或删除、任务历史；`Get-ScheduledTaskInfo` 查看 `LastTaskResult`，并查看 `bridge.log` |
@@ -406,4 +407,4 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 
 见[运行基线、监控、测试与回退](device-agent-pilot.md)和[接口索引](../../api/device-agents.md)。未迁移设备保留旧桥接，已迁移设备断线时拒绝申请，恢复旧路由必须显式审批。
 
-新链路在采集前先通过机队已授权的 `su` 通道发送 `KEYCODE_WAKEUP` 并退出 keyguard，会话绑定后再发送 scrcpy `SET_DISPLAY_POWER(true)` 恢复物理显示。系统唤醒与显示电源分开处理，避免 MIUI 拦截 shell 按键注入后持续回传黑帧。若仍显示黑帧，检查客户机版本、Magisk 的 Shell 授权和手机实际电源状态；旧桥接继续使用 scrcpy 默认的启动唤醒。
+新链路在采集前先通过机队已授权的 `su` 通道发送 `KEYCODE_WAKEUP` 并退出 keyguard，会话绑定后再发送 scrcpy `SET_DISPLAY_POWER(true)` 恢复物理显示。系统唤醒与显示电源分开处理，避免 MIUI 拦截 shell 按键注入后持续回传黑帧。root 探测成功后 scrcpy 也经 `su` 启动，使触控、键盘和视频使用同一有效权限；无 root 的设备保留普通 shell 路径。若仍显示黑帧，检查客户机版本、Magisk 的 Shell 授权和手机实际电源状态；旧桥接继续使用 scrcpy 默认的启动唤醒。
