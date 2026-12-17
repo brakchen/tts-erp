@@ -11,6 +11,8 @@
 
 使用 `tts-erp-prod` 前核对 SSH 指向。主干、已部署版本和运行开关分别核实，见[运行状态与日志](#运行状态与日志)。
 
+云 PostgreSQL 到 HP desk 的物理热备备份见 [PG 物理热备](pg-standby-hp-desk.md)。
+
 财务双写、读源切换与历史账单核实见[财务设计](../design/finance-direct.md)和[上线观察清单](rollout-followups.md)。不要从某个版本已合并推断旧财务链路已停写。
 
 ## 中断批次核查与恢复
