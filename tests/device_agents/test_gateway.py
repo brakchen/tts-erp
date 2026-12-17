@@ -376,3 +376,71 @@ def test_still_frame_waits_for_lease(monkeypatch):
     with pytest.raises(WebSocketDisconnect):
         asyncio.run(video(stream, frames))
     assert timeouts == [20, None]
+
+
+def test_bind_suppresses_disconnect_when_node_transport_closed(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from typing import ClassVar
+    from uuid import uuid4
+
+    from starlette.datastructures import Headers
+
+    from tts_erp_v2.device_agents import relay
+
+    bind_msg = {
+        "type": "bind",
+        "streamId": str(uuid4()),
+        "channelId": str(uuid4()),
+        "sid": str(uuid4()),
+        "generation": 1,
+        "epoch": 1,
+    }
+
+    class Done:
+        def is_set(self):
+            return False
+
+        async def wait(self):
+            return None
+
+    class Stream:
+        node = None
+        ready = SimpleNamespace(set=lambda: None)
+        done = Done()
+        code = 4004
+
+        def bind(self):
+            return bind_msg
+
+    stream = Stream()
+    stream.id = bind_msg["streamId"]
+
+    class Socket:
+        app = SimpleNamespace(
+            state=SimpleNamespace(
+                hub=SimpleNamespace(
+                    streams={bind_msg["streamId"]: stream},
+                    handshakes=SimpleNamespace(check=lambda _client: None),
+                )
+            )
+        )
+        scope: ClassVar[dict[str, bytes]] = {"query_string": b""}
+        headers = Headers({"authorization": "Bearer " + "A" * 43})
+        client = SimpleNamespace(host="127.0.0.1")
+
+        async def accept(self):
+            return None
+
+        async def receive(self):
+            return {"type": "websocket.receive", "text": json.dumps(bind_msg)}
+
+        async def close(self, code):
+            raise WebSocketDisconnect(code=1006)
+
+    async def run_db(_ws, _fn, *_args):
+        return None
+
+    monkeypatch.setattr(relay, "run_db", run_db)
+    asyncio.run(relay.bind(Socket()))

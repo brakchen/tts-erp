@@ -156,12 +156,10 @@ func (t transport) wake(ctx context.Context) error {
 	return nil
 }
 
-func scrcpyCommand(path, id string, root bool) string {
-	cmd := "CLASSPATH=" + path + " app_process / com.genymobile.scrcpy.Server " + Version + " scid=" + id + " tunnel_forward=true audio=false control=true clipboard_autosync=false video_codec=h264 max_size=1024 video_bit_rate=4000000 send_device_meta=false send_codec_meta=false send_frame_meta=true send_dummy_byte=true"
-	if root {
-		return "shell:su -c '" + cmd + "'"
-	}
-	return "shell:" + cmd
+func scrcpyCommand(path, id string) string {
+	// Run as shell (uid 2000), not root: Android 9 ClipboardService rejects
+	// clipboard reads/writes whose binder uid does not own com.android.shell.
+	return "shell:CLASSPATH=" + path + " app_process / com.genymobile.scrcpy.Server " + Version + " scid=" + id + " tunnel_forward=true audio=false control=true clipboard_autosync=false video_codec=h264 max_size=1024 video_bit_rate=4000000 send_device_meta=false send_codec_meta=false send_frame_meta=true send_dummy_byte=true"
 }
 
 type Session struct {
@@ -223,7 +221,7 @@ func Open(parent context.Context, port int, serial string, targets map[string]st
 	if e != nil {
 		return nil, e
 	}
-	root := t.wake(ctx) == nil
+	_ = t.wake(ctx)
 	exe, e := os.Executable()
 	if e != nil {
 		return nil, errTarget
@@ -240,7 +238,7 @@ func Open(parent context.Context, port int, serial string, targets map[string]st
 	if e = t.push(ctx, path, jar); e != nil {
 		return nil, e
 	}
-	proc, e := t.open(ctx, scrcpyCommand(path, id, root))
+	proc, e := t.open(ctx, scrcpyCommand(path, id))
 	if e != nil {
 		return nil, e
 	}

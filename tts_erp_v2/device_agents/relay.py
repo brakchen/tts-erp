@@ -540,10 +540,10 @@ async def bind(ws: WebSocket):
         s.ready.set()
         await s.done.wait()
     except FAILURES:
-        with suppress(RuntimeError, OSError):
+        with suppress(RuntimeError, OSError, WebSocketDisconnect):
             await ws.close(4003)
         return
-    with suppress(RuntimeError, OSError):
+    with suppress(RuntimeError, OSError, WebSocketDisconnect):
         await ws.close(s.code)
 
 

@@ -95,7 +95,7 @@ func TestKeyboardAndTextInput(t *testing.T) {
 	if got := c.buf.Bytes(); len(got) != 28 || binary.BigEndian.Uint32(got[2:]) != 66 || binary.BigEndian.Uint32(got[16:]) != 66 || got[15] != 1 {
 		t.Fatal("enter key pair")
 	}
-	text := "A闹🙂"
+	text := "TTS123"
 	if err := s.Input(id, []byte(`{"type":"text","text":"`+text+`","seq":2}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestKeyboardAndTextInput(t *testing.T) {
 			t.Fatal("invalid keyboard input", raw)
 		}
 	}
-	longText := strings.Repeat("🙂", 300)
+	longText := strings.Repeat("A", 300)
 	before := c.buf.Len()
 	if err := s.Input(id, []byte(`{"type":"text","text":"`+longText+`","seq":12}`)); err != nil {
 		t.Fatal("max text", err)

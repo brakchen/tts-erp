@@ -17,16 +17,22 @@ var ErrInput = errors.New("INPUT_REJECTED")
 
 type Identity struct{ SID, StreamID, Serial string }
 type inputState struct {
-	mu       sync.Mutex
-	closed   atomic.Bool
-	serial   string
-	identity Identity
-	expiry   time.Time
-	timer    *time.Timer
-	display  Meta
-	last     uint64
-	down     bool
-	x, y     uint32
+	mu                 sync.Mutex
+	opMu               sync.Mutex
+	writeMu            sync.Mutex
+	closed             atomic.Bool
+	serial             string
+	identity           Identity
+	expiry             time.Time
+	timer              *time.Timer
+	display            Meta
+	last               uint64
+	down               bool
+	x, y               uint32
+	readerOnce         sync.Once
+	msgs               chan deviceMsg
+	clipboardUncertain bool
+	clipboardSeq       uint64
 }
 
 func (s *Session) Done() <-chan struct{} { return s.done }
@@ -73,6 +79,8 @@ func (s *Session) Renew(id Identity, until time.Time) error {
 	return s.schedule(until)
 }
 func (s *Session) write(b []byte) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.input.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
 	n, e := s.input.Write(b)
 	if e != nil || n != len(b) {
@@ -117,6 +125,23 @@ func (s *Session) changeDisplay(m Meta) error {
 	return nil
 }
 
+func keyPair(code uint32) [28]byte {
+	var pair [28]byte
+	pair[15] = 1
+	binary.BigEndian.PutUint32(pair[2:], code)
+	binary.BigEndian.PutUint32(pair[16:], code)
+	return pair
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
 // Never enqueue inputs. Re-check the lease and stream inside the write lock.
 func (s *Session) Input(id Identity, raw []byte) error {
 	if len(raw) > 8192 || !utf8.Valid(raw) {
@@ -133,6 +158,8 @@ func (s *Session) Input(id Identity, raw []byte) error {
 	if !json.Valid(raw) || dec.Decode(&msg) != nil {
 		return ErrInput
 	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	s.mu.Lock()
 	if !s.authorized(id) || msg.Seq <= s.last || s.display.DisplayVersion == 0 {
 		s.mu.Unlock()
@@ -152,10 +179,7 @@ func (s *Session) Input(id Identity, raw []byte) error {
 			s.mu.Unlock()
 			return ErrInput
 		}
-		var pair [28]byte
-		pair[15] = 1
-		binary.BigEndian.PutUint32(pair[2:], code)
-		binary.BigEndian.PutUint32(pair[16:], code)
+		pair := keyPair(code)
 		err = s.write(pair[:])
 	case "touch":
 		action, ok := map[string]byte{"down": 0, "move": 2, "up": 1, "cancel": 3}[msg.Phase]
@@ -189,6 +213,14 @@ func (s *Session) Input(id Identity, raw []byte) error {
 		if n < 1 || n > 300 || strings.IndexByte(text, 0) >= 0 {
 			s.mu.Unlock()
 			return ErrInput
+		}
+		if !isASCII(text) {
+			s.mu.Unlock()
+			err = s.clipboardText(text)
+			if err == errTarget {
+				s.Close()
+			}
+			return err
 		}
 		payload := make([]byte, 5+len(text))
 		payload[0] = 1
