@@ -200,6 +200,36 @@ describe("analysis workspace",()=>{
   expect(renderedRows.length).toBeLessThan(50)
   expect(within(table).queryByText(/TEST_SPU_49/)).toBeNull()
  })
+ it("virtualizes the cohort table and unmounts off-screen batches", async () => {
+  const {default:Page} = await import('./Workspace')
+  history.replaceState(null, "", "/?afterTab=1")
+  const watermark = {stale:false, completeThrough:'2026-12-01', revision:'TEST_1', generatedAt:'2026-12-18T00:00:00+07:00'}
+  const counts = {orders:10, units:12, wrong:1, fit:0, size:1, description:0, either:1}
+  const comparison = (signal: string) => ({
+    rate:0.1, baselineRate:0.05, deltaPp:5, multiple:2, signal,
+    shares:{problem:0.1, units:0.05, orders:0.05, problemMinusUnitsPp:5, problemMinusOrdersPp:5},
+  })
+  const row = (index: number) => ({
+    scope:'spu', shopPk:1, spuPk:index+1, spuId:`TEST_SPU_${index}`,
+    current:counts, baseline:counts,
+    metrics:{size:comparison('REVIEW'), description:comparison('NORMAL'), either:comparison('NORMAL')},
+  })
+  const items = Array.from({length:50}, (_, index) => row(index))
+  vi.stubGlobal('fetch', vi.fn(async (url:string) => json(
+    String(url).includes('/shops') ? {shops:{'1':'TEST_shop'}, readyShopPks:[1]}
+      : {watermark,
+         window:{signedFrom:'2026-12-01', signedTo:'2026-12-07', baselineFrom:'2026-11-03', baselineTo:'2026-11-30', observedThrough:'2026-12-18', observationHours:336, timezone:'Asia/Ho_Chi_Minh'},
+         summary:row(0), shops:[], items, total:50, limit:50, offset:0, warnings:[]}
+  )))
+  render(<><Page {...props}/><Toast.Provider/></>)
+  const table = await screen.findByRole('grid', {name:'签收批次'})
+  expect(await within(table).findByText('TEST_shop TEST_SPU_0')).toBeVisible()
+  expect(table).toHaveAttribute('aria-rowcount', '51')
+  const renderedRows = within(table).getAllByRole('row')
+  expect(renderedRows.length).toBeGreaterThan(1)
+  expect(renderedRows.length).toBeLessThan(50)
+  expect(within(table).queryByText(/TEST_SPU_49/)).toBeNull()
+ })
  it("keeps date filters in a draft and re-reads both views on every query",async()=>{
   const {default:Page}=await import('./Workspace')
   const watermark={stale:false,completeThrough:null,revision:'TEST_1'}
