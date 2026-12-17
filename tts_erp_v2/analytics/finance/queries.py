@@ -226,6 +226,10 @@ def build(report: str, scope: Scope) -> tuple[str, dict]:
     if report != "orders" and scope.order_pks is not None:
         raise ValueError("订单筛选仅适用于 orders")
     params = {"shops": list(scope.shop_pks)}
+    if scope.payout_id is not None:
+        params["scope_payout_id"] = scope.payout_id
+    if scope.statement_id is not None:
+        params["scope_statement_id"] = scope.statement_id
     base = "shop_pk = ANY(CAST(:shops AS bigint[]))"
     if scope.as_of is not None:
         base += " AND published_at <= :cutoff"
@@ -249,10 +253,8 @@ def build(report: str, scope: Scope) -> tuple[str, dict]:
     def parent(alias=""):
         result = ""
         if scope.payout_id is not None:
-            params["scope_payout_id"] = scope.payout_id
             result += f" AND {alias}external_payout_id=:scope_payout_id"
         if scope.statement_id is not None:
-            params["scope_statement_id"] = scope.statement_id
             result += f" AND {alias}external_statement_id=:scope_statement_id"
         return result
 
