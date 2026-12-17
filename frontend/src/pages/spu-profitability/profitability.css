@@ -92,7 +92,7 @@
   .erp-overview .erp-profit-metrics dt { font-size: 12px; }
   .erp-overview-profit .erp-profit-metrics > div + div { gap: 0 4px; }
 }
-.erp-profit-grid { max-width: 100%; --pick-width: 44px; --product-width: 280px; max-height: min(72vh, 880px); overflow: auto; }
+.erp-profit-grid { max-width: 100%; --pick-width: 44px; --product-width: 280px; --spu-scroll-x: 0px; max-height: min(72vh, 880px); overflow: auto; }
 .erp-profit-grid .erp-table-row { min-height: 112px; }
 .erp-profit-grid .erp-table-column { position: sticky; top: 0; z-index: 2; }
 .erp-profit-grid .erp-profit-pick, .erp-profit-grid .erp-profit-frozen { position: sticky; z-index: 1; transform: translateX(var(--spu-scroll-x, 0px)); }
