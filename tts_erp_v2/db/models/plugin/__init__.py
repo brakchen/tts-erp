@@ -25,19 +25,24 @@ Phase 3 移除 plugin.raw_log 表）。
 
 from __future__ import annotations
 
-
-from ._ad_sync import (
-    AdCollectionLease as AdCollectionLease,
-    AdSyncRun as AdSyncRun,
-    AdSyncSnapshot as AdSyncSnapshot,
-    AdSyncSnapshotPart as AdSyncSnapshotPart,
-    UUID as UUID,
-)
+from ._ad_sync import UUID as UUID
+from ._ad_sync import AdCollectionLease as AdCollectionLease
+from ._ad_sync import AdSyncRun as AdSyncRun
+from ._ad_sync import AdSyncSnapshot as AdSyncSnapshot
+from ._ad_sync import AdSyncSnapshotPart as AdSyncSnapshotPart
+from ._ads import ARRAY as ARRAY
 from ._ads import AdCampaign, AdCoverageDaily, AdDaily, AdRawLog, CampaignOptLog
-from ._ads import ARRAY as ARRAY, CheckConstraint as CheckConstraint
+from ._ads import CheckConstraint as CheckConstraint
 from ._alibaba import AlibabaOrder, AlibabaOrderDetail, AlibabaRefund
 from ._buy_assistant import BuyAssistantSupplier, BuyAssistantSupplierLog
-from ._buy_assistant import Computed as Computed, ForeignKey as ForeignKey
+from ._buy_assistant import Computed as Computed
+from ._buy_assistant import ForeignKey as ForeignKey
+from ._chrome_dump import JSONB as JSONB
+from ._chrome_dump import Base as Base
+from ._chrome_dump import BigInteger as BigInteger
+from ._chrome_dump import Boolean as Boolean
+from ._chrome_dump import ChromeAfterSale as ChromeAfterSale
+from ._chrome_dump import ChromeAfterSaleItem as ChromeAfterSaleItem
 from ._chrome_dump import (
     ChromeOrder,
     ChromeOrderLine,
@@ -46,31 +51,22 @@ from ._chrome_dump import (
     ChromeShipment,
     ChromeTrackingEvent,
 )
-from ._chrome_dump import (
-    Base as Base,
-    BigInteger as BigInteger,
-    Boolean as Boolean,
-    ChromeAfterSale as ChromeAfterSale,
-    ChromeAfterSaleItem as ChromeAfterSaleItem,
-    ChromeOrderDetail as ChromeOrderDetail,
-    ChromeOrderTimeline as ChromeOrderTimeline,
-    Date as Date,
-    DateTime as DateTime,
-    Decimal as Decimal,
-    Index as Index,
-    Integer as Integer,
-    JSONB as JSONB,
-    Mapped as Mapped,
-    Numeric as Numeric,
-    Text as Text,
-    UniqueConstraint as UniqueConstraint,
-    date as date,
-    datetime as datetime,
-    mapped_column as mapped_column,
-    text as text,
-)
+from ._chrome_dump import ChromeOrderDetail as ChromeOrderDetail
+from ._chrome_dump import ChromeOrderTimeline as ChromeOrderTimeline
+from ._chrome_dump import Date as Date
+from ._chrome_dump import DateTime as DateTime
+from ._chrome_dump import Decimal as Decimal
+from ._chrome_dump import Index as Index
+from ._chrome_dump import Integer as Integer
+from ._chrome_dump import Mapped as Mapped
+from ._chrome_dump import Numeric as Numeric
+from ._chrome_dump import Text as Text
+from ._chrome_dump import UniqueConstraint as UniqueConstraint
+from ._chrome_dump import date as date
+from ._chrome_dump import datetime as datetime
+from ._chrome_dump import mapped_column as mapped_column
+from ._chrome_dump import text as text
 from ._plugin_log import PluginLog
-
 
 __all__ = [
     "AdCampaign",

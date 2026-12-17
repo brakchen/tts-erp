@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 import json
 import os
 from collections import deque
@@ -12,12 +11,11 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-
 from ._config import (
-    ArchiveTable,
     PURGE_ALLOW_ENV,
     PURGE_ALLOW_VALUE,
     PURGE_CONFIRM_PHRASE,
+    ArchiveTable,
     PayloadRow,
     PayloadTooLargeError,
     PurgeNotConfirmedError,
@@ -38,7 +36,6 @@ from ._payload import (
 )
 from ._sql import SqlArchiveRepository
 from ._upload import upload_row
-
 
 ARCHIVE_TABLES: dict[str, ArchiveTable] = {
     "raw_records": ArchiveTable(
@@ -144,7 +141,7 @@ def archive_tables(
             except PayloadTooLargeError as error:
                 failed += 1
                 log.warning("raw archive payload too large; retained hot: %s", error)
-            except Exception:
+            except Exception:  # noqa: BLE001 — 单行归档失败只计数，不能中断整批
                 failed += 1
                 log.exception("raw archive row failed table=%s id=%s", key, meta.id)
             finally:
@@ -216,7 +213,7 @@ def verify_checksum(table: ArchiveTable, row: PayloadRow, store: RawArchiveStore
             return False
         blob = store.get_bytes(row.cold_object_key)
         document = json.loads(gunzip_bytes(blob).decode("utf-8"))
-    except Exception:
+    except Exception:  # noqa: BLE001 — 对象读取失败视为校验不通过，跳过该行
         log.exception(
             "raw archive purge could not read object table=%s id=%s",
             table.key,
@@ -299,7 +296,7 @@ def purge_tables(
                         row_id=row.id,
                         object_key=row.cold_object_key or "",
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001 — 单行清理失败跳过并计数，不中断整批
                     log.exception(
                         "raw archive purge update failed table=%s id=%s",
                         table.key,

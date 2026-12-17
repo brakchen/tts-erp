@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 import gzip
 import hashlib
 import io
@@ -13,9 +12,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, BinaryIO
 
-
-
-from ._config import ArchiveTable, JSON_CHUNK_SIZE
+from ._config import JSON_CHUNK_SIZE, ArchiveTable
 
 
 def to_utc_date(value: date | datetime | None) -> date | None:

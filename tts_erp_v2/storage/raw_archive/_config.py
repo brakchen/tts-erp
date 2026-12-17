@@ -3,15 +3,12 @@
 
 from __future__ import annotations
 
-
 import logging
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, BinaryIO, Protocol
-
-
 
 log = logging.getLogger("tts_erp_v2.storage.raw_archive")
 

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 import gzip
 import os
 import tempfile
@@ -13,17 +12,21 @@ from typing import Any, BinaryIO
 
 from sqlalchemy.orm import Session
 
-
 from ._config import (
+    TMP_DIR_ENV,
     ArchiveTable,
     ObjectPutResult,
     PayloadRow,
     RawArchiveStore,
-    TMP_DIR_ENV,
     archive_bucket_name,
     log,
 )
-from ._payload import build_object_key, normalize_etag, normalize_metadata, write_archive_gzip
+from ._payload import (
+    build_object_key,
+    normalize_etag,
+    normalize_metadata,
+    write_archive_gzip,
+)
 from ._sql import SqlArchiveRepository
 
 
@@ -145,7 +148,7 @@ def upload_row(
                 "archive-id": str(row.id),
             }
             put = _ensure_archive_object(store, object_key, compressed, length, metadata)
-    except Exception:
+    except Exception:  # noqa: BLE001 — 上传失败保留热载荷等待重试，返回 False
         log.exception(
             "raw archive upload failed table=%s id=%s key=%s",
             table.key,
@@ -164,7 +167,7 @@ def upload_row(
             nbytes=put.size,
             uploaded_at=uploaded_at,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 — 指针写入失败保留热载荷等待重试，返回 False
         log.exception(
             "raw archive pointer write failed table=%s id=%s key=%s",
             table.key,

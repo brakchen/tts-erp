@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from datetime import date, datetime
 
 from sqlalchemy import (
@@ -23,7 +22,6 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from tts_erp_v2.db.base import Base
-
 
 # ── 广告消耗 dump（原 tts_erp_v2/db/models/analytics.py，2026-09-11 并入）───
 # 表已在 plugin schema：ad_daily / ad_raw_log / plugin_logs

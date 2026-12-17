@@ -3,15 +3,18 @@
 
 from __future__ import annotations
 
-
 from datetime import datetime, timedelta
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-
 from ._config import ArchiveTable, PayloadRow, PayloadTooLargeError, PendingMeta, log
-from ._payload import _row_has_payload, archive_date_for, fields_from_row, heat_instant_for
+from ._payload import (
+    _row_has_payload,
+    archive_date_for,
+    fields_from_row,
+    heat_instant_for,
+)
 
 
 def pending_meta_sql(table: ArchiveTable) -> str:
