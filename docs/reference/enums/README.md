@@ -128,10 +128,12 @@
 
 ## 当前覆盖
 
-- **38 个枚举值空间**已沉淀（含本目录）
-- **逐行等级标注** 已在 18 个含未固化值的文件中加入"等级"首列 + "## ⚠️ 未固化值速查" 段
-- **5 个**枚举仅观察到部分合法值（含 `cancel-status`、`reverse-type`、`reverse-status`、 `api-key-status`、 `procurement-products-status`）
-- **3 个**枚举完全无样本（`statement-type`、`payment-pending-reason`、`line-status`）
+以下数字全部由 `python scripts/check_enum_values.py` 结束时按固定口径机械统计并打印（只用于展示，不作为门禁条件）：
+
+- **枚举文件数** `34`：`docs/reference/enums/` 下的 `*.md`，排除 `README.md` 与 `conventions.md`。
+- **含「等级」列的文件数** `32`：文件里任一 Markdown 表格的表头行含有名为 `等级` 的列。
+- **取值表含 🟡/🔴 行的文件数** `18`：在「取值 / 实测样本 / 已知值」段的表格里，第一列是 🟡 或 🔴 的数据行至少有一条。
+- **取值表无任何值行的文件数** `2`：在「取值 / 实测样本 / 已知值」段的表格里，没有任何以 ✅/🟡/🔴 开头的值行。
 
 ## 未固化值汇总（按文件列举）
 
@@ -161,4 +163,4 @@
 
 > 随时手补：`scripts/annotate_enums.py` 顶部 `PER_FILE_STATUS` dict 是状态知识库的唯一来源。
 > 运行 `python3 scripts/annotate_enums.py` 可重新写入等级列；`python3 scripts/add_unfixed_summary.py` 重生成速查段。
-> `python scripts/check_enum_values.py` 是值集门禁（CI 的 lint job 也跑）：文档"## 来源"里写了 `DB constraint:` 或 `固化常量:` 的文件，其 ✅ 行值集必须与 `tts_erp_v2/db/models/` 的 CheckConstraint / `db/constants.py` 常量完全一致；没有机器来源的文件打印 `skipped (no machine source)` 后跳过。
+> `python scripts/check_enum_values.py` 是值集门禁（CI 的 lint job 也跑）：文档"## 来源"里写了 `DB constraint:` 或 `固化常量:` 的文件，其 ✅ 行值集必须与 `tts_erp_v2/db/models/` 的 CheckConstraint / `db/constants.py` 常量完全一致；同时文档里指向来源定义文件的 `path:LINE` / `path:START-END` 锚点区间必须包含该约束或常量的定义行（没写锚点不算失败，但会打印说明）。没有机器来源的文件打印 `skipped (no machine source)` 后跳过。
