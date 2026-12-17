@@ -151,17 +151,17 @@ def test_review_empty_first_publication_without_saved_draft(
 def test_review_flush_failure_rolls_back_candidate_and_old_draft(
     api_client, db_engine, review_config, monkeypatch
 ):
-    from tts_erp_v2.api.v2 import config
+    from tts_erp_v2.api.v2.config import _runtime_items
 
     key, base, headers, detail = review_config
     before = _state(db_engine, key)
-    real_publish = config.publish
+    real_publish = _runtime_items.publish
 
     def fail_after_flush(*args, **kwargs):
         real_publish(*args, **kwargs)
         raise RuntimeError("TEST failure after publication flush")
 
-    monkeypatch.setattr(config, "publish", fail_after_flush)
+    monkeypatch.setattr(_runtime_items, "publish", fail_after_flush)
     with pytest.raises(RuntimeError, match="TEST failure after publication flush"):
         api_client.post(
             f"{base}/publish",
@@ -497,10 +497,10 @@ def test_publish_cas_preserves_erp_draft_saved_after_review(
     api_client, db_engine, review_config, monkeypatch
 ):
     """A valid precheck is not permission to erase a subsequent editor's draft."""
-    from tts_erp_v2.api.v2 import config
+    from tts_erp_v2.api.v2.config import _runtime_items
 
     key, base, headers, detail = review_config
-    original = config.review_candidate
+    original = _runtime_items.review_candidate
 
     def interleave(session, **kwargs):
         reviewed = original(session, **kwargs)
@@ -512,7 +512,7 @@ def test_publish_cas_preserves_erp_draft_saved_after_review(
             editor.commit()
         return reviewed
 
-    monkeypatch.setattr(config, "review_candidate", interleave)
+    monkeypatch.setattr(_runtime_items, "review_candidate", interleave)
     response = api_client.post(
         f"{base}/publish",
         headers=headers,
@@ -527,11 +527,11 @@ def test_publish_cas_preserves_erp_draft_saved_after_review(
 def test_draft_cas_cannot_overwrite_concurrent_publication(
     api_client, db_engine, review_config, monkeypatch
 ):
-    from tts_erp_v2.api.v2 import config
+    from tts_erp_v2.api.v2.config import _runtime_items
     from tts_erp_v2.runtime_config.repository import publish
 
     key, base, headers, detail = review_config
-    original = config.validate_payload
+    original = _runtime_items.validate_payload
 
     def interleave(payload, schema):
         original(payload, schema)
@@ -547,7 +547,7 @@ def test_draft_cas_cannot_overwrite_concurrent_publication(
             )
             publisher.commit()
 
-    monkeypatch.setattr(config, "validate_payload", interleave)
+    monkeypatch.setattr(_runtime_items, "validate_payload", interleave)
     response = api_client.put(
         f"{base}/draft",
         headers=headers,
@@ -715,7 +715,7 @@ def test_runtime_api_maps_database_conflict_after_precheck_to_409(
     operation,
 ):
     """Interleave a committed winner after the route's initial version check."""
-    from tts_erp_v2.api.v2 import config
+    from tts_erp_v2.api.v2.config import _runtime_items
     from tts_erp_v2.runtime_config import repository
 
     key, base, headers, detail = review_config
@@ -729,7 +729,7 @@ def test_runtime_api_maps_database_conflict_after_precheck_to_409(
         detail = api_client.get(base, headers=headers).json()
 
     before_version = detail["draftVersion"]
-    original = config.save_draft if operation == "draft" else config.publish
+    original = _runtime_items.save_draft if operation == "draft" else _runtime_items.publish
 
     def write_after_another_operator(session, **kwargs):
         with Session(db_engine) as winner:
@@ -742,7 +742,7 @@ def test_runtime_api_maps_database_conflict_after_precheck_to_409(
         return original(session, **kwargs)
 
     monkeypatch.setattr(
-        config,
+        _runtime_items,
         "save_draft" if operation == "draft" else "publish",
         write_after_another_operator,
     )

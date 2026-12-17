@@ -25,6 +25,7 @@ from tts_erp_v2.jobs.miaoshou.packages import (
     sync_package_detail,
     sync_packages,
 )
+from tts_erp_v2.jobs.miaoshou.packages import _jobs as packages_impl
 
 pytestmark = [pytest.mark.domain_miaoshou, pytest.mark.layer_integration]
 
@@ -451,7 +452,7 @@ def test_cursor_is_scoped_per_credential(db_session, miaoshou_credentials_row) -
 def test_incomplete_pagination_fails_before_advancing_cursor(
     db_session, fake_client, miaoshou_credentials_row, monkeypatch
 ) -> None:
-    monkeypatch.setattr(packages_job, "MAX_PAGES", 1)
+    monkeypatch.setattr(packages_impl, "MAX_PAGES", 1)
     fake_client.install(
         lambda **_: {
             "result": "success",
@@ -480,7 +481,7 @@ def test_incomplete_pagination_fails_before_advancing_cursor(
 def test_job_skips_without_miaoshou_schema(
     db_session, fake_client, monkeypatch
 ) -> None:
-    monkeypatch.setattr(packages_job, "_schema_ready", lambda _session: False)
+    monkeypatch.setattr(packages_impl, "_schema_ready", lambda _session: False)
 
     result = invoke_seeded_job(sync_packages, db_session, client=fake_client)
     db_session.commit()
