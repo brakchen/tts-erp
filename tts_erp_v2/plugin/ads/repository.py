@@ -163,10 +163,6 @@ _PRODUCT_LEVEL_ENDPOINTS: frozenset[str] = frozenset(
     {
         # product-level：每个 row 是一个商品的指标
         "/oec_ads/shopping/v1/oec/stat/post_product_list",
-        # session-level：按 spu_id_list 过滤的会话级数据，每个 row 仍属于某个 spu
-        # 当前 plugin 已禁用（2026-09-09：post_session_list 无实际用途），
-        # 保留白名单为未来启用预留。
-        "/oec_ads/shopping/v1/oec/stat/post_session_list",
     }
 )
 
@@ -403,28 +399,8 @@ def upsert_today_rows(
     created_at: datetime,
     request_id: str | None,
     source: str | None,
-    archive_only: bool = False,
 ) -> int:
     """Write a rolling product observation through the shared snapshot merger."""
-    if archive_only:
-        return _archive_raw_log_only(
-            sess,
-            seller_id=seller_id,
-            advertiser_id=advertiser_id,
-            endpoint=endpoint,
-            campaign_id=campaign_id,
-            rows=rows,
-            request_url=request_url,
-            request_body=request_body,
-            response_status=response_status,
-            response_body=response_body,
-            created_at=created_at,
-            request_id=request_id,
-            source=source,
-            kind="today",
-            day=day,
-        )
-
     from tts_erp_v2.plugin.ads.snapshots import ingest_ad_snapshot
 
     result = ingest_ad_snapshot(

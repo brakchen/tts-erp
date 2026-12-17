@@ -768,7 +768,7 @@ Query parameters（类型与必填以生成物为准；下表只补充生成物�
 `endpoint` 白名单（同 `/dumps`）：
 
 - `/oec_ads/shopping/v1/oec/stat/post_product_list` → `productAnalyses`
-- `/oec_ads/shopping/v1/oec/stat/post_session_list` → `sessionAnalyses`
+- `/oec_ads/shopping/v1/oec/stat/post_session_list` → `sessionAnalyses`（未启用，不在服务端白名单内）
 - `/oec_ads/shopping/v1/oec/stat/campaign_opt_log_list` → `campaignChangeLogs`
 
 响应示例（`kind=daily`）：
@@ -807,12 +807,11 @@ Query parameters（类型与必填以生成物为准；下表只补充生成物�
 | `dump.kind` | 必填标识 | 写入目标 |
 | --- | --- | --- |
 | `daily` | `campaignId`, `day`, `rows` | 商品指标写 `plugin.ad_daily`，同事务归档原始响应 |
-| `today` | `snapshotId`, `campaignId`, `day`, `rows`, `chunkIndex/chunkCount` | 当天滚动观察写 `plugin.ad_daily`；大计划分片先写 `plugin.ad_sync_snapshot_parts`，收齐组装后生效，同事务归档原始响应。旧版显式 `source='tiktok-shop-data-sync'` 无 `snapshotId` 时仅归档 raw log |
+| `today` | `snapshotId`, `campaignId`, `day`, `rows`, `chunkIndex/chunkCount` | 当天滚动观察写 `plugin.ad_daily`；大计划分片先写 `plugin.ad_sync_snapshot_parts`，收齐组装后生效，同事务归档原始响应。缺 `snapshotId` 返回 400 `SCHEMA_INVALID` |
 | `campaignSnapshot` | `snapshotId`, `page`, `pageCount`, `rows` | 当前计划状态写 `plugin.ad_campaigns`，同事务归档；无单一 `campaignId/day` |
 
 所有分支携带 `endpoint`, `method`, `request`, `response`, 带时区的 `createdAt`，
-顶层携带 `scope: {sellerId,advertiserId}`，可带 `requestId`。旧 `capturedAt` 只作
-兼容别名，新插件使用 `createdAt`。`daily/today` 的计划操作日志 endpoint 仍由
+顶层携带 `scope: {sellerId,advertiserId}`，可带 `requestId`。`daily/today` 的计划操作日志 endpoint 仍由
 现有日志解析器处理，不向商品费用表写入伪造行。历史费用按自然键 upsert，支持
 延迟归因校准；当前计划状态有独立的采集时间单调保护，不依赖费用 coverage。
 

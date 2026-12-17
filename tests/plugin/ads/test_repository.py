@@ -301,7 +301,8 @@ def test_is_product_level_endpoint():
     assert repository.is_product_level_endpoint(
         "/oec_ads/shopping/v1/oec/stat/post_product_list"
     )
-    assert repository.is_product_level_endpoint(
+    # post_session_list 已停用，不再属于 product-level 白名单
+    assert not repository.is_product_level_endpoint(
         "/oec_ads/shopping/v1/oec/stat/post_session_list"
     )
     # 不在白名单 = campaign-level（保守默认走 archive-only）

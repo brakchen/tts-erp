@@ -1,5 +1,8 @@
 # 端点间数据关联键
 
+> **状态（2026-12-18）**：`post_session_list` 端点已停用，不在服务端白名单内。
+> 本文只保留历史数据分析参考，不再代表现行采集范围。
+
 > ad_raw 表里 3 个 dump endpoint(`post_product_list` / `post_session_list` /
 > `campaign_opt_log_list`)之间的关联键,以及如何 JOIN 出业务视图。
 

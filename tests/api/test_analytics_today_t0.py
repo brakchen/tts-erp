@@ -364,7 +364,22 @@ def test_today_requires_snapshot_and_validates_day_rows_and_total_count(
 ):
     missing = _dump()
     del missing["dump"]["snapshotId"]
-    assert _post(api_client, readwrite_key, missing).status_code == 400
+    rejected = _post(api_client, readwrite_key, missing)
+    assert rejected.status_code == 400
+    assert rejected.json()["code"] == "SCHEMA_INVALID"
+    assert rejected.json()["message"] == "dump.snapshotId is required for kind=today"
+
+    # 旧版插件显式 source 且无 snapshotId 的 today 不再豁免
+    legacy = _dump()
+    del legacy["dump"]["snapshotId"]
+    legacy["dump"]["source"] = "tiktok-shop-data-sync"
+    legacy_rejected = _post(api_client, readwrite_key, legacy)
+    assert legacy_rejected.status_code == 400
+    assert legacy_rejected.json()["code"] == "SCHEMA_INVALID"
+    assert (
+        legacy_rejected.json()["message"]
+        == "dump.snapshotId is required for kind=today"
+    )
 
     bad_day = _dump()
     bad_day["dump"]["request"]["body"]["end_time"] = "2026-12-14"
