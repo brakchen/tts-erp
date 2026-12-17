@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Modal, Tooltip, toast } from '@heroui/react';
+import { Button, Modal, Table, Tooltip, toast } from '@heroui/react';
 import { requestJson } from '../../shared/api/client';
 import { errorCopy } from '../../shared/api/error-copy';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import { coverageHint, decodeForecastQuality, displayForecastQuality, type ForecastQuality } from '../../shared/forecast-quality';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { ComparisonSkeleton } from './LoadingSkeleton';
 import { forecastProfitNote, formatValue, metrics, valueOf, type Comparison, type ComparisonRow, type Metric, type Period } from './comparison';
 
@@ -129,24 +130,29 @@ export function ComparisonTable({ data, shopPk, loading, failed, rowCount = 4 }:
     <div aria-busy={loading} className="grid min-w-0 gap-3">
       {loading || failed ? <ComparisonSkeleton rowCount={rowCount} isLoading={loading} /> : data && rows.length === 0 && <p>当前没有可展示的店铺</p>}
       {!loading && data && rows.length > 0 && <>
-        <div className="erp-table erp-table-scroll" tabIndex={0} role="region" aria-label="店铺经营对比表格滚动区域">
-          <table className="w-full whitespace-nowrap text-center text-sm tabular-nums">
-            <caption className="sr-only">店铺各项指标的本期值</caption>
-            <thead className="bg-default/40 text-center"><tr><th scope="col" className="sticky left-0 z-10 bg-surface px-2">店铺</th>
-              {columns.map(k => <th scope="col" key={k} className="px-2 py-2">{metrics[k]}</th>)}</tr></thead>
-            <tbody>{rows.map(row => <tr key={row.shopPk ?? 'all'} className={'border-t border-default ' + (row.shopPk === null ? 'bg-default/30 font-semibold' : '')}>
-              <th scope="row" className="sticky left-0 z-10 max-w-36 truncate bg-surface px-2 text-left" aria-label={row.name}>{row.name}</th>
-              {columns.map(k => {
-                const n = valueOf(row.current[k]);
-                return <td key={k} className="px-2 py-0.5 leading-tight">
-                  <span className="inline-flex items-center justify-center gap-1 align-middle">
-                    <span className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
-                    {k === 'forecast' && row.forecast_quality && <ForecastQualityHint quality={row.forecast_quality} />}
-                  </span>
-                </td>;
-              })}</tr>)}</tbody>
-          </table>
-        </div>
+        <VirtualizedTable
+          variant="secondary"
+          className="erp-table"
+          aria-label="店铺各项指标的本期值"
+          contentClassName="w-full whitespace-nowrap text-center text-sm tabular-nums"
+          scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '店铺经营对比表格滚动区域', tabIndex: 0 }}
+        >
+          <Table.Header className="bg-default/40 text-center">
+            <Table.Column isRowHeader className="bg-surface px-2">店铺</Table.Column>
+            {columns.map(k => <Table.Column key={k} className="px-2 py-2">{metrics[k]}</Table.Column>)}
+          </Table.Header>
+          <Table.Body>{rows.map(row => <Table.Row key={row.shopPk ?? 'all'} id={row.shopPk ?? 'all'} className={'border-t border-default ' + (row.shopPk === null ? 'bg-default/30 font-semibold' : '')}>
+            <Table.Cell className="max-w-36 truncate bg-surface px-2 text-left">{row.name}</Table.Cell>
+            {columns.map(k => {
+              const n = valueOf(row.current[k]);
+              return <Table.Cell key={k} className="px-2 py-0.5 leading-tight">
+                <span className="inline-flex items-center justify-center gap-1 align-middle">
+                  <span className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
+                  {k === 'forecast' && row.forecast_quality && <ForecastQualityHint quality={row.forecast_quality} />}
+                </span>
+              </Table.Cell>;
+            })}</Table.Row>)}</Table.Body>
+        </VirtualizedTable>
         <details className="text-sm text-muted"><summary className="cursor-pointer">查看指标口径</summary>
           <p>{forecastProfitNote}</p>
           <p>采购成本：出单件数 × 所属商品维护价，缺价按 {data.defaultPurchaseUnitCost} 元/件。</p>

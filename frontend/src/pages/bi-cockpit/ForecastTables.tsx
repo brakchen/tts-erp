@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useState } from 'react';
-import { Button, Chip, Modal, Tooltip } from '@heroui/react';
+import { Button, Chip, Modal, Table, Tooltip } from '@heroui/react';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import type { ForecastMetrics, OutstandingProfitSnapshot } from './contracts';
 import { formatInteger, formatMoney, toNumber } from './format';
 
@@ -132,22 +133,27 @@ function ForecastTable({ title, note, rows, columns }: { title: string; note: st
   return <section className="grid min-w-0 gap-2">
     <h2 className="text-base font-semibold">{title}</h2>
     <p className="text-sm text-muted">{note}</p>
-    <div className="erp-table erp-table-scroll" tabIndex={0} role="region" aria-label={title + '表格滚动区域'}>
-      <table className="w-full whitespace-nowrap text-right text-sm tabular-nums">
-        <caption className="sr-only">{title}</caption>
-        <thead className="bg-default/40"><tr>
-          <th scope="col" className="sticky left-0 z-10 bg-surface px-3 text-left">店铺</th>
-          {columns.map(([label, , hint]) => <th key={label} scope="col" className="px-3 py-1">
-            <ColumnHelp label={label} hint={hint} />
-          </th>)}
-        </tr></thead>
-        <tbody>{rows.map(row => <tr key={row.shopPk ?? 'all'}
-          className={'border-t border-default ' + (row.shopPk === null ? 'bg-accent/5 font-semibold' : 'hover:bg-default/30')}>
-          <th scope="row" className="sticky left-0 z-10 max-w-32 truncate bg-surface px-3 text-left sm:max-w-48" title={row.shopName}>{row.shopName}</th>
-          {columns.map(([label, cell]) => <td key={label} className="px-3 py-2">{cell(row)}</td>)}
-        </tr>)}</tbody>
-      </table>
-    </div>
+    <VirtualizedTable
+      variant="secondary"
+      className="erp-table"
+      aria-label={title}
+      contentClassName="w-full whitespace-nowrap text-right text-sm tabular-nums"
+      scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': title + '表格滚动区域', tabIndex: 0 }}
+    >
+      <Table.Header className="bg-default/40">
+        <Table.Column isRowHeader className="bg-surface px-3 text-left">店铺</Table.Column>
+        {columns.map(([label, , hint]) => <Table.Column key={label} className="px-3 py-1">
+          <ColumnHelp label={label} hint={hint} />
+        </Table.Column>)}
+      </Table.Header>
+      <Table.Body>{rows.map(row => <Table.Row key={row.shopPk ?? 'all'} id={row.shopPk ?? 'all'}
+        className={'border-t border-default ' + (row.shopPk === null ? 'bg-accent/5 font-semibold' : 'hover:bg-default/30')}>
+        <Table.Cell className="max-w-32 truncate bg-surface px-3 text-left sm:max-w-48">
+          <span className="block truncate" title={row.shopName}>{row.shopName}</span>
+        </Table.Cell>
+        {columns.map(([label, cell]) => <Table.Cell key={label} className="px-3 py-2">{cell(row)}</Table.Cell>)}
+      </Table.Row>)}</Table.Body>
+    </VirtualizedTable>
   </section>;
 }
 

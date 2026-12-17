@@ -1,5 +1,14 @@
 # tts-erp CHANGELOG
 
+## 2026-12-18 — 除 SPU ROI 外全部表格改为 React Aria 虚拟化
+
+- 新增共享组件 `frontend/src/shared/table/VirtualizedTable.tsx`：基于 `react-aria-components@1.22.1`（新增显式依赖）的 `Virtualizer` + `TableLayout`，只负责虚拟化滚动容器、sticky 表头和行高实测；页面继续拥有 `Table.Header / Column / Body / Row / Cell`、列定义、数据与业务交互。18 个页面与共享的同步新鲜度表格全部改用该组件，SPU ROI（`frontend/src/pages/spu-profitability/`）按要求不动。
+- 表格 DOM 不再是 `<table>/<thead>/<tbody>/<tr>/<td>`，改为 div + `role="grid" / row / rowheader / gridcell / columnheader`；只有可视窗口内的行在 DOM 里，`aria-rowcount` 给出总行数。页面 CSS 与 `tests/e2e/` 的选择器同步改为 role 选择器。
+- 可见变化：
+  - 列宽改由表格布局计算，原先的百分比列宽失效：shops、runtime-configs 等表改为等宽列。
+  - 窄屏「行转卡片」布局删除（after-sales、runtime-configs、alibaba-refunds），窄屏改为表格内横向滚动。
+  - 首列横向 sticky 固定取消（bi-cockpit 店铺对比与预测、finance、sync-freshness）：虚拟化后每列由虚拟化器绝对定位，无法等价实现首列固定，只保留底色、换行与 title 提示。
+- 测试：`frontend/src/test/setup.ts` 为虚拟化器补 `clientWidth/clientHeight/scrollWidth/scrollHeight` 尺寸桩（未 mock 时 React Aria 按 Infinity 渲染全部行，虚拟化断言会失效）；共享组件与各页面测试补充「只渲染窗口内行 + `aria-rowcount`」断言。规范见 `docs/guides/frontend-development.md` §2.3。
 ## 2026-12-14 — 增加「今天」快捷日期，补齐 T+0 商品状态和源 ROI
 
 - SPU ROI、重点关注 SPU 和经营驾驶舱的「经营概览」均可一键查看越南当天的数据。SPU ROI 默认今天，驾驶舱最近 7 日、重点关注全部历史及各滚动范围均含今天。驾驶舱的单日 ROI 趋势用标记显示有效数据点。

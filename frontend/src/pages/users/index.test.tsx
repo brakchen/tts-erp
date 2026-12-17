@@ -32,7 +32,7 @@ async function mount(bootstrap = props.bootstrap) {
   return { ...render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>), Page };
 }
 async function openUser(user: ReturnType<typeof userEvent.setup>, label: string) {
-  const cell = await screen.findByText('test_user'); await user.click(within(cell.closest('tr')!).getByRole('button', { name: label }));
+  const cell = await screen.findByText('test_user'); await user.click(within(cell.closest<HTMLElement>('[role="row"]')!).getByRole('button', { name: label }));
   return screen.getByRole('dialog');
 }
 afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -42,6 +42,24 @@ it('renders complete user columns and authoritative detail without inventing gra
   expect(await screen.findByRole('grid', { name: '用户列表' })).toHaveTextContent('0');
   const dialog = await openUser(user, '详情');
   expect(within(dialog).getByText('readwrite')).toBeVisible(); expect(within(dialog).getByText('page:dashboard')).toBeVisible();
+});
+it('mounts only the virtualized window of a large user list', async () => {
+  const people = Array.from({ length: 120 }, (_, index) => ({ ...person, id: String(9007199254740993n + BigInt(index)), username: `TEST_user_${index}` }));
+  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method !== 'GET') return json({ ok: true });
+    if (url.endsWith('/roles')) return json({ roles: [], allPermissions: [] });
+    if (url.endsWith('/users')) return json({ users: people });
+    return json(detail);
+  });
+  vi.stubGlobal('fetch', fetcher); await mount();
+  const grid = await screen.findByRole('grid', { name: '用户列表' });
+  expect(grid).toHaveAttribute('aria-rowcount', '121');
+  expect(screen.getByRole('region', { name: '用户表格' })).toBeVisible();
+  const rendered = within(grid).getAllByRole('row').filter((row) => within(row).queryAllByRole('columnheader').length === 0);
+  expect(rendered.length).toBeGreaterThan(0);
+  expect(rendered.length).toBeLessThan(120);
+  expect(within(grid).getByText('TEST_user_0')).toBeVisible();
+  expect(within(grid).queryByText('TEST_user_119')).toBeNull();
 });
 it('creates once using actual camelCase aliases, CSRF header and server identity response', async () => {
   let resolve!: (response: Response) => void;
@@ -92,8 +110,8 @@ it('lists all session columns and confirms one and all revocation using exact ID
 });
 it('uses server permission catalog and preserves builtin edit/delete/tier restrictions', async () => {
   api(); const user = userEvent.setup({ delay: null }); await mount(); await user.click(screen.getByRole('tab', { name: '角色权限' })); await screen.findByText('TEST Admin');
-  const admin = screen.getByText('TEST Admin').closest('tr')!; expect(within(admin).getByRole('button', { name: '编辑角色' })).toBeDisabled(); expect(within(admin).getByRole('button', { name: '删除角色' })).toBeDisabled();
-  await user.click(within(screen.getByText('TEST Operator').closest('tr')!).getByRole('button', { name: '编辑角色' })); const dialog = screen.getByRole('dialog');
+  const admin = screen.getByText('TEST Admin').closest<HTMLElement>('[role="row"]')!; expect(within(admin).getByRole('button', { name: '编辑角色' })).toBeDisabled(); expect(within(admin).getByRole('button', { name: '删除角色' })).toBeDisabled();
+  await user.click(within(screen.getByText('TEST Operator').closest<HTMLElement>('[role="row"]')!).getByRole('button', { name: '编辑角色' })); const dialog = screen.getByRole('dialog');
   expect(within(dialog).getByLabelText('API 档位')).toBeDisabled(); expect(within(dialog).getByRole('checkbox', { name: 'TEST Dashboard（page:dashboard）' })).toBeChecked();
 });
 it('creates updates and deletes custom roles using canonical aliases and explicit delete confirmation', async () => {
@@ -102,8 +120,8 @@ it('creates updates and deletes custom roles using canonical aliases and explici
   await user.type(within(dialog).getByRole('textbox', { name: '角色代码' }), 'test_new'); await user.type(within(dialog).getByRole('textbox', { name: '角色名称' }), 'TEST New');
   await user.click(within(dialog).getByRole('checkbox', { name: 'TEST Dashboard（page:dashboard）' })); await user.click(within(dialog).getByRole('button', { name: '保存' })); await screen.findAllByText('操作已确认');
   const body = JSON.parse(String(fetcher.mock.calls.find(([, init]) => init.method === 'POST')![1].body)); expect(body).toEqual({ code: 'test_new', name: 'TEST New', apiTier: 'readwrite', permissions: ['page:dashboard'] });
-  await user.click(within(screen.getByText('TEST Custom').closest('tr')!).getByRole('button', { name: '编辑角色' })); dialog = screen.getByRole('dialog'); await user.click(within(dialog).getByRole('button', { name: '保存' })); await screen.findAllByText('操作已确认');
-  await user.click(within(screen.getByText('TEST Custom').closest('tr')!).getByRole('button', { name: '删除角色' })); dialog = screen.getByRole('dialog'); expect(within(dialog).getByText(/仍被用户引用时/)).toBeVisible(); await user.click(within(dialog).getByRole('button', { name: '确认操作' }));
+  await user.click(within(screen.getByText('TEST Custom').closest<HTMLElement>('[role="row"]')!).getByRole('button', { name: '编辑角色' })); dialog = screen.getByRole('dialog'); await user.click(within(dialog).getByRole('button', { name: '保存' })); await screen.findAllByText('操作已确认');
+  await user.click(within(screen.getByText('TEST Custom').closest<HTMLElement>('[role="row"]')!).getByRole('button', { name: '删除角色' })); dialog = screen.getByRole('dialog'); expect(within(dialog).getByText(/仍被用户引用时/)).toBeVisible(); await user.click(within(dialog).getByRole('button', { name: '确认操作' }));
   expect(fetcher.mock.calls.some(([url, init]) => url === '/tts/v2/roles/test_custom' && init.method === 'DELETE')).toBe(true);
 }, 15000);
 it.each([undefined, { admin: false, readwrite: false }])('fails closed on capability hints without creating a second permission catalog', async (roleCapabilities) => {

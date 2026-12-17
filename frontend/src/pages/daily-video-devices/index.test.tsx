@@ -14,11 +14,11 @@ const binding = (serial: string, index: number) => ({
 const rows = [binding('TESTDEV1', 1), binding('TESTDEV2', 2)];
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 
-function api(command: (url: string, init: RequestInit) => Promise<Response>, shops: unknown[] = []) {
+function api(command: (url: string, init: RequestInit) => Promise<Response>, shops: unknown[] = [], items: unknown[] = rows) {
   const fetcher = vi.fn((url: string, init: RequestInit) => {
     const method = init.method ?? 'GET';
     if (method === 'GET' && url === listUrl) {
-      return Promise.resolve(json({ items: rows, serverTime: '2026-12-06T10:00:00+08:00' }));
+      return Promise.resolve(json({ items, serverTime: '2026-12-06T10:00:00+08:00' }));
     }
     if (method === 'GET' && url.startsWith('/tts/v2/commerce/channel-accounts')) {
       return Promise.resolve(json(shops));
@@ -40,8 +40,8 @@ describe('daily-video-devices batch soft delete', () => {
     const user = userEvent.setup();
     mount(<DailyVideoDevices {...props} />);
     const grid = await table();
-    await user.click(grid.getByRole('checkbox', { name: '选择设备绑定 TESTDEV1' }));
-    await user.click(grid.getByRole('checkbox', { name: '选择设备绑定 TESTDEV2' }));
+    await user.click(await grid.findByRole('checkbox', { name: '选择设备绑定 TESTDEV1' }));
+    await user.click(await grid.findByRole('checkbox', { name: '选择设备绑定 TESTDEV2' }));
     expect(screen.getByText('已选 2 条')).toBeVisible();
     await user.click(screen.getByRole('button', { name: '批量删除' }));
     const dialog = screen.getByRole('dialog');
@@ -72,7 +72,7 @@ describe('daily-video-devices batch soft delete', () => {
     const user = userEvent.setup();
     mount(<DailyVideoDevices {...props} />);
     const grid = await table();
-    await user.click(grid.getAllByRole('button', { name: '删除' })[0]);
+    await user.click((await grid.findAllByRole('button', { name: '删除' }))[0]);
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('确认删除 1 台设备绑定？')).toBeVisible();
     await user.click(within(dialog).getByRole('button', { name: '确认删除' }));
@@ -87,7 +87,7 @@ describe('daily-video-devices batch soft delete', () => {
     mount(<DailyVideoDevices bootstrap={{ ...props.bootstrap, roleCapabilities }} />);
     const grid = await table();
     expect(screen.getByRole('button', { name: '批量删除' })).toBeDisabled();
-    for (const button of grid.getAllByRole('button', { name: '删除' })) expect(button).toBeDisabled();
+    for (const button of await grid.findAllByRole('button', { name: '删除' })) expect(button).toBeDisabled();
   });
 
   it('keeps the confirmation open and reports a version conflict exactly once', async () => {
@@ -96,7 +96,7 @@ describe('daily-video-devices batch soft delete', () => {
     const user = userEvent.setup();
     mount(<DailyVideoDevices {...props} />);
     const grid = await table();
-    await user.click(grid.getByRole('checkbox', { name: '选择设备绑定 TESTDEV1' }));
+    await user.click(await grid.findByRole('checkbox', { name: '选择设备绑定 TESTDEV1' }));
     await user.click(screen.getByRole('button', { name: '批量删除' }));
     const dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: '确认删除' }));
@@ -111,7 +111,18 @@ it('shows current capability separately from online presence and denies control 
   mount(<DailyVideoDevices {...props} />);
   const panel = await table();
   expect((await panel.findAllByText(/主机未上报/)).length).toBeGreaterThan(0);
-  for (const button of panel.getAllByRole('button', {name: '远程操控'})) expect(button).toBeDisabled();
+  for (const button of await panel.findAllByRole('button', {name: '远程操控'})) expect(button).toBeDisabled();
+});
+
+it('虚拟化设备绑定列表，只渲染窗口内的绑定行', async () => {
+  const many = Array.from({ length: 60 }, (_, index) => binding(`TESTDEV${index}`, index + 1));
+  api(async () => json({}), [], many);
+  mount(<DailyVideoDevices {...props} />);
+  const grid = await screen.findByRole('grid', { name: '设备绑定列表' });
+  expect(grid).toHaveAttribute('aria-rowcount', '61');
+  expect(within(grid).getAllByRole('row').length).toBeLessThan(60);
+  expect(await within(grid).findByText('TESTDEV0')).toBeVisible();
+  expect(within(grid).queryByText('TESTDEV59')).toBeNull();
 });
 
 describe('客户机管理', () => {
@@ -139,7 +150,7 @@ describe('客户机管理', () => {
     const user = userEvent.setup();
     mount(<DailyVideoDevices {...props} />);
     const grid = await table();
-    await user.click(grid.getAllByText('停用解绑')[0]);
+    await user.click((await grid.findAllByText('停用解绑'))[0]);
     await user.click(await screen.findByText('确认停用'));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(JSON.parse(writes[0])).toMatchObject({ enabled: false, expectedVersion: 1 });

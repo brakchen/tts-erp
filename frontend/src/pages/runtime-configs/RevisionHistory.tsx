@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button, Modal, Table } from '@heroui/react';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import type { Revision } from './contracts';
 import { stringifyRuntime } from './json';
 
@@ -15,7 +16,7 @@ export default function RevisionHistory({ rows, disabled, useRevision }: { rows:
       <h2 className="text-xl font-semibold">发布历史</h2>
       <p className="text-muted">按版本从新到旧排列，时间为本地时间。“使用此版本”会把该版本内容带入编辑器，检查并确认发布后才会生效。</p>
     </div>
-    <Table variant="secondary" className="erp-table runtime-config-list"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="发布历史列表"><Table.Content aria-label="发布历史" className="erp-table-content runtime-config-table">
+    <VirtualizedTable variant="secondary" className="erp-table runtime-config-list" aria-label="发布历史" contentClassName="erp-table-content runtime-config-table" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '发布历史列表', tabIndex: 0 }}>
       <Table.Header className="erp-table-head runtime-config-head"><Table.Column className="erp-table-column" isRowHeader>版本</Table.Column><Table.Column className="erp-table-column">发布时间（本地时间）</Table.Column><Table.Column className="erp-table-column">发布说明</Table.Column><Table.Column className="erp-table-column">操作人</Table.Column><Table.Column className="erp-table-column">操作</Table.Column></Table.Header>
       <Table.Body className="erp-table-body runtime-config-body" renderEmptyState={() => <div className="erp-table-empty">尚无发布历史</div>}>{rows.map((row) => <Table.Row className="erp-table-row runtime-config-row" key={row.version} id={`v${row.version}`}>
         <Table.Cell className="erp-table-cell runtime-config-rev-version"><code>v{row.version}</code></Table.Cell>
@@ -27,7 +28,7 @@ export default function RevisionHistory({ rows, disabled, useRevision }: { rows:
           <Button size="sm" variant="secondary" isDisabled={disabled} onPress={() => useRevision(row)}>使用 v{row.version} 内容</Button>
         </div></Table.Cell>
       </Table.Row>)}</Table.Body>
-    </Table.Content></Table.ScrollContainer></Table>
+    </VirtualizedTable>
     <Modal.Backdrop isOpen={viewing !== null} onOpenChange={(open) => { if (!open) setViewing(null); }}>
       <Modal.Container scroll="inside"><Modal.Dialog>
         <Modal.CloseTrigger aria-label={viewing ? `关闭 v${viewing.version} 内容` : '关闭版本内容'} />

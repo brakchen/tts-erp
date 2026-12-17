@@ -19,6 +19,17 @@ async function create(user: ReturnType<typeof userEvent.setup>) {
 }
 afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 describe('intercept-configs content', () => {
+  it('虚拟化只渲染可视窗口内的配置行', async () => {
+    const many = Array.from({ length: 150 }, (_, index) => ({ ...row, id: 500 + index, domain: `TEST_${index}.example` }));
+    vi.stubGlobal('fetch', vi.fn(async () => json({ configs: many, total: 150 })));
+    mount(<InterceptConfigs {...props} />);
+
+    const grid = await screen.findByRole('grid', { name: '拦截配置' });
+    expect(await within(grid).findByText('TEST_0.example')).toBeVisible();
+    expect(grid).toHaveAttribute('aria-rowcount', '151');
+    expect(within(grid).getAllByRole('row').length).toBeLessThan(100);
+    expect(within(grid).queryByText('TEST_149.example')).toBeNull();
+  });
   it('retains a dirty create draft across cancel and refuses to overwrite it with row selection', async () => {
     api(async () => json({ config: row })); const user = userEvent.setup(); mount(<InterceptConfigs {...props} />); const dialog = await create(user);
     const leaving = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(leaving); expect(leaving.defaultPrevented).toBe(true);

@@ -198,6 +198,17 @@ describe('RunningHub workbench and write boundaries', () => {
       .toHaveAttribute('href', '/tts/v2/runninghub/batches/' + batch.id + '/export');
   });
 
+  it('虚拟化批次记录，只渲染窗口内的批次行', async () => {
+    const many = Array.from({ length: 60 }, (_, index) => ({ ...planned, id: `TEST_batch_${index}` }));
+    vi.stubGlobal('fetch', api(undefined, () => many));
+    render(<><RunningHub {...props} /><Toast.Provider /></>);
+    const grid = await screen.findByRole('grid', { name: '批次记录' });
+    expect(grid).toHaveAttribute('aria-rowcount', '61');
+    expect(within(grid).getAllByRole('row').length).toBeLessThan(60);
+    expect(await within(grid).findByText('TEST_batch_0')).toBeVisible();
+    expect(within(grid).queryByText('TEST_batch_59')).toBeNull();
+  });
+
   it('creates a template from one or more ready clips and saves their chosen order', async () => {
     const user = userEvent.setup();
     const person = { digital_human_id: '1', name: 'TEST_人物', status: 'active', created_at: asset.created_at, asset_ids: ['10', '11'] };

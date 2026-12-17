@@ -87,6 +87,39 @@ describe('runtime config guided workflow', () => {
     expect(writes(fetcher)).toHaveLength(0);
   });
 
+  it('virtualizes the config list and renders only rows inside the viewport', async () => {
+    const many = Array.from({ length: 500 }, (_, index) => ({ ...initial, configKey: `test.${index}`, displayName: `TEST 配置 ${index}` }));
+    api(undefined, (url) => url.endsWith('/items') ? json({ items: many }) : undefined);
+    render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>);
+    const grid = await screen.findByRole('grid', { name: '运行配置' });
+    expect(grid).toHaveAttribute('aria-rowcount', '501');
+    expect(within(grid).getAllByRole('row').length).toBeLessThan(100);
+    expect(within(grid).getByRole('button', { name: '打开配置 TEST 配置 0' })).toBeVisible();
+    expect(within(grid).queryByRole('button', { name: '打开配置 TEST 配置 499' })).toBeNull();
+  });
+  it('virtualizes the revision history and renders only rows inside the viewport', async () => {
+    const revisions = Array.from({ length: 500 }, (_, index) => ({ version: 500 - index, payload: {}, comment: 'TEST 历史', createdBy: 'TEST', createdAt: '2026-01-01' }));
+    api(undefined, (url) => url.endsWith('/revisions') ? json({ items: revisions }) : undefined);
+    render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>);
+    await open(); await openHistory();
+    const grid = await screen.findByRole('grid', { name: '发布历史' });
+    expect(grid).toHaveAttribute('aria-rowcount', '501');
+    expect(within(grid).getAllByRole('row').length).toBeLessThan(100);
+    expect(within(grid).getByRole('button', { name: '查看 v500 内容' })).toBeVisible();
+    expect(within(grid).queryByRole('button', { name: '查看 v1 内容' })).toBeNull();
+  });
+  it('virtualizes the credential list and renders only rows inside the viewport', async () => {
+    const many = Array.from({ length: 500 }, (_, index) => ({ ...secret, name: `test_secret_${index}`, ref: `secret://test_secret_${index}` }));
+    api(undefined, (url) => url.endsWith('/secrets') ? json({ items: many }) : undefined);
+    render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>);
+    await screen.findByText('TEST 配置');
+    await userEvent.click(screen.getByRole('button', { name: '管理凭证' }));
+    const grid = await screen.findByRole('grid', { name: '凭证元数据' });
+    expect(grid).toHaveAttribute('aria-rowcount', '501');
+    expect(within(grid).getAllByRole('row').length).toBeLessThan(100);
+    expect(within(grid).getByText('secret://test_secret_0')).toBeVisible();
+    expect(within(grid).queryByText('secret://test_secret_499')).toBeNull();
+  });
   it('shows published content before editing without unrelated forms', async () => {
     api(); render(<><RuntimeConfigs bootstrap={bootstrap} /><Toast.Provider /></>); await open(); expect(screen.queryByLabelText('配置内容 JSON 文本')).toBeNull(); expect(screen.queryByRole('form')).toBeNull(); fireEvent.click(screen.getByRole('button', { name: '继续编辑草稿' })); await revealJsonText(); expect(text()).not.toHaveAttribute('readonly'); expect(text()).toHaveValue('{\n  "enabled": false\n}');
   });

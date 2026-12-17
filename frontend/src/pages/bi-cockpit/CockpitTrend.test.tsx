@@ -50,7 +50,7 @@ describe('cockpit trend chart', () => {
     expect(option.series[3]).toMatchObject({ name: '广告花费', type: 'line', yAxisIndex: 0, data: [8, 9] });
     expect(option.series[4]).toMatchObject({ name: '订单数', type: 'line', yAxisIndex: 1, data: [1, 2] });
     expect(new Set(option.color.slice(0, 5)).size).toBe(5);
-    const alternative = screen.getByRole('table', { name: '每日经营趋势数据' });
+    const alternative = screen.getByRole('grid', { name: '每日经营趋势数据' });
     expect(within(alternative).getByText('2026-11-01')).toBeInTheDocument();
     expect(within(alternative).getByText('¥100.00')).toBeInTheDocument();
     expect(within(alternative).getByText('¥-17.25')).toBeInTheDocument();
@@ -128,5 +128,19 @@ describe('cockpit trend chart', () => {
     render(<CockpitTrend rows={[]} />);
     expect(screen.getByText('当前范围暂无每日数据')).toBeVisible();
     expect(probe.option).toBeUndefined();
+  });
+
+  it('virtualizes the equivalent data table and unmounts rows outside the viewport', () => {
+    const many = Array.from({ length: 40 }, (_, index) => ({
+      ...rows[0], date: '2026-11-' + String(index + 1).padStart(2, '0'),
+    }));
+    render(<CockpitTrend rows={many} />);
+    const grid = screen.getByRole('grid', { name: '每日经营趋势数据' });
+    expect(grid).toHaveAttribute('aria-rowcount', '41');
+    const renderedRows = within(grid).getAllByRole('row');
+    expect(renderedRows.length).toBeGreaterThan(1);
+    expect(renderedRows.length).toBeLessThan(40);
+    expect(within(grid).getByRole('rowheader', { name: '2026-11-01' })).toBeInTheDocument();
+    expect(within(grid).queryByRole('rowheader', { name: '2026-11-40' })).toBeNull();
   });
 });

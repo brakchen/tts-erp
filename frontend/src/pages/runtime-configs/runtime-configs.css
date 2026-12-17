@@ -3,22 +3,16 @@
 .runtime-config-editor { height: clamp(18rem, 42vh, 30rem); }
 .runtime-config-actions { position: sticky; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; padding: 16px 0 max(16px, env(safe-area-inset-bottom)); border-top: 1px solid var(--rule); background: var(--surface); }
 .runtime-config-badge { display: inline-block; padding: 2px 8px; border-radius: 6px; background: var(--paper); white-space: nowrap; }
-.runtime-config-table { width: 100%; min-width: 0; table-layout: fixed; }
-.runtime-config-name { width: 40%; overflow-wrap: anywhere; }
+/* 虚拟化表格：列宽由表格布局计算、行由虚拟化器绝对定位，页面不再覆盖列宽百分比或把行改成块级卡片。 */
+.runtime-config-table { width: 100%; min-width: 0; }
+.runtime-config-name { overflow-wrap: anywhere; }
 .runtime-config-time { overflow-wrap: anywhere; }
-.runtime-config-rev-version { width: 10%; }
-.runtime-config-rev-time { width: 26%; }
 .runtime-config-rev-comment { overflow-wrap: anywhere; }
-.runtime-config-rev-operator { width: 16%; overflow-wrap: anywhere; }
+.runtime-config-rev-operator { overflow-wrap: anywhere; }
 .runtime-config-diff { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .runtime-config-view-pre { min-width: 0; max-height: 60vh; overflow: auto; margin: 0; padding: 12px; border-radius: 8px; background: var(--paper); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 @media (max-width: 640px) {
-  .runtime-config-table, .runtime-config-body { display: block; }
-  .runtime-config-head { display: none; }
-  .runtime-config-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 10px; border-bottom: 1px solid var(--rule); }
-  .runtime-config-row > .erp-table-cell { width: auto; height: auto; min-height: 0; padding: 6px; border: 0; }
-  .runtime-config-name { grid-column: 1 / -1; }
-  .runtime-config-time { grid-column: 1 / -1; color: var(--muted); }
+  .runtime-config-time { color: var(--muted); }
   .runtime-config-actions { gap: 8px; }
   .runtime-config-actions > div { gap: 8px; }
 }

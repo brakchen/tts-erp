@@ -67,6 +67,17 @@ describe('shops content', () => {
     expect(fetcher.mock.calls.some(([url]) => url.includes('/auth/me') || url.includes('/unregistered'))).toBe(false);
   });
 
+  it('虚拟化只渲染可视窗口内的店铺行', async () => {
+    const manyShops = Array.from({ length: 50 }, (_, index) => ({ ...shop, id: index + 1, shop_id: `TEST_shop_${index}` }));
+    vi.stubGlobal('fetch', vi.fn(async () => json(manyShops, 200, { 'X-Total-Count': '50' })));
+    await mount();
+    const grid = await screen.findByRole('grid', { name: '店铺接入列表' });
+    expect(grid).toHaveAttribute('aria-rowcount', '51');
+    expect(within(grid).getAllByRole('row').length).toBeLessThan(50);
+    expect(within(grid).getByText('TEST_shop_0')).toBeVisible();
+    expect(within(grid).queryByText('TEST_shop_49')).toBeNull();
+  });
+
   it('drops the old empty result during a new search and after a failed read', async () => {
     const user = userEvent.setup();
     let finish!: (response: Response) => void;

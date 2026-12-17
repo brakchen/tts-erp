@@ -2,6 +2,7 @@ import { ReadToast } from '../../shared/read-toast';
 import { displayShopName } from '../../shared/shop-name';
 import OffsetPagination from '../../shared/OffsetPagination';
 import PageIntro from '../../shared/PageIntro';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Chip, Input, Label, ListBox, Modal, Select, Table, TextField, buttonVariants } from '@heroui/react';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
@@ -237,8 +238,9 @@ export default function Shops({ bootstrap }: PageProps) {
     <ReadToast loading={Object.values(recoveries).some(item => item?.phase === 'checking')} title="正在核对店铺记录…" />
     <header className="shops-list-header"><div><h3 id="shops-list-heading" className="erp-section-heading">店铺列表</h3><p className="erp-table-meta">已登记 {list.total ?? '—'} 家店铺 · 未授权店铺仅在此页展示</p></div><ReadToast loading={list.loading} title="正在读取店铺…" /></header>
     <ReadToast title="列表读取失败" error={list.error} blocked={readBlocked} retry={() => setRefresh((value) => value + 1)} retryLabel="重试" />
-    {list.shops && <Table variant="secondary" className="erp-table shops-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="店铺表格"><Table.Content aria-label="店铺接入列表" className="erp-table-content shops-table-content"><Table.Header className="erp-table-head">
-      {['店铺', '区域 / 开店日期', '插件资料同步', 'App 配置', 'OAuth 授权', '操作'].map((name, index) => <Table.Column className={`erp-table-column shops-column-${index}`} key={name} isRowHeader={index === 0}>{name}</Table.Column>)}
+    {list.shops && <VirtualizedTable variant="secondary" className="erp-table shops-table" aria-label="店铺接入列表" contentClassName="erp-table-content shops-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '店铺表格', tabIndex: 0 }}>
+      <Table.Header className="erp-table-head">
+      {['店铺', '区域 / 开店日期', '插件资料同步', 'App 配置', 'OAuth 授权', '操作'].map((name, index) => <Table.Column className="erp-table-column" key={name} isRowHeader={index === 0}>{name}</Table.Column>)}
     </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">没有符合条件的店铺。绑定插件后会自动登记，也可以手工补录。</div>}>{list.shops.map((shop) => <Table.Row className="erp-table-row" key={shop.id} id={shop.id}>
       <Table.Cell className="erp-table-cell"><p className="erp-table-primary shops-name">{displayShopName(shop, '名称待同步')}</p>{shop.shop_alias && <p className="erp-table-meta">店铺名称：{shop.account_name ?? '待同步'}</p>}<p className="erp-table-id mt-1">{shop.shop_id}</p>{shop.shop_code && <p className="erp-table-meta">编码 {shop.shop_code}</p>}{shop.discovered_at && <p className="erp-table-meta">首次发现 {localTime(shop.discovered_at)}</p>}</Table.Cell>
       <Table.Cell className="erp-table-cell"><p className="font-medium">{shop.region ?? '区域待同步'}</p><p className="erp-table-meta">{shop.opened_date ?? '未填开店日期'}</p></Table.Cell>
@@ -246,7 +248,7 @@ export default function Shops({ bootstrap }: PageProps) {
       <Table.Cell className="erp-table-cell"><Chip size="sm" variant="soft" color={shop.app_credentials_configured ? 'success' : 'default'}>{shop.app_credentials_configured ? '已配置' : '未配置'}</Chip><p className="erp-table-meta">Service ID</p><p className="erp-table-id">{shop.service_id ?? '未填 Service ID'}</p></Table.Cell>
       <Table.Cell className="erp-table-cell"><Chip size="sm" variant="soft" color={shop.auth_state === 'authorized' ? 'success' : shop.auth_state === 'reauthorize' ? 'warning' : 'default'}>{authLabels[shop.auth_state ?? 'unknown']}</Chip>{shop.auth_state === 'authorized' && <p className="erp-table-meta">自动同步已接入</p>}{shop.auth_state === 'reauthorize' && <p className="erp-table-meta">请重新完成店铺授权</p>}</Table.Cell>
       <Table.Cell className="erp-table-cell" focusMode="child"><div className="shops-row-actions"><Button variant="secondary" size="sm" isDisabled={blocked(shopKey(shop))} onPress={() => open('edit', shop)}>编辑信息</Button><Button variant="secondary" size="sm" isDisabled={blocked(shopKey(shop))} onPress={() => open('app', shop)}>配置 App</Button><Button className="shops-authorize" variant="tertiary" size="sm" isDisabled={blocked(shopKey(shop)) || !shop.app_credentials_configured || !shop.service_id} onPress={() => { void authorize(shop); }}>获取授权链接</Button></div></Table.Cell>
-    </Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table>}
+    </Table.Row>)}</Table.Body></VirtualizedTable>}
     <footer className="shops-list-footer">
       <OffsetPagination label="店铺分页" offset={offset} pageSize={pageSize} total={list.total}
         hasNext={list.total == null ? (list.shops?.length ?? 0) >= pageSize : undefined}

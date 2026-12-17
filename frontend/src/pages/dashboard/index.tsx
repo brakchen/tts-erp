@@ -2,6 +2,7 @@ import { ReadToast } from '../../shared/read-toast';
 import { decodeShopAlias, displayShopName } from '../../shared/shop-name';
 import PageIntro from '../../shared/PageIntro';
 import { Button, Card, Link, Table } from '@heroui/react';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { buttonVariants } from '@heroui/styles';
 import { pathFor } from '../../shared/api/paths';
 import { useRealtimeRead } from '../../shared/realtime';
@@ -109,13 +110,13 @@ export default function Dashboard({ bootstrap }: PageProps) {
       {navigation('shops') && <a href={href(navigation('shops')!)} className={buttonVariants({ variant: 'tertiary', size: 'sm' })}>管理店铺</a>}
     </div>
       <ReadFeedback state={shops} label="店铺" />
-      {shops.data && (shops.data.items.length === 0 ? <p>暂无店铺</p> : <Table variant="secondary" className="erp-table erp-compact-table"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="数据表格横向滚动区域" tabIndex={0}><Table.Content aria-label="已注册店铺" className="min-w-[40rem] erp-table-content">
+      {shops.data && (shops.data.items.length === 0 ? <p>暂无店铺</p> : <VirtualizedTable variant="secondary" className="erp-table erp-compact-table" aria-label="已注册店铺" contentClassName="min-w-[40rem] erp-table-content" scrollContainerProps={{ 'aria-label': '数据表格横向滚动区域' }}>
         <Table.Header className="erp-table-head"><Table.Column className="erp-table-column" isRowHeader>店铺</Table.Column><Table.Column className="erp-table-column">店铺 ID</Table.Column><Table.Column className="erp-table-column">地区</Table.Column><Table.Column className="erp-table-column">平台</Table.Column></Table.Header>
         <Table.Body className="erp-table-body">{shops.data.items.map((shop) => <Table.Row className="erp-table-row" key={shop.id} id={shop.id}>
           <Table.Cell className="erp-table-cell"><span className="block max-w-72 break-words font-medium">{displayShopName(shop, '(未命名)')}</span></Table.Cell>
           <Table.Cell className="erp-table-cell"><span className="font-mono text-sm tabular-nums">{shop.shop_id}</span></Table.Cell><Table.Cell className="erp-table-cell">{shop.region || '?'}</Table.Cell><Table.Cell className="erp-table-cell">{shop.platform}</Table.Cell>
         </Table.Row>)}</Table.Body>
-      </Table.Content></Table.ScrollContainer></Table>)}
+      </VirtualizedTable>)}
     </section>
     <Card><Card.Header><Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">系统状态</Card.Title></Card.Header><Card.Content>
       <ReadFeedback state={health} label="API" />
@@ -126,7 +127,7 @@ export default function Dashboard({ bootstrap }: PageProps) {
     </Card.Content></Card>
     <section aria-label="数据同步状态" className="min-w-0 space-y-4"><div><h2 className="erp-section-heading">数据同步状态</h2><p className="erp-table-meta">{sync.data ? `刷新于 ${formatTime(sync.data.server_time)}` : '—'}</p></div>
       <ReadFeedback state={sync} label="同步状态" />
-      {sortedJobs && <Table variant="secondary" className="erp-table erp-compact-table"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="数据表格横向滚动区域" tabIndex={0}><Table.Content aria-label="数据同步状态" className="min-w-[56rem] erp-table-content">
+      {sortedJobs && <VirtualizedTable variant="secondary" className="erp-table erp-compact-table" aria-label="数据同步状态" contentClassName="min-w-[56rem] erp-table-content" scrollContainerProps={{ 'aria-label': '数据表格横向滚动区域' }}>
         <Table.Header className="erp-table-head">{['健康', '作业', '周期', '最近一次同步', '预计下次同步', '状态'].map((label) => <Table.Column className="erp-table-column" key={label} isRowHeader={label === '作业'}>{label}</Table.Column>)}</Table.Header>
         <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{'暂无周期作业'}</div>}>{sortedJobs.map((job) => <Table.Row className="erp-table-row" key={job.job_name} id={job.job_name}>
           <Table.Cell className="erp-table-cell">{severityLabels[job.severity] ?? severityLabels.unknown}</Table.Cell><Table.Cell className="erp-table-cell">{job.job_name}</Table.Cell><Table.Cell className="erp-table-cell">{formatInterval(job.interval_seconds)}</Table.Cell>
@@ -136,7 +137,7 @@ export default function Dashboard({ bootstrap }: PageProps) {
             {job.last_error && <p className="break-all">{job.last_error}</p>}
           </Table.Cell>
         </Table.Row>)}</Table.Body>
-      </Table.Content></Table.ScrollContainer></Table>}
+      </VirtualizedTable>}
     </section>
   </div>;
 }

@@ -71,7 +71,7 @@ it('shows payout seconds in Vietnam time and keeps daily dates separate', () => 
 it('switches payout sort fields and restores default ordering', () => {
   const update = vi.fn();
   const table = (query: Record<string, string>) => (
-    <Grid titles="打款号|差额" rows={ [['TEST_1', '0']] } sorting={{ query, update }} />
+    <Grid titles="打款号|差额" rows={ [['TEST_1', '0']] } rowKeys={['TEST_1']} sorting={{ query, update }} />
   );
   const { rerender } = render(table({}));
   for (const [sort, direction] of [['absDelta', 'desc'], ['absDelta', 'asc'], ['', '']]) {
@@ -112,7 +112,7 @@ it('draws grouped bars for every recorded day and opens the right list from a ba
   probe.props?.onEvents?.click({ seriesName: '账单结算额（出账日）', name: '2026-12-10' });
   expect(go).toHaveBeenLastCalledWith('statements', {}, { start: '2026-12-10', end: '2026-12-10' });
 
-  const table = screen.getByRole('table', { name: '每日趋势数据' });
+  const table = screen.getByRole('grid', { name: '每日趋势数据' });
   expect(within(table).getByText('2026-12-12')).toBeInTheDocument();
   fireEvent.click(within(table).getByRole('button', { name: /2026-12-12.*金额暂不可用/ }));
   expect(go).toHaveBeenLastCalledWith(
@@ -166,4 +166,28 @@ it('shows an empty state instead of an empty chart when no day has records', () 
   render(<DailyTrend records={[]} all go={vi.fn()} />);
   expect(screen.getByText('当前条件下无记录')).toBeVisible();
   expect(probe.props).toBeUndefined();
+});
+
+it('virtualizes finance grid rows and unmounts rows outside the viewport', () => {
+  const rows = Array.from({ length: 60 }, (_, i) => [`TEST_${i}`, String(i)]);
+  render(<Grid titles="打款号|差额" rows={rows} rowKeys={rows.map(([id]) => id)} />);
+  const grid = screen.getByRole('grid', { name: '打款号明细' });
+  expect(grid).toHaveAttribute('aria-rowcount', '61');
+  const renderedRows = within(grid).getAllByRole('row');
+  expect(renderedRows.length).toBeGreaterThan(1);
+  expect(renderedRows.length).toBeLessThan(60);
+  expect(within(grid).getByText('TEST_0')).toBeVisible();
+  expect(within(grid).queryByText('TEST_59')).toBeNull();
+});
+
+it('virtualizes the equivalent trend table and unmounts rows outside the viewport', () => {
+  const rows = records(60);
+  render(<DailyTrend records={rows} all go={vi.fn()} />);
+  const grid = screen.getByRole('grid', { name: '每日趋势数据' });
+  expect(grid).toHaveAttribute('aria-rowcount', '61');
+  const renderedRows = within(grid).getAllByRole('row');
+  expect(renderedRows.length).toBeGreaterThan(1);
+  expect(renderedRows.length).toBeLessThan(60);
+  expect(within(grid).getByRole('rowheader', { name: '2026-12-10' })).toBeInTheDocument();
+  expect(within(grid).queryByRole('rowheader', { name: rows[59].day })).toBeNull();
 });

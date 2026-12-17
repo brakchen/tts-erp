@@ -1,5 +1,6 @@
 import { Alert, Card, Table, buttonVariants } from '@heroui/react';
 import { pathFor } from '../../shared/api/paths';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import type { PageProps } from '../../shared/contracts';
 
 const actions = {
@@ -25,16 +26,12 @@ export default function MessagePage({ bootstrap }: PageProps) {
     </Card.Content></Card>}
     {data.sections.map((section, sectionIndex) => <section key={sectionIndex} className="min-w-0 space-y-3">
       <h3 className="erp-section-heading">{section.title}</h3>
-      <Table variant="secondary" className="erp-table">
-        <Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label={section.title}>
-          <Table.Content aria-label={`${section.title}授权结果`}>
-            <Table.Header><Table.Column isRowHeader className="min-w-20">项目</Table.Column><Table.Column>内容</Table.Column></Table.Header>
-            <Table.Body>{section.facts.map((fact, factIndex) => <Table.Row key={factIndex} id={String(factIndex)}>
-              <Table.Cell className="min-w-20">{fact.label}</Table.Cell><Table.Cell><span className="break-all">{fact.value}</span></Table.Cell>
-            </Table.Row>)}</Table.Body>
-          </Table.Content>
-        </Table.ScrollContainer>
-      </Table>
+      <VirtualizedTable variant="secondary" className="erp-table" aria-label={`${section.title}授权结果`} scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': section.title, tabIndex: 0 }}>
+        <Table.Header><Table.Column isRowHeader className="min-w-20">项目</Table.Column><Table.Column>内容</Table.Column></Table.Header>
+        <Table.Body>{section.facts.map((fact, factIndex) => <Table.Row key={factIndex} id={String(factIndex)}>
+          <Table.Cell className="min-w-20">{fact.label}</Table.Cell><Table.Cell><span className="break-all">{fact.value}</span></Table.Cell>
+        </Table.Row>)}</Table.Body>
+      </VirtualizedTable>
     </section>)}
     <a href={pathFor(bootstrap.rootPath, action.path)} className={buttonVariants({ variant: 'secondary' })}>{action.label}</a>
   </div>;

@@ -51,6 +51,26 @@
 - 不为同一公共能力同时引入两套 UI 库；确有第三方专业能力缺口时，记录能力对照、许可证、
   依赖成本、维护状态和边界后评审，不默认引入另一整套设计系统。
 
+### 2.3 表格统一走虚拟化组件
+
+除 SPU ROI（`frontend/src/pages/spu-profitability/`）外，所有页面表格统一通过共享组件
+`frontend/src/shared/table/VirtualizedTable.tsx` 渲染。它基于 `react-aria-components` 的
+`Virtualizer` + `TableLayout`（显式依赖 `react-aria-components@1.22.1`，与 HeroUI 3.2.6 的 peer 范围一致）。
+
+- **职责边界**：组件只负责虚拟化滚动容器、sticky 表头和行高实测；页面继续拥有
+  `Table.Header / Column / Body / Row / Cell`、列定义、数据与业务交互，不把页面差异塞进共享层。
+- **迁移后的 DOM**：表格不再是 `<table>/<thead>/<tbody>/<tr>/<td>`，而是 div +
+  `role="grid" / row / rowheader / gridcell / columnheader`；只有可视窗口内的行在 DOM 里，
+  `aria-rowcount` 给出总行数。页面 CSS 不能再依赖 `table/th/td/tbody` 选择器或 `:last-child`。
+- **滚动**：表格自身是纵向滚动容器（默认 `maxHeight: 70vh`、`overflow: auto`），外层
+  `Table.ScrollContainer` 负责横向滚动；宽表继续用 `contentClassName="min-w-[Xrem]"`。
+- **行高**：`estimatedRowHeight` 只是初始估值，实际行高由虚拟化器实测，单元格内换行、图片、
+  进度条等高内容不会截断。
+- **测试**：React Aria 在测试环境会检测 `HTMLElement.prototype` 上的
+  `clientWidth/clientHeight/scrollWidth/scrollHeight` 是否被 mock；未 mock 时按 Infinity 渲染全部行，
+  虚拟化断言会失效。尺寸桩集中在 `frontend/src/test/setup.ts`。组件测试见
+  `frontend/src/shared/table/VirtualizedTable.test.tsx`。
+
 ## 3. 样式与缺失能力
 
 ### 3.1 允许的低成本适配

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -66,7 +66,8 @@ it('keeps the ad day and date bounds literal while displaying write times across
 });
 it('preserves every source decimal digit in React spend and server full-filter summary', async () => {
   api({ ...payload, summary: { ...payload.summary, row_count: 999, weighted_roi: '7.1234' } }); await mount();
-  expect(await screen.findAllByText('9,999,999,999,999,999.9999')).toHaveLength(2);
+  // 虚拟化表格的行在布局测量后才挂载，汇总先出现：等两处都渲染出来再断言数量。
+  await waitFor(() => expect(screen.getAllByText('9,999,999,999,999,999.9999')).toHaveLength(2));
   const summary = screen.getByRole('region', { name: '全部筛选结果汇总' });
   expect(summary).toHaveTextContent('999'); expect(summary).toHaveTextContent('7.1234×'); expect(summary).toHaveTextContent('USD');
   expect(screen.getByRole('grid', { name: '广告日明细' })).toHaveTextContent('0.0000');
@@ -283,4 +284,15 @@ it.each([
   const detail = screen.getByRole('region', { name: '记录详情 TEST_BIGINT' });
   expect(within(detail).getByText(id, { exact: true })).toBeVisible();
   expect(detail).toHaveAttribute('id', `ad-detail-${id}`);
+});
+
+it('只挂载可视窗口内的广告日明细行并暴露总行数', async () => {
+  const items = Array.from({ length: 60 }, (_, index) => ({ ...row, id: 1000 + index, campaign_id: `TEST_CAMPAIGN_${index}` }));
+  api({ ...payload, items, total: items.length, limit: 200 });
+  await mount();
+  const grid = await screen.findByRole('grid', { name: '广告日明细' });
+  expect(grid).toHaveAttribute('aria-rowcount', '61');
+  expect(within(grid).getAllByRole('row').length).toBeLessThan(items.length);
+  expect(within(grid).getByText('TEST_CAMPAIGN_0')).toBeVisible();
+  expect(within(grid).queryByText('TEST_CAMPAIGN_59')).toBeNull();
 });

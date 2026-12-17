@@ -6,6 +6,8 @@
 .ar-panel label { display:flex; align-items:center; gap:.5rem; }
 .ar-panel .erp-table-scroll { max-width:100%; overflow:auto; }
 .ar-panel .erp-table-cell { white-space:normal; overflow-wrap:anywhere; min-width:6rem; }
+/* 虚拟化表格按列宽绝对定位单元格，业务块自带的最小宽度会把内容顶出本列。 */
+.ar-panel .erp-table-cell .ar-product, .ar-panel .erp-table-cell .ar-id { min-width:0; }
 .ar-product,.ar-id { display:flex; align-items:center; gap:.5rem; }
 .ar-product { width:min(17rem,100%); min-width:13rem; }
 .ar-product > span { display:grid; place-items:center; flex:none; width:3rem; height:3rem; background:var(--surface-secondary); border-radius:.5rem; font-size:.75rem; }
@@ -16,12 +18,7 @@
 .ar-body button { white-space:normal; height:auto; min-height:2.5rem; }
 @media(max-width:640px) {
   .ar-panel { padding:.75rem; }
-  .ar-panel .erp-table-head { position:absolute; clip-path:inset(50%); }
-  .ar-panel .erp-table-content, .ar-panel .erp-table-body, .ar-panel .erp-table-row, .ar-panel .erp-table-cell { display:block; width:100%; min-width:0; max-width:100%; height:auto; }
-  .ar-panel .erp-table-row { padding:.75rem 0; border-bottom:1px solid var(--separator); }
+  /* 虚拟化表格的行与单元格由虚拟化器绝对定位，原先把行、单元格改成卡片的 block 规则和 ::before 列标签会与之冲突，已移除。 */
   .ar-panel .erp-table-cell { padding:.25rem; }
-  .ar-panel .erp-table-cell:nth-child(3)::before { content:'同单 '; }
-  .ar-panel .erp-table-cell:nth-child(5)::before { content:'预约取件 '; }
-  .ar-panel .erp-table-cell:nth-child(6)::before { content:'最后采集 '; }
   .ar-id,.ar-product { min-width:0; width:100%; }
 }

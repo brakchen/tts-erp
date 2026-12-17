@@ -24,7 +24,7 @@ it('keyboard save keeps rows and the connected launcher while refresh GETs are p
     return json(url.endsWith('/roles') ? { roles: [role], allPermissions: [] } : { users: [person] });
   }));
   const user = userEvent.setup({ delay: null }); render(<><Users bootstrap={bootstrap} /><Toast.Provider /></>);
-  const row = (await screen.findByText('test_user')).closest('tr')!;
+  const row = (await screen.findByText('test_user')).closest<HTMLElement>('[role="row"]')!;
   const launch = within(row).getByRole('button', { name: '编辑显示名' });
   await user.click(launch); const dialog = screen.getByRole('dialog');
   const save = within(dialog).getByRole('button', { name: '保存' }); save.focus(); await user.keyboard('{Enter}');
@@ -44,7 +44,7 @@ it('role deletion keeps a meaningful connected focus destination after the launc
   }));
   const user = userEvent.setup({ delay: null }); render(<><Users bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('test_user'); await user.click(screen.getByRole('tab', { name: '角色权限' }));
-  const row = (await screen.findByText('TEST Custom')).closest('tr')!;
+  const row = (await screen.findByText('TEST Custom')).closest<HTMLElement>('[role="row"]')!;
   const launch = within(row).getByRole('button', { name: '删除角色' }); launch.focus(); await user.keyboard('{Enter}');
   const confirm = within(screen.getByRole('dialog')).getByRole('button', { name: '确认操作' }); confirm.focus(); await user.keyboard('{Enter}');
   await screen.findByText('操作已确认');

@@ -115,35 +115,31 @@
   max-width: 100%;
   margin: 12px 0;
 }
-.fc table {
-  border-spacing: 0;
-  border-collapse: separate;
+/* 虚拟化表格：网格、行与单元格都是 div + ARIA role，选择器按 role 匹配。 */
+.fc .erp-table .erp-table-content {
   white-space: nowrap;
-  width: 100%;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.fc th,
-.fc td {
+.fc .erp-table .erp-table-content :is([role='columnheader'], [role='rowheader'], [role='gridcell']) {
   text-align: center;
   vertical-align: middle;
   border-bottom: 1px solid var(--line);
   padding: 12px;
 }
-.fc th {
+.fc .erp-table .erp-table-content [role='columnheader'] {
   font-weight: 550;
   background: color-mix(in srgb, var(--ink) 4%, var(--paper));
 }
-.fc tr > :first-child {
-  position: sticky;
-  left: 0;
+/* 虚拟化后每列由虚拟化器定位、外层容器负责横向滚动，首列不再做 sticky 固定，只保留底色与换行。 */
+.fc .erp-table .erp-table-content .fc-first-col {
   background: var(--paper);
   min-width: 6.5rem;
   max-width: min(44vw, 18rem);
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.fc td button,
+.fc .erp-table .erp-table-content :is([role='gridcell'], [role='rowheader']) button,
 .fc-detail > button,
 .fc-muted button {
   color: var(--accent, #076cb6);
@@ -197,8 +193,7 @@
   .fc input:not([type='checkbox']) {
     max-width: 100%;
   }
-  .fc td,
-  .fc th {
+  .fc .erp-table .erp-table-content :is([role='columnheader'], [role='rowheader'], [role='gridcell']) {
     padding: 9px;
   }
   .fc nav,

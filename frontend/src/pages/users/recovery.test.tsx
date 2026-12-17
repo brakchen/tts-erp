@@ -19,7 +19,7 @@ function setup(command: (url: string, init: RequestInit) => Promise<Response>, r
   }); vi.stubGlobal('fetch', fetcher); render(<Users bootstrap={bootstrap} />); return fetcher;
 }
 async function edit(user: ReturnType<typeof userEvent.setup>) {
-  const row = (await screen.findByText('test_user')).closest('tr')!;
+  const row = (await screen.findByText('test_user')).closest<HTMLElement>('[role="row"]')!;
   await user.click(within(row).getByRole('button', { name: '编辑显示名' })); return screen.getByRole('dialog');
 }
 it('retains raw numeric long user and session IDs through the real React page and exact command path', async () => {
@@ -29,7 +29,7 @@ it('retains raw numeric long user and session IDs through the real React page an
     if (url.endsWith('/sessions')) return new Response('{"sessions":[{"id":9007199254740995,"createdAt":"TEST","expiresAt":"TEST","lastSeenAt":null,"revokedAt":null,"ip":null,"userAgent":"TEST Agent","active":true}]}');
     return new Response('{"users":[{"id":9007199254740993,"username":"test_user","displayName":"TEST User","status":"active","roles":[],"lastLoginAt":null,"activeSessions":0}]}');
   });
-  const row = (await screen.findByText('test_user')).closest('tr')!;
+  const row = (await screen.findByText('test_user')).closest<HTMLElement>('[role="row"]')!;
   await user.click(within(row).getByRole('button', { name: '会话' })); const dialog = screen.getByRole('dialog');
   await within(dialog).findByText('9007199254740995');
   await user.click(within(dialog).getByRole('button', { name: '吊销此会话' }));
@@ -77,7 +77,7 @@ it('keeps unknown session target immutable even after explicitly permitting manu
     if (url.endsWith('/sessions')) return json({ sessions: [{ id: '99', createdAt: 'TEST', expiresAt: 'TEST', lastSeenAt: null, revokedAt: null, ip: null, userAgent: null, active: true }] });
     return json(detail);
   });
-  const row = (await screen.findByText('test_user')).closest('tr')!; await user.click(within(row).getByRole('button', { name: '会话' })); const dialog = screen.getByRole('dialog');
+  const row = (await screen.findByText('test_user')).closest<HTMLElement>('[role="row"]')!; await user.click(within(row).getByRole('button', { name: '会话' })); const dialog = screen.getByRole('dialog');
   await within(dialog).findByText('99'); await user.click(within(dialog).getByRole('button', { name: '吊销此会话' })); await user.click(within(dialog).getByRole('button', { name: '确认操作' })); await within(dialog).findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     expect(screen.queryByRole('button', { name: '查询公开状态' })).toBeNull();
     return;
@@ -92,7 +92,7 @@ it('queries again after password retry authorization and requires a renewed expl
     detailReads++;
     return detailReads === 2 ? new Promise<Response>((resolve) => { resolveCheck = resolve; }) : json(detail);
   });
-  const row = (await screen.findByText('test_user')).closest('tr')!;
+  const row = (await screen.findByText('test_user')).closest<HTMLElement>('[role="row"]')!;
   await user.click(within(row).getByRole('button', { name: '重置密码' }));
   const dialog = screen.getByRole('dialog');
   const password = within(dialog).getByLabelText('新密码');

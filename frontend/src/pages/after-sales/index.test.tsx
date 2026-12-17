@@ -109,6 +109,23 @@ describe('after-sales page', () => {
     expect(last).toContain('orderIdSearch=TEST_ORDER');
     expect(last).toContain('offset=0');
   });
+  it('virtualizes the case table and unmounts rows outside the viewport', async () => {
+    const manyItems = Array.from({ length: 50 }, (_, index) => ({
+      ...items[0],
+      casePk: 100 + index,
+      externalCaseId: `TEST_CASE_VIRTUAL_${index}`,
+    }));
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => Promise.resolve(json(
+      String(url).includes('/statuses') ? statuses : { items: manyItems, total: 50, limit: 50, offset: 0 }))));
+    await mount();
+    const table = await screen.findByRole('grid', { name: '售后案例' });
+    expect(await within(table).findByText('TEST_CASE_VIRTUAL_0')).toBeVisible();
+    expect(table).toHaveAttribute('aria-rowcount', '51');
+    const renderedRows = within(table).getAllByRole('row');
+    expect(renderedRows.length).toBeGreaterThan(1);
+    expect(renderedRows.length).toBeLessThan(50);
+    expect(within(table).queryByText(/TEST_CASE_VIRTUAL_49/)).toBeNull();
+  });
 });
 
 describe("analysis workspace",()=>{
@@ -159,6 +176,29 @@ describe("analysis workspace",()=>{
   await user.click(screen.getByRole("button",{name:"监控规则"}))
   expect(await screen.findByText(/不改变已发布配置/)).toBeVisible()
   expect(location.search).toContain("shopPk=2")
+ })
+ it("virtualizes the checklist table and unmounts off-screen groups", async () => {
+  const {default:Page} = await import('./Workspace')
+  const watermark = {stale:false,completeThrough:null,revision:'TEST_1'}
+  const groups = Array.from({length:50},(_,index)=>({
+    groupKey:`TEST_GROUP_${index}`, shopPk:1, spuPk:index+1, spuId:`TEST_SPU_${index}`,
+    reason:'size', cases:1, orders:1, orders7:1, orders30:1, days:1, days30:1,
+    peak2in7:1, shopOrders7:1, shopOrders30:1, latestAt:'2026-12-01', rules:[],
+    state:null, eventId:null, daily:[{day:'2026-12-01', orders:1}],
+  }))
+  vi.stubGlobal('fetch', vi.fn(async (url:string) => json(
+    String(url).includes('/shops') ? {shops:{'1':'TEST_shop'},readyShopPks:[1]}
+      : String(url).includes('/overview') ? {watermark,summary:{cases:0,withdrawn:0,validOrders:0,monitoredOrders:0},matrix:[]}
+      : {watermark,items:groups,total:50,limit:50,offset:0}
+  )))
+  render(<><Page {...props}/><Toast.Provider/></>)
+  const table = await screen.findByRole('grid', {name:'核查清单'})
+  expect(await within(table).findByText('TEST_shop TEST_SPU_0')).toBeVisible()
+  expect(table).toHaveAttribute('aria-rowcount', '51')
+  const renderedRows = within(table).getAllByRole('row')
+  expect(renderedRows.length).toBeGreaterThan(1)
+  expect(renderedRows.length).toBeLessThan(50)
+  expect(within(table).queryByText(/TEST_SPU_49/)).toBeNull()
  })
  it("keeps date filters in a draft and re-reads both views on every query",async()=>{
   const {default:Page}=await import('./Workspace')

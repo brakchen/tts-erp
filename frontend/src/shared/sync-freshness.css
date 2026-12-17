@@ -21,12 +21,14 @@
 }
 .erp-sync-panel > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .erp-sync-panel strong { font-size: 14px; }
-.erp-sync-list { max-height: min(340px, 48vh); overflow: auto; }
-.erp-sync-list table { width: 100%; border-collapse: collapse; font: inherit; font-variant-numeric: tabular-nums; }
-.erp-sync-list :is(th, td) { padding: 8px 3px; text-align: left; white-space: nowrap; border-bottom: 1px solid #e7ede9; }
-.erp-sync-list th { position: sticky; top: 0; background: var(--surface, white); font-weight: 500; color: var(--muted); }
-.erp-sync-list :is(th, td):last-child { text-align: right; }
-.erp-sync-list td:first-child { white-space: normal; overflow-wrap: anywhere; }
+/* 虚拟化表格：纵向滚动与表头固定由 VirtualizedTable 负责，选择器按 ARIA role 匹配。 */
+.erp-sync-list { min-width: 0; max-width: 100%; }
+.erp-sync-list .erp-sync-table .erp-sync-content { width: 100%; font: inherit; font-variant-numeric: tabular-nums; }
+.erp-sync-list .erp-sync-table .erp-sync-content [role="row"] { border-bottom: 0; }
+.erp-sync-list .erp-sync-table .erp-sync-content :is([role="columnheader"], [role="rowheader"], [role="gridcell"]) { padding: 8px 3px; text-align: left; white-space: nowrap; border-bottom: 1px solid #e7ede9; }
+.erp-sync-list .erp-sync-table .erp-sync-content [role="columnheader"] { background: var(--surface, white); font-weight: 500; color: var(--muted); }
+.erp-sync-list .erp-sync-table .erp-sync-content :is(.erp-sync-col-status, .erp-sync-cell-status) { text-align: right; }
+.erp-sync-list .erp-sync-table .erp-sync-content .erp-sync-cell-shop { white-space: normal; overflow-wrap: anywhere; }
 .erp-sync-panel small { display: block; margin-top: 10px; color: var(--muted); font-size: 11px; }
 
 .erp-header:has(.erp-sync-details) { padding: 8px 16px; gap: 4px 10px; }

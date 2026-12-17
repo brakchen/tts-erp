@@ -1,6 +1,7 @@
 import { ReadCooldown, ReadToast } from '../../shared/read-toast';
 import { displayShopName } from '../../shared/shop-name';
 import PageIntro from '../../shared/PageIntro';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Label, ListBox, Modal, Select, Table } from '@heroui/react';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
@@ -212,7 +213,8 @@ export default function SyncJobs({ bootstrap }: PageProps) {
         </select>
         <label><input type="checkbox" checked={exceptions} onChange={e=>setExceptions(e.target.checked)} /> 只看异常</label>
       </div>
-      <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="任务表格"><Table.Content aria-label="定时任务" className="min-w-[75rem] erp-table-content"><Table.Header className="erp-table-head">
+      <VirtualizedTable variant="secondary" className="erp-table" aria-label="定时任务" contentClassName="min-w-[75rem] erp-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '任务表格', tabIndex: 0 }}>
+        <Table.Header className="erp-table-head">
         <Table.Column className="erp-table-column" isRowHeader>任务</Table.Column><Table.Column className="erp-table-column">周期</Table.Column><Table.Column className="erp-table-column">范围</Table.Column><Table.Column className="erp-table-column">当前批次</Table.Column><Table.Column className="erp-table-column">状态</Table.Column><Table.Column className="erp-table-column">上次运行</Table.Column><Table.Column className="erp-table-column">周期调度</Table.Column><Table.Column className="erp-table-column">立即执行</Table.Column>
       </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{data.jobs.length ? '没有匹配的任务' : '暂无注册任务'}</div>}>{visibleJobs?.map((job) => <Table.Row className="erp-table-row" key={job.job_name} id={job.job_name}>
         <Table.Cell className="erp-table-cell"><div className="w-52 break-all"><p className="font-semibold">{job.job_name}</p><p>{job.module_path} · {job.entrypoint}</p>
@@ -226,7 +228,7 @@ export default function SyncJobs({ bootstrap }: PageProps) {
           if (typeof key === 'string') { setSelection((s) => ({ ...s, [job.job_name]: key === 'all' ? '' : key })); setScopeReset(false); setFailure((f) => f && Object.keys(f.fieldErrors).length ? { ...f, fieldErrors: {} } : f); }
         }}><Label>执行店铺</Label><Select.Trigger aria-label={`执行店铺 ${job.job_name}`}><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="all" textValue="全部授权店铺">全部授权店铺</ListBox.Item>{data.tiktok_shops.map((s) => <ListBox.Item key={s.shop_id} id={s.shop_id} textValue={`${displayShopName(s, '未命名')} · ${s.shop_id}`}>{displayShopName(s, '未命名')} · {s.shop_id}{s.status === null ? '' : ` · ${s.status}`}</ListBox.Item>)}</ListBox></Select.Popover></Select>}
         <Button className="erp-table-action" variant="secondary" size="sm" isDisabled={blocked || (job.queued && job.is_tiktok && !data.tiktok_shops.length) || ['queued','running','needs_review'].includes(job.latest_run?.status ?? '')} aria-label={`执行 ${job.job_name}`} onPress={() => trigger(job)}>立即执行</Button>{job.is_tiktok && !data.tiktok_shops.length && <p>暂无授权店铺</p>}</div></Table.Cell>
-      </Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table></>}
+      </Table.Row>)}</Table.Body></VirtualizedTable></>}
     {canRead && history && <RunHistory key={history} name={history} root={bootstrap.rootPath} close={() => { setHistory(undefined); setRefresh(n => n + 1); }} />}
     <Modal.Backdrop isOpen={confirmation !== undefined} onOpenChange={(open) => { if (!open) setConfirmation(undefined); }}><Modal.Container><Modal.Dialog>
       <Modal.Header><Modal.Heading>确认全店铺执行</Modal.Heading></Modal.Header><Modal.Body><p className="break-all">将立即执行 {confirmation?.job_name} 的全部授权店铺，可能触发多店铺上游同步，确定继续吗？</p></Modal.Body>

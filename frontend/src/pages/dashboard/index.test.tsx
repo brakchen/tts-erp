@@ -39,6 +39,27 @@ describe('dashboard page', () => {
     expect(within(shops).getByText(shop.account_name)).toBeVisible();
     expect(within(shops).getByText(shop.shop_id)).toBeVisible();
   });
+  it('虚拟化只渲染可视窗口内的店铺行', async () => {
+    const manyShops = Array.from({ length: 500 }, (_, index) => ({
+      id: index + 1,
+      platform: 'tiktok',
+      shop_id: `TEST_SHOP_${index}`,
+      account_name: `TEST Shop ${index}`,
+      region: 'VN',
+    }));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.includes('channel-accounts')) return json(manyShops, 200, { 'X-Total-Count': '500' });
+      return responses(url);
+    }));
+    render(<><Dashboard {...props} /><Toast.Provider /></>);
+
+    const shops = await screen.findByRole('grid', { name: '已注册店铺' });
+    expect(shops).toHaveAttribute('aria-rowcount', '501');
+    expect(within(shops).getAllByRole('row').length).toBeLessThan(100);
+    expect(within(shops).getByText('TEST_SHOP_0')).toBeVisible();
+    expect(within(shops).queryByText('TEST_SHOP_499')).toBeNull();
+  });
+
   it.each([120, 600, 3_000_000])('blocks retries and sync polling for the full Retry-After of %s seconds', async (seconds) => {
     vi.useFakeTimers();
     let polls = 0;

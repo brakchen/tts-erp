@@ -14,6 +14,7 @@ import type {
   GroupPage,
   EvidencePage,
 } from "./contracts";
+import { VirtualizedTable } from "../../shared/table/VirtualizedTable";
 import "./analysis.css";
 const missingWatermark = "同步水位不足，订单、物流或售后数据尚未同步完整。";
 const tabs = ["异常监控", "签收批次", "售后明细", "监控规则"];
@@ -490,9 +491,7 @@ export default function Workspace(props: PageProps) {
               拍错尺码 {b.summary.current.wrong} 单，太大或太小{" "}
               {b.summary.current.fit} 单。排除撤回、取消及观察窗外申请。
             </p>
-            <Table variant="secondary">
-              <Table.ScrollContainer className="scroll">
-                <Table.Content aria-label="签收批次" className="responsive">
+            <VirtualizedTable variant="secondary" aria-label="签收批次" contentClassName="responsive" scrollContainerProps={{ className: "scroll" }}>
                   <Table.Header>
                     {[
                       "店铺 / SPU",
@@ -603,9 +602,7 @@ export default function Workspace(props: PageProps) {
                       );
                     })}
                   </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
+            </VirtualizedTable>
           </>
         )}
         {tab === 0 && o && (
@@ -630,9 +627,7 @@ export default function Workspace(props: PageProps) {
                 ),
               )}
             </div>
-            <Table variant="secondary">
-              <Table.ScrollContainer className="scroll">
-                <Table.Content aria-label="店铺原因矩阵">
+            <VirtualizedTable variant="secondary" aria-label="店铺原因矩阵" scrollContainerProps={{ className: "scroll" }}>
                   <Table.Header>
                     <Table.Column isRowHeader>店铺</Table.Column>
                     {Object.values(reasons).map((t) => (
@@ -680,9 +675,7 @@ export default function Workspace(props: PageProps) {
                       </Table.Row>
                     ))}
                   </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
+            </VirtualizedTable>
           </>
         )}
         {tab === 3 && (
@@ -760,9 +753,7 @@ export default function Workspace(props: PageProps) {
             <h2>
               {tab === 3 ? "试算结果" : "核查清单"} · {g.total} 组
             </h2>
-            <Table variant="secondary">
-              <Table.ScrollContainer className="scroll">
-                <Table.Content aria-label="核查清单" className="responsive">
+            <VirtualizedTable variant="secondary" aria-label="核查清单" contentClassName="responsive" scrollContainerProps={{ className: "scroll" }}>
                   <Table.Header>
                     {[
                       "店铺 / SPU",
@@ -887,9 +878,7 @@ export default function Workspace(props: PageProps) {
                       </Table.Row>
                     ))}
                   </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
+            </VirtualizedTable>
           </>
         )}
         {tab !== 2 && (b || g) && (
