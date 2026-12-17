@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Table, Tooltip } from '@heroui/react';
 import { useOperationToast } from '../../shared/operation-toast';
 import { displayForecastQuality } from '../../shared/forecast-quality';
@@ -86,6 +86,22 @@ export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, 
   const picked = new Set(selected);
   const ids = [...new Set(rows.map(row => row.spu_id))];
   const count = ids.filter(id => picked.has(id)).length;
+  const anchor = useRef<string | undefined>(undefined);
+  const shiftClick = useRef(false);
+  useEffect(() => { anchor.current = undefined; }, [rows]);
+  useEffect(() => { if (!selected.length) anchor.current = undefined; }, [selected]);
+  function changeRowSelection(id: string, next: boolean) {
+    const from = anchor.current;
+    const ranged = shiftClick.current && from !== undefined && ids.includes(from);
+    shiftClick.current = false;
+    anchor.current = id;
+    if (!ranged) { onSelect(id, next); return; }
+    const start = ids.indexOf(from);
+    const end = ids.indexOf(id);
+    for (const rangeId of ids.slice(Math.min(start, end), Math.max(start, end) + 1)) {
+      if (!picked.has(rangeId)) onSelect(rangeId, true);
+    }
+  }
   const metrics = columns.map(([title, field]) => ({
     field, sortKey: field, title: modelProfit && field === 'net_profit' ? modelProfitLabel : title,
   }));
@@ -119,8 +135,8 @@ export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, 
         </Table.Header>
         <Table.Body className="erp-table-body">
           {rows.map(row => <Table.Row key={row.spu_pk} id={row.spu_pk} className="erp-table-row">
-            <Table.Cell className="erp-table-cell erp-profit-pick" focusMode="child">
-              <Checkbox slot={null} aria-label={`导出选择 ${row.spu_id}`} isSelected={picked.has(row.spu_id)} onChange={next => onSelect(row.spu_id, next)}>
+            <Table.Cell className="erp-table-cell erp-profit-pick" focusMode="child" onClickCapture={event => { shiftClick.current = event.shiftKey; }}>
+              <Checkbox slot={null} aria-label={`导出选择 ${row.spu_id}`} isSelected={picked.has(row.spu_id)} onChange={next => changeRowSelection(row.spu_id, next)}>
                 <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
               </Checkbox>
             </Table.Cell>
