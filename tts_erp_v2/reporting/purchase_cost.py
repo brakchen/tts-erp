@@ -1,8 +1,10 @@
 """Resolve the single effective purchase price for each TikTok SPU.
 
-Existing price entries remain authoritative; verified transaction history fills
-products without an entry. Legacy table names identify retained history, not
-separate business price fields.
+``procurement.manual_product_costs`` owns the price: the open entry
+(``valid_to IS NULL``) is authoritative for its SPU, and a SPU without one has
+no effective purchase price. Callers fall back to
+``DEFAULT_PURCHASE_UNIT_COST_CNY``. Retained ``miaoshou.purchase_prices`` rows
+are history only and never read for pricing.
 """
 
 from __future__ import annotations
@@ -18,29 +20,12 @@ from sqlalchemy.sql.elements import TextClause
 
 DEFAULT_PURCHASE_UNIT_COST_CNY = Decimal(40)
 
-PURCHASE_PRICE_JOIN = (
-    "LEFT JOIN LATERAL ("
-    "  SELECT min(unit_cost) AS unit_cost FROM ("
-    "    SELECT pp.unit_cost, dense_rank() OVER ("
-    "      ORDER BY pp.source_purchase_at DESC) AS price_rank "
-    "    FROM miaoshou.purchase_prices pp "
-    "    WHERE pp.shop_pk = cp.shop_pk AND pp.spu_id = cp.spu_id "
-    "      AND pp.resolution_status = 'matched_shop' "
-    "      AND pp.currency = 'CNY' AND pp.unit_cost > 0 "
-    "      AND pp.source_purchase_at IS NOT NULL"
-    "  ) ranked WHERE price_rank = 1 "
-    "  HAVING count(DISTINCT unit_cost) = 1"
-    ") purchase ON TRUE "
-)
 PURCHASE_PRICE_JOINS = (
     "LEFT JOIN procurement.manual_product_costs m "
-    "  ON m.spu_pk = cp.id AND m.valid_to IS NULL " + PURCHASE_PRICE_JOIN
+    "  ON m.spu_pk = cp.id AND m.valid_to IS NULL "
 )
-PURCHASE_PRICE_AMOUNT = "COALESCE(m.unit_cost, purchase.unit_cost)"
-PURCHASE_PRICE_CURRENCY = (
-    "CASE WHEN m.id IS NOT NULL THEN m.currency "
-    "WHEN purchase.unit_cost IS NOT NULL THEN 'CNY' END"
-)
+PURCHASE_PRICE_AMOUNT = "m.unit_cost"
+PURCHASE_PRICE_CURRENCY = "m.currency"
 
 
 @dataclass(frozen=True)
@@ -51,31 +36,20 @@ class PurchasePrice:
 
 
 _SQL_EFFECTIVE_PURCHASE_PRICES = text(
-    "WITH requested AS (SELECT id, shop_pk, spu_id FROM commerce.products_spu "
-    "WHERE id = ANY(CAST(:spu_pks AS bigint[]))), ranked AS ("
-    "SELECT cp.id AS spu_pk, pp.unit_cost, dense_rank() OVER ("
-    "PARTITION BY cp.id ORDER BY pp.source_purchase_at DESC) AS price_rank "
-    "FROM requested cp JOIN miaoshou.purchase_prices pp "
-    "ON pp.shop_pk = cp.shop_pk AND pp.spu_id = cp.spu_id "
-    "WHERE pp.resolution_status = 'matched_shop' AND pp.currency = 'CNY' "
-    "AND pp.unit_cost > 0 AND pp.source_purchase_at IS NOT NULL), "
-    "purchase_prices AS (SELECT spu_pk, min(unit_cost) AS unit_cost FROM ranked "
-    "WHERE price_rank = 1 GROUP BY spu_pk HAVING count(DISTINCT unit_cost) = 1) "
-    "SELECT cp.id AS spu_pk, m.id AS record_id, "
-    + PURCHASE_PRICE_AMOUNT
-    + " AS unit_cost, "
-    + PURCHASE_PRICE_CURRENCY
-    + " AS currency FROM requested cp "
-    "LEFT JOIN procurement.manual_product_costs m ON m.spu_pk = cp.id AND m.valid_to IS NULL "
-    "LEFT JOIN purchase_prices purchase ON purchase.spu_pk = cp.id "
-    "WHERE " + PURCHASE_PRICE_AMOUNT + " IS NOT NULL"
+    "SELECT m.spu_pk, m.id AS record_id, m.unit_cost, m.currency "
+    "FROM procurement.manual_product_costs m "
+    "WHERE m.valid_to IS NULL AND m.spu_pk = ANY(CAST(:spu_pks AS bigint[]))"
 )
 
 
 def effective_purchase_prices_query(
     spu_pks: list[int], *, manual_only: bool = False,
 ) -> tuple[TextClause, dict[str, Any]]:
-    """Expose the source-owned query for same-snapshot batched reads."""
+    """Expose the source-owned query for same-snapshot batched reads.
+
+    ``manual_only`` keeps the CNY/positive filter for callers that request CNY
+    manual costs only. Both branches read the same manual-cost rows.
+    """
     if manual_only:
         return text(
             "SELECT spu_pk, unit_cost, currency, id AS record_id "

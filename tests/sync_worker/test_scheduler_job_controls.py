@@ -47,10 +47,10 @@ def test_set_job_enabled_rejects_unknown_job(db_session) -> None:
         set_job_enabled(db_session, "unknown.job", False)
 
 
-def test_purchase_price_job_is_scheduled_with_old_enabled_control(
+def test_miaoshou_packages_job_is_scheduled_with_old_enabled_control(
     db_session,
 ) -> None:
-    job_name = "miaoshou.purchase_price_clean"
+    job_name = "miaoshou.packages"
     db_session.add(
         SyncCursor(
             job_name=SCHEDULER_CONTROL_JOB,
@@ -75,7 +75,6 @@ def test_miaoshou_jobs_get_a_dedicated_executor() -> None:
     for name in (
         "miaoshou.collect_box",
         "miaoshou.move_collect",
-        "miaoshou.purchase_price_clean",
         "miaoshou.packages",
     ):
         assert jobs[name].executor == "miaoshou"
@@ -85,8 +84,8 @@ def test_miaoshou_jobs_get_a_dedicated_executor() -> None:
         assert jobs[name].executor == "default"
 
 
-def test_purchase_price_job_can_be_enabled(db_session) -> None:
-    job_name = "miaoshou.purchase_price_clean"
+def test_miaoshou_packages_job_can_be_enabled(db_session) -> None:
+    job_name = "miaoshou.packages"
     set_job_enabled(db_session, job_name, False)
     assert is_job_enabled(db_session, job_name) is False
 
@@ -94,7 +93,7 @@ def test_purchase_price_job_can_be_enabled(db_session) -> None:
     assert is_job_enabled(db_session, job_name) is True
 
 
-def test_purchase_price_job_can_be_run_manually(
+def test_miaoshou_packages_job_can_be_run_manually(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     factory = MagicMock()
@@ -102,10 +101,10 @@ def test_purchase_price_job_can_be_run_manually(
     dispatch = MagicMock()
     monkeypatch.setattr(execution, "_run_system_job", dispatch)
 
-    execution.run_scheduled_job_once("miaoshou.purchase_price_clean")
+    execution.run_scheduled_job_once("miaoshou.packages")
     factory.assert_called_once()
     dispatch.assert_called_once()
-    assert dispatch.call_args.args[0].job_name == "miaoshou.purchase_price_clean"
+    assert dispatch.call_args.args[0].job_name == "miaoshou.packages"
 
 
 def test_make_executor_skips_disabled_tiktok_job(

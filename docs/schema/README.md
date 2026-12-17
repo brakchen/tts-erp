@@ -91,7 +91,7 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 `purchase_order_raw_records / package_raw_records`（原始报文）、`sync_cursors / sync_issues`。
 
 ### procurement —— 采购与成本（4 表）
-`manual_product_costs`（页面维护及文件导入的采购价历史，`valid_to IS NULL` 为当前有效；统一解析器在缺价时使用已核实历史成交价）、
+`manual_product_costs`（页面维护及文件导入的采购价历史，`valid_to IS NULL` 为当前有效，是唯一采购价来源；缺价时回退 40 CNY）、
 `procurement_products / procurement_accounts`（货源）、`spu_images`（SPU 图片元数据，DDL 见 `docs/schema/schema_storage.sql`）。
 
 ### reporting —— 报表与派生快照（8 表、2 视图）

@@ -125,7 +125,7 @@ SQL_LIST_CHANNEL_PRODUCTS = (
     "       cp.source_created_at, cp.source_updated_at, "
     "       cp.main_image_url, cp.mirror_object_key, "
     "       " + PURCHASE_PRICE_AMOUNT + " AS unit_cost, "
-    + PURCHASE_PRICE_CURRENCY + " AS currency, purchase.unit_cost AS purchase_unit_cost, "
+    + PURCHASE_PRICE_CURRENCY + " AS currency, "
     "       CASE WHEN " + PURCHASE_PRICE_AMOUNT + " IS NULL THEN NULL ELSE 'PURCHASE_PRICE' END AS cost_method "
     "FROM commerce.products_spu cp "
     + PURCHASE_PRICE_JOINS +
@@ -171,8 +171,8 @@ _SORT_TAILS_CHANNEL_PRODUCTS = {
     "created_at-desc": "ORDER BY cp.source_created_at DESC NULLS LAST, cp.id",
     "updated_at-asc": "ORDER BY cp.source_updated_at ASC NULLS LAST, cp.id",
     "updated_at-desc": "ORDER BY cp.source_updated_at DESC NULLS LAST, cp.id",
-    "unit_cost-asc": "ORDER BY COALESCE(m.unit_cost, purchase.unit_cost) ASC NULLS LAST, cp.id",
-    "unit_cost-desc": "ORDER BY COALESCE(m.unit_cost, purchase.unit_cost) DESC NULLS LAST, cp.id",
+    "unit_cost-asc": "ORDER BY " + PURCHASE_PRICE_AMOUNT + " ASC NULLS LAST, cp.id",
+    "unit_cost-desc": "ORDER BY " + PURCHASE_PRICE_AMOUNT + " DESC NULLS LAST, cp.id",
     # Status sort (2026-09-06): stable by a fixed weight so the list
     # doesn't depend on upstream enum spelling. Weights mirror the page's
     # Chinese labels: 商家(ACTIVATE)=0 < 下架(DELETED)=1 < 停售
@@ -217,7 +217,7 @@ SQL_GET_CHANNEL_PRODUCT = (
     "       cp.source_created_at, cp.source_updated_at, "
     "       cp.main_image_url, cp.mirror_object_key, "
     "       " + PURCHASE_PRICE_AMOUNT + " AS unit_cost, "
-    + PURCHASE_PRICE_CURRENCY + " AS currency, purchase.unit_cost AS purchase_unit_cost, "
+    + PURCHASE_PRICE_CURRENCY + " AS currency, "
     "       CASE WHEN " + PURCHASE_PRICE_AMOUNT + " IS NULL THEN NULL ELSE 'PURCHASE_PRICE' END AS cost_method "
     "FROM commerce.products_spu cp "
     + PURCHASE_PRICE_JOINS +
@@ -324,7 +324,6 @@ def _row_to_channel_product(row: Any) -> ChannelProductOut:
         unit_cost=row.unit_cost,
         currency=row.currency,
         cost_method=row.cost_method,
-        purchase_unit_cost=row.purchase_unit_cost,
         image_url=_resolve_mirror_url(row.mirror_object_key),
         main_image_url=row.main_image_url,
     )

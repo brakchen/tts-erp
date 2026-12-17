@@ -35,7 +35,6 @@ JOB_GROUPS = {
     "miaoshou": (
         "miaoshou.collect_box",
         "miaoshou.move_collect",
-        "miaoshou.purchase_price_clean",
         "miaoshou.packages",
     ),
 }

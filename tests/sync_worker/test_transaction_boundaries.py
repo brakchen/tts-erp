@@ -412,32 +412,6 @@ def test_miaoshou_network_releases_shared_account_lock(
         assert not session.in_transaction()
 
 
-def test_miaoshou_purchase_http_has_no_active_transaction(db_engine):
-    from tts_erp_v2.jobs.miaoshou.purchase_price_clean import sync_purchase_prices
-    from tts_erp_v2.proxy.token_service import upsert_credentials
-
-    name = "TEST_PURCHASE_HTTP_TRANSACTION"
-    with Session(db_engine) as session:
-        with session.begin():
-            upsert_credentials(
-                session,
-                provider="miaoshou",
-                external_account_id=name,
-                plaintext_access_token="TEST_APP_KEY",
-                plaintext_refresh_token="TEST_APP_SECRET",
-            )
-
-        class Client:
-            def _call_erp(self, *, path, body):
-                assert not session.in_transaction()
-                return {"result": "success", "data": {"list": [], "total": 0}}
-
-        result = sync_purchase_prices(
-            session, client=Client(), external_account_id=name
-        )
-        assert not result["skipped"]
-        assert not session.in_transaction()
-
 
 def test_image_download_and_upload_run_outside_transactions(db_engine):
     from tts_erp_v2.db.models import ChannelProduct

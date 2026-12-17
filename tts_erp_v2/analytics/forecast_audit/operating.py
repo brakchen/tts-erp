@@ -218,7 +218,7 @@ def _verified_costs(
         if len(lines) == len(priced) and lines == {
             item.get("line_pk"): (item.get("spu_pk"), item.get("qty"))
             for item in priced
-            if item.get("source") in {"manual", "purchase"}
+            if item.get("source") == "manual"
         }:
             result[key] = cost
     return result

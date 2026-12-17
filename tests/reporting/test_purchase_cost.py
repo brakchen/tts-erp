@@ -1,4 +1,4 @@
-"""Purchase-price invariants survive retirement of the derived reporting jobs."""
+"""Effective purchase price comes only from the open manual-cost entry."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _product(session):
     return shop, product
 
 
-def _verified(session, shop, product, price="27.25", suffix="0", **overrides):
+def _history(session, shop, product, price="27.25", suffix="0", **overrides):
     credential = Credentials(
         provider="miaoshou",
         external_account_id=f"TEST_PRICE_APP_{suffix}",
@@ -66,9 +66,9 @@ def _verified(session, shop, product, price="27.25", suffix="0", **overrides):
     session.flush()
 
 
-def test_manual_price_wins_over_verified_history_and_preserves_currency(db_session):
+def test_manual_price_is_the_effective_price_and_preserves_currency(db_session):
     shop, product = _product(db_session)
-    _verified(db_session, shop, product)
+    _history(db_session, shop, product)
     manual = ManualProductCost(
         spu_pk=product.id,
         unit_cost=Decimal("5.50"),
@@ -87,21 +87,9 @@ def test_manual_price_wins_over_verified_history_and_preserves_currency(db_sessi
     )
 
 
-def test_verified_history_is_effective_without_manual_entry(db_session):
+def test_retained_purchase_history_is_not_an_effective_price(db_session):
     shop, product = _product(db_session)
-    _verified(db_session, shop, product)
-    price = load_effective_purchase_prices(db_session, [product.id])[product.id]
-    assert (price.unit_cost, price.currency, price.record_id) == (
-        Decimal("27.25"),
-        "CNY",
-        None,
-    )
-
-
-def test_conflicting_latest_purchase_prices_are_not_guessed(db_session):
-    shop, product = _product(db_session)
-    _verified(db_session, shop, product, "21.00", "0")
-    _verified(db_session, shop, product, "23.00", "1")
+    _history(db_session, shop, product)
     assert load_effective_purchase_prices(db_session, [product.id]) == {}
 
 
@@ -121,27 +109,13 @@ def test_closed_manual_entry_is_not_effective(db_session):
     assert load_effective_purchase_prices(db_session, [product.id]) == {}
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"resolution_status": "unresolved"},
-        {"currency": "USD"},
-        {"source_purchase_at": None},
-    ],
-)
-def test_unverified_or_incomplete_history_is_not_a_cost(db_session, overrides):
-    shop, product = _product(db_session)
-    _verified(db_session, shop, product, **overrides)
-    assert load_effective_purchase_prices(db_session, [product.id]) == {}
-
-
 def test_non_positive_purchase_price_is_rejected_by_storage(db_session):
     shop, product = _product(db_session)
     with (
         pytest.raises(IntegrityError, match="ck_miaoshou_purchase_price_positive"),
         db_session.begin_nested(),
     ):
-        _verified(db_session, shop, product, unit_cost=Decimal(0))
+        _history(db_session, shop, product, unit_cost=Decimal(0))
     assert load_effective_purchase_prices(db_session, [product.id]) == {}
 
 

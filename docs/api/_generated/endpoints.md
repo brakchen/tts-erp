@@ -6192,7 +6192,6 @@ Lightweight SPU option for searchable multi-select controls.
 | unit_cost | string nullable | 否 | — |
 | currency | string nullable | 否 | — |
 | cost_method | string nullable | 否 | — |
-| purchase_unit_cost | string nullable | 否 | — |
 | image_url | string nullable | 否 | — |
 | main_image_url | string nullable | 否 | — |
 

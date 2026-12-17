@@ -336,7 +336,7 @@ def test_pending_cost_correction_and_fx_lock(db_session, archived, monkeypatch):
     estimated = _history(db_session, order)[-1]
     assert estimated.status == "provisional"
     assert "estimated_cost" in estimated.evidence["reason_codes"]
-    quotes[order.shop_pk, line.spu_pk] = (Decimal(11), "purchase", "purchase/1")
+    quotes[order.shop_pk, line.spu_pk] = (Decimal(11), "manual", "manual/1")
     assert sync_outcomes(db_session, observed_at=CUT + 3 * DAY) == 1
     v1 = _history(db_session, order)[-1]
     assert v1.cost_cny == 22 and v1.status == "confirmed"

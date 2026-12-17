@@ -162,7 +162,7 @@ _SUMMARY_HINTS = {
         "是采购成本的其中项，计算净利润时不再额外扣除"
     ),
 }
-_DEFAULT_COST_ALERT_MESSAGE = "无人工或已核实采购成交价，使用后端默认成本估算"
+_DEFAULT_COST_ALERT_MESSAGE = "无人工采购价，使用后端默认成本估算"
 _REFUND_RATE_ALERT_MESSAGE = "退款率超过后端配置的警戒线"
 _UNSETTLED_ALERT_MESSAGE = "含未结算订单，净收入和净利润包含估算"
 _FEE_FALLBACK_MESSAGE = (

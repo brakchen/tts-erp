@@ -39,7 +39,7 @@ REQUIRED_PHRASES = [
     # Cost rules — the core business invariant
     "one effective **purchase price** per SPU",
     "tts_erp_v2.reporting.purchase_cost",
-    "verified historical purchase",
+    "the only price source",
     "references and never purchase prices",
     "/v2/reporting/purchase-prices",
     "1688",

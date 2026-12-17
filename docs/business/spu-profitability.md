@@ -131,7 +131,7 @@ SPU ROI 支持 `scope=all` 查询全部有权访问的店铺，不能同时传 `
 
 采购成本和汇率均使用计算当天的最新有效值：
 
-- 采购成本：优先取 `procurement.manual_product_costs.valid_to IS NULL` 的人工值，其次取店铺和 SPU 已核实匹配的 `miaoshou.purchase_prices` 最新 CNY 采购成交价；两者均缺失时回退 `40 CNY/件`；
+- 采购成本：只取 `procurement.manual_product_costs.valid_to IS NULL` 的人工值；缺价时回退 `40 CNY/件`。`miaoshou.purchase_prices` 仅保留历史数据，不参与定价；
 - 汇率：最新可用 `fx.exchange_rate_snapshots` / `fx.exchange_rates` 快照；
 - 历史经营窗口也按当天成本和汇率重新估值，结果可随成本或汇率更新而变化；
 - 页面必须展示成本来源、汇率 `as_of` 和 `calculated_at`，不得暗示为交易日历史会计值。
@@ -443,7 +443,6 @@ ad_system_breakeven_roi
 | 概念 | 来源 | 规则 |
 | --- | --- | --- |
 | 当前人工成本 | `procurement.manual_product_costs.unit_cost` | `valid_to IS NULL` |
-| 采购成交价 | `miaoshou.purchase_prices` | 同店同商品、已匹配、CNY 正数且有成交时间。最新时间并列异价视为不确定 |
 | 默认成本 | 后端常量 | `40 CNY/件` |
 | 店铺费率 | 与财务读源配套的 `shop_fee_rate_estimates` | 表名、版本与基线见 §5.3 |
 | 费率基线 | 后端常量 | `0.308` |

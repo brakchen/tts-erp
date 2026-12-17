@@ -134,13 +134,11 @@ systemctl list-timers '*logrotate*'
 `/healthz` 返回 `service: "tts-erp-v2"` 表示 API 进程响应。Worker 发布后还应查看近期
 任务结果；依赖故障分别核对 PostgreSQL 和 MinIO。
 
-采购价同步启停核验（2026-11-26 停用，2026-12-05 恢复）：`miaoshou.purchase_price_clean`
-已重新注册，每小时执行。Worker 发布完成后，确认本次启动的
-调度器日志重新注册该任务，运行 `python -m tts_erp_v2.sync_worker.main list` 的输出包含该任务；
-该任务没有历史成功记录时会启动补跑一次。若生产库残留该任务的 `disabled` 控制行，通过
-`PATCH /v2/admin/sync-jobs/miaoshou.purchase_price_clean/enabled`（body `{"enabled": true}`）
-重新启用；旧 Worker 进程退出前不会加载新注册，只发布 API 不会恢复采购价同步。
-历史采购数据保留，同步价格与人工维护并存，人工成本仍优先。
+采购价同步任务已退役：`miaoshou.purchase_price_clean` 已从调度注册和任务实现移除，
+认证调用触发或重新启用返回 404。采购价唯一来源是人工维护的
+`procurement.manual_product_costs`，`miaoshou.purchase_prices` 只保留历史数据。
+Worker 发布后确认 `python -m tts_erp_v2.sync_worker.main list` 的输出不再包含该任务。
+历史采购数据保留，不再参与定价，也不新增数据库迁移。
 
 Worker 资源核验（2026-12-11）：生产机已扩容至 4 GiB，系统识别约 3.8 GiB，
 并有 2 GiB swap。调度器使用三个独立线程池，避免长任务阻塞其他类别。
@@ -149,7 +147,7 @@ Worker 资源核验（2026-12-11）：生产机已扩容至 4 GiB，系统识别
 | --- | --- | --- |
 | TK（`tiktok`） | 3 | 订单、订单详情、商品、物流、售后、财务 |
 | 系统（`default`） | 2 | Token 续期、汇率、图片镜像、店铺费率、利润预测、售后原因提醒、原文冷归档、供应商保留期清理 |
-| 妙手（`miaoshou`） | 2 | 采集箱、搬家记录、采购价清洗、包裹 |
+| 妙手（`miaoshou`） | 2 | 采集箱、搬家记录、包裹 |
 
 合计最多 7 个一次性子进程，每个任务保持 `max_instances=1`、合并错过的触发和启动错峰。
 店铺仍在单次任务内顺序同步，原有上游限流重试保持生效。
