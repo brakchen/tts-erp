@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useState } from 'react';
+import { Profiler, useState, type ProfilerOnRenderCallback } from 'react';
 import { ProfitabilityTable } from './ProfitabilityTable';
 import type { ProfitRow } from './contracts';
 
@@ -8,11 +8,14 @@ const first: ProfitRow = { spu_pk: '101', spu_id: 'TEST_FIRST', title: 'TEST 商
 const second: ProfitRow = { ...first, spu_pk: '102', spu_id: 'TEST_SECOND' };
 const third: ProfitRow = { ...first, spu_pk: '103', spu_id: 'TEST_THIRD' };
 const fourth: ProfitRow = { ...first, spu_pk: '104', spu_id: 'TEST_FOURTH' };
+const emptyMeta = {};
+const noop = () => {};
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-function SelectionHarness({ rows, initialSelected = [] }: { rows: ProfitRow[]; initialSelected?: string[] }) {
+function SelectionHarness({ rows, initialSelected = [], onRender }: { rows: ProfitRow[]; initialSelected?: string[]; onRender?: ProfilerOnRenderCallback }) {
   const [selected, setSelected] = useState<string[]>(initialSelected);
-  return <><output aria-label="TEST 选中ID">{selected.join(',')}</output><button onClick={() => setSelected([])}>TEST 清空</button><ProfitabilityTable rows={rows} sort="roi_real" order="desc" prices={false} meta={{}} selected={selected} onSelect={(id, picked) => setSelected((old) => picked ? [...new Set([...old, id])] : old.filter((value) => value !== id))} onSort={() => {}} onZoom={() => {}} /></>;
+  const table = <ProfitabilityTable rows={rows} sort="roi_real" order="desc" prices={false} meta={emptyMeta} selected={selected} onSelect={(id, picked) => setSelected((old) => picked ? [...new Set([...old, id])] : old.filter((value) => value !== id))} onSort={noop} onZoom={noop} />;
+  return <><output aria-label="TEST 选中ID">{selected.join(',')}</output><button onClick={() => setSelected([])}>TEST 清空</button>{onRender ? <Profiler id="profitability" onRender={onRender}>{table}</Profiler> : table}</>;
 }
 
 it('空行本身不能证明本次查询没有商品', () => {
@@ -68,6 +71,23 @@ it('没有有效锚点时 Shift 点击只切换当前商品', async () => {
   await act(async () => { fireEvent.click(view.getByText('TEST 清空')); });
   await act(async () => { fireEvent.click(view.getByLabelText('导出选择 TEST_THIRD'), { shiftKey: true }); });
   expect(view.getByLabelText('TEST 选中ID')).toHaveTextContent('TEST_THIRD');
+});
+
+it('200 行表格单次勾选的更新渲染低于 500ms', async () => {
+  const rows = Array.from({ length: 200 }, (_, index) => ({ ...first, spu_pk: String(index + 1), spu_id: `TEST_PERF_${index + 1}` }));
+  const durations: number[] = [];
+  const view = render(<SelectionHarness rows={rows} onRender={(_id, phase, actualDuration) => { if (phase === 'update') durations.push(actualDuration); }} />);
+  await act(async () => { fireEvent.click(view.getByLabelText('导出选择 TEST_PERF_2')); });
+  expect(durations.length).toBeGreaterThan(0);
+  expect(Math.max(...durations)).toBeLessThan(500);
+});
+
+it('Shift 点击商品行也按当前页顺序连选', async () => {
+  const view = render(<SelectionHarness rows={[first, second, third, fourth]} />);
+  await act(async () => { fireEvent.click(view.getByLabelText('导出选择 TEST_SECOND')); });
+  const targetRow = view.getByLabelText('导出选择 TEST_FOURTH').closest('tr')!;
+  await act(async () => { fireEvent.click(targetRow, { shiftKey: true }); });
+  expect(view.getByLabelText('TEST 选中ID')).toHaveTextContent('TEST_SECOND,TEST_THIRD,TEST_FOURTH');
 });
 
 it('换页后 Shift 点击不会沿用上一页锚点', async () => {

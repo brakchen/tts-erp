@@ -58,7 +58,7 @@ def test_shift_click_selects_range_and_exports_xlsx(renderer) -> None:
     page.get_by_role("checkbox", name="导出选择 TEST_E2E_1").wait_for()
     boxes = page.locator("tbody .erp-profit-pick label")
     boxes.nth(1).click()
-    boxes.nth(3).click(modifiers=["Shift"])
+    page.locator("tbody tr").nth(3).click(modifiers=["Shift"])
     export = page.get_by_role("button", name="导出已选的 3 个产品 ID")
     export.wait_for()
     for index in (2, 3, 4):
