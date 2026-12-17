@@ -1,4 +1,5 @@
 import { Button, Table } from '@heroui/react';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import type { Catalog, Role, Session, User } from './contracts';
 
 export type UserAction = 'detail' | 'sessions' | 'displayName' | 'roles' | 'password' | 'status';
@@ -8,17 +9,15 @@ export function UsersTable({ rows, filtered, canManage, blocked, onAction }: {
   rows: User[]; filtered: boolean; canManage: boolean; blocked: boolean;
   onAction: (action: UserAction, user: User) => void;
 }) {
-  return <Table variant="secondary" className="erp-table">
-    <Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="用户表格">
-      <Table.Content aria-label="用户列表" className="min-w-[65rem] erp-table-content">
+  return <VirtualizedTable variant="secondary" className="erp-table" aria-label="用户列表" contentClassName="min-w-[74rem] erp-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '用户表格', tabIndex: 0 }}>
         <Table.Header className="erp-table-head">
-          <Table.Column className="erp-table-column" isRowHeader>用户名</Table.Column>
-          <Table.Column className="erp-table-column">显示名</Table.Column>
+          <Table.Column className="erp-table-column" isRowHeader minWidth={168}>用户名</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={184}>显示名</Table.Column>
           <Table.Column className="erp-table-column">状态</Table.Column>
-          <Table.Column className="erp-table-column">角色</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={168}>角色</Table.Column>
           <Table.Column className="erp-table-column">最后登录</Table.Column>
           <Table.Column className="erp-table-column">活跃会话数</Table.Column>
-          <Table.Column className="erp-table-column">操作</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={208}>操作</Table.Column>
         </Table.Header>
         <Table.Body className="erp-table-body" renderEmptyState={() => filtered ? '无匹配用户' : '暂无用户'}>
           {rows.map((user) => {
@@ -43,28 +42,24 @@ export function UsersTable({ rows, filtered, canManage, blocked, onAction }: {
               </Table.Cell>
             </Table.Row>;
           })}
-        </Table.Body>
-      </Table.Content>
-    </Table.ScrollContainer>
-  </Table>;
+    </Table.Body>
+  </VirtualizedTable>;
 }
 
 export function RolesTable({ catalog, canManage, blocked, onAction }: {
   catalog: Catalog; canManage: boolean; blocked: boolean;
   onAction: (kind: 'editRole' | 'deleteRole', role: Role) => void;
 }) {
-  return <Table variant="secondary" className="erp-table">
-    <Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="角色表格">
-      <Table.Content aria-label="角色列表" className="min-w-[54rem] erp-table-content">
+  return <VirtualizedTable variant="secondary" className="erp-table" aria-label="角色列表" contentClassName="min-w-[75rem] erp-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '角色表格', tabIndex: 0 }}>
         <Table.Header className="erp-table-head">
           <Table.Column className="erp-table-column" isRowHeader>角色代码</Table.Column>
           <Table.Column className="erp-table-column">角色名称</Table.Column>
-          <Table.Column className="erp-table-column">描述</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={192}>描述</Table.Column>
           <Table.Column className="erp-table-column">API 档位</Table.Column>
           <Table.Column className="erp-table-column">类型</Table.Column>
-          <Table.Column className="erp-table-column">权限点</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={256}>权限点</Table.Column>
           <Table.Column className="erp-table-column">用户数</Table.Column>
-          <Table.Column className="erp-table-column">操作</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={208}>操作</Table.Column>
         </Table.Header>
         <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{'暂无角色'}</div>}>
           {catalog.roles.map((role) => <Table.Row className="erp-table-row" id={role.code} key={role.code}>
@@ -83,24 +78,20 @@ export function RolesTable({ catalog, canManage, blocked, onAction }: {
                 onPress={() => onAction('deleteRole', role)}>删除角色</Button>
             </div></Table.Cell>
           </Table.Row>)}
-        </Table.Body>
-      </Table.Content>
-    </Table.ScrollContainer>
-  </Table>;
+    </Table.Body>
+  </VirtualizedTable>;
 }
 
 export function SessionsTable({ rows, blocked, canManage, onRevoke }: {
   rows: Session[]; blocked: boolean; canManage: boolean; onRevoke: (id: string) => void;
 }) {
-  return <Table variant="secondary" className="erp-table">
-    <Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="会话表格">
-      <Table.Content aria-label="用户会话" className="min-w-[65rem] erp-table-content">
+  return <VirtualizedTable variant="secondary" className="erp-table" aria-label="用户会话" contentClassName="min-w-[72rem] erp-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '会话表格', tabIndex: 0 }}>
         <Table.Header className="erp-table-head">
           <Table.Column className="erp-table-column" isRowHeader>会话 ID</Table.Column>
           <Table.Column className="erp-table-column">创建时间</Table.Column>
           <Table.Column className="erp-table-column">到期时间</Table.Column>
           <Table.Column className="erp-table-column">IP</Table.Column>
-          <Table.Column className="erp-table-column">User-Agent</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={224}>User-Agent</Table.Column>
           <Table.Column className="erp-table-column">最后活跃</Table.Column>
           <Table.Column className="erp-table-column">吊销时间</Table.Column>
           <Table.Column className="erp-table-column">状态</Table.Column>
@@ -119,8 +110,6 @@ export function SessionsTable({ rows, blocked, canManage, onRevoke }: {
             <Table.Cell className="erp-table-cell" focusMode="child"><Button className="erp-table-action" size="sm" variant="danger"
               isDisabled={!canManage || blocked || !session.active} onPress={() => onRevoke(session.id)}>吊销此会话</Button></Table.Cell>
           </Table.Row>)}
-        </Table.Body>
-      </Table.Content>
-    </Table.ScrollContainer>
-  </Table>;
+    </Table.Body>
+  </VirtualizedTable>;
 }

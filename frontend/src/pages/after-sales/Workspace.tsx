@@ -25,6 +25,7 @@ import {
 import { useRead } from "./useWorkspaceRead";
 import { CohortPanel } from "./CohortPanel";
 import { EvidenceDrawer } from "./EvidenceDrawer";
+import { VirtualizedTable } from "../../shared/table/VirtualizedTable";
 import "./analysis.css";
 export default function Workspace(props: PageProps) {
   const root = props.bootstrap.rootPath;
@@ -365,11 +366,9 @@ export default function Workspace(props: PageProps) {
                 ),
               )}
             </div>
-            <Table variant="secondary">
-              <Table.ScrollContainer className="scroll">
-                <Table.Content aria-label="店铺原因矩阵">
+            <VirtualizedTable variant="secondary" aria-label="店铺原因矩阵" scrollContainerProps={{ className: "scroll" }}>
                   <Table.Header>
-                    <Table.Column isRowHeader>店铺</Table.Column>
+                    <Table.Column isRowHeader minWidth={160}>店铺</Table.Column>
                     {Object.values(reasons).map((t) => (
                       <Table.Column
                         isRowHeader={String(t) === "店铺 / SPU"}
@@ -415,9 +414,7 @@ export default function Workspace(props: PageProps) {
                       </Table.Row>
                     ))}
                   </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
+            </VirtualizedTable>
           </>
         )}
         {tab === 3 && (
@@ -495,9 +492,7 @@ export default function Workspace(props: PageProps) {
             <h2>
               {tab === 3 ? "试算结果" : "核查清单"} · {g.total} 组
             </h2>
-            <Table variant="secondary">
-              <Table.ScrollContainer className="scroll">
-                <Table.Content aria-label="核查清单" className="responsive">
+            <VirtualizedTable variant="secondary" aria-label="核查清单" contentClassName="responsive" scrollContainerProps={{ className: "scroll" }}>
                   <Table.Header>
                     {[
                       "店铺 / SPU",
@@ -512,6 +507,7 @@ export default function Workspace(props: PageProps) {
                     ].map((t) => (
                       <Table.Column
                         isRowHeader={String(t) === "店铺 / SPU"}
+                        minWidth={String(t) === "店铺 / SPU" ? 192 : undefined}
                         key={t}
                       >
                         {t}
@@ -622,9 +618,7 @@ export default function Workspace(props: PageProps) {
                       </Table.Row>
                     ))}
                   </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
+            </VirtualizedTable>
           </>
         )}
         {tab !== 2 && (b || g) && (

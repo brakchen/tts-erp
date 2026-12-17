@@ -27,6 +27,14 @@ from conftest import request_json
 
 MIN_ROWS = 3  # 少于 3 行时单调性断言没有意义，直接跳过
 
+# 虚拟化表格不再输出 <th data-key>：表头是 role=columnheader，只能按可访问名称定位。
+# 列顺序与标签见 frontend/src/pages/ad-daily/query.ts 的 sorts 与 AdTable.tsx 的 columnLabels。
+COLUMN_HEADERS = {"day": "日期", "spend": "消耗 USD", "campaign": "计划"}
+
+
+def _header(page: Any, key: str) -> Any:
+    return page.get_by_role("columnheader", name=COLUMN_HEADERS[key], exact=True)
+
 
 def _list(params: str) -> dict[str, Any]:
     status, body = request_json("GET", f"/v2/reporting/ad-daily?{params}")
@@ -107,10 +115,15 @@ def test_ad_daily_rejects_unknown_sort_and_order(query: str, expectation: str) -
 
 
 def _spend_cells(page: Any) -> list[str]:
-    """渲染出来的「消耗 USD」列（第 5 列，td index 4）。"""
+    """渲染出来的「消耗 USD」列（第 5 列，单元格 index 4）。
+
+    虚拟化表格的行是 ``role=row``、单元格是 ``role=gridcell`` / ``role=rowheader``；
+    表头行没有数据单元格，先过滤掉，只读真正渲染出来的数据行。
+    """
     return page.eval_on_selector_all(
-        "tbody tr",
-        "rows => rows.map(r => (((r.querySelectorAll('td')[4] || {}).textContent) || '').trim())",
+        "[role=row]",
+        "rows => rows.filter(r => r.querySelector('[role=rowheader], [role=gridcell]'))"
+        ".map(r => (((r.querySelectorAll('[role=gridcell], [role=rowheader]')[4] || {}).textContent) || '').trim())",
     )
 
 
@@ -124,7 +137,7 @@ def _numbers(cells: list[str]) -> list[float]:
     return out
 
 
-def _click_and_wait(page: Any, selector: str, query: str) -> dict[str, Any]:
+def _click_and_wait(page: Any, header: Any, query: str) -> dict[str, Any]:
     """点一列表头，等**这一轮**请求返回并渲染完，再返回响应。
 
     ``wait_for_load_state('networkidle')`` 在首轮就已触发，再点时会立刻返回，
@@ -135,7 +148,7 @@ def _click_and_wait(page: Any, selector: str, query: str) -> dict[str, Any]:
         lambda resp: "/v2/reporting/ad-daily?" in resp.url and query in resp.url,
         timeout=15_000,
     ) as info:
-        page.click(selector)
+        header.click()
     response = info.value
     assert response.status == 200, f"排序请求失败: {response.status} {response.url}"
     page.evaluate(
@@ -155,12 +168,12 @@ def test_ad_daily_header_click_drives_sort(renderer) -> None:
         else None,
     )
 
-    assert page.get_attribute('th[data-key="day"]', "aria-sort") == "descending"
-    assert page.get_attribute('th[data-key="spend"]', "aria-sort") == "none"
+    assert _header(page, "day").get_attribute("aria-sort") == "descending"
+    assert _header(page, "spend").get_attribute("aria-sort") == "none"
 
     # 首击：消耗列默认降序
-    hit = _click_and_wait(page, 'th[data-key="spend"]', "sort=spend&order=desc")
-    assert page.get_attribute('th[data-key="spend"]', "aria-sort") == "descending"
+    hit = _click_and_wait(page, _header(page, "spend"), "sort=spend&order=desc")
+    assert _header(page, "spend").get_attribute("aria-sort") == "descending"
     assert "sort=spend" in page.url and "order=desc" in page.url, page.url
     assert "sort=spend&order=desc" in hit["url"], hit["url"]
     assert any("sort=spend&order=desc" in url for url in list_requests), list_requests
@@ -171,8 +184,8 @@ def test_ad_daily_header_click_drives_sort(renderer) -> None:
     assert values == sorted(values, reverse=True), f"降序渲染失效: {values}"
 
     # 再点同一列：翻成升序
-    hit = _click_and_wait(page, 'th[data-key="spend"]', "sort=spend&order=asc")
-    assert page.get_attribute('th[data-key="spend"]', "aria-sort") == "ascending"
+    hit = _click_and_wait(page, _header(page, "spend"), "sort=spend&order=asc")
+    assert _header(page, "spend").get_attribute("aria-sort") == "ascending"
     assert "order=asc" in page.url, page.url
     assert "sort=spend&order=asc" in hit["url"], hit["url"]
     values = _numbers(_spend_cells(page))
@@ -182,19 +195,20 @@ def test_ad_daily_header_click_drives_sort(renderer) -> None:
     assert values[0] <= max(values), values
 
     # 换列：计划 ID 走该列自然顺序（升序）
-    hit = _click_and_wait(page, 'th[data-key="campaign"]', "sort=campaign&order=asc")
-    assert page.get_attribute('th[data-key="campaign"]', "aria-sort") == "ascending"
+    hit = _click_and_wait(page, _header(page, "campaign"), "sort=campaign&order=asc")
+    assert _header(page, "campaign").get_attribute("aria-sort") == "ascending"
     assert "sort=campaign" in page.url, page.url
     assert "sort=campaign&order=asc" in hit["url"], hit["url"]
 
     # 刷新后排序保留（URL 是排序的唯一真相来源）
     page.reload(wait_until="domcontentloaded")
     page.wait_for_function(
-        "() => document.querySelector('th[data-key=\"campaign\"]')?.getAttribute('aria-sort') === 'ascending'",
+        "() => Array.from(document.querySelectorAll('[role=columnheader]'))"
+        ".find(el => el.textContent.trim() === '计划')?.getAttribute('aria-sort') === 'ascending'",
         timeout=15_000,
     )
     assert "sort=campaign" in page.url, page.url
-    assert page.get_attribute('th[data-key="campaign"]', "aria-sort") == "ascending"
+    assert _header(page, "campaign").get_attribute("aria-sort") == "ascending"
 
     renderer.assert_read_only()
 
@@ -209,7 +223,7 @@ def test_ad_daily_table_renders_source_rows_not_placeholders(renderer) -> None:
     if int(match.group(1).replace(",", "")) == 0:
         pytest.skip("live 库暂无广告日明细")
 
-    first_day = page.inner_text("tbody tr td:first-child").strip()
+    first_day = page.inner_text("[role=row] [role=rowheader]").strip()
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", first_day), (
         f"日期列应渲染 YYYY-MM-DD，实际 {first_day!r}（API 契约或 mock 漂移）"
     )

@@ -6,10 +6,9 @@
 .erp-table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .erp-table-content { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; color: var(--ink); }
 .erp-table-head { background: var(--table-heading); }
-.erp-table-column { height: 48px; padding: 13px 18px; background: var(--table-heading); color: var(--ink-soft); border-bottom: 1px solid var(--rule); border-radius: 0; font-size: 12px; font-weight: 600; line-height: 1.6; text-align: start; white-space: nowrap; }
+.erp-table-column { min-height: 48px; padding: 13px 18px; background: var(--table-heading); color: var(--ink-soft); border-bottom: 1px solid var(--rule); border-radius: 0; font-size: 12px; font-weight: 600; line-height: 1.6; text-align: start; white-space: nowrap; }
 .erp-table-row { background: var(--surface); }
-.erp-table-cell { height: 64px; padding: 16px 18px; background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--table-line); border-radius: 0; font-size: 14px; line-height: 1.7; vertical-align: middle; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.erp-table-row:last-child .erp-table-cell { border-bottom: 0; }
+.erp-table-cell { min-height: 64px; padding: 16px 18px; background: var(--surface); color: var(--ink); border-bottom: 1px solid var(--table-line); border-radius: 0; font-size: 14px; line-height: 1.7; vertical-align: middle; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .erp-table-row:hover .erp-table-cell { background: var(--table-hover); }
 .erp-table-row:focus-within .erp-table-cell { background: var(--table-hover); }
 .erp-table-row-heading { font-weight: 500; text-align: start; }

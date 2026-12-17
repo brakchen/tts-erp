@@ -794,7 +794,7 @@ def test_real_device_agent_remote_control(db_engine) -> None:
         _wait_page_ready(page)
 
         def open_dialog():
-            row = page.locator("tr", has_text=SERIAL)
+            row = page.locator("[role=row]", has_text=SERIAL)
             row.wait_for(state="visible")
             button = row.get_by_role("button", name="远程操控")
             button.wait_for(state="visible")
@@ -2002,7 +2002,7 @@ def _create_binding_ui(page, serial: str, machine_label: str, shop_id: str) -> d
     form.locator('input[name="machineIndex"]').fill("1")
     form.get_by_role("button", name="保存").click()
     form.wait_for(state="hidden", timeout=60000)
-    page.locator("tr", has_text=serial).wait_for(state="visible", timeout=60000)
+    page.locator("[role=row]", has_text=serial).wait_for(state="visible", timeout=60000)
     return {
         "serial": serial,
         "machineLabel": machine_label,
@@ -2199,7 +2199,7 @@ def _wait_viewer_meta(websockets: list[dict], predicate, timeout: float = 12) ->
 
 
 def _open_control_dialog(page_obj) -> object:
-    row = page_obj.locator("tr", has_text=SERIAL)
+    row = page_obj.locator("[role=row]", has_text=SERIAL)
     row.wait_for(state="visible", timeout=90000)
     button = row.get_by_role("button", name="远程操控")
     button.wait_for(state="visible", timeout=30000)

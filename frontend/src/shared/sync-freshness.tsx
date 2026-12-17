@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Popover } from '@heroui/react';
+import { Button, Popover, Table } from '@heroui/react';
+import { VirtualizedTable } from './table/VirtualizedTable';
 import { useRealtimeRead } from './realtime';
 import { formatSyncTime } from './reporting-time';
 import './sync-freshness.css';
@@ -132,17 +133,30 @@ function ShopIndicator({ source, summary }: { source: FreshnessSource; summary: 
         <Panel className="erp-sync-body" aria-label={source.label + '同步情况'}>
           <section className="erp-sync-panel" aria-label={source.label + '同步情况'}>
             <header><strong>{source.label}同步情况</strong><span>{summary.healthy}/{summary.shops.length} 正常</span></header>
-            <div className="erp-sync-list" tabIndex={0}>
-              <table><thead><tr><th>店铺</th><th>最近同步时间</th><th>状态</th></tr></thead>
-                <tbody>{summary.shops.map(shop => {
+            <div className="erp-sync-list">
+              {summary.shops.length > 0 && <VirtualizedTable
+                variant="secondary"
+                className="erp-sync-table"
+                aria-label={source.label + '店铺同步情况'}
+                contentClassName="erp-sync-content"
+                scrollContainerProps={{ role: 'region', 'aria-label': source.label + '店铺同步表格滚动区域', tabIndex: 0 }}
+                maxHeight="min(340px, 48vh)"
+                estimatedRowHeight={36}
+              >
+                <Table.Header>
+                  <Table.Column isRowHeader>店铺</Table.Column>
+                  <Table.Column>最近同步时间</Table.Column>
+                  <Table.Column className="erp-sync-col-status">状态</Table.Column>
+                </Table.Header>
+                <Table.Body>{summary.shops.map(shop => {
                   const time = formatSyncTime(shop.syncedAt);
-                  return <tr key={shop.id}>
-                    <td title={shop.id}>{shop.name}</td>
-                    <td><time dateTime={shop.syncedAt ?? undefined} title={time.title}>{time.label}</time></td>
-                    <td><span className="erp-sync-freshness-chip" data-color={badgeColors[shop.severity]}>{shopStates[shop.severity]}</span></td>
-                  </tr>;
-                })}</tbody>
-              </table>
+                  return <Table.Row key={shop.id} id={shop.id}>
+                    <Table.Cell className="erp-sync-cell-shop"><span title={shop.id}>{shop.name}</span></Table.Cell>
+                    <Table.Cell><time dateTime={shop.syncedAt ?? undefined} title={time.title}>{time.label}</time></Table.Cell>
+                    <Table.Cell className="erp-sync-cell-status"><span className="erp-sync-freshness-chip" data-color={badgeColors[shop.severity]}>{shopStates[shop.severity]}</span></Table.Cell>
+                  </Table.Row>;
+                })}</Table.Body>
+              </VirtualizedTable>}
               {!summary.shops.length && <p>暂无可查看的店铺</p>}
             </div>
             <small>越南时间（UTC+7） · 超过 {threshold} 未同步视为超时</small>

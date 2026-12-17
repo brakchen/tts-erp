@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Disclosure, Input, Label, ListBox, Modal, Select, Table, TextField, toast } from '@heroui/react';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import EnumEntryForm from './EnumEntryForm';
 import { decodeEnumEntries, enumCategories, enumCategoryName, enumIdentity, type EnumEntry, type EnumRemoval } from './enum-map';
 import { stringifyRuntime } from './json';
@@ -35,7 +36,7 @@ export default function EnumMapEditor({ text, readOnly = false, disabled, onChan
       <TextField value={query} onChange={setQuery}><Label>搜索映射</Label><Input placeholder="英文值或中文标签" /></TextField>
       {!readOnly && <Button variant="secondary" isDisabled={!writable} onPress={() => { setModalDirty(false); setDialog({}); }}>新增映射</Button>}
     </div>
-    <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="枚举映射表格"><Table.Content aria-label="枚举映射" className="erp-table-content min-w-[40rem]">
+    <VirtualizedTable variant="secondary" className="erp-table" aria-label="枚举映射" contentClassName="erp-table-content min-w-[40rem]" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '枚举映射表格', tabIndex: 0 }}>
       <Table.Header className="erp-table-head"><Table.Column className="erp-table-column" isRowHeader>英文值</Table.Column><Table.Column className="erp-table-column">分类</Table.Column><Table.Column className="erp-table-column">中文标签</Table.Column><Table.Column className="erp-table-column">排序</Table.Column>{!readOnly && <Table.Column className="erp-table-column">操作</Table.Column>}</Table.Header>
       <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{decoded.invalid ? '内容无法按表格展示' : decoded.entries.length ? '没有匹配的映射' : '暂无枚举映射'}</div>}>{visible.map(({ entry, index }) => <Table.Row key={enumIdentity(entry)} id={enumIdentity(entry)} className="erp-table-row">
         <Table.Cell className="erp-table-cell break-all">{entry.enumValue}</Table.Cell><Table.Cell className="erp-table-cell break-all">{enumCategoryName(entry.enumType)}</Table.Cell><Table.Cell className="erp-table-cell break-all">{entry.labelZh}</Table.Cell><Table.Cell className="erp-table-cell">{entry.sortOrder}</Table.Cell>
@@ -45,7 +46,7 @@ export default function EnumMapEditor({ text, readOnly = false, disabled, onChan
           onRemovals?.([...removals.filter((row) => enumIdentity(row.entry) !== enumIdentity(entry)), { entry, index: originalIndex }]); write(decoded.entries.filter((_, i) => i !== index));
         }}>移除</Button></div></Table.Cell>}
       </Table.Row>)}</Table.Body>
-    </Table.Content></Table.ScrollContainer></Table>
+    </VirtualizedTable>
     {!readOnly && absent.length > 0 && <section aria-label="待发布的移除" className="space-y-2">{absent.map((removed) => <div key={enumIdentity(removed.entry)} className="flex flex-wrap items-center gap-3"><span>已从工作副本移除 {removed.entry.enumValue}，尚未发布。</span><Button size="sm" variant="secondary" aria-label={`撤销移除 ${removed.entry.enumType} ${removed.entry.enumValue}`} isDisabled={!writable} onPress={() => {
       const entries = [...decoded.entries]; const index = removed.index - absent.filter((row) => row.index < removed.index).length;
       entries.splice(index, 0, removed.entry); write(entries); onRemovals?.(removals.filter((row) => row !== removed));

@@ -1,4 +1,5 @@
 import { Button, Table, Checkbox, Label, ListBox, Select } from '@heroui/react';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { useId, useMemo, type ReactNode } from 'react';
 import ReactEChartsCore from 'echarts-for-react/lib/core';
 import * as echarts from 'echarts/core';
@@ -60,42 +61,40 @@ function SortButton({ title, field, sorting }: { title: string; field: string; s
   );
 }
 
-export function Grid({ titles, rows, sorting }: { titles: string; rows: ReactNode[][]; sorting?: Sorting }) {
+export function Grid({ titles, rows, rowKeys, sorting }: { titles: string; rows: ReactNode[][]; rowKeys: string[]; sorting?: Sorting }) {
+  const title = titles.split('|')[0] + '明细';
   return rows.length ? (
-    <Table variant="secondary" className="erp-table">
-      <Table.ScrollContainer
-        className="erp-table-scroll fc-scroll"
-        role="region"
-        aria-label="财务表格横向滚动区域"
-        tabIndex={0}
-      >
-        <Table.Content className="erp-table-content" aria-label={titles.split('|')[0] + '明细'}>
-          <Table.Header>
-            {titles.split('|').map((t, i) => (
-              <Table.Column key={t} isRowHeader={i === 0} className="erp-table-column">
-                {sorting && sortFields[t] ? (
-                  <SortButton title={t} field={sortFields[t]} sorting={sorting} />
-                ) : t}
-                {sorting && t === '差额' && titles.startsWith('打款号|') && (
-                  <SortButton title="绝对差额" field="absDelta" sorting={sorting} />
-                )}
-              </Table.Column>
+    <VirtualizedTable
+      variant="secondary"
+      className="erp-table"
+      aria-label={title}
+      contentClassName="erp-table-content"
+      scrollContainerProps={{ className: 'erp-table-scroll fc-scroll', role: 'region', 'aria-label': '财务表格横向滚动区域', tabIndex: 0 }}
+    >
+      <Table.Header>
+        {titles.split('|').map((t, i) => (
+          <Table.Column key={t} isRowHeader={i === 0} className={i === 0 ? 'erp-table-column fc-first-col' : 'erp-table-column'}>
+            {sorting && sortFields[t] ? (
+              <SortButton title={t} field={sortFields[t]} sorting={sorting} />
+            ) : t}
+            {sorting && t === '差额' && titles.startsWith('打款号|') && (
+              <SortButton title="绝对差额" field="absDelta" sorting={sorting} />
+            )}
+          </Table.Column>
+        ))}
+      </Table.Header>
+      <Table.Body className="erp-table-body">
+        {rows.map((row, i) => (
+          <Table.Row className="erp-table-row" id={rowKeys[i] ?? String(i)} key={rowKeys[i] ?? String(i)}>
+            {row.map((v, j) => (
+              <Table.Cell className={j === 0 ? 'erp-table-cell fc-first-col' : 'erp-table-cell'} key={j}>
+                {v}
+              </Table.Cell>
             ))}
-          </Table.Header>
-          <Table.Body className="erp-table-body">
-            {rows.map((row, i) => (
-              <Table.Row className="erp-table-row" id={String(i)} key={i}>
-                {row.map((v, j) => (
-                  <Table.Cell className="erp-table-cell" key={j}>
-                    {v}
-                  </Table.Cell>
-                ))}
-              </Table.Row>
-            ))}
-          </Table.Body>
-        </Table.Content>
-      </Table.ScrollContainer>
-    </Table>
+          </Table.Row>
+        ))}
+      </Table.Body>
+    </VirtualizedTable>
   ) : (
     <p className="fc-muted">当前条件下无记录</p>
   );
@@ -149,50 +148,48 @@ export function DailyTrend({ records, all, go }: {
       </div>
       <details className="fc-trend-table">
         <summary className="fc-muted">查看等价数据表</summary>
-        <div
-          className="erp-table erp-table-scroll fc-scroll"
-          role="region"
-          aria-label="每日趋势表格滚动区域"
-          tabIndex={0}
+        <VirtualizedTable
+          variant="secondary"
+          className="erp-table"
+          id={tableId}
+          aria-label="每日趋势数据"
+          contentClassName="erp-table-content"
+          scrollContainerProps={{ className: 'erp-table-scroll fc-scroll', role: 'region', 'aria-label': '每日趋势表格滚动区域', tabIndex: 0 }}
         >
-          <table id={tableId} aria-label="每日趋势数据" className="erp-table-content">
-            <thead>
-              <tr>
-                <th scope="col">日期</th>
-                {TREND_SERIES.map((item) => (
-                  <th key={item.key} scope="col">
-                    {trendName(item)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {days.map((row) => (
-                <tr key={row.day}>
-                  <th scope="row">{row.day}</th>
-                  {TREND_SERIES.map((item) => {
-                    const text = trendDisplay(row, item);
-                    const absent = row.totals[item.key] === null && !row.totals[item.count];
-                    return (
-                      <td key={item.key}>
-                        {absent ? (
-                          '—'
-                        ) : (
-                          <button
-                            aria-label={row.day + ' · ' + item.label + ' · ' + text}
-                            onClick={() => openDay(item.key, row.day, go)}
-                          >
-                            {text}
-                          </button>
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+          <Table.Header className="erp-table-head">
+            <Table.Column className="erp-table-column fc-first-col" isRowHeader>日期</Table.Column>
+            {TREND_SERIES.map((item) => (
+              <Table.Column key={item.key} className="erp-table-column">
+                {trendName(item)}
+              </Table.Column>
+            ))}
+          </Table.Header>
+          <Table.Body className="erp-table-body">
+            {days.map((row) => (
+              <Table.Row key={row.day} id={row.day} className="erp-table-row">
+                <Table.Cell className="erp-table-cell erp-table-row-heading fc-first-col">{row.day}</Table.Cell>
+                {TREND_SERIES.map((item) => {
+                  const text = trendDisplay(row, item);
+                  const absent = row.totals[item.key] === null && !row.totals[item.count];
+                  return (
+                    <Table.Cell key={item.key} className="erp-table-cell">
+                      {absent ? (
+                        '—'
+                      ) : (
+                        <button
+                          aria-label={row.day + ' · ' + item.label + ' · ' + text}
+                          onClick={() => openDay(item.key, row.day, go)}
+                        >
+                          {text}
+                        </button>
+                      )}
+                    </Table.Cell>
+                  );
+                })}
+              </Table.Row>
+            ))}
+          </Table.Body>
+        </VirtualizedTable>
       </details>
     </>
   );
@@ -256,6 +253,7 @@ export function Overview({
         <h3>店铺对账</h3>
         <Grid
           titles="店铺|已打款|账单结算额|处理中|打款差额|不符笔数"
+          rowKeys={data.byShop.map(({ shop }) => shop.shopPk)}
           rows={data.byShop.map(({ shop, totals: t }) => [
             <button onClick={() => go('payouts', {}, { shop_pk: shop.shopPk })}>{shop.label}</button>,
             ...[t.paidAmount, t.billedAmount, t.processingAmount, t.signedDelta].map(amount),
@@ -272,6 +270,7 @@ export function bills(items: F.Statement[], open: Open, range?: Query, sorting?:
   return (
     <Grid
       sorting={sorting} titles="账单号|店铺|出账日|结算净额|付款状态|关联|明细核对|差额"
+      rowKeys={items.map((b) => b.statementId)}
       rows={items.map((b) => {
         const d = day(b.statementTime);
         return [
@@ -294,6 +293,7 @@ export function flow(items: F.Transaction[], open: Open, selected = false, sorti
   return (
     <Grid
       sorting={sorting} titles={'交易号|店铺|出账日|类型|关联订单|' + (selected ? '所选分项|' : '') + '净额|付款状态'}
+      rowKeys={items.map((t) => t.transactionId)}
       rows={items.map((t) => [
         <button
           onClick={() =>
@@ -334,10 +334,12 @@ export function listing(
         <h3>已核验范围 · 不随下方列表条件变化</h3>
         <Grid
           titles="公式项|已付款|处理中|其他"
+          rowKeys={data.totals.map((c) => c.code + ':' + c.category)}
           rows={data.totals.map((c) => [c.label, amount(c.paid), amount(c.processing), amount(c.other)])}
         />
         <Grid
           sorting={sorting} titles="金额项|字段码|分类|已付款|处理中|其他|非零笔数"
+          rowKeys={data.items.map((c) => c.code + ':' + c.category)}
           rows={data.items.map((c) => {
             function link(v: string | null, status = '', count = false) {
               return v === null ? (
@@ -378,6 +380,7 @@ export function listing(
     return (
       <Grid
         sorting={sorting} titles="打款号|店铺|付款时间|平台状态|实际打款|账单合计|结算金额|差额|核对|关联账单"
+        rowKeys={(data.items as F.Payout[]).map((p) => p.payoutId)}
         rows={(data.items as F.Payout[]).map((p) => [
           <button onClick={() => open('payout', { shop_pk: p.shop.shopPk, payout_id: p.payoutId })}>
             {p.payoutId}
@@ -410,6 +413,7 @@ export function listing(
   return (
     <Grid
       sorting={sorting} titles="订单号|店铺|下单日|已付净额|处理中净额|笔数|状态"
+      rowKeys={(data.items as F.Order[]).map((o) => o.orderId)}
       rows={(data.items as F.Order[]).map((o) => [
         <button
           onClick={() => open('order', { shop_pk: o.shop.shopPk, order_id: o.orderId, currency: o.currency })}
@@ -447,6 +451,7 @@ export function detail(
     return data.items.length ? (
       <Grid
         titles="单号|店铺|类型|日期|原币"
+        rowKeys={data.items.map((h) => h.entity + ':' + h.shop.shopPk + ':' + h.externalId)}
         rows={data.items.map((h) => [
           <button onClick={() => hit(h, open)}>{h.externalId}</button>,
           h.shop.label,
@@ -474,7 +479,7 @@ export function detail(
     c: F.Money | null,
     n: F.Money | null,
     d: F.Money | null,
-  ) => <Grid titles="收入|费用|调整|净额|公式差" rows={[[a, b, c, n, d].map(amount)]} />;
+  ) => <Grid titles="收入|费用|调整|净额|公式差" rowKeys={['formula']} rows={[[a, b, c, n, d].map(amount)]} />;
   let body;
   if ('info' in data) {
     const p = data.item,
@@ -484,7 +489,7 @@ export function detail(
         <p>
           {dateTime(p.paidAt)} · {label(p.check)}
         </p>
-        <Grid titles="账单合计|结算金额|差额" rows={[[p.billNet, p.settlementAmount, p.delta].map(amount)]} />
+        <Grid titles="账单合计|结算金额|差额" rowKeys={['payout']} rows={[[p.billNet, p.settlementAmount, p.delta].map(amount)]} />
         <p>实际打款 {amount(p.amount)}</p>
         <p>
           换汇前折合 {amount(i.beforeExchangeAmount)} · 平台原始汇率 {i.exchangeRate || '—'} · 预留金{' '}
@@ -577,6 +582,7 @@ export function detail(
         )}
         <Grid
           titles="分项|角色|金额"
+          rowKeys={data.parts.map((c) => c.code + ':' + c.category)}
           rows={data.parts.map((c) => [c.label, label(c.role), amount(c.amount)])}
         />
       </>
@@ -590,6 +596,7 @@ export function detail(
         </p>
         <Grid
           titles="已付款部分|处理中部分|当前已付净额"
+          rowKeys={['order']}
           rows={[[o.paidNet, o.processingNet, o.allObservedPaidNet].map(amount)]}
         />
         <p>仅含已核验的订单交易</p>

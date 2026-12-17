@@ -12,7 +12,7 @@ it('losing capability while a form is open preserves the draft and cannot submit
   const fetcher = vi.fn(async (url: string) => json(url.endsWith('/roles') ? { roles: [], allPermissions: [] } : { users: [person] }));
   vi.stubGlobal('fetch', fetcher); const user = userEvent.setup({ delay: null });
   const view = render(<Users bootstrap={bootstrap} />);
-  const row = (await screen.findByText('test_user')).closest('tr')!;
+  const row = (await screen.findByText('test_user')).closest<HTMLElement>('[role="row"]')!;
   await user.click(within(row).getByRole('button', { name: '编辑显示名' })); const dialog = screen.getByRole('dialog');
   const field = within(dialog).getByRole('textbox', { name: '显示名' }); await user.clear(field); await user.type(field, 'TEST Preserved');
   view.rerender(<Users bootstrap={{ ...bootstrap, roleCapabilities: { admin: false, readwrite: false } }} />);
@@ -34,14 +34,14 @@ it('read Retry-After blocks all refreshes until its full duration and never repl
 it('enables a disabled user with a status-only PATCH after confirmation', async () => {
   const fetcher = vi.fn(async (url: string, init: RequestInit) => init.method === 'PATCH' ? json({ ok: true }) : json(url.endsWith('/roles') ? { roles: [], allPermissions: [] } : { users: [person] }));
   vi.stubGlobal('fetch', fetcher); const user = userEvent.setup({ delay: null }); render(<Users bootstrap={bootstrap} />);
-  const row = (await screen.findByText('test_user')).closest('tr')!; await user.click(within(row).getByRole('button', { name: '启用' })); const dialog = screen.getByRole('dialog');
+  const row = (await screen.findByText('test_user')).closest<HTMLElement>('[role="row"]')!; await user.click(within(row).getByRole('button', { name: '启用' })); const dialog = screen.getByRole('dialog');
   expect(within(dialog).getByText('确认启用用户？')).toBeVisible(); await user.click(within(dialog).getByRole('button', { name: '确认操作' }));
   const write = fetcher.mock.calls.find(([, init]) => init.method === 'PATCH')!; expect(write[0]).toBe('/tts/v2/users/12'); expect(JSON.parse(String(write[1].body))).toEqual({ status: 'active' });
 });
 it('uses the public modal keyboard focus lifecycle and restores the launching button', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url.endsWith('/roles') ? { roles: [], allPermissions: [] } : { users: [person] })));
   const user = userEvent.setup({ delay: null }); render(<Users bootstrap={bootstrap} />);
-  const row = (await screen.findByText('test_user')).closest('tr')!;
+  const row = (await screen.findByText('test_user')).closest<HTMLElement>('[role="row"]')!;
   const launch = within(row).getByRole('button', { name: '编辑显示名' }); launch.focus();
   await user.keyboard('{Enter}'); const dialog = screen.getByRole('dialog');
   expect(dialog.contains(document.activeElement)).toBe(true);
