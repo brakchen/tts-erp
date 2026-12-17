@@ -14,7 +14,9 @@ from conftest import request_json
 
 def test_spu_roi_main_table_shape() -> None:
     """主表：items/totals/meta 容器 + 行主键/维度字段契约。"""
-    status, body = request_json("GET", "/v2/analytics/spu-roi?limit=1")
+    status, body = request_json(
+        "GET", "/v2/analytics/spu-roi?scope=all&profit_basis=model&limit=1"
+    )
     assert status == 200, body
     assert isinstance(body, dict), body
     assert isinstance(body.get("items"), list), body

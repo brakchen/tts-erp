@@ -32,7 +32,7 @@ V2 的单店关注视图使用 `report_version=2&view=overview&scope=focused&pro
 
 范围订单按主键去重。已完结退款按售后行归属回原订单日，其中退货退款仅含 `RETURN_AND_REFUND`。退款、退货退款、严格全损和国内取消均除以范围总单量。严格全损仍按完整订单证据独立判断，与退款可能重叠。
 
-无版本的 `model_projection` 仅用于旧客户端，保留整店汇总，要求整店授权。
+`profit_basis=model_projection` 仅用于 `scope=focused`（其他范围 422）。它只替换预计净利润，当前净利润仍在 `net_profit`，汇总使用整店范围，不能用于复现 V2 关注大盘。`report_version` 已不切换契约，省略或传 `2` 均按 V2 执行。
 
 切换经营范围保留日期。快捷日期点击时按当时越南日期换算并立即查询：近 7 天、近 30 天、本月均含越南今天（结束日为今天），昨天是上一个完整日，全部历史清空两端。手动指定起止边界时只更新草稿，点「查询」按所选日期查询，清空两端进入全部历史。
 
@@ -382,7 +382,7 @@ ad_system_breakeven_roi
 | 请求 | 当前读取规则 |
 | --- | --- |
 | `profit_basis=model` | 全店与关注视图均使用 V15 贡献，行与汇总的 `net_profit`、`projected_net_profit` 走模型结果，`projected_net_revenue` 使用模型预计收入。 |
-| `profit_basis=model_projection` | 兼容旧版关注请求，只替换预计净利润，当前净利润与排序保留。汇总使用整店范围。 |
+| `profit_basis=model_projection` | 仅 `scope=focused` 可用。只替换预计净利润，当前净利润与排序保留。汇总使用整店范围。 |
 | 历史样本 | `projection_lookback_days` 接受 30 或 90。风险样本与未结算事实仍可读取，不据此重算 V15 金额。 |
 
 具体日期与缺失处理见文首全店与关注视图口径，响应见[外部 API](../api/external-api.md)。

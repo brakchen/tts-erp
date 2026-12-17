@@ -100,6 +100,7 @@ def _overview(api_client, key: str, shop_pk: int, *, spu_ids: str | None = None)
             "shop_pk": shop_pk,
             "w_start": "2026-09-01",
             "w_end": "2026-09-30",
+            "profit_basis": "model",
             **({"spu_ids": spu_ids} if spu_ids else {}),
         },
     )
@@ -373,9 +374,8 @@ def test_ad_delivery_filter_predicate():
         ad_delivery_filter_matches("active", "TEST_unsupported")
 
 
-@pytest.mark.parametrize("view", ["table", "overview"])
 def test_ad_delivery_filter_narrows_rows_and_keeps_wide_totals(
-    api_client, readonly_key, db_engine, view
+    api_client, readonly_key, db_engine
 ):
     now = datetime.now(UTC)
     with Session(db_engine) as sess:
@@ -411,7 +411,7 @@ def test_ad_delivery_filter_narrows_rows_and_keeps_wide_totals(
         "w_start": "2026-09-01",
         "w_end": "2026-09-30",
         "spu_ids": "TEST_AD_FILTER_ACTIVE,TEST_AD_FILTER_PAUSED,TEST_AD_FILTER_NONE",
-        "view": view,
+        "profit_basis": "model",
     }
 
     def read(ad_delivery: str) -> dict:
@@ -441,9 +441,8 @@ def test_ad_delivery_filter_narrows_rows_and_keeps_wide_totals(
     }
     assert inactive["total"] == 2
     # 明细筛选不改变整店大盘 totals。
-    if view == "overview":
-        assert active["totals"] == everything["totals"]
-        assert inactive["totals"] == everything["totals"]
+    assert active["totals"] == everything["totals"]
+    assert inactive["totals"] == everything["totals"]
 
     rejected = api_client.get(
         "/v2/analytics/spu-roi",

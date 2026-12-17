@@ -663,6 +663,7 @@ def test_cockpit_daily_roi_matches_the_window_totals_and_the_spu_roi_endpoint(
                 "shop_pk": shop_pk,
                 "w_start": day.isoformat(),
                 "w_end": day.isoformat(),
+                "profit_basis": "model",
                 "listed_only": "true",
             },
             headers=headers,
@@ -894,6 +895,7 @@ def test_cockpit_totals_match_spu_roi_default_for_a_deactivated_spu(
             "shop_pk": shop_pk,
             "w_start": "2026-09-01",
             "w_end": "2026-09-01",
+            "profit_basis": "model",
         },
         headers={"X-API-Key": readonly_key},
     )
@@ -911,7 +913,8 @@ def test_cockpit_totals_match_spu_roi_default_for_a_deactivated_spu(
     assert same_number(cockpit_totals["gmv"], roi_totals["gmv"])
     assert same_number(cockpit_totals["sales"], roi_totals["sales"])
     assert same_number(cockpit_totals["net_revenue"], roi_totals["net_revenue"])
-    assert same_number(cockpit_totals["net_profit"], roi_totals["net_profit"])
+    # 固定 V2（#14）：spu-roi 的 net_profit 是 V15 模型预测；驾驶舱同口径对照的是当前口径净利润。
+    assert same_number(cockpit_totals["net_profit"], roi_totals["current_net_profit"])
     assert same_number(cockpit_totals["ad_spend"], roi_totals["spend"])
     # roi_real 的显示精度两个接口不同(驾驶舱 4 位、spu-roi 2 位),
     # 同一个数在两边必然被舍入到不同位数。

@@ -38,7 +38,7 @@
 
 [pages.py](../../tts_erp_v2/accounts/pages.py)中的 `PAGES` 是权限目录。`navigation_pages` 负责聚合和过滤入口。
 
-- SPU ROI 与重点关注合并为 `spu-roi`。仅有 `page:focused-spus` 的会话可读 V2 单店关注视图。全店、跨店和无版本的旧报表要求 `page:spu-roi`，见[范围与权限](../api/external-api.md#spu-roi-报表-v2)。
+- SPU ROI 与重点关注合并为 `spu-roi`。仅有 `page:focused-spus` 的会话可读 V2 单店关注视图。全店和跨店报表要求 `page:spu-roi`，见[范围与权限](../api/external-api.md#spu-roi-报表-v2)。
 - 运行配置与拦截配置共用 `runtime-configs`，拦截统计与请求共用 `intercept-stats`。分区权限各自保留。
 - `buy-assistant-suppliers` 只对应供应商接口。枚举映射通过运行配置进入。旧地址可跳转不代表独立菜单。
 - 新增页面同步核对权限种子、角色、路由映射、导航、React 加载器与[入口索引](../guides/current-pages.md)。历史权限行不能作为功能仍在运行的依据。

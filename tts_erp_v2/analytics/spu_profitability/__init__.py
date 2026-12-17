@@ -190,7 +190,6 @@ def _read_overview_in_snapshot(
     resolve_shop_lines: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
-    report_v2: bool = False,
     model_projection: bool = False,
     publish_current=None,
 ) -> ProfitabilityOverview | EmptyFocusedOverview:
@@ -222,7 +221,7 @@ def _read_overview_in_snapshot(
         resolve_shop_lines=resolve_shop_lines,
         ad_delivery=ad_delivery,
         model_profit=model_profit,
-        model_projection=model_projection, report_v2=report_v2,
+        model_projection=model_projection,
         publish_current=publish_current,
     )
 
@@ -272,11 +271,14 @@ def read_overview(
     tiktok_only: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
-    report_v2: bool = False,
     model_projection: bool = False,
     through_yesterday: bool = False,
 ) -> ProfitabilityOverview | EmptyFocusedOverview:
-    """Read one overview. model_projection changes only the profit forecast."""
+    """Read one overview. model_projection changes only the profit forecast.
+
+    2026-12-18 固定 V2 报表契约（#14）：报告结构一律按 V2 语义输出
+    （reportScope、跨店搜索结果与大盘警告口径），不再有 report_v2 开关。
+    """
 
     with consistent_read_snapshot(session) as calculated_at:
         if model_profit or model_projection:
@@ -294,7 +296,7 @@ def read_overview(
             tiktok_only=tiktok_only,
             ad_delivery=ad_delivery,
             model_profit=model_profit,
-            model_projection=model_projection, report_v2=report_v2,
+            model_projection=model_projection,
         )
 
 

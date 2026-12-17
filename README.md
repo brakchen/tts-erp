@@ -88,7 +88,7 @@ curl -fsS -H "Authorization: Bearer $TTS_ERP_KEY" \
 | 503 或空白指标 | 核对错误码、汇率快照、数据水位和估值覆盖。缺失值不能填零 |
 | 手动触发后数据没变 | 先看任务是否仅被受理。按批次号查目标和业务尝试，再核对实际数据时间。遇到 409 先刷新，避免重复提交 |
 
-`/v2` 是 API 路径前缀，SPU 报表还需要 `report_version=2`。核对结果时先看 `meta.reportScope`。无版本的旧关注查询可能返回整店预测，详见[范围与权限](docs/api/external-api.md#spu-roi-报表-v2)。
+`/v2` 是 API 路径前缀，SPU 报表固定 V2 契约：`report_version=2` 可传可不传（其他值 422），但仅有 `page:focused-spus` 的会话读取关注报表必须带上。核对结果时先看 `meta.reportScope`，详见[范围与权限](docs/api/external-api.md#spu-roi-报表-v2)。
 
 参数表见[生成的端点清单](docs/api/_generated/endpoints.md)，访问限制、分页、错误和示例见[外部 API](docs/api/external-api.md)。运行实例的 `GET /endpoints` 可核对已挂载的路由。
 

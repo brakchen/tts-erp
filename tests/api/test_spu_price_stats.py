@@ -447,10 +447,11 @@ def _commit(sess: Session) -> None:
 
 
 def _get(client, key: str, **params: Any) -> dict:
+    # 2026-12-18 固定 V2 契约（#14）：所有 spu-roi 请求都需显式 profit_basis。
     response = client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {key}"},
-        params=params,
+        params={"profit_basis": "model", **params},
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -937,10 +938,10 @@ def test_price_stats_coverage_isolation_is_per_spu(api_client, readonly_key, db_
     assert totals_coverage["unknownGiftQuantity"] == 0
 
 
-def test_price_stats_empty_scope_keeps_items_empty_and_shop_wide_totals(
+def test_price_stats_empty_focus_returns_empty_focused_report(
     api_client, readonly_key, db_engine
 ):
-    """空选择（focused 无成员）→ 明细为空，totals 仍是整店口径。"""
+    """空选择（focused 无成员）→ 空关注报告（V2 固定契约），不回退整店。"""
     with Session(db_engine) as sess:
         shop = _seed_shop(sess, "TEST_PRICE_SHOP_EMPTY")
         spu = _seed_spu(sess, shop, "TEST_PRICE_SPU_EMPTY")
@@ -959,14 +960,19 @@ def test_price_stats_empty_scope_keeps_items_empty_and_shop_wide_totals(
         api_client, readonly_key, shop_pk=shop_pk, scope="focused", w_start=DAY, w_end=DAY
     )
     whole = _get(api_client, readonly_key, shop_pk=shop_pk, w_start=DAY, w_end=DAY)
-    # 明细是空选择，不回退到整店。
+    # 空关注清单返回空报告，不回退到整店。
     assert body["items"] == []
     assert body["total"] == 0
-    # totals 不受目录过滤影响：与整店读取逐字段一致。
-    assert body["totals"]["priceStats"] == whole["totals"]["priceStats"]
-    assert body["totals"]["priceCoverage"] == whole["totals"]["priceCoverage"]
-    assert body["meta"]["priceSort"] is None
-    assert body["meta"]["priceCurrency"] == "CNY"
+    assert body["totals"] == {}
+    assert body["meta"]["reportScope"] == {
+        "version": 2, "kind": "focused", "shopPk": str(shop_pk), "baseCount": 0,
+        "focusedCount": 0, "idleCount": 0, "emptyFocus": True,
+    }
+    # 整店读取仍返回价格统计口径。
+    assert whole["total"] == 1
+    assert "priceStats" in whole["totals"]
+    assert whole["meta"]["priceSort"] is None
+    assert whole["meta"]["priceCurrency"] == "CNY"
 
 
 def test_price_stats_no_samples_for_missing_observation(
@@ -1119,16 +1125,6 @@ def test_price_stats_invariant_under_search_sort_and_pagination(
             w_end=DAY,
             **variant,
         )
-        compact = _get(
-            api_client, readonly_key, shop_pk=shop_pk, w_start=DAY, w_end=DAY,
-            view="table", **variant,
-        )
-        assert compact["total"] == body["total"]
-        assert [item["spu_pk"] for item in compact["items"]] == [item["spu_pk"] for item in body["items"]]
-        for item, full in zip(compact["items"], body["items"], strict=True):
-            for metric, fields in item["priceStats"].items():
-                assert fields == {key: full["priceStats"][metric][key] for key in fields}
-        assert "totals" not in compact
         assert body["totals"] == baseline["totals"], variant
         assert body["meta"]["priceFx"] == baseline["meta"]["priceFx"], variant
         # basisFingerprint/asOfAt 是 response-local（含 calculatedAt），跨请求可变；
@@ -1140,6 +1136,17 @@ def test_price_stats_invariant_under_search_sort_and_pagination(
             baseline["meta"]["priceCost"]["defaultK1Cny"],
             baseline["meta"]["priceCost"]["estimated"],
         ), variant
+
+    # 精简表分支随旧契约下线：view=table 一律 422。
+    rejected = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers={"Authorization": f"Bearer {readonly_key}"},
+        params={
+            "shop_pk": shop_pk, "w_start": DAY, "w_end": DAY,
+            "profit_basis": "model", "view": "table",
+        },
+    )
+    assert rejected.status_code == 422
 
     # 分页确实改变 items（否则上面的不变性断言没有意义）
     paged = _get(
@@ -1298,7 +1305,9 @@ def test_price_stats_unverifiable_currency_returns_503(api_client, readonly_key,
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"shop_pk": shop_pk, "w_start": DAY, "w_end": DAY},
+        params={
+            "shop_pk": shop_pk, "w_start": DAY, "w_end": DAY, "profit_basis": "model"
+        },
     )
     assert response.status_code == 503, response.text
     payload = response.json()
@@ -1638,7 +1647,7 @@ def test_price_sort_identifiers_nulls_last_and_meta(api_client, readonly_key, db
 def test_price_stats_match_focused_and_exact_spu_scope(
     api_client, readonly_key, db_engine
 ):
-    """同一 scope kernel：scope=focused、spu_ids 与整店读取的 priceStats 逐字段一致。"""
+    """同一 scope kernel：focused 只覆盖关注清单，spu_ids 与整店 totals 一致，行级 priceStats 同口径。"""
     with Session(db_engine) as sess:
         shop = _seed_shop(sess, "TEST_PRICE_SHOP_SCOPE")
         spu_a = _seed_spu(sess, shop, "TEST_PRICE_SPU_SCOPE_A")
@@ -1694,10 +1703,11 @@ def test_price_stats_match_focused_and_exact_spu_scope(
     whole_a = _items(whole)["TEST_PRICE_SPU_SCOPE_A"]
     assert focused["items"][0]["priceStats"] == whole_a["priceStats"]
     assert exact["items"][0]["priceStats"] == whole_a["priceStats"]
-    assert focused["totals"]["priceStats"] == exact["totals"]["priceStats"]
-    # 大盘 totals 不受目录过滤影响：focused / spu_ids 的 totals 与整店一致。
-    assert focused["totals"]["priceStats"] == whole["totals"]["priceStats"]
-    assert focused["totals"]["priceStats"]["paid"]["eligibleQuantity"] == 10
+    # V2 关注范围：focused 的 totals 只覆盖关注清单（A 的 1 件）。
+    assert focused["meta"]["reportScope"]["kind"] == "focused"
+    assert focused["totals"]["priceStats"]["paid"]["eligibleQuantity"] == 1
+    # spu_ids 目录过滤只改明细，整店大盘 totals 与整店读取一致（A 1 件 + B 9 件）。
+    assert exact["totals"]["priceStats"] == whole["totals"]["priceStats"]
     assert whole["totals"]["priceStats"]["paid"]["eligibleQuantity"] == 10
 
 

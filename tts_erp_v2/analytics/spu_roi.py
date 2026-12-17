@@ -28,7 +28,6 @@ from tts_erp_v2.analytics.spu_profitability import (
     PriceFxUnavailable,
     PriceMetric,
     PriceStatsOverview,
-    ProfitabilityListing,
     ProfitScope,
     ProjectionPolicy,
     ReportingTimezoneUnavailable,
@@ -37,7 +36,6 @@ from tts_erp_v2.analytics.spu_profitability import (
     SortField,
     SpuPriceStats,
     is_price_sort_field,
-    read_listing,
     read_overview,
     read_report,
 )
@@ -592,7 +590,7 @@ def _overview_payload(
             payload["current_net_profit"] = _fmt(result.preview_profit[row.spu_pk], _MONEY_Q)
         if result.forecast_by_spu is not None:
             payload.update(_profit_comparison_payload(
-                result.forecast_by_spu[row.spu_pk], projection_only=projection_only or (compact and not result.report_info)
+                result.forecast_by_spu[row.spu_pk], projection_only=projection_only
             ))
         if price_stats is not None:
             stats = price_stats.by_spu.get(row.spu_pk)
@@ -629,28 +627,6 @@ def _overview_payload(
         "total": result.total,
         "totals": totals,
         "meta": meta,
-    }
-
-
-def _listing_payload(result: ProfitabilityListing) -> dict[str, Any]:
-    items = []
-    for row in result.items:
-        # roi_real is needed for the existing default sort, not rendered.
-        item = {key: _wire_value(key, value) for key, value in row.items() if key != "roi_real"}
-        stats = result.price_stats.by_spu.get(int(row["spu_pk"])) if result.price_stats else None
-        if stats is not None:
-            item["priceStats"] = {
-                name: {"mean": _fmt(metric.mean_cny, _MONEY_Q),
-                       "median": _fmt(metric.median_cny, _MONEY_Q),
-                       **({"estimated": metric.estimated} if name == "purchase" else {})}
-                for name, metric in (("purchase", stats.purchase),
-                                     ("originalSale", stats.original_sale), ("paid", stats.paid))
-            }
-        items.append(item)
-    return {
-        "items": items, "total": result.total,
-        "meta": {"fx": {"as_of_at": _iso_utc(result.fx.as_of)},
-                 "presentation": {"default_cost_alert_message": _DEFAULT_COST_ALERT_MESSAGE}},
     }
 
 
@@ -709,6 +685,8 @@ def list_spu_roi(
     w_start: date | None = Query(default=None),  # noqa: B008
     w_end: date | None = Query(default=None),  # noqa: B008
     projection_lookback_days: int = Query(default=30),
+    # 2026-12-18 固定 V2 契约（#14）：report_version 只为已传 =2 的旧前端/客户端
+    # 兼容保留，不再决定校验或计算口径；所有请求一律按 V2 契约执行。
     report_version: Literal["2"] | None = None,
     focus: Literal["include", "only"] | None = None,
     response_view: Literal["overview", "table"] = Query(default="overview", alias="view"),
@@ -717,21 +695,18 @@ def list_spu_roi(
     stage: Literal["current", "forecast", "rows"] | None = None,
     batch: str | None = Query(None, min_length=16, max_length=64),
 ) -> Any:
-    if focus and (not report_version or scope != "all"):
-        raise HTTPException(422, "focus requires scope=all and report_version=2")
+    if focus and scope != "all":
+        raise HTTPException(422, "focus requires scope=all")
     focused = scope == "focused" or focus == "only"
-    if report_version:
-        for key in request.query_params:
-            if len(set(request.query_params.getlist(key))) > 1:
-                raise HTTPException(422, f"conflicting {key}")
-        if profit_basis != "model" or response_view != "overview" or through_yesterday:
-            raise HTTPException(422, "V2 requires model overview")
-        if shop_pk is None and scope != "all":
-            raise HTTPException(422, "V2 requires shop_pk or scope=all")
-        if spu_ids is not None and (scope or q is not None):
-            raise HTTPException(422, "invalid V2 spu_ids combination")
-    if profit_basis is not None and response_view == "table":
-        raise HTTPException(status_code=422, detail=f"profit_basis={profit_basis} requires view=overview")
+    for key in request.query_params:
+        if len(set(request.query_params.getlist(key))) > 1:
+            raise HTTPException(422, f"conflicting {key}")
+    if profit_basis not in ("model", "model_projection") or response_view != "overview" or through_yesterday:
+        raise HTTPException(422, "SPU ROI requires profit_basis and view=overview")
+    if shop_pk is None and scope != "all":
+        raise HTTPException(422, "SPU ROI requires shop_pk or scope=all")
+    if spu_ids is not None and (scope or q is not None):
+        raise HTTPException(422, "invalid spu_ids combination")
     projection_only = profit_basis == "model_projection"
     if projection_only and scope != "focused":
         raise HTTPException(status_code=422, detail="profit_basis=model_projection requires scope=focused")
@@ -743,16 +718,13 @@ def list_spu_roi(
         )
     try:
         sort_field = SortField(sort)
-        if sort_field is SortField.CURRENT_NET_PROFIT and not report_version:
-            raise ValueError("current_net_profit requires V2")
     except ValueError as exc:
         raise HTTPException(
             status_code=422,
             detail=f"sort must be one of {tuple(field.value for field in SortField)}",
         ) from exc
     try:
-        if response_view == "overview":
-            ProjectionPolicy(lookback_days=projection_lookback_days)
+        ProjectionPolicy(lookback_days=projection_lookback_days)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     try:
@@ -784,15 +756,7 @@ def list_spu_roi(
         limit=limit,
         offset=offset,
     )
-    if response_view == "table" and shop_pk is None and scope != "all":
-        raise HTTPException(status_code=422, detail="shop_pk is required with view=table")
     try:
-        if response_view == "table":
-            return _listing_payload(read_listing(
-                sess, scope=profit_scope, view=view,
-                listed_only=listed_only, delisted_only=delisted_only,
-                ad_delivery=ad_delivery, tiktok_only=scope == "all",
-            ))
         if stage:
             if (not batch or profit_basis != "model" or focused
                     or (shop_pk is None and scope != "all") or q or through_yesterday):
@@ -801,7 +765,7 @@ def list_spu_roi(
                 sess, principal=(request.scope.get("user_id"), request.scope.get("api_key_hash")),
                 batch=batch, stage=stage, scope=profit_scope, view=view,
                 listed=listed_only, delisted=delisted_only, delivery=ad_delivery,
-                lookback=projection_lookback_days, report_v2=bool(report_version),
+                lookback=projection_lookback_days,
             )
         else:
             result = read_overview(
@@ -814,7 +778,7 @@ def list_spu_roi(
                 tiktok_only=scope == "all" or profit_basis is not None,
                 ad_delivery=ad_delivery,
                 model_profit=profit_basis == "model",
-                model_projection=projection_only, report_v2=bool(report_version),
+                model_projection=projection_only,
                 through_yesterday=through_yesterday,
             )
     except FxRateUnavailable:
@@ -854,9 +818,8 @@ def list_spu_roi(
         if pending:
             payload["totals"].update(current_net_profit=_fmt(current_profit, _MONEY_Q),
                                      projected_net_profit=None, projected_net_revenue=None)
-    if profit_basis is not None:
-        payload["meta"]["profit_basis"] = profit_basis
-        payload["meta"]["sources"] = result.sources
+    payload["meta"]["profit_basis"] = profit_basis
+    payload["meta"]["sources"] = result.sources
     if projection_only:
         note = "30/90 天样本用于预计净收入和全损等指标，不影响 V15 预计净利润。"
         payload["meta"]["projection"]["note"] = note
@@ -868,7 +831,7 @@ def list_spu_roi(
         presentation = payload["meta"]["presentation"]
         presentation["summary_hints"] = {**_SUMMARY_HINTS, "projected_net_profit": forecast_hint}
         presentation["pnl_hints"] = {**_PNL_HINTS, "projected_net_profit": forecast_hint}
-    elif profit_basis == "model":
+    else:
         payload["meta"]["projection"]["note"] = (
             "历史样本用于估计全损等风险。调整回看天数不会改变 V15 预计最终收支。"
         )
@@ -881,7 +844,7 @@ def list_spu_roi(
             "projected_cogs_total": "各订单估值实际扣除的货本，已计入预计回收。",
             "forecast_ad_spend": (
                 "仅扣完整关注清单内商品的广告消耗。未关联广告保留在整店。"
-                if report_version and focused
+                if focused
                 else "汇总扣除全店广告消耗，商品行仅扣除归属该商品的广告消耗。"
             ),
             "unsettled": "优先使用今日盘中 V15，暂无盘中批次时使用越南昨日正式 V15 批次。两者均缺时暂用昨日最后一次盘中预测。补估单独标明，缺失订单不计入，全部缺失时显示 —。",

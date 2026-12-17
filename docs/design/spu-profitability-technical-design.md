@@ -15,11 +15,11 @@
 
 - 两个视图的初始日期均为越南今天。清空日期后不传两端，含今天。只传店铺时服务端不会替调用方补今天。
 - `scope=all` 与 `shop_pk` 互斥。`scope=focused` 需要 `shop_pk`。临时 `spu_ids` 只用于单店全店明细，不得与 `q` 同传。明细筛选不改变汇总。
-- V2 需要 `profit_basis=model` 和 `view=overview`（默认），拒绝 `through_yesterday=true`。仅有关注授权的会话需要明确传 `report_version=2&scope=focused`，见[权限表](../api/external-api.md#spu-roi-报表-v2)。
+- 需要 `profit_basis=model` 和 `view=overview`（默认），拒绝 `through_yesterday=true`。`report_version` 已不切换契约，省略或传 `2` 都按本契约执行，其他值 422。仅有关注授权的会话需要明确传 `report_version=2&scope=focused`，见[权限表](../api/external-api.md#spu-roi-报表-v2)。
 - `listed_only` 与 `delisted_only` 互斥。`ad_delivery=inactive` 包含所有非投放中状态。默认排序为 `roi_real` 升序，`limit` 默认 100、最大 500，`offset` 从 0 开始。
 - 参数冲突返回 422。通用汇率缺失返回 503 `FX_RATE_UNAVAILABLE`，价格统计汇率错误返回 503 `PRICE_FX_UNAVAILABLE`。
 
-无版本的 `shop_pk=7&view=table` 为旧精简列表，不能带模型参数。旧 `shop_pk=7&scope=focused&profit_basis=model_projection` 只替换预计净利润，保留整店预测和原 `net_profit`。二者均需整店权限。
+旧精简列表 `view=table` 与无版本兼容契约已于 2026-12-18 下线，一律返回 422。`scope=focused&profit_basis=model_projection` 仍保留，只替换预计净利润，现值留在 `net_profit`，汇总使用整店范围；其他范围传 `model_projection` 返回 422。
 
 ## 如何解读响应
 

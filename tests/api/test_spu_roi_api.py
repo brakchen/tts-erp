@@ -1305,7 +1305,7 @@ def test_spu_roi_rejects_invalid_projection_lookback(api_client, readonly_key):
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"projection_lookback_days": 60},
+        params={"scope": "all", "profit_basis": "model", "projection_lookback_days": 60},
     )
     assert response.status_code == 422, response.text
 
@@ -1314,13 +1314,13 @@ def test_spu_roi_readonly_and_admin_ok(api_client, readonly_key, admin_key):
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": Q, "limit": 1},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "limit": 1},
     )
     assert r.status_code == 200, r.text
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {admin_key}"},
-        params={"q": Q, "limit": 1},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "limit": 1},
     )
     assert r.status_code == 200, r.text
 
@@ -1349,7 +1349,7 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_A"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_A"},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -1392,7 +1392,9 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     assert item["has_unsettled_orders"] is True
     assert item["uses_default_unit_cost"] is True
     assert item["refund_rate_alert"] is True
-    assert item["profit_status"] == "profit"
+    # 2026-12-18 固定 V2 契约（#14）：net_profit 已是 V15 模型净利润，本场景订单
+    # 无结算流水与预测估值 → 模型不可用；公式当前利润由 current_net_profit 承载。
+    assert item["profit_status"] == "unavailable"
     assert item["roi_status"] == "non_negative"
     assert item["net_revenue"] == cny4_from_usd("55.3600")
     assert item["settled_sales"] == "0.0000"
@@ -1433,7 +1435,8 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     # 严格全损成本为零，净利润计算不变。
     assert item["strict_full_loss_cost"] == "0.0000"
     assert item["platform_fee"] == cny4_from_usd("30.8000")
-    assert item["net_profit"] == m4(scenario_a_net_profit_cny())
+    assert item["current_net_profit"] == m4(scenario_a_net_profit_cny())
+    assert item["net_profit"] is None
     assert item["roi_real"] == "5.54"
     assert item["roi_breakeven"] == "2.14"
     assert item["cpa"] == cny4_from_usd("2")
@@ -1477,7 +1480,7 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     assert presentation["refund_rate_alert_threshold"] == "0.3000"
     assert "fee_rate_used" in presentation["pnl_hints"]["unsettled"]
     assert "0.308" not in presentation["pnl_hints"]["unsettled"]
-    assert body["totals"]["profit_status"] in {"loss", "profit", "break_even"}
+    assert body["totals"]["profit_status"] == "unavailable"
     assert body["totals"]["roi_status"] in {"negative", "non_negative", "unavailable"}
     assert body["meta"]["currency"]["display"] == "CNY"
     assert Decimal(body["meta"]["fx"]["usd_cny"]) == USD_CNY
@@ -1505,7 +1508,7 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     assert body["totals"]["total_orders"] == 2
     assert body["totals"]["refund_net_amount"] == cny4_from_usd("20")
     assert body["totals"]["net_revenue"] == m4(scenario_a_net_revenue_cny())
-    assert body["totals"]["net_profit"] == m4(scenario_a_net_profit_cny())
+    assert body["totals"]["current_net_profit"] == m4(scenario_a_net_profit_cny())
     assert body["totals"]["ad_system_actual_roi"] == "5.00"
     assert body["totals"]["ad_system_breakeven_roi"] == "1.94"
     assert body["totals"]["ad_system_max_ad_spend"] == m4(
@@ -1526,7 +1529,7 @@ def test_spu_roi_projects_undelivered_loss_from_terminal_delivery_outcomes(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
@@ -1602,7 +1605,7 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_PROJECTION"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_PROJECTION"},
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -1734,7 +1737,7 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
     # 2026-12-13 统计投影下线（逻辑保留待恢复）：meta.projection 已替换为 offline 说明。
     assert body["meta"]["projection"] == {
         "status": "offline",
-        "note": "统计投影已下线，逻辑保留待恢复",
+        "note": "历史样本用于估计全损等风险。调整回看天数不会改变 V15 预计最终收支。",
     }
     # assert body["meta"]["projection"]["date_attribution"] == (
     #     "COALESCE(order_time, paid_at)"
@@ -1835,7 +1838,7 @@ def test_spu_roi_excludes_delivered_unsettled_orders_from_full_loss_exposure(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_PROJECTION"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_PROJECTION"},
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
@@ -1870,7 +1873,7 @@ def test_spu_roi_excludes_delivered_unsettled_orders_from_full_loss_exposure(
     # assert "已送达" in response.json()["meta"]["projection"]["full_loss_target"]
     assert response.json()["meta"]["projection"] == {
         "status": "offline",
-        "note": "统计投影已下线，逻辑保留待恢复",
+        "note": "历史样本用于估计全损等风险。调整回看天数不会改变 V15 预计最终收支。",
     }
 
 
@@ -1908,7 +1911,7 @@ def test_spu_roi_projection_with_no_unsettled_orders_matches_current_result(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_PROJECTION"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_PROJECTION"},
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -2137,7 +2140,8 @@ def test_purchase_cost_totals_include_all_full_loss_once(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"shop_pk": shop_pk, "w_start": "2026-09-01", "w_end": "2026-09-30"},
+        params={"shop_pk": shop_pk, "profit_basis": "model",
+                "w_start": "2026-09-01", "w_end": "2026-09-30"},
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -2150,7 +2154,7 @@ def test_purchase_cost_totals_include_all_full_loss_once(
         assert values["strict_full_loss_cost"] == "200.0000"
         assert abs(
             Decimal(values["net_revenue"]) - Decimal(values["cogs_total"])
-            - Decimal(values["spend"]) - Decimal(values["net_profit"])
+            - Decimal(values["spend"]) - Decimal(values["current_net_profit"])
         ) <= _Q4
 
 
@@ -2164,7 +2168,7 @@ def test_paid_cancelled_returned_order_is_strict_full_loss_sample(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
@@ -2193,7 +2197,7 @@ def test_projection_excludes_unpaid_cancelled_returned_order_from_strict_sample(
         baseline = api_client.get(
             "/v2/analytics/spu-roi",
             headers={"Authorization": f"Bearer {readonly_key}"},
-            params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+            params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
         ).json()["items"][0]
         order_pk = _seed_order_line(
             sess,
@@ -2229,7 +2233,7 @@ def test_projection_excludes_unpaid_cancelled_returned_order_from_strict_sample(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
@@ -2254,7 +2258,7 @@ def test_overseas_terminal_cod_cancelled_order_is_strict_full_loss(
         baseline = api_client.get(
             "/v2/analytics/spu-roi",
             headers={"Authorization": f"Bearer {readonly_key}"},
-            params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+            params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
         ).json()["items"][0]
         order_pk = _seed_order_line(
             sess,
@@ -2290,7 +2294,7 @@ def test_overseas_terminal_cod_cancelled_order_is_strict_full_loss(
     item = api_client.get(
         "/v2/analytics/spu-roi",
         headers=headers,
-        params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
     ).json()["items"][0]
     assert item["strict_full_loss_order_count"] == baseline["strict_full_loss_order_count"] + 1
     assert item["strict_full_loss_cancelled_qty"] == baseline["strict_full_loss_cancelled_qty"] + 1
@@ -2316,7 +2320,7 @@ def test_paid_non_cancelled_returned_order_is_completed_full_loss_not_risk(
         baseline = api_client.get(
             "/v2/analytics/spu-roi",
             headers={"Authorization": f"Bearer {readonly_key}"},
-            params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+            params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
         ).json()["items"][0]
         order_pk = _seed_order_line(
             sess,
@@ -2352,7 +2356,7 @@ def test_paid_non_cancelled_returned_order_is_completed_full_loss_not_risk(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
@@ -2547,6 +2551,9 @@ def test_profitability_focused_selection_matches_exact_scope(db_engine) -> None:
 
 
 def test_profitability_empty_focused_selection_never_falls_back(db_engine) -> None:
+    """2026-12-18 固定 V2 契约（#14）：空关注清单返回 EmptyFocusedOverview。"""
+    from tts_erp_v2.analytics.spu_profitability._types import EmptyFocusedOverview
+
     with Session(db_engine) as seed_session:
         spu_pk = _seed(seed_session, _seed_scenario_a)
         shop_pk = int(
@@ -2563,11 +2570,10 @@ def test_profitability_empty_focused_selection_never_falls_back(db_engine) -> No
             view=RowView(),
         )
 
-    assert result.items == ()
-    assert result.total == 0
-    # 明细不回退到全部 SPU;totals 是店铺级大盘口径(宽集合不受 selection 收窄),
-    # 店里唯一那个有活动的 SPU 仍然计入 totals。
-    assert result.totals.row_count == 1
+    # 空关注清单不生成商品行，也不回退到整店关注外的大盘。
+    assert isinstance(result, EmptyFocusedOverview)
+    assert result.shop_pk == shop_pk
+    assert result.start_date is None and result.end_date is None
 
 
 def test_spu_roi_focused_scope_validation(api_client, readonly_key) -> None:
@@ -2575,7 +2581,7 @@ def test_spu_roi_focused_scope_validation(api_client, readonly_key) -> None:
     missing_shop = api_client.get(
         "/v2/analytics/spu-roi",
         headers=headers,
-        params={"scope": "focused"},
+        params={"scope": "focused", "profit_basis": "model"},
     )
     assert missing_shop.status_code == 422
     conflict = api_client.get(
@@ -2583,6 +2589,7 @@ def test_spu_roi_focused_scope_validation(api_client, readonly_key) -> None:
         headers=headers,
         params={
             "scope": "focused",
+            "profit_basis": "model",
             "shop_pk": 1,
             "spu_ids": "TEST_ROI_SPU_A",
         },
@@ -2591,7 +2598,7 @@ def test_spu_roi_focused_scope_validation(api_client, readonly_key) -> None:
     unknown = api_client.get(
         "/v2/analytics/spu-roi",
         headers=headers,
-        params={"scope": "unknown", "shop_pk": 1},
+        params={"scope": "unknown", "shop_pk": 1, "profit_basis": "model"},
     )
     assert unknown.status_code == 422
 
@@ -2665,7 +2672,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
         sess.commit()
 
     h = {"Authorization": f"Bearer {readonly_key}"}
-    r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"q": Q})
+    r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"scope": "all", "profit_basis": "model", "q": Q})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["total"] == 2, body["items"]
@@ -2673,9 +2680,11 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
     assert row_sum_orders == 2  # X、Y 行各计 1
     # 参照读：整店一次、全授权范围一次，用来锁定「目录过滤不收窄 totals」。
     whole_shop = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"shop_pk": shop_pk}
+        "/v2/analytics/spu-roi", headers=h, params={"shop_pk": shop_pk, "profit_basis": "model"}
     ).json()
-    whole_scope = api_client.get("/v2/analytics/spu-roi", headers=h).json()
+    whole_scope = api_client.get(
+        "/v2/analytics/spu-roi", headers=h, params={"scope": "all", "profit_basis": "model"}
+    ).json()
     t = body["totals"]
     assert t["row_count"] == whole_scope["totals"]["row_count"]
     assert t["order_count"] == 1, "跨 SPU 订单在 totals 应全局去重"
@@ -2708,7 +2717,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
     filtered = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"shop_pk": shop_pk, "q": "TEST_ROI_SPU_X"},
+        params={"shop_pk": shop_pk, "profit_basis": "model", "q": "TEST_ROI_SPU_X"},
     ).json()
     assert filtered["total"] == 1
     assert filtered["items"][0]["spu_id"] == "TEST_ROI_SPU_X"
@@ -2722,6 +2731,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
         headers=h,
         params={
             "shop_pk": shop_pk,
+            "profit_basis": "model",
             "spu_ids": " TEST_ROI_SPU_X，TEST_ROI_SPU_Y,TEST_ROI_SPU_X ",
         },
     )
@@ -2739,7 +2749,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
     only_x = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"shop_pk": shop_pk, "spu_ids": "TEST_ROI_SPU_X"},
+        params={"shop_pk": shop_pk, "profit_basis": "model", "spu_ids": "TEST_ROI_SPU_X"},
     )
     assert only_x.status_code == 200, only_x.text
     only_x_body = only_x.json()
@@ -2798,6 +2808,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
         headers=h,
         params={
             "shop_pk": shop_pk,
+            "profit_basis": "model",
             "spu_ids": "TEST_ROI_SPU_X,TEST_ROI_SPU_Y",
         },
     ).json()
@@ -2869,7 +2880,9 @@ def test_spu_roi_refund_order_count_attributed_to_own_line(
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     r = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"q": "TEST_ROI_SPU_RY"}
+        "/v2/analytics/spu-roi",
+        headers=h,
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_RY"},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -2959,7 +2972,9 @@ def test_spu_roi_totals_order_status_scope_cod_shop(
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     r = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"q": "TEST_ROI_SPU_COD"}
+        "/v2/analytics/spu-roi",
+        headers=h,
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_COD"},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -2977,7 +2992,7 @@ def test_spu_roi_totals_order_status_scope_cod_shop(
         - Decimal(5) * K1_CNY
         - Decimal(10) * USD_CNY
     )
-    assert item["net_profit"] == m4(expected_net_profit)
+    assert item["current_net_profit"] == m4(expected_net_profit)
     # 行内新列(2026-09-06 列集):销售=GMV全单(50+10 取消原额)、取消单量、取消率、退货率(单量)
     assert item["gmv_sales"] == cny4_from_usd("60"), "行内销售 = 有效销售 + 取消原额"
     assert item["cancelled_order_count"] == 1
@@ -3008,7 +3023,7 @@ def test_spu_roi_manual_cost_source(api_client, readonly_key, db_engine):
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_MANUAL"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_MANUAL"},
     )
     body = r.json()
     assert body["total"] == 1
@@ -3019,7 +3034,7 @@ def test_spu_roi_manual_cost_source(api_client, readonly_key, db_engine):
     # 部分退款无严格全损证据。
     assert item["strict_full_loss_cost"] == "0.0000"
     # v10 net_profit（当前采购价 25 CNY 成本 + 未结算折算）
-    assert item["net_profit"] == cny4_from_usd("26.8925")
+    assert item["current_net_profit"] == cny4_from_usd("26.8925")
 
 
 def test_spu_roi_ignores_retained_miaoshou_purchase_price(
@@ -3066,7 +3081,7 @@ def test_spu_roi_ignores_retained_miaoshou_purchase_price(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": spu_id},
+        params={"scope": "all", "profit_basis": "model", "q": spu_id},
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
@@ -3092,7 +3107,7 @@ def test_spu_roi_unpaid_order_refund_defensive_unattributed(
     无此退款),只在 meta.unattributed_refund_lines 显式 +1,不静默丢。
     """
     h = {"Authorization": f"Bearer {readonly_key}"}
-    params = {"q": "TEST_ROI_SPU_AB"}
+    params = {"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_AB"}
     # 造数据前的基线 meta(未归属计数是全局口径,delta 断言不受其它残留行影响)
     r0 = api_client.get("/v2/analytics/spu-roi", headers=h, params=params)
     assert r0.status_code == 200, r0.text
@@ -3126,7 +3141,7 @@ def test_spu_roi_unpaid_order_refund_defensive_unattributed(
     # 行内金额视同无此退款:v7 net_profit = 100×(1−0.308)×1.0 − 5×5.9096 − 0
     # = 69.2 − 29.5480 = 39.6520
     assert item["platform_fee"] == cny4_from_usd("30.8000")
-    assert item["net_profit"] == cny4_from_usd("39.6520")
+    assert item["current_net_profit"] == cny4_from_usd("39.6520")
 
     # 防御性进未归属:meta 计数 +1(不静默)
     assert body["meta"]["unattributed_refund_lines"] == base + 1, body["meta"]
@@ -3152,7 +3167,7 @@ def test_spu_roi_exact_selection_keeps_idle_rows(
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": Q},
+        params={"scope": "all", "profit_basis": "model", "q": Q},
     )
     body = r.json()
     assert body["total"] == 1
@@ -3163,6 +3178,7 @@ def test_spu_roi_exact_selection_keeps_idle_rows(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
         params={"shop_pk": shop_pk,
+                "profit_basis": "model",
                 "spu_ids": "TEST_ROI_SPU_A,TEST_ROI_SPU_INACTIVE"},
     )
     body2 = r2.json()
@@ -3192,7 +3208,7 @@ def test_spu_roi_retired_include_all_cannot_expand_activity_scope(
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     # 默认:所有状态且有活动的行
-    r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"q": Q})
+    r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"scope": "all", "profit_basis": "model", "q": Q})
     body = r.json()
     assert body["total"] == 2
     by_id = {i["spu_id"] for i in body["items"]}
@@ -3202,7 +3218,7 @@ def test_spu_roi_retired_include_all_cannot_expand_activity_scope(
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "include_all": "true"},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "include_all": "true"},
     )
     body2 = r2.json()
     assert body2["total"] == 2
@@ -3243,7 +3259,7 @@ def test_spu_roi_default_includes_deactivated_spu_with_sales(
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     default = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"shop_pk": shop_pk}
+        "/v2/analytics/spu-roi", headers=h, params={"shop_pk": shop_pk, "profit_basis": "model"}
     )
     assert default.status_code == 200, default.text
     body = default.json()
@@ -3258,7 +3274,7 @@ def test_spu_roi_default_includes_deactivated_spu_with_sales(
     every = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"shop_pk": shop_pk, "include_all": "true"},
+        params={"shop_pk": shop_pk, "profit_basis": "model", "include_all": "true"},
     )
     assert every.status_code == 200, every.text
     every_body = every.json()
@@ -3281,7 +3297,7 @@ def test_spu_roi_listed_only_filters_active_rows(
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "listed_only": "true"},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "listed_only": "true"},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -3291,7 +3307,7 @@ def test_spu_roi_listed_only_filters_active_rows(
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "listed_only": "true", "include_all": "true"},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "listed_only": "true", "include_all": "true"},
     )
     assert r2.status_code == 200, r2.text
     body2 = r2.json()
@@ -3342,6 +3358,7 @@ def test_spu_roi_status_filters_catalog_and_preserves_totals(
     params = {
         "shop_pk": shop_pk, "listed_only": str(listing == "listed").lower(),
         "delisted_only": str(listing == "delisted").lower(),
+        "profit_basis": "model",
     }
     if selection == "exact":
         params["spu_ids"] = ",".join(f"TEST_ROI_DELISTED_{suffix}" for suffix in sorted(selected))
@@ -3364,8 +3381,13 @@ def test_spu_roi_status_filters_catalog_and_preserves_totals(
         expected.discard("IDLE")
     # 宽集合 = 同店铺、授权范围内的全部 SPU(不受目录过滤与活动范围裁剪):
     # 所有状态都计入 row_count，仅 IDLE 没有已付款单。状态筛选不收窄它。
-    wide_row_count = len(statuses)
-    wide_total_orders = len(statuses) - 1
+    # 2026-12-18 固定 V2 契约（#14）：关注大盘只汇总关注清单本身。
+    if selection == "focused":
+        wide_row_count = len(selected)
+        wide_total_orders = len(selected) - 1  # IDLE 在关注清单内但没有已付款单
+    else:
+        wide_row_count = len(statuses)
+        wide_total_orders = len(statuses) - 1
     assert {item["spu_id"] for item in body["items"]} == {
         f"TEST_ROI_DELISTED_{suffix}" for suffix in expected
     }
@@ -3385,7 +3407,7 @@ def test_spu_roi_rejects_conflicting_listing_filters(api_client, readonly_key):
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"listed_only": "true", "delisted_only": "true"},
+        params={"scope": "all", "profit_basis": "model", "listed_only": "true", "delisted_only": "true"},
     )
     assert response.status_code == 422
     assert "cannot be combined" in response.json()["detail"]
@@ -3407,7 +3429,7 @@ def test_spu_roi_window_params_clip_sales_and_refunds_by_order_time(
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": "TEST_ROI_SPU_WIN", "shop_pk": win_shop_pk},
+        params={"q": "TEST_ROI_SPU_WIN", "shop_pk": win_shop_pk, "profit_basis": "model"},
     )
     body = r.json()
     assert body["total"] == 1
@@ -3432,6 +3454,8 @@ def test_spu_roi_window_params_clip_sales_and_refunds_by_order_time(
         headers=h,
         params={
             "q": "TEST_ROI_SPU_WIN",
+            "shop_pk": win_shop_pk,
+            "profit_basis": "model",
             "w_start": "2026-09-01",
             "w_end": "2026-09-30",
         },
@@ -3460,7 +3484,12 @@ def test_spu_roi_window_params_clip_sales_and_refunds_by_order_time(
     r3 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": "TEST_ROI_SPU_WIN", **order_day},
+        params={
+            "scope": "all",
+            "profit_basis": "model",
+            "q": "TEST_ROI_SPU_WIN",
+            **order_day,
+        },
     )
     item3 = r3.json()["items"][0]
     assert item3["refund_order_count"] == 1
@@ -3474,6 +3503,8 @@ def test_spu_roi_window_params_clip_sales_and_refunds_by_order_time(
         headers=h,
         params={
             "q": "TEST_ROI_SPU_WIN",
+            "shop_pk": win_shop_pk,
+            "profit_basis": "model",
             "w_start": "2026-09-10",
             "w_end": "2026-09-10",
         },
@@ -3557,7 +3588,8 @@ def test_spu_roi_date_window_always_uses_vietnam_midnights(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
         params={
-            **({"shop_pk": shop_pk} if single_shop else {}),
+            **({"shop_pk": shop_pk} if single_shop else {"scope": "all"}),
+            "profit_basis": "model",
             "q": "TEST_ROI_SPU_LOCAL_DAY",
             "w_start": local_day.isoformat(),
             "w_end": local_day.isoformat(),
@@ -3584,6 +3616,7 @@ def test_spu_roi_date_window_accepts_a_shop_without_a_region_timezone(
         headers={"Authorization": f"Bearer {readonly_key}"},
         params={
             "shop_pk": shop_pk,
+            "profit_basis": "model",
             "w_start": "2026-09-01",
             "w_end": "2026-09-01",
         },
@@ -3658,7 +3691,9 @@ def test_spu_roi_date_window_clips_ad(api_client, readonly_key, db_engine):
     h = {"Authorization": f"Bearer {readonly_key}"}
     # 不限窗口:ad spend=25+15=40 (两条都在),sales=40,2 单
     r_all = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"q": "TEST_ROI_SPU_WAD"}
+        "/v2/analytics/spu-roi",
+        headers=h,
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_WAD"},
     )
     item_all = r_all.json()["items"][0]
     assert item_all["ad_count"] == 2
@@ -3672,6 +3707,7 @@ def test_spu_roi_date_window_clips_ad(api_client, readonly_key, db_engine):
         params={
             "q": "TEST_ROI_SPU_WAD",
             "shop_pk": shop_pk,
+            "profit_basis": "model",
             "w_start": "2026-09-01",
             "w_end": "2026-09-30",
         },
@@ -3720,7 +3756,7 @@ def test_spu_roi_ad_window_single_side_only(api_client, readonly_key, db_engine)
             )
         sess.commit()
     h = {"Authorization": f"Bearer {readonly_key}"}
-    base = {"q": "TEST_ROI_SPU_WADSS"}
+    base = {"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_WADSS"}
 
     # 仅 w_start=09-01：无上界束缚，09-10/09-25/10-05 留下
     r_ws = api_client.get(
@@ -3803,7 +3839,7 @@ def test_spu_roi_totals_roi_real_native_reconciliation(
         _seed(sess, _seed_spu_c)  # spend 10
 
     h = {"Authorization": f"Bearer {readonly_key}"}
-    r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"q": Q})
+    r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"scope": "all", "profit_basis": "model", "q": Q})
     body = r.json()
     assert body["total"] == 3
 
@@ -3836,7 +3872,7 @@ def test_spu_roi_totals_roi_real_single_row_matches_item(
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_A"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_A"},
     )
     body2 = r2.json()
     assert body2["total"] == 1
@@ -3857,7 +3893,7 @@ def test_spu_roi_single_spu_row_metrics_align_with_dashboard_totals(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_A"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_A"},
     )
     body = response.json()
     assert response.status_code == 200
@@ -3900,7 +3936,7 @@ def test_spu_roi_default_sort_roi_asc_pagination_and_totals(
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     r = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"q": Q, "sort": "roi_real"}
+        "/v2/analytics/spu-roi", headers=h, params={"scope": "all", "profit_basis": "model", "q": Q, "sort": "roi_real"}
     )
     body = r.json()
     assert body["total"] == 3
@@ -3943,7 +3979,9 @@ def test_spu_roi_default_sort_roi_asc_pagination_and_totals(
         "refund_net_amount": sum(
             (Decimal(i["refund_net_amount"]) for i in items), Decimal(0)
         ),
-        "net_profit": sum((Decimal(i["net_profit"]) for i in items), Decimal(0)),
+        "current_net_profit": sum(
+            (Decimal(i["current_net_profit"]) for i in items), Decimal(0)
+        ),
         "cogs_total": sum((Decimal(i["cogs_total"]) for i in items), Decimal(0)),
         "net_revenue": sum((Decimal(i["net_revenue"]) for i in items), Decimal(0)),
     }
@@ -3955,7 +3993,7 @@ def test_spu_roi_default_sort_roi_asc_pagination_and_totals(
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "sort": "roi_real", "limit": 2, "offset": 0},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "sort": "roi_real", "limit": 2, "offset": 0},
     )
     b2 = r2.json()
     assert [i["spu_id"] for i in b2["items"]] == expected_order[:2]
@@ -3965,7 +4003,7 @@ def test_spu_roi_default_sort_roi_asc_pagination_and_totals(
     r3 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "sort": "roi_real", "limit": 2, "offset": 2},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "sort": "roi_real", "limit": 2, "offset": 2},
     )
     b3 = r3.json()
     assert [i["spu_id"] for i in b3["items"]] == expected_order[2:]
@@ -3985,7 +4023,7 @@ def test_spu_roi_sort_order_desc_and_search(api_client, readonly_key, db_engine)
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": "TEST_ROI_SPU_C"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_C"},
     )
     body = r.json()
     assert body["total"] == 1
@@ -3995,10 +4033,16 @@ def test_spu_roi_sort_order_desc_and_search(api_client, readonly_key, db_engine)
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "sort": "net_profit", "order": "desc"},
+        params={
+            "scope": "all",
+            "profit_basis": "model",
+            "q": Q,
+            "sort": "current_net_profit",
+            "order": "desc",
+        },
     )
     body2 = r2.json()
-    profits = [Decimal(i["net_profit"]) for i in body2["items"]]
+    profits = [Decimal(i["current_net_profit"]) for i in body2["items"]]
     assert profits == sorted(profits, reverse=True)
     # A 17.0390(新基线 30.8%)… 排序断言见下(以实际为准)
     assert body2["items"][0]["spu_id"] == "TEST_ROI_SPU_A"
@@ -4007,7 +4051,7 @@ def test_spu_roi_sort_order_desc_and_search(api_client, readonly_key, db_engine)
     r3 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "sort": "spend", "order": "desc"},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "sort": "spend", "order": "desc"},
     )
     b3 = r3.json()
     assert [i["spu_id"] for i in b3["items"]] == [
@@ -4026,13 +4070,17 @@ def test_spu_roi_rejects_bad_params(api_client, readonly_key, db_engine):
     # 未知 sort → 422;limit 超上限 → 422
     assert (
         api_client.get(
-            "/v2/analytics/spu-roi", headers=h, params={"sort": "bogus"}
+            "/v2/analytics/spu-roi",
+            headers=h,
+            params={"scope": "all", "profit_basis": "model", "sort": "bogus"},
         ).status_code
         == 422
     )
     assert (
         api_client.get(
-            "/v2/analytics/spu-roi", headers=h, params={"limit": 99999}
+            "/v2/analytics/spu-roi",
+            headers=h,
+            params={"scope": "all", "profit_basis": "model", "limit": 99999},
         ).status_code
         == 422
     )
@@ -4040,7 +4088,7 @@ def test_spu_roi_rejects_bad_params(api_client, readonly_key, db_engine):
     for value in ("abc", "NaN", "Infinity", "1e9999999"):
         response = api_client.get(
             "/v2/analytics/spu-roi", headers=h,
-            params={"shop_pk": shop_pk, "fee_rate": value},
+            params={"shop_pk": shop_pk, "profit_basis": "model", "fee_rate": value},
         )
         assert response.status_code == 200, response.text
         assert response.json()["meta"]["fee"]["override"] is None
@@ -4050,11 +4098,12 @@ def test_spu_roi_rejects_bad_params(api_client, readonly_key, db_engine):
     assert {"fee_rate", "include_all"}.isdisjoint(p["name"] for p in parameters)
     # 精确 SPU scope 必须有有效值、有界，且不能和展示层 q 混用。
     bad_spu_params = [
-        {"spu_ids": ",，，"},
-        {"spu_ids": "TEST_ROI_SPU_A"},  # 精确 scope 必须绑定内部 shop_pk
-        {"spu_ids": "X" * 129},
-        {"spu_ids": ",".join(f"TEST_{index}" for index in range(101))},
-        {"q": "TEST", "spu_ids": "TEST_ROI_SPU_A"},
+        {"profit_basis": "model", "shop_pk": shop_pk, "spu_ids": ",，，"},
+        {"profit_basis": "model", "spu_ids": "TEST_ROI_SPU_A"},  # 精确 scope 必须绑定内部 shop_pk
+        {"profit_basis": "model", "shop_pk": shop_pk, "spu_ids": "X" * 129},
+        {"profit_basis": "model", "shop_pk": shop_pk,
+         "spu_ids": ",".join(f"TEST_{index}" for index in range(101))},
+        {"profit_basis": "model", "shop_pk": shop_pk, "q": "TEST", "spu_ids": "TEST_ROI_SPU_A"},
     ]
     for params in bad_spu_params:
         response = api_client.get(
@@ -4077,7 +4126,7 @@ def test_spu_roi_empty_result_and_meta(api_client, readonly_key):
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_NO_MATCH_XYZ"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_NO_MATCH_XYZ"},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -4156,8 +4205,8 @@ def test_spu_roi_empty_result_and_meta(api_client, readonly_key):
         "projected_terminal_full_loss_qty": None,
         "projected_full_loss_cost": None,
         "projected_unsettled_net": None,
-        "projected_net_revenue": None,
-        "projected_net_profit": None,
+        "projected_net_revenue": "0.0000",
+        "projected_net_profit": "0.0000",
         "projected_roi_real": None,
         "projected_roi_breakeven": None,
         "projected_nc_prime": None,
@@ -4168,6 +4217,19 @@ def test_spu_roi_empty_result_and_meta(api_client, readonly_key):
         "projected_ad_system_breakeven_roi": None,
         "profit_status": "break_even",
         "roi_status": "unavailable",
+        # V2 model 口径追加的对比字段（无订单/无广告时全部为 0）。
+        "current_net_profit": "0.0000",
+        "projected_cogs_total": "0.0000",
+        "forecast_ad_spend": "0.0000",
+        "forecast_quality": {
+            "total_count": 0,
+            "covered_count": 0,
+            "estimated_count": 0,
+            "missing_count": 0,
+            "coverage_rate": None,
+        },
+        "returnRefundOrderCount": 0,
+        "returnRefundRate": None,
     }
     meta = body["meta"]
     assert meta["fx"]["usd_vnd"] == "26330.0000"
@@ -4214,7 +4276,7 @@ def test_spu_roi_retired_fee_rate_uses_baseline(api_client, readonly_key, db_eng
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_A", "fee_rate": "0.20"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_A", "fee_rate": "0.20"},
     )
     body = r.json()
     assert body["total"] == 1
@@ -4230,7 +4292,7 @@ def test_spu_roi_retired_fee_rate_uses_baseline(api_client, readonly_key, db_eng
         - Decimal(5) * K1_CNY
         - Decimal(10) * USD_CNY
     )
-    assert item["net_profit"] == m4(expected_net_profit)
+    assert item["current_net_profit"] == m4(expected_net_profit)
 
 
 # ─── 页面契约 ─────────────────────────────────────────────────────────
@@ -4462,7 +4524,9 @@ def test_spu_roi_zero_net_settlement_with_refund_stays_settled(
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     r = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"q": "TEST_SPU_ZERO_NET_SETTLE"}
+        "/v2/analytics/spu-roi",
+        headers=h,
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_SPU_ZERO_NET_SETTLE"},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -4673,10 +4737,13 @@ def test_spu_roi_page_sortable_headers_within_endpoint_whitelist(
             response = api_client.get(
                 "/v2/analytics/spu-roi",
                 headers=h,
-                params={"q": Q, "sort": field, "order": order, **(
-                    {"report_version": 2, "profit_basis": "model", "scope": "all"}
-                    if field == "current_net_profit" else {}
-                )},
+                params={
+                    "scope": "all",
+                    "profit_basis": "model",
+                    "q": Q,
+                    "sort": field,
+                    "order": order,
+                },
             )
             assert response.status_code == 200, (
                 f"sort={field}&order={order} 应 200,得 {response.status_code}"
@@ -4761,7 +4828,7 @@ def _fx_meta_of_empty_query(api_client, readonly_key) -> dict:
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_NO_MATCH_XYZ"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_NO_MATCH_XYZ"},
     )
     assert r.status_code == 200, r.text
     return r.json()["meta"]["fx"]
@@ -4817,7 +4884,7 @@ def test_spu_roi_fails_closed_when_no_fx_snapshot(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_NO_MATCH_XYZ"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_NO_MATCH_XYZ"},
     )
     assert response.status_code == 503
     body = response.json()
@@ -4864,7 +4931,7 @@ def test_spu_roi_rejects_malformed_fx_snapshot_as_unavailable(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_NO_MATCH_XYZ"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_NO_MATCH_XYZ"},
     )
     assert response.status_code == 503
     assert response.json()["code"] == "FX_RATE_UNAVAILABLE"
@@ -4939,7 +5006,11 @@ def test_spu_roi_without_purchase_price_uses_default(api_client, readonly_key, d
         sess.commit()
 
     h = {"Authorization": f"Bearer {readonly_key}"}
-    r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"q": spu_id})
+    r = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers=h,
+        params={"scope": "all", "profit_basis": "model", "q": spu_id},
+    )
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["total"] == 1
@@ -5002,7 +5073,7 @@ def test_partial_refund_keeps_row_and_global_breakeven_cogs(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_REFUND_ONLY_BE"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_REFUND_ONLY_BE"},
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -5012,7 +5083,7 @@ def test_partial_refund_keeps_row_and_global_breakeven_cogs(
     assert item["strict_full_loss_cost"] == "0.0000"
     assert item["roi_breakeven"] == "19.56"
     assert totals["roi_breakeven"] == item["roi_breakeven"]
-    assert Decimal(item["net_profit"]) < 0
+    assert Decimal(item["current_net_profit"]) < 0
     assert Decimal(item["roi_real"]) < Decimal(item["roi_breakeven"])
 
 
@@ -5097,7 +5168,9 @@ def test_spu_roi_strict_full_loss_excludes_partial_refund_and_unrefunded_cancel(
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     r = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"q": "TEST_ROI_SPU_V9"}
+        "/v2/analytics/spu-roi",
+        headers=h,
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_V9"}
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -5287,7 +5360,11 @@ def test_all_shops_uses_vietnam_days_and_preserves_authorized_scope(
     monkeypatch.setattr(_context, "_resolve_shop_fee", measured_fee)
     headers = {"Authorization": f"Bearer {readonly_key}"}
     dates = {"w_start": "2026-09-01", "w_end": "2026-09-01"}
-    response = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", **dates})
+    response = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers=headers,
+        params={"scope": "all", "profit_basis": "model", **dates},
+    )
     assert response.status_code == 200, response.text
     body = response.json()
     expected_ids = {"TEST_ALL_SPU_VN", "TEST_ALL_SPU_GB"} if inside else set()
@@ -5299,14 +5376,22 @@ def test_all_shops_uses_vietnam_days_and_preserves_authorized_scope(
     # 原断言 body["meta"]["projection"]["timezone"] == "Asia/Ho_Chi_Minh"
     assert body["meta"]["projection"]["status"] == "offline"
     for _, shop_pk, _ in shops:
-        single = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"shop_pk": shop_pk, **dates})
+        single = api_client.get(
+            "/v2/analytics/spu-roi",
+            headers=headers,
+            params={"shop_pk": shop_pk, "profit_basis": "model", **dates},
+        )
         assert single.status_code == 200, single.text
         for row in single.json()["items"]:
             global_row = next(item for item in body["items"] if item["spu_pk"] == row["spu_pk"])
-            assert global_row["net_profit"] == row["net_profit"]
+            assert global_row["current_net_profit"] == row["current_net_profit"]
     # A full-history query includes both authorized shops; global counters are
     # summed across disjoint shops, and pagination never changes those totals.
-    every = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", "limit": 1})
+    every = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers=headers,
+        params={"scope": "all", "profit_basis": "model", "limit": 1},
+    )
     assert every.status_code == 200, every.text
     assert every.json()["total"] == 2
     assert len(every.json()["items"]) == 1
@@ -5315,161 +5400,105 @@ def test_all_shops_uses_vietnam_days_and_preserves_authorized_scope(
     # 2026-12-13 统计投影下线（逻辑保留待恢复）：
     # 原断言 meta["projection"]["sample_start"] is not None
     assert every.json()["meta"]["projection"]["status"] == "offline"
-    complete = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all"}).json()
-    compact = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", "view": "table"})
-    assert compact.status_code == 200, compact.text
-    assert compact.json()["total"] == 2
-    assert "totals" not in compact.json()
-    before = {row["spu_pk"]: row for row in complete["items"]}
-    for row in compact.json()["items"]:
-        assert row["net_profit"] == before[row["spu_pk"]]["net_profit"]
-        assert row["shop_name"] == before[row["spu_pk"]]["shop_name"]
-        assert "priceStats" not in row
+    complete = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers=headers,
+        params={"scope": "all", "profit_basis": "model"},
+    ).json()
+    assert complete["total"] == 2
+    # 2026-12-18 固定 V2 契约（#14）：view=table 随旧版契约下线，一律 422。
+    retired = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers=headers,
+        params={"scope": "all", "profit_basis": "model", "view": "table"},
+    )
+    assert retired.status_code == 422, retired.text
 
 
 
 def test_all_shops_rejects_ambiguous_scope_and_accepts_unknown_region(api_client, readonly_key, db_engine):
     headers = {"Authorization": f"Bearer {readonly_key}"}
-    bad = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", "shop_pk": 7})
+    bad = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers=headers,
+        params={"scope": "all", "shop_pk": 7, "profit_basis": "model"},
+    )
     assert bad.status_code == 422
     with Session(db_engine) as session:
         shop_pk = _seed_shop(session, "TEST_ALL_UNKNOWN_ZONE", region="US")
         _seed_spu(session, shop_pk, "TEST_ALL_UNKNOWN_ZONE_SPU")
         session.commit()
-    response = api_client.get("/v2/analytics/spu-roi", headers=headers, params={"scope": "all", "w_start": "2026-09-01"})
+    response = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers=headers,
+        params={"scope": "all", "profit_basis": "model", "w_start": "2026-09-01"},
+    )
     assert response.status_code == 200, response.text
     assert response.json()["meta"]["window"]["timezone"] == "Asia/Ho_Chi_Minh"
 
 
-@pytest.mark.parametrize("scenario", [
-    _seed_scenario_a, _seed_spu_manual, _seed_terminal_delivery_risk_scenario,
-    _seed_delivery_aware_projection_scenario,
-])
-def test_table_view_matches_current_overview_without_prediction_or_totals(
-    api_client, readonly_key, db_engine, monkeypatch, scenario,
+def test_view_table_is_rejected_by_the_v2_contract(
+    api_client, readonly_key, db_engine
 ):
-    from tts_erp_v2.analytics.spu_profitability import _query_reader
-
+    """2026-12-18 固定 V2 契约（#14）：view=table 随旧版契约下线，一律 422。"""
     with Session(db_engine) as sess:
-        pk = _seed(sess, scenario)
-        shop_pk = sess.execute(text("SELECT shop_pk FROM commerce.products_spu WHERE id=:pk"), {"pk": pk}).scalar_one()
-    params = {"shop_pk": shop_pk, "limit": 100}
+        pk = _seed(sess, _seed_scenario_a)
+        shop_pk = sess.execute(
+            text("SELECT shop_pk FROM commerce.products_spu WHERE id=:pk"), {"pk": pk}
+        ).scalar_one()
     headers = {"Authorization": f"Bearer {readonly_key}"}
-    original = api_client.get("/v2/analytics/spu-roi", headers=headers, params=params)
-    assert original.status_code == 200, original.text
-    calls = []
-    reader = _query_reader.read_batch
-
-    def observe(session, queries):
-        calls.extend(queries)
-        return reader(session, queries)
-
-    monkeypatch.setattr(_query_reader, "read_batch", observe)
-    response = api_client.get("/v2/analytics/spu-roi", headers=headers, params={**params, "view": "table"})
-    assert response.status_code == 200, response.text
-    compact = response.json()
-    full = original.json()
-    assert compact["total"] == full["total"]
-    assert set(compact) == {"items", "total", "meta"}
-    assert set(compact["meta"]) == {"fx", "presentation"}
-    assert set(compact["meta"]["fx"]) == {"as_of_at"}
-    expected = {item["spu_pk"]: item for item in full["items"]}
-    assert compact["items"]
-    for item in compact["items"]:
-        before = expected[item["spu_pk"]]
-        assert len(item) <= 20
-        assert "roi_real" not in item
-        assert not any(key.startswith(("projection", "projected")) for key in item)
-        for key, value in item.items():
-            if key == "ad_delivery":
-                assert value == {"code": before[key]["code"]}
-            elif key == "priceStats":
-                for metric, fields in value.items():
-                    assert set(fields) == ({"mean", "median", "estimated"} if metric == "purchase" else {"mean", "median"})
-                    assert fields == {field: before[key][metric][field] for field in fields}
-            else:
-                assert value == before[key]
-    assert not {"wide_catalog", "projection", "window", "data_window", "unattributed", "orders"} & set(calls)
-    assert "current_loss" in calls
+    params = {"shop_pk": shop_pk, "profit_basis": "model", "limit": 100}
+    overview = api_client.get("/v2/analytics/spu-roi", headers=headers, params=params)
+    assert overview.status_code == 200, overview.text
+    rejected = api_client.get(
+        "/v2/analytics/spu-roi", headers=headers, params={**params, "view": "table"}
+    )
+    assert rejected.status_code == 422, rejected.text
 
 
-@pytest.mark.parametrize("order", ["asc", "desc"])
-def test_table_view_keeps_global_order_and_enriches_only_requested_page(
-    api_client, readonly_key, db_engine, monkeypatch, order,
-):
-    from tts_erp_v2.analytics.spu_profitability import _query_reader
+def test_listing_reader_keeps_global_order_across_pages(db_engine):
+    """域读 read_listing 仍按表排序字段保持全局顺序与分页。"""
+    from tts_erp_v2.analytics.spu_profitability import (
+        SortDirection,
+        SortField,
+        read_listing,
+    )
     from tts_erp_v2.analytics.spu_profitability._listing import TABLE_SORT_FIELDS
 
     with Session(db_engine) as sess:
         main_pk = _seed_scenario_a(sess)
-        shop_pk = sess.execute(text("SELECT shop_pk FROM commerce.products_spu WHERE id=:pk"), {"pk": main_pk}).scalar_one()
+        shop_pk = sess.execute(
+            text("SELECT shop_pk FROM commerce.products_spu WHERE id=:pk"), {"pk": main_pk}
+        ).scalar_one()
         for index, spend in enumerate(("0", "10", "10", "30")):
             product_id = f"TEST_TABLE_{index}"
-            _seed_spu(sess, shop_pk, product_id, status="DEACTIVATE" if index == 3 else "ACTIVATE")
-            _seed_ad_dump(sess, seller="TEST_SELLER_A", product_id=product_id,
-                          campaign_id=f"TEST_TABLE_CAMP_{index}", spend=spend, orders="0", gmv="0")
+            _seed_spu(
+                sess, shop_pk, product_id,
+                status="DEACTIVATE" if index == 3 else "ACTIVATE",
+            )
+            _seed_ad_dump(
+                sess, seller="TEST_SELLER_A", product_id=product_id,
+                campaign_id=f"TEST_TABLE_CAMP_{index}", spend=spend, orders="0", gmv="0",
+            )
         _seed_spu(sess, shop_pk, "TEST_TABLE_IDLE")
         sess.commit()
-    headers = {"Authorization": f"Bearer {readonly_key}"}
-    calls = []
-    reader = _query_reader.read_batch
 
-    def observe(session, queries):
-        calls.extend((name, query.params) for name, query in queries.items())
-        return reader(session, queries)
-
-    monkeypatch.setattr(_query_reader, "read_batch", observe)
+    scope = ProfitScope(shop_pk=shop_pk, include_inactive=True)
     for sort in sorted(TABLE_SORT_FIELDS):
-        params = {"shop_pk": shop_pk, "sort": sort, "order": order, "limit": 100}
-        full = api_client.get("/v2/analytics/spu-roi", headers=headers, params=params)
-        assert full.status_code == 200, full.text
-        expected = full.json()
-        calls.clear()
-        page = api_client.get("/v2/analytics/spu-roi", headers=headers,
-                              params={**params, "view": "table", "limit": 2, "offset": 1})
-        assert page.status_code == 200, page.text
-        actual = page.json()
-        assert actual["total"] == expected["total"] == 5
-        wanted = expected["items"][1:3]
-        assert [item["spu_pk"] for item in actual["items"]] == [item["spu_pk"] for item in wanted], sort
-        for item, before in zip(actual["items"], wanted, strict=True):
-            for field, value in item.items():
-                if field == "ad_delivery":
-                    assert value == {"code": before[field]["code"]}
-                elif field != "priceStats":
-                    assert value == before[field], (sort, field)
-        pks = {item["spu_pk"] for item in actual["items"]}
-        for name, query_params in calls:
-            if (name == "ad_status" or (name == "prices" and "Price" not in sort)
-                    or (name in {"refunds", "current_loss"} and sort in {
-                        "spend", "ad_system_actual_roi", "total_orders", "effective_order_count", "cancel_rate",
-                    })):
-                assert set(query_params["selected_pks"]) == pks
-            if name == "costs" and sort in {"spend", "total_orders", "effective_order_count", "cancel_rate"}:
-                assert set(query_params["spu_pks"]) == pks
-        for field in ("listed_only", "delisted_only"):
-            filtered = api_client.get("/v2/analytics/spu-roi", headers=headers,
-                                      params={**params, "view": "table", field: True})
-            assert filtered.status_code == 200, filtered.text
-            assert filtered.json()["total"] == (4 if field == "listed_only" else 1)
-
-
-def test_table_view_exact_idle_search_and_empty_page(api_client, readonly_key, db_engine):
-    with Session(db_engine) as sess:
-        pk = _seed(sess, _seed_inactive_spu)
-        shop_pk = sess.execute(text("SELECT shop_pk FROM commerce.products_spu WHERE id=:pk"), {"pk": pk}).scalar_one()
-    headers = {"Authorization": f"Bearer {readonly_key}"}
-    params = {"shop_pk": shop_pk, "view": "table", "spu_ids": "TEST_ROI_SPU_INACTIVE"}
-    response = api_client.get("/v2/analytics/spu-roi", headers=headers, params=params)
-    assert response.status_code == 200, response.text
-    assert response.json()["total"] == 1
-    assert len(response.json()["items"]) == 1
-    response = api_client.get("/v2/analytics/spu-roi", headers=headers, params={**params, "offset": 1})
-    assert response.status_code == 200, response.text
-    assert response.json()["items"] == []
-    assert response.json()["total"] == 1
-    response = api_client.get("/v2/analytics/spu-roi", headers=headers,
-                              params={"view": "table", "shop_pk": shop_pk, "q": "TEST_MISSING"})
-    assert response.status_code == 200, response.text
-    assert response.json()["total"] == 0
-    assert api_client.get("/v2/analytics/spu-roi", headers=headers, params={"view": "table"}).status_code == 422
+        with Session(db_engine) as sess:
+            full = read_listing(
+                sess, scope=scope,
+                view=RowView(
+                    sort=SortField(sort), direction=SortDirection.ASC, limit=100
+                ),
+            )
+            page = read_listing(
+                sess, scope=scope,
+                view=RowView(
+                    sort=SortField(sort), direction=SortDirection.ASC, limit=2, offset=1
+                ),
+            )
+        assert full.total == page.total == 5, sort
+        assert [item["spu_pk"] for item in page.items] == [
+            item["spu_pk"] for item in full.items[1:3]
+        ], sort

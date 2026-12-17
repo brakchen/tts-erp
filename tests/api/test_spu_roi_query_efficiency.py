@@ -114,6 +114,7 @@ def _overview(api_client, key: str, shop_pk: int, **view: Any) -> dict[str, Any]
             "shop_pk": shop_pk,
             "w_start": "2026-09-01",
             "w_end": "2026-09-30",
+            "profit_basis": "model",
             "projection_lookback_days": 90,
             **view,
         },
