@@ -63,7 +63,7 @@ def test_profitability_kernel_uses_remote_sort_mode() -> None:
     source = Path(__file__).resolve().parents[2] / "frontend/src/pages/spu-profitability/ProfitabilityTable.tsx"
     table = source.read_text(encoding="utf-8")
     assert "<Table.Content" in table and "sortDescriptor={{ column: sort" in table
-    assert "onSortChange={({ column, direction }) => onSort(String(column)" in table
-    assert "rows.map(" in table and ".sort(" not in table and ".toSorted(" not in table
+    assert "onSortChange={({ column, direction }) => latest.current.onSort(String(column)" in table
+    assert "items={rows}" in table and ".sort(" not in table and ".toSorted(" not in table
     page = source.with_name("index.tsx").read_text(encoding="utf-8")
     assert "onSort={(sort, order) => update({ sort, order })}" in page
