@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import Finance from './index';
 
@@ -19,7 +19,12 @@ vi.mock('./api', async (load) => ({
   },
 }));
 
-beforeEach(() => reads.mockClear());
+beforeEach(() => {
+  reads.mockClear();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-15T06:00:00Z'));
+});
+afterEach(() => vi.useRealTimers());
 
 it('preserves the active tab and avoids redundant navigation for empty and pending results', () => {
   const props = { bootstrap: { rootPath: '' } } as PageProps;
@@ -58,7 +63,7 @@ it('applies shortcut dates immediately, re-reads on repeat, and keeps all_time f
   const calls = () => reads.mock.calls.filter(([call]) => call.tab === 'overview').map(([call]) => call);
   const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
   expect(calls().at(-1)).toMatchObject({
-    query: { start: '2026-12-08', end: '2026-12-14', all_time: '' },
+    query: { start: '2026-12-09', end: '2026-12-15', all_time: '' },
     revision: 0,
   });
   click('昨日');
@@ -75,13 +80,13 @@ it('applies shortcut dates immediately, re-reads on repeat, and keeps all_time f
   expect(calls().at(-1)).toMatchObject({ revision: 2 });
   click('近7天');
   expect(calls().at(-1)).toMatchObject({
-    query: { start: '2026-12-08', end: '2026-12-14' },
+    query: { start: '2026-12-09', end: '2026-12-15' },
     revision: 3,
   });
   expect(screen.queryByText('筛选未应用')).toBeNull();
   click('近30天');
   expect(calls().at(-1)).toMatchObject({
-    query: { start: '2026-11-15', end: '2026-12-14' },
+    query: { start: '2026-11-16', end: '2026-12-15' },
     revision: 4,
   });
   click('本月');
@@ -146,8 +151,8 @@ it('shortcut dates reset the cursor, keep applied filters, and leave other draft
     query: {
       shop_pk: '1',
       q: 'TEST_1',
-      start: '2026-12-08',
-      end: '2026-12-14',
+      start: '2026-12-09',
+      end: '2026-12-15',
       cursor: '',
     },
   });
@@ -163,11 +168,21 @@ it('free date fields still require the query submit to apply', () => {
   fireEvent.change(screen.getByLabelText('结束日期'), { target: { value: '2026-11-10' } });
   expect(screen.getByText('筛选未应用')).toBeTruthy();
   expect(calls().at(-1)).toMatchObject({
-    query: { start: '2026-12-08', end: '2026-12-14' },
+    query: { start: '2026-12-09', end: '2026-12-15' },
     revision: 0,
   });
   fireEvent.click(screen.getByRole('button', { name: '查询' }));
   expect(calls().at(-1)?.query).toMatchObject({ start: '2026-11-05', end: '2026-11-10' });
   expect(calls().at(-1)?.revision).toBe(1);
   expect(screen.queryByText('筛选未应用')).toBeNull();
+});
+
+it('recalculates rolling shortcuts from the current Vietnam day after midnight', () => {
+  const props = { bootstrap: { rootPath: '' } } as PageProps;
+  render(<Finance {...props} />);
+  const calls = () => reads.mock.calls.filter(([call]) => call.tab === 'overview').map(([call]) => call);
+  vi.setSystemTime(new Date('2026-12-15T17:00:00Z'));
+  fireEvent.click(screen.getByRole('button', { name: '近7天' }));
+  expect(calls().at(-1)?.query).toMatchObject({ start: '2026-12-10', end: '2026-12-16' });
+  expect(screen.getByLabelText('结束日期')).toHaveValue('2026-12-16');
 });
