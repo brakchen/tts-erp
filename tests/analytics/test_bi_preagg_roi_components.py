@@ -18,6 +18,7 @@ import pytest
 
 from tts_erp_v2.analytics import bi_preagg
 from tts_erp_v2.analytics import cockpit as cockpit_mod
+from tts_erp_v2.analytics.bi_preagg import _plan as bi_preagg_plan
 from tts_erp_v2.analytics.spu_profitability import (
     DailyNetProfit,
     DailyProfitAndRoi,
@@ -359,7 +360,7 @@ def test_write_side_reads_the_engine_daily_exactly_once(
         return _daily_result()
 
     monkeypatch.setattr(
-        bi_preagg, "read_daily_profit_and_roi_in_snapshot", fake_daily_read
+        bi_preagg_plan, "read_daily_profit_and_roi_in_snapshot", fake_daily_read
     )
     session = _StubSession()
     bi_preagg._shop_day_rows(
@@ -411,7 +412,7 @@ def test_write_side_stores_the_engine_components_on_the_row(
 ) -> None:
     """落库的分量就是引擎当天的分子分母。"""
     monkeypatch.setattr(
-        bi_preagg,
+        bi_preagg_plan,
         "read_daily_profit_and_roi_in_snapshot",
         lambda *args, **kwargs: _daily_result(),
     )

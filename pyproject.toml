@@ -116,7 +116,8 @@ extend-select = ["DTZ", "FA"]
 # FastAPI Depends(...) in defaults is the normal pattern. This module
 # also has existing broad Exception handlers. CI ruffs the whole file
 # once it is touched; do not refactor signatures just to satisfy B008.
-"tts_erp_v2/api/v2/intercept.py" = ["B008", "BLE001"]
+# intercept.py 已无损拆分为 intercept/ 子包，豁免随包内全部子模块保留。
+"tts_erp_v2/api/v2/intercept/*.py" = ["B008", "BLE001"]
 # Same reason: the Chrome-extension ingest handlers keep legacy
 # ``Query(...)/Depends(...)`` defaults. New modules use ``Annotated``; this
 # package is only linted when its files are touched (原 analytics.py 拆分后豁免路径改为包内通配)。

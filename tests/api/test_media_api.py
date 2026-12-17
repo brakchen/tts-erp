@@ -84,10 +84,18 @@ def _wipe_media_test_rows(db_engine):
 def _build_test_app(fake_store: MagicMock) -> FastAPI:
     """Build a minimal FastAPI app with only the media router."""
     from tts_erp_v2.api.v2 import media
+    from tts_erp_v2.api.v2.media import _asset_routes, _helpers
 
     app = FastAPI()
     app.include_router(media.router)
-    media.get_store = lambda: fake_store  # type: ignore[assignment]
+
+    def _fake_get_store():
+        return fake_store
+
+    # 门面重导出不保 monkeypatch：_helpers 定义并调用 get_store，
+    # _asset_routes 按值导入后调用，两处都要替。
+    _helpers.get_store = _fake_get_store  # type: ignore[assignment]
+    _asset_routes.get_store = _fake_get_store  # type: ignore[assignment]
 
     from tts_erp_v2.middleware.auth import AuthMiddleware
 
@@ -1263,7 +1271,7 @@ def test_digital_human_create_requires_readwrite(api_client_focused, readonly_ke
 def test_metadata_is_available_without_configured_object_storage(
     api_client_focused, readwrite_key, monkeypatch
 ):
-    from tts_erp_v2.api.v2 import media
+    from tts_erp_v2.api.v2.media import _asset_routes, _helpers
     from tts_erp_v2.storage.minio_client import MinioConfigError
 
     headers = {"Authorization": f"Bearer {readwrite_key}"}
@@ -1287,7 +1295,8 @@ def test_metadata_is_available_without_configured_object_storage(
     def unavailable():
         raise MinioConfigError("TEST storage not configured")
 
-    monkeypatch.setattr(media, "get_store", unavailable)
+    monkeypatch.setattr(_helpers, "get_store", unavailable)
+    monkeypatch.setattr(_asset_routes, "get_store", unavailable)
     listing = api_client_focused.get("/v2/media/assets", headers=headers)
     assert listing.status_code == 200
     row = next(row for row in listing.json()["items"] if row["asset_id"] == asset_id)
