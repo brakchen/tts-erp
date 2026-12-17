@@ -1,0 +1,39 @@
+# 仓库规则门禁白名单（scripts/check_repo_rules.py）
+#
+# 格式: 规则编号  目标  # 原因
+#   - 规则 1/2 的目标是 文件:行号
+#   - 规则 3 的目标是 scripts/<文件名>.py
+#   - 规则 4 的目标是 docs/... 路径
+#   - 规则 5 的目标是 alembic/versions/<文件名>.py
+#
+# 每条必须写原因；漏写原因或格式不对都会让门禁 exit 1。
+# 这里只登记门禁上线前已经存在的存量；新增违规请直接修复，不要往这里加。
+
+# ── 规则 2：凭证访问 ──────────────────────────────────────────────────
+# notifications.py 解密的是 runtime_config 的通知通道 secret（url/auth/
+# signingSecret），不是 integration.credentials；decrypt 来自统一出口
+# tts_erp_v2.proxy.token_service，门禁按调用名保守命中后在此登记。
+2  tts_erp_v2/publishing/daily/notifications.py:242  # 解密 runtime_config 通知通道 secret（非 integration.credentials），复用 token_service.decrypt
+2  tts_erp_v2/publishing/daily/notifications.py:243  # 解密 runtime_config 通知通道 secret（非 integration.credentials），复用 token_service.decrypt
+2  tts_erp_v2/publishing/daily/notifications.py:244  # 解密 runtime_config 通知通道 secret（非 integration.credentials），复用 token_service.decrypt
+
+# ── 规则 3：scripts/*.py 常驻脚本基线（门禁上线前既有）────────────────
+3  scripts/_db_url.py  # 常驻测试/本地脚本辅助模块（门禁上线前存量）
+3  scripts/_run_selected_tests.py  # 常驻测试选择运行器（门禁上线前存量）
+3  scripts/_test_db_connections.py  # 常驻数据库连接测试辅助（门禁上线前存量）
+3  scripts/_test_frontend.py  # 常驻前端测试辅助（门禁上线前存量）
+3  scripts/_test_phases.py  # 常驻测试阶段辅助（门禁上线前存量）
+3  scripts/_test_selection.py  # 常驻测试选择辅助（门禁上线前存量）
+3  scripts/add_unfixed_summary.py  # 常驻运维分析脚本（门禁上线前存量）
+3  scripts/annotate_enums.py  # 常驻枚举文档标注工具（门禁上线前存量）
+3  scripts/backfill_discovered_shops.py  # 常驻数据补全脚本（门禁上线前存量，待评估是否改名 or oneoff）
+3  scripts/check_destructive_migrations.py  # 常驻 CI 门禁脚本（门禁上线前存量）
+3  scripts/check_enum_values.py  # 常驻 CI 门禁脚本（门禁上线前存量）
+3  scripts/check_repo_rules.py  # 常驻 CI 门禁脚本（本门禁自身）
+3  scripts/check_undefined_names.py  # 常驻 CI 门禁脚本（门禁上线前存量）
+3  scripts/demo_analytics_sync_client.py  # 常驻演示客户端（门禁上线前存量，待评估是否改名）
+3  scripts/ensure_raw_archive_bucket.py  # 常驻运维脚本（门禁上线前存量，待评估是否改名 or oneoff）
+3  scripts/frontend_size_baseline.py  # 常驻前端体积基线脚本（门禁上线前存量）
+3  scripts/regen_schema.py  # 常驻 schema 生成脚本（AGENTS.md §8 既有常驻脚本）
+3  scripts/upgrade_database.py  # 常驻数据库升级辅助脚本（门禁上线前存量，待评估是否改名）
+3  scripts/watchdog_sync.py  # 常驻同步 watchdog 脚本（AGENTS.md §8 既有常驻脚本）

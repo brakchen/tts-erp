@@ -74,6 +74,11 @@ jobs:
       - name: 枚举文档值集一致性检查
         run: python scripts/check_enum_values.py
 
+      # AGENTS.md 五条文字规则的静态门禁:async 内同步 DB、凭证直连解密/
+      # oauth_tokens、scripts/*.py 命名、AGENTS.md docs 引用、revision 长度。
+      - name: 仓库规则检查
+        run: python scripts/check_repo_rules.py
+
       - name: 未定义名检查(生产树必须为零)
         run: python scripts/check_undefined_names.py tts_erp_v2
 
