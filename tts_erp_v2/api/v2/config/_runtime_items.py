@@ -1,15 +1,16 @@
-"""Runtime configuration API and the readonly enum-map compatibility read."""
+"""runtime configuration 条目端点：创建、草稿、预览、发布、修订列表、回滚、退役、恢复与快照。"""
+
 
 from __future__ import annotations
+
 
 import json
 from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.orm import Session
@@ -22,25 +23,20 @@ from tts_erp_v2.api.deps import (
 from tts_erp_v2.db.models.config import (
     RuntimeConfigItem,
     RuntimeConfigRevision,
-    RuntimeConfigSecret,
 )
 from tts_erp_v2.db.optimistic import OptimisticConflictError
 from tts_erp_v2.device_agents.policy import invalidate
 from tts_erp_v2.runtime_config.enum_map import (
     ENUM_MAP_CONFIG_KEY,
-    project_enum_map,
     validate_enum_map_runtime,
     validate_enum_map_schema,
 )
 from tts_erp_v2.runtime_config.repository import (
-    RetiredSecretError,
     get_item,
     lock_referenced_secrets,
     publish,
     published_revision,
     save_draft,
-    secret_is_referenced_by_active_config,
-    upsert_secret,
 )
 from tts_erp_v2.runtime_config.validation import (
     DEVICE_DEFAULT_KEY,
@@ -58,231 +54,25 @@ from tts_erp_v2.runtime_config.workflow import (
     review_candidate,
 )
 
-router = APIRouter(prefix="/v2/config", tags=["config"])
 
-
-# ── GET /v2/config/enum-map — 一次性返回全量 ──────────────────────
-
-
-@router.get("/enum-map")
-def get_enum_map(sess: Annotated[Session, Depends(get_session)]) -> dict[str, dict[str, str]]:
-    """Project only the active published runtime key; never read legacy rows."""
-    item = get_item(sess, ENUM_MAP_CONFIG_KEY)
-    if item is not None and item.retired_at is not None:
-        return {}
-    if item is None or item.published_version is None:
-        raise _enum_map_unavailable()
-    try:
-        validate_enum_map_schema(item.json_schema)
-        revision = published_revision(sess, item)
-        assert revision is not None
-        validate_enum_map_runtime(
-            item.config_key, payload=revision.payload, rollout=revision.rollout
-        )
-        return project_enum_map(revision.payload)
-    except (ConfigValidationError, NoResultFound) as exc:
-        raise _enum_map_unavailable() from exc
-
-
-def _enum_map_unavailable() -> HTTPException:
-    return HTTPException(status_code=503, detail={"code": "enum_map_runtime_unavailable"})
-
-
-def _enum_map_retired() -> HTTPException:
-    return HTTPException(
-        status_code=410,
-        detail={
-            "code": "enum_map_management_retired",
-            "configKey": ENUM_MAP_CONFIG_KEY,
-            "hint": "Manage ui.enum_map.v1 at /v2/pages/runtime-configs",
-        },
-    )
-
-
-# ── GET /v2/config/enum-map/list — 带 id 的完整列表（管理页面用）──
-
-
-@router.get("/enum-map/list")
-def list_enum_map(sess: Annotated[Session, Depends(get_session)]) -> list[dict]:
-    """Retained route for authenticated legacy clients; no legacy-table access."""
-    raise _enum_map_retired()
-
-
-# ── PUT /v2/config/enum-map — 新增/更新单条 ────────────────────────
-
-
-@router.put("/enum-map")
-def upsert_enum_map(
-    request: Request,
-    sess: Annotated[Session, Depends(get_session)],
-) -> dict:
-    """Freeze legacy writes after the normal role and cookie-CSRF checks."""
-    require_role_at_least(request, "readwrite")
-    require_cookie_csrf(request)
-
-    raise _enum_map_retired()
-
-
-# ── DELETE /v2/config/enum-map/{id} ─────────────────────────────────
-
-
-@router.delete("/enum-map/{id}")
-def delete_enum_map(
-    id: int,
-    request: Request,
-    sess: Annotated[Session, Depends(get_session)],
-) -> dict:
-    """Retired command; it never deletes or accesses legacy rows."""
-    require_role_at_least(request, "readwrite")
-    require_cookie_csrf(request)
-    raise _enum_map_retired()
-
-
-# ── Versioned runtime configuration ─────────────────────────────────
-
-
-class _RuntimeWireModel(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-
-class RuntimeConfigCreate(_RuntimeWireModel):
-    # Payload-bearing workflow models reject retired rollout inputs explicitly.
-    # It is what turns a retired ``draftRollout``/``rollout`` field into an
-    # explicit 422 instead of a silently dropped input.
-    model_config = ConfigDict(extra="forbid")
-
-    config_key: str = Field(
-        alias="configKey", min_length=1, max_length=128, pattern=r"^[a-z][a-z0-9_.-]*$"
-    )
-    display_name: str = Field(alias="displayName", min_length=1, max_length=256)
-    json_schema: dict[str, Any] | None = Field(default=None, alias="jsonSchema")
-    draft_payload: dict[str, Any] | None = Field(default=None, alias="draftPayload")
-
-
-class RuntimeSchemaPreview(_RuntimeWireModel):
-    payload: dict[str, Any]
-
-
-class RuntimeDraftUpdate(_RuntimeWireModel):
-    model_config = ConfigDict(extra="forbid")
-
-    expected_draft_version: int = Field(alias="expectedDraftVersion", ge=0)
-    payload: dict[str, Any]
-
-
-class RuntimeCandidatePreview(_RuntimeWireModel):
-    model_config = ConfigDict(extra="forbid")
-
-    expected_draft_version: int = Field(alias="expectedDraftVersion", ge=0)
-    expected_published_version: int | None = Field(alias="expectedPublishedVersion", ge=1)
-    payload: dict[str, Any]
-    source_revision_version: int | None = Field(default=None, alias="sourceRevisionVersion", ge=1)
-
-
-class RuntimePublish(_RuntimeWireModel):
-    expected_draft_version: int = Field(alias="expectedDraftVersion", ge=0)
-    expected_published_version: int | None = Field(default=None, alias="expectedPublishedVersion", ge=1)
-    payload: dict[str, Any] | None = None
-    source_revision_version: int | None = Field(default=None, alias="sourceRevisionVersion", ge=1)
-    comment: str | None = Field(default=None, max_length=2_000)
-
-    @model_validator(mode="before")
-    @classmethod
-    def reject_retired_rollout(cls, value: Any) -> Any:
-        # Preserve legacy ignore-extra compatibility except retired capabilities.
-        if isinstance(value, dict) and any(
-            field in value for field in ("rollout", "draftRollout", "draft_rollout")
-        ):
-            raise ValueError("rollout and draftRollout are no longer supported")
-        return value
-
-    @model_validator(mode="after")
-    def validate_candidate_mode(self) -> RuntimePublish:
-        if "payload" in self.model_fields_set:
-            if self.payload is None:
-                raise ValueError("payload must be an object")
-            if "expected_published_version" not in self.model_fields_set:
-                raise ValueError("expectedPublishedVersion is required with payload")
-        elif self.source_revision_version is not None:
-            raise ValueError("sourceRevisionVersion requires payload")
-        return self
-
-
-class RuntimeRollback(_RuntimeWireModel):
-    expected_draft_version: int = Field(alias="expectedDraftVersion", ge=0)
-    target_version: int = Field(alias="targetVersion", ge=1)
-    comment: str | None = Field(default=None, max_length=2_000)
-
-
-class RuntimeSecretUpsert(_RuntimeWireModel):
-    value: str = Field(min_length=1, max_length=16_384)
-
-
-def _runtime_actor(request: Request) -> str:
-    key_hash = request.scope.get("api_key_hash")
-    if isinstance(key_hash, str) and key_hash:
-        return f"api_key:{key_hash[:16]}"
-    return "browser-session"
-
-
-def _runtime_item_or_404(sess: Session, config_key: str) -> RuntimeConfigItem:
-    item = sess.get(RuntimeConfigItem, config_key)
-    if item is None:
-        raise HTTPException(status_code=404, detail="runtime config not found")
-    return item
-
-
-def _active_runtime_item_or_409(sess: Session, config_key: str) -> RuntimeConfigItem:
-    item = get_item(sess, config_key)
-    if item is None:
-        raise HTTPException(status_code=404, detail="runtime config not found")
-    if item.retired_at is not None:
-        raise HTTPException(
-            status_code=409, detail="runtime config is retired; restore it first"
-        )
-    return item
-
-
-def _validate_secret_name(name: str) -> None:
-    if (
-        not name
-        or len(name) > 128
-        or any(char not in "abcdefghijklmnopqrstuvwxyz0123456789_.-" for char in name)
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="secret name must use lowercase letters, digits, dot, dash, or underscore",
-        )
-
-
-def _published_out(sess: Session, item: RuntimeConfigItem) -> dict[str, Any]:
-    revision = published_revision(sess, item)
-    return {
-        "configKey": item.config_key,
-        "displayName": item.display_name,
-        "publishedVersion": item.published_version,
-        "hasDraft": item.draft_payload is not None,
-        "updatedAt": item.updated_at.isoformat(),
-        "publishedAt": revision.created_at.isoformat() if revision else None,
-        "retiredAt": item.retired_at.isoformat() if item.retired_at else None,
-    }
-
-
-def _detail_out(sess: Session, item: RuntimeConfigItem) -> dict[str, Any]:
-    revision = published_revision(sess, item)
-    return {
-        **_published_out(sess, item),
-        "jsonSchema": item.json_schema,
-        "draftPayload": item.draft_payload,
-        "draftVersion": item.draft_version,
-        "publishedPayload": revision.payload if revision else None,
-    }
-
-
-def _validation_error(
-    exc: ConfigValidationError | KeyError | ValueError,
-) -> HTTPException:
-    return HTTPException(status_code=422, detail=str(exc))
+from ._enum_map import _enum_map_unavailable
+from ._models import (
+    RuntimeCandidatePreview,
+    RuntimeConfigCreate,
+    RuntimeDraftUpdate,
+    RuntimePublish,
+    RuntimeRollback,
+    RuntimeSchemaPreview,
+)
+from ._router import router
+from ._runtime_helpers import (
+    _active_runtime_item_or_409,
+    _detail_out,
+    _published_out,
+    _runtime_actor,
+    _runtime_item_or_404,
+    _validation_error,
+)
 
 
 @router.get("/runtime/items")
@@ -744,111 +534,3 @@ def runtime_config_snapshot(
         content={"items": values},
         headers={"ETag": etag, "Cache-Control": "private, max-age=60"},
     )
-
-
-@router.get("/runtime/secrets")
-def list_runtime_config_secrets(
-    request: Request,
-    sess: Annotated[Session, Depends(get_session)],
-    include_retired: bool = Query(default=False, alias="includeRetired"),
-) -> dict[str, list[dict[str, Any]]]:
-    """List secret metadata; encrypted values are never returned."""
-    require_role_at_least(request, "readwrite")
-    statement = select(RuntimeConfigSecret).order_by(RuntimeConfigSecret.name)
-    if not include_retired:
-        statement = statement.where(RuntimeConfigSecret.retired_at.is_(None))
-    rows = sess.execute(statement).scalars()
-    return {
-        "items": [
-            {
-                "name": row.name,
-                "ref": f"secret://{row.name}",
-                "fingerprint": row.fingerprint,
-                "updatedAt": row.updated_at.isoformat(),
-                "retiredAt": row.retired_at.isoformat() if row.retired_at else None,
-            }
-            for row in rows
-        ]
-    }
-
-
-@router.put("/runtime/secrets/{name}")
-def save_runtime_config_secret(
-    name: str,
-    body: RuntimeSecretUpsert,
-    request: Request,
-    sess: Annotated[Session, Depends(get_session)],
-) -> dict[str, str]:
-    require_role_at_least(request, "readwrite")
-    require_cookie_csrf(request)
-    _validate_secret_name(name)
-    try:
-        row = upsert_secret(sess, name=name, value=body.value)
-    except RetiredSecretError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    sess.commit()
-    return {
-        "name": row.name,
-        "ref": f"secret://{row.name}",
-        "fingerprint": row.fingerprint,
-    }
-
-
-@router.post("/runtime/secrets/{name}/retire")
-def retire_runtime_config_secret(
-    name: str,
-    request: Request,
-    sess: Annotated[Session, Depends(get_session)],
-) -> dict[str, str]:
-    """Retire an unreferenced secret; history remains encrypted and intact."""
-    require_role_at_least(request, "readwrite")
-    require_cookie_csrf(request)
-    _validate_secret_name(name)
-    # Kept FOR UPDATE on purpose: this lock pairs with the publish-side
-    # lock_referenced_secrets — together they prevent a config revision being
-    # published that references a secret retired in the same instant. That
-    # cross-row check-then-act pair cannot be expressed optimistically.
-    row = sess.execute(
-        select(RuntimeConfigSecret)
-        .where(RuntimeConfigSecret.name == name)
-        .with_for_update()
-    ).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(status_code=404, detail="runtime config secret not found")
-    if row.retired_at is None and secret_is_referenced_by_active_config(sess, name):
-        raise HTTPException(
-            status_code=409, detail="secret is referenced by an active config or draft"
-        )
-    if row.retired_at is None:
-        row.retired_at = datetime.now(UTC)
-        row.retired_by = _runtime_actor(request)
-        sess.commit()
-    return {"name": row.name, "status": "retired"}
-
-
-@router.post("/runtime/secrets/{name}/restore")
-def restore_runtime_config_secret(
-    name: str,
-    request: Request,
-    sess: Annotated[Session, Depends(get_session)],
-) -> dict[str, str]:
-    require_role_at_least(request, "readwrite")
-    require_cookie_csrf(request)
-    _validate_secret_name(name)
-    exists = sess.execute(
-        select(RuntimeConfigSecret.name).where(RuntimeConfigSecret.name == name)
-    ).scalar_one_or_none()
-    if exists is None:
-        raise HTTPException(status_code=404, detail="runtime config secret not found")
-    # Optimistic CAS: restore only while still retired; a concurrent restore
-    # already produced the same active state (replaces the former row lock).
-    sess.execute(
-        update(RuntimeConfigSecret)
-        .where(
-            RuntimeConfigSecret.name == name,
-            RuntimeConfigSecret.retired_at.is_not(None),
-        )
-        .values(retired_at=None, retired_by=None)
-    )
-    sess.commit()
-    return {"name": name, "status": "active"}
