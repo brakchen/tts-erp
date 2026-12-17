@@ -62,8 +62,9 @@ def _freeze(monkeypatch, moment: datetime) -> None:
 
 def _engine_only(monkeypatch) -> None:
     """Treat the pre-aggregation tables as unavailable: the reader falls back."""
-    monkeypatch.setattr(cockpit_mod, "_preagg_table_ready", lambda session: False)
-    monkeypatch.setattr(cockpit_mod, "_spu_preagg_table_ready", lambda session: False)
+    # 拆分后读路径在 _aggregation 模块内直接引用就绪检查，patch 到实际调用点。
+    monkeypatch.setattr(cockpit_mod._aggregation, "_preagg_table_ready", lambda session: False)
+    monkeypatch.setattr(cockpit_mod._aggregation, "_spu_preagg_table_ready", lambda session: False)
 
 
 def _seed_order_at(
