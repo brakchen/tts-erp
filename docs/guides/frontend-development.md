@@ -148,7 +148,7 @@
 
 写操作的一次性结果反馈统一使用 `frontend/src/shared/operation-toast.ts` 的 `useOperationToast()`。成功 `success` 短时展示（4 秒），失败 `failure` 保留更久（6 秒），结果不确定（可能已生效、需要人工核对）时传 `uncertain` 不自动消失。流程阻断类提示用 `warning`。同一组件的新反馈会替换上一条，组件卸载时关闭未消失的反馈。
 
-经营驾驶舱的预测批次、广告采集、覆盖率和部分汇总说明共用「预测与广告更新情况」Toast，10 秒自动关闭，不在正文重复渲染。所有条目继续直接消费 `business.sources` 与 `forecast_quality`，不得另造采集状态。
+经营驾驶舱的预测批次、广告采集、覆盖率和部分汇总说明共用「预测与广告更新情况」Toast，10 秒自动关闭，不在正文重复渲染。店铺对比的逐行预测质量收在预测净利数值旁的可聚焦图标中，悬停/聚焦 Tooltip、点击弹窗展示同一 `forecast_quality` 文案。所有条目继续直接消费 `business.sources` 与 `forecast_quality`，不得另造采集状态。
 
 冷却中、校验未通过等持续性状态使用不自动消失的 Toast（`timeout: 0`），状态解除时在 effect cleanup 中关闭。写请求等待时也可用 `pending()`（带加载指示，请求结束后调用返回的关闭句柄）。表单字段校验提醒走 toast，字段仅保留标红。测试渲染页面组件时需自行挂 `<Toast.Provider />`（页面自身不挂，由 AppShell 挂），并在 `afterEach` 调 `toastQueue.clear()`（`destroy()` 只暂停计时器，toast 会泄漏到后续测试），参照 manual-costs 的测试写法。
 

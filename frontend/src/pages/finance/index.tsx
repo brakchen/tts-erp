@@ -1,6 +1,7 @@
 import { pushPageEntry } from '../../app/router';
 import { ReadToast } from '../../shared/read-toast';
 import { openDatePicker } from '../../shared/date-input';
+import { reportingDate, shiftDay } from '../../shared/reporting-time';
 import { Picker, Toggle } from './Views';
 import { Button, Input, Drawer } from '@heroui/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -26,6 +27,19 @@ const names: Query = {
   PAYMENT: '实际打款币',
   SETTLEMENT: '结算币',
 };
+function shortcutRanges(today: string): [string, string, string][] {
+  const yesterday = shiftDay(today, -1);
+  const monthStart = today.slice(0, 8) + '01';
+  const lastMonthEnd = shiftDay(monthStart, -1);
+  return [
+    ['昨日', yesterday, yesterday],
+    ['近7天', shiftDay(today, -6), today],
+    ['近30天', shiftDay(today, -29), today],
+    ['本月', monthStart, today],
+    ['上月', lastMonthEnd.slice(0, 8) + '01', lastMonthEnd],
+    ['全部', '', ''],
+  ];
+}
 function Pager({
   list,
   cursors,
@@ -113,14 +127,19 @@ function Center({
   saved?: Screen;
   save: (s: Screen) => void;
 }) {
-  const initial: Query = {
-    start: shift(b.today, -7),
-    end: shift(b.today, -1),
-    currency: b.currencies.includes('VND') ? 'VND' : b.currencies[0],
-    shop_pk: '',
-  };
+  const today = reportingDate(new Date());
   const [screen, set] = useState<Screen>(
-    saved || { tab: 'overview', range: initial, filters: {}, cursors: [] },
+    () => saved || {
+      tab: 'overview',
+      range: {
+        start: shiftDay(today, -6),
+        end: today,
+        currency: b.currencies.includes('VND') ? 'VND' : b.currencies[0],
+        shop_pk: '',
+      },
+      filters: {},
+      cursors: [],
+    },
   );
   const { tab, range, filters, cursors } = screen;
   const [draft, edit] = useState(range),
@@ -292,8 +311,7 @@ function Center({
         : tab === 'overview'
           ? '付款日 / 出账日'
           : '出账日';
-  const first = b.today.slice(0, 8) + '01',
-    last = shift(first, -1);
+  const shortcuts = shortcutRanges(today);
   const reload = () => {
     if (stack.length) history.go(-stack.length);
     refresh();
@@ -365,21 +383,18 @@ function Center({
         <Button type="submit" size="sm">
           查询
         </Button>
-        {[
-          ['昨日', initial.end, initial.end],
-          ['近7天', initial.start, initial.end],
-          ['近30天', shift(b.today, -30), initial.end],
-          ['本月', first, b.today],
-          ['上月', last.slice(0, 8) + '01', last],
-          ['全部', '', ''],
-        ].map(([name, start, end]) => (
+        {shortcuts.map(([name, start, end]) => (
           <Button
             type="button"
             size="sm"
             key={name}
             aria-pressed={draft.start === start && draft.end === end}
             variant={draft.start === start && draft.end === end ? 'secondary' : 'ghost'}
-            onPress={() => pickRange(start, end)}
+            onPress={() => {
+              const current = shortcutRanges(reportingDate(new Date())).find(([key]) => key === name);
+              const [, nextStart, nextEnd] = current ?? [name, start, end];
+              pickRange(nextStart, nextEnd);
+            }}
           >
             {name}
           </Button>
@@ -400,7 +415,7 @@ function Center({
         )}
         {data && <FxInfo meta={data.meta} />}
         人民币 CNY · {dateTitle} {range.start ? range.start + ' — ' + range.end : '全部日期'}{' '}
-        {range.end === b.today ? '进行中' : ''}
+        {range.end === today ? '进行中' : ''}
         {data && data.meta.coverage !== 'NO_ROWS' && (
           <span>
             {data.meta.coverage === 'PARTIAL' ? '仅展示已采集范围' : '已观察到数据'} · 店铺{' '}

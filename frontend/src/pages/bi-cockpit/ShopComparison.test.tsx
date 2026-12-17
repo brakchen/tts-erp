@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Toast, toastQueue } from '@heroui/react';
 import ShopComparison from './ShopComparison';
@@ -129,20 +130,39 @@ it('renders a read-only table without selection, deltas or extra requests', asyn
   expect(fetchMock.mock.calls[0]?.[0]).toContain('period=week');
 });
 
-it('shows server coverage including cancellations and keeps a partially valued profit visible', async () => {
+it('keeps forecast coverage in a compact hover icon instead of expanding table rows', async () => {
   const rows = [
     { ...matrix.rows[2], forecast_quality: { total_count: 8, covered_count: 5, estimated_count: 2, missing_count: 1, coverage_rate: '0.6250' } },
     { ...matrix.rows[1], forecast_quality: { total_count: 1, covered_count: 0, estimated_count: 0, missing_count: 1, coverage_rate: '0' } },
+    { ...matrix.rows[2], shopPk: 11, name: '6店-TEST', forecast_quality: { total_count: 5, covered_count: 5, estimated_count: 0, missing_count: 0, coverage_rate: '1' } },
   ];
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ rows }))));
   renderComparison();
+  const user = userEvent.setup();
   const table = await screen.findByRole('table');
   const partial = within(table).getByRole('row', { name: /5店-TEST/ });
   expect(within(partial).getByText('127.25')).toBeVisible();
-  expect(within(partial).getByText('覆盖 62.50% · 补估 2 单')).toBeVisible();
-  expect(within(partial).getByText('部分汇总 · 1 单未计入')).toBeVisible();
-  expect(within(partial).getByText(/5\/8 单，含取消/)).toBeVisible();
-  expect(within(table).getByText('无法估值 · 1 单未计入')).toBeVisible();
+  // 覆盖文案默认不铺在单元格里。
+  expect(screen.queryByText('覆盖 62.50% · 补估 2 单')).toBeNull();
+  expect(screen.queryByText('部分汇总 · 1 单未计入')).toBeNull();
+  const partialHint = within(partial).getByRole('button', { name: /预测净利覆盖情况/ });
+  expect(partialHint).toHaveAccessibleName(/覆盖 62\.50%（5\/8 单，含取消）.*覆盖 62\.50% · 补估 2 单.*部分汇总 · 1 单未计入/);
+  expect(partialHint).toHaveClass('text-danger');
+  const unvalued = within(table).getByRole('row', { name: /3店-TEST/ });
+  expect(within(unvalued).getByRole('button', { name: /无法估值 · 1 单未计入/ })).toHaveClass('text-danger');
+  const complete = within(table).getByRole('row', { name: /6店-TEST/ });
+  expect(within(complete).getByRole('button', { name: /覆盖 100\.00%（5\/5 单，含取消）/ })).toHaveClass('text-muted');
+
+  await user.hover(document.body);
+  await user.hover(partialHint);
+  const tip = await screen.findByRole('tooltip');
+  expect(tip).toHaveTextContent('覆盖 62.50%（5/8 单，含取消）');
+  expect(tip).toHaveTextContent('覆盖 62.50% · 补估 2 单');
+  expect(tip).toHaveTextContent('部分汇总 · 1 单未计入');
+  expect(tip).toHaveTextContent('缺失订单不计入');
+
+  await user.click(partialHint);
+  expect(await screen.findByRole('dialog')).toHaveTextContent('部分汇总 · 1 单未计入');
 });
 
 it('requests the custom range instead of the preset when range is set', async () => {

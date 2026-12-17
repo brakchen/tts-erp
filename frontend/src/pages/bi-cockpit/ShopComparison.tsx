@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { toast } from '@heroui/react';
+import { Button, Modal, Tooltip, toast } from '@heroui/react';
 import { requestJson } from '../../shared/api/client';
 import { errorCopy } from '../../shared/api/error-copy';
 import { withinRequestLifetime } from '../../shared/api/request-lifetime';
-import { decodeForecastQuality, displayForecastQuality } from '../../shared/forecast-quality';
+import { coverageHint, decodeForecastQuality, displayForecastQuality, type ForecastQuality } from '../../shared/forecast-quality';
 import { ComparisonSkeleton } from './LoadingSkeleton';
 import { forecastProfitNote, formatValue, metrics, valueOf, type Comparison, type ComparisonRow, type Metric, type Period } from './comparison';
 
@@ -15,6 +15,45 @@ function missingDetails(row: ComparisonRow) {
     row.unlinkedLines && `本期有 ${row.unlinkedLines} 条明细未关联商品`,
     row.missingLossQuantities && `本期有 ${row.missingLossQuantities} 条取消全损明细缺少件数`,
   ].filter(Boolean);
+}
+
+function ForecastQualityHint({ quality }: { quality: ForecastQuality }) {
+  const [open, setOpen] = useState(false);
+  const displayed = displayForecastQuality(quality);
+  if (!displayed) return null;
+  const lines = [displayed.detail, [displayed.coverage, displayed.estimated].filter(Boolean).join(' · '), displayed.missing].filter(Boolean);
+  const tone = quality.missing_count > 0 ? 'text-danger' : quality.estimated_count > 0 ? 'text-warning' : 'text-muted';
+  const alert = quality.missing_count > 0 || quality.estimated_count > 0;
+  return <>
+    <Tooltip delay={240} closeDelay={100} isDisabled={open}>
+      <Button size="sm" variant="ghost" className={`h-4 min-w-0 shrink-0 cursor-help items-center justify-center px-0 align-middle ${tone}`}
+        aria-label={`预测净利覆盖情况：${lines.join('；')}`} aria-haspopup="dialog" onPress={() => setOpen(true)}>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+          {alert
+            ? <><path d="M8 2.3 14.3 13H1.7L8 2.3Z" strokeLinejoin="round" /><path d="M8 6.3v3.1M8 11.2v.2" strokeLinecap="round" /></>
+            : <><circle cx="8" cy="8" r="6" /><path d="M8 7.2v3.3M8 5.2v.2" strokeLinecap="round" /></>}
+        </svg>
+      </Button>
+      <Tooltip.Content placement="top" className="max-w-[min(20rem,calc(100vw-32px))] px-3 py-2 text-sm leading-relaxed whitespace-normal">
+        <div className="grid gap-1 text-left">
+          <span>{displayed.detail}</span>
+          <span>{[displayed.coverage, displayed.estimated].filter(Boolean).join(' · ')}</span>
+          {displayed.missing && <span className="font-semibold text-danger">{displayed.missing}</span>}
+          <span className="text-muted">{coverageHint}</span>
+        </div>
+      </Tooltip.Content>
+    </Tooltip>
+    {open && <Modal.Backdrop isOpen onOpenChange={setOpen}>
+      <Modal.Container><Modal.Dialog>
+        <Modal.CloseTrigger aria-label="关闭预测净利覆盖说明" />
+        <Modal.Header><Modal.Heading>预测净利覆盖情况</Modal.Heading></Modal.Header>
+        <Modal.Body className="space-y-2 text-sm">
+          {lines.map(line => <p key={line} className={line === displayed.missing ? 'font-semibold text-danger' : undefined}>{line}</p>)}
+          <p className="text-muted">{coverageHint}</p>
+        </Modal.Body>
+      </Modal.Dialog></Modal.Container>
+    </Modal.Backdrop>}
+  </>;
 }
 
 interface ShopComparisonProps {
@@ -99,12 +138,11 @@ export function ComparisonTable({ data, shopPk, loading, failed, rowCount = 4 }:
               <th scope="row" className="sticky left-0 z-10 max-w-36 truncate bg-surface px-2 text-left" aria-label={row.name}>{row.name}</th>
               {columns.map(k => {
                 const n = valueOf(row.current[k]);
-                const quality = k === 'forecast' ? displayForecastQuality(row.forecast_quality) : undefined;
                 return <td key={k} className="px-2 py-0.5 leading-tight">
-                  <span className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
-                  {quality && <span className="block text-xs font-normal text-muted">{quality.detail}</span>}
-                  {quality && <span className="block text-xs font-normal text-muted">{[quality.coverage, quality.estimated].filter(Boolean).join(' · ')}</span>}
-                  {quality?.missing && <span className="block text-xs font-semibold text-danger">{quality.missing}</span>}
+                  <span className="inline-flex items-center justify-center gap-1 align-middle">
+                    <span className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>
+                    {k === 'forecast' && row.forecast_quality && <ForecastQualityHint quality={row.forecast_quality} />}
+                  </span>
                 </td>;
               })}</tr>)}</tbody>
           </table>
