@@ -6506,7 +6506,7 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
-| source | string enum[media, spu] | 否 | default='media' |
+| source | string const='media' | 否 | default='media' |
 | assetId | string | 是 | pattern='^[1-9][0-9]*$' |
 | skuId | string | 是 | minLength=1, maxLength=120 |
 | style | string | 是 | minLength=1, maxLength=120 |

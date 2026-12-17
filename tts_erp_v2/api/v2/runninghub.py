@@ -157,7 +157,7 @@ class TemplateIn(Input):
 
 
 class ImageIn(Input):
-    source: Literal["media", "spu"] = "media"
+    source: Literal["media"] = "media"
     assetId: str = Field(pattern=r"^[1-9][0-9]*$")
     skuId: str = Field(min_length=1, max_length=120)
     style: str = Field(min_length=1, max_length=120)

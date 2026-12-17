@@ -32,7 +32,9 @@ def archive_path(inputs: dict) -> str:
     style, sku, human = (
         component(inputs[k]) for k in ("style", "skuLabel", "humanName")
     )
-    template = inputs.get("archiveTemplateName", inputs["templateName"])
+    # The planner always writes archiveTemplateName. Historical jobs keep their
+    # frozen inputs["archivePath"] and are never re-derived through this helper.
+    template = inputs["archiveTemplateName"]
     return f"成果/{style}/模板{template}/{human}/{sku}/{style}_{sku}_{human}_{template}{inputs['clip']:02d}.mp4"
 
 

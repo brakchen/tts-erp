@@ -249,6 +249,11 @@ def test_offline_486_jobs_81_groups_and_variants(setup):
             parent = row["inputs"]["archivePath"].rsplit("/", 1)[0]
             groups.setdefault(parent, []).append(row["inputs"]["clip"])
         assert len(groups) == 81
+        assert {parent.split("/")[2] for parent in groups} == {
+            "模板A-v1",
+            "模板B-v1",
+            "模板C-v1",
+        }
         assert all(sorted(clips) == list(range(1, 7)) for clips in groups.values())
         with pytest.raises(PlanError, match="COLLISION"):
             build_plan(session, [images[0], images[0]], ids)
@@ -417,6 +422,9 @@ def test_dry_run_full_chain_archives_six_originals_and_zip_plan(
         )
         assert all(j.status == "SUCCEEDED" for j in jobs)
         assert len({archive_path(j.inputs) for j in jobs}) == 6
+        assert {j.inputs["archiveTemplateName"] for j in jobs} == {"A-v1"}
+        assert all(archive_path(j.inputs) == j.inputs["archivePath"] for j in jobs)
+        assert all("/模板A-v1/" in j.inputs["archivePath"] for j in jobs)
         for job in jobs:
             artifacts = list(
                 session.scalars(
@@ -538,6 +546,26 @@ def test_api_roles_idempotency_resolve_retry_and_export(
         "/v2/runninghub/config", json={"apiKey": "TEST_never_echo_this"}
     )
     assert rejected.status_code == 422 and "TEST_never_echo_this" not in rejected.text
+    assert (
+        client.post(
+            "/v2/runninghub/plan",
+            json={
+                "images": [{**setup["image"], "source": "spu"}],
+                "templateIds": [setup["template"]],
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/v2/runninghub/plan",
+            json={
+                "images": [{**setup["image"], "source": "media"}],
+                "templateIds": [setup["template"]],
+            },
+        ).status_code
+        == 200
+    )
     body = {
         "images": [setup["image"]],
         "templateIds": [setup["template"]],
