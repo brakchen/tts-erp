@@ -14,6 +14,8 @@
 
 每次完整抓取账单后按店铺和编号串行发布，最新摘要相同则跳过，交易减少则拒绝发布。金额独立于付款编号写入。失败以 FINANCE_SNAPSHOT_DEFERRED 记入 integration.sync_issues，需检查后重新抓取对应账单。并行模式会暂存单张账单的完整分页数据，启用前关注最大账单和 worker 内存。
 
+上游可能把同一笔结算用两个账单编号各返回一次。编号首次出现时，若同店已有出账时间、币种和六项金额完全一致的另一张账单，付款编号不冲突（相等或一方为空），且两边都带交易明细时交易编号集合一致，这份数据就写成那张账单的新修订，不再新开账单；只有账单头、没有明细的重复编号不覆盖已存明细。修订摘要不包含账单编号，同一内容换编号重复抓取不会新增修订。旧表 finance.* 同一条账单记录在同一个编号下。2026-12-15/16 的存量重复用 scripts/oneoff_remove_duplicate_statements.py 清理：--dry-run 预览，--confirm 需操作者在环境中设置 ALLOW_PROD_DESTRUCTIVE=1；脚本保留交易明细最多的那张（并列时取最近观测、再取编号较大者），被删账单的付款编号不得与保留账单冲突、交易编号必须是保留账单的子集（finance_next 与旧表分别校验），删除范围仅限 finance_next 与 finance 的重复账单及交易、金额项，integration.raw_records 原文保留。
+
 后端使用 tts_erp_v2.analytics.finance.queries.query(session, report, Scope(shop_pks))。shop_pks 必须来自服务端授权范围，日期左闭右开。payouts 和 payout_check 按付款时间，statements、statement_check、transactions、components 按账单时间，orders 按 ERP 订单时间、付款时间、上游订单创建时间依次取值。as_of 限定已发布版本。订单净额只汇总 SETTLEMENT，按付款状态分列，赔付独立追踪。跨币种不得合计。
 
 同一只读 REPEATABLE READ 事务调用 acceptance.audit(session, shop_pks) 按同截点比对。当前增量路径不负责历史覆盖。核对时要单列仍未核实的历史账单。

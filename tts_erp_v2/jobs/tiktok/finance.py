@@ -1063,14 +1063,22 @@ def _apply_statements(
                 )
                 continue
             unmatched = bool(payment_id and payout_id is None)
+            upstream_id = fields["external_statement_id"]
+            if not unmatched:
+                # One settlement can arrive under a second upstream id; every
+                # write stays on the statement stored under the id seen first.
+                fields["external_statement_id"] = snapshots.canonical_statement_id(
+                    session, account_id, raw_s
+                )
+            if prior_id is not None and fields["external_statement_id"] != upstream_id:
+                # A recheck target under another id cannot reuse that row.
+                prior_id = None
             stmt_id = None if unmatched else prior_id or _save_statement_header(session, fields, raw_s)
         # Statement headers and each transaction (raw + components) are atomic
         # source facts. No business row lock is held across child pagination.
         raw_txns = _walk_pages(
             proxy_call,
-            endpoint=STATEMENT_TRANSACTIONS_TEMPLATE.format(
-                statement_id=fields["external_statement_id"]
-            ),
+            endpoint=STATEMENT_TRANSACTIONS_TEMPLATE.format(statement_id=upstream_id),
             base_body={"page_size": page_size},
             items_key="statement_transactions",
         )
@@ -1113,7 +1121,7 @@ def _apply_statements(
             raw_txns=raw_txns,
             account_id=account_id,
             stmt_id=stmt_id,
-            external_statement_id=fields["external_statement_id"],
+            external_statement_id=upstream_id,
             currency=fields.get("currency"),
             include_components=bool(payment_id),
         )

@@ -1813,9 +1813,9 @@ def test_finance_split_shipping_statements(db_session, promote):
     writer.statement(db_session, shop, dict(split, id="TEST_UNKNOWN", payment_id="TEST_MISSING"), [], now)
     assert reader().listing("statements")["total"] == 4
     assert reader(statement_id="TEST_DETAIL").detail("statement")["item"]["status"] == "PAID"
-    # Multiple possible matches are ambiguous, so preserve every original.
+    # A second upstream id for the same settlement is merged on write.
     writer.statement(db_session, shop, dict(split, id="TEST_AMBIGUOUS"), [], now)
-    assert reader().listing("statements")["total"] == 6
+    assert reader().listing("statements")["total"] == 4
 
 
 @pytest.mark.parametrize("status", ["PAID", "PROCESSING"])
@@ -1842,3 +1842,170 @@ def test_finance_shipping_pair_without_reference(db_session, status):
     assert row["alias_id"] == "TEST_SHIPPING"
     assert row["payment_status"] == status
     assert row["link_state"] == "NO_REFERENCE"
+
+
+def test_finance_reissued_statement_id_updates_one_statement(db_session) -> None:
+    """Upstream listing one settlement under a second statement id.
+
+    2026-12-15/16 regression: the same settlement arrived under two upstream
+    ids; both were stored as separate statements and the finance overview
+    counted the money twice. A payload that matches the stored statement's
+    shop, statement time, currency and money split is a revision of it.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import text
+
+    from tts_erp_v2.analytics.finance.queries import Scope, query
+    from tts_erp_v2.jobs.tiktok import finance_snapshots as writer
+
+    shop = _make_account(db_session).id
+    now = datetime.now(UTC)
+    first = {
+        **_statement_payload("TEST_FIRST_ID"),
+        "currency": "VND",
+        "payment_status": "PROCESSING",
+        "settlement_amount": "25596276",
+        "revenue_amount": "37227955",
+        "fee_amount": "-9892079",
+        "adjustment_amount": "17600",
+        "net_sales_amount": "37227955",
+        "shipping_cost_amount": "-1757200",
+    }
+    tx = _statement_transaction_payload_202309("TEST_TX", settlement_amount="25596276")
+    writer.statement(db_session, shop, first, [tx], now - timedelta(minutes=1))
+    reissued = {**first, "id": "TEST_SECOND_ID", "payment_status": "PAID",
+                "payment_id": "TEST_PAY"}
+    writer.statement(db_session, shop, reissued, [tx], now)
+    writer.statement(db_session, shop, reissued, [tx], now)
+    rows = db_session.execute(
+        text(
+            "SELECT external_statement_id, revision, payment_status, external_payout_id, detail_count "
+            "FROM finance_next.settlement_statements WHERE shop_pk=:pk ORDER BY id"
+        ),
+        {"pk": shop},
+    ).all()
+    assert [row.external_statement_id for row in rows] == ["TEST_FIRST_ID", "TEST_FIRST_ID"]
+    assert [row.revision for row in rows] == [1, 2]
+    assert rows[-1].payment_status == "PAID"
+    assert rows[-1].external_payout_id == "TEST_PAY"
+    assert rows[-1].detail_count == 1
+    scope = Scope((shop,), db_session.scalar(text("SELECT clock_timestamp()")))
+    assert len(list(query(db_session, "statements", scope))) == 1
+
+
+def test_finance_reissued_statement_keeps_details_from_second_id(db_session) -> None:
+    """A header-only first id and a detail-bearing second id are one statement."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import text
+
+    from tts_erp_v2.jobs.tiktok import finance_snapshots as writer
+
+    shop = _make_account(db_session).id
+    now = datetime.now(UTC)
+    header = {
+        **_statement_payload("TEST_FIRST_ID", payment_id="TEST_PAY"),
+        "currency": "VND",
+        "payment_status": "PAID",
+        "settlement_amount": "3181787",
+        "revenue_amount": "4685307",
+        "fee_amount": "-1422520",
+        "adjustment_amount": "0",
+        "net_sales_amount": "4685307",
+        "shipping_cost_amount": "-81000",
+    }
+    writer.statement(db_session, shop, header, [], now - timedelta(minutes=1))
+    reissued = {**header, "id": "TEST_SECOND_ID"}
+    items = [
+        _statement_transaction_payload_202309("TEST_TX_A", settlement_amount="2000000"),
+        _statement_transaction_payload_202309("TEST_TX_B", settlement_amount="1181787"),
+    ]
+    writer.statement(db_session, shop, reissued, items, now)
+    writer.statement(db_session, shop, reissued, items, now)
+    # A later header-only duplicate must keep the details already stored.
+    writer.statement(db_session, shop, {**header, "id": "TEST_SECOND_ID"}, [], now)
+    rows = db_session.execute(
+        text(
+            "SELECT external_statement_id, detail_count FROM finance_next.settlement_statements "
+            "WHERE shop_pk=:pk ORDER BY id"
+        ),
+        {"pk": shop},
+    ).all()
+    assert [row.external_statement_id for row in rows] == ["TEST_FIRST_ID", "TEST_FIRST_ID"]
+    assert [row.detail_count for row in rows] == [0, 2]
+    assert db_session.scalar(
+        text(
+            "SELECT count(*) FROM finance_next.settlement_transactions t "
+            "JOIN finance_next.settlement_statements s ON s.id=t.statement_version_id "
+            "WHERE s.shop_pk=:pk"
+        ),
+        {"pk": shop},
+    ) == 2
+    assert db_session.scalar(
+        text(
+            "SELECT count(*) FROM integration.sync_issues "
+            "WHERE issue_type='FINANCE_SNAPSHOT_DEFERRED' AND external_id='TEST_SECOND_ID'"
+        )
+    ) == 0
+
+
+def test_finance_job_stores_reissued_statement_once(db_session, monkeypatch) -> None:
+    """The job writes one statement (both schemas) for two upstream ids."""
+    from sqlalchemy import text
+
+    from tts_erp_v2.analytics.finance.queries import Scope, query
+
+    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
+    account = _make_account(db_session)
+    bill = {
+        **_statement_payload("TEST_STMT_FIRST", payment_id="PAY_R1"),
+        "payment_status": "PAID",
+        "settlement_amount": "100",
+        "revenue_amount": "120",
+        "fee_amount": "-20",
+        "adjustment_amount": "0",
+        "net_sales_amount": "120",
+        "shipping_cost_amount": "0",
+    }
+    tx = {**_transaction_payload("TEST_TX_R1"), "settlement_amount": "100", "type": "ORDER"}
+    proxy = FakeProxy(
+        payouts_pages=[{"code": 0, "data": {"payments": [_payout_payload("PAY_R1")]}}],
+        statements_pages=[
+            {
+                "code": 0,
+                "data": {
+                    "statements": [bill, {**bill, "id": "TEST_STMT_SECOND"}],
+                    "next_page_token": "",
+                },
+            }
+        ],
+        transactions_pages=[
+            {
+                "code": 0,
+                "data": {"statement_transactions": [tx], "next_page_token": ""},
+            },
+            {
+                "code": 0,
+                "data": {"statement_transactions": [tx], "next_page_token": ""},
+            },
+        ],
+    )
+    invoke_seeded_job(run_with_sync_job,
+        db_session,
+        job_name="tiktok.finance",
+        credential_id=account.credential_id,
+        inner=finance_job.run,
+        inner_kwargs={"proxy_call": proxy, "shop_id": account.shop_id},
+    )
+    assert db_session.scalar(
+        text(
+            "SELECT count(DISTINCT external_statement_id) FROM finance_next.settlement_statements "
+            "WHERE shop_pk=:pk"
+        ),
+        {"pk": account.id},
+    ) == 1
+    assert len(_test_account_statements(db_session, account)) == 1
+    assert len(_test_account_transactions(db_session, account)) == 1
+    scope = Scope((account.id,), db_session.scalar(text("SELECT clock_timestamp()")))
+    assert len(list(query(db_session, "statements", scope))) == 1
