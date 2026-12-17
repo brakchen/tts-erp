@@ -3728,13 +3728,13 @@ Read tag candidates from ready, undeleted assets.
 - 角色：`readwrite`
 - 标签：media
 
-请求体（必填）：`application/json` → `tts_erp_v2__api__v2__media__UploadUrlIn`
+请求体（必填）：`application/json` → `tts_erp_v2__api__v2__media___schemas__UploadUrlIn`
 
 响应：
 
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
-| 201 | Successful Response | `application/json` → `tts_erp_v2__api__v2__media__UploadUrlOut` |
+| 201 | Successful Response | `application/json` → `tts_erp_v2__api__v2__media___schemas__UploadUrlOut` |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 说明：
@@ -3872,7 +3872,7 @@ Reject referenced assets, otherwise delete their metadata and object.
 
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
-| 200 | Successful Response | `application/json` → `tts_erp_v2__api__v2__media__ConfirmOut` |
+| 200 | Successful Response | `application/json` → `tts_erp_v2__api__v2__media___schemas__ConfirmOut` |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 说明：
@@ -7613,7 +7613,7 @@ TikTok shop that can be selected for a per-shop manual run.
 | input | any | 否 | — |
 | ctx | object | 否 | — |
 
-### `tts_erp_v2__api__v2__media__ConfirmOut`
+### `tts_erp_v2__api__v2__media___schemas__ConfirmOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
@@ -7625,7 +7625,7 @@ TikTok shop that can be selected for a per-shop manual run.
 | url | string nullable | 否 | — |
 | url_expires_at | string(date-time) nullable | 否 | — |
 
-### `tts_erp_v2__api__v2__media__UploadUrlIn`
+### `tts_erp_v2__api__v2__media___schemas__UploadUrlIn`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
@@ -7635,7 +7635,7 @@ TikTok shop that can be selected for a per-shop manual run.
 | tags | array<string> | 否 | — |
 | isPortrait | boolean | 否 | default=False |
 
-### `tts_erp_v2__api__v2__media__UploadUrlOut`
+### `tts_erp_v2__api__v2__media___schemas__UploadUrlOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |

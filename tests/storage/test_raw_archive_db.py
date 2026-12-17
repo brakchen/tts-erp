@@ -145,12 +145,14 @@ def test_queue_repairs_failed_pointer_without_second_put(db_session, monkeypatch
 
     from tests.storage.test_raw_archive import FakeStore
     from tts_erp_v2.storage import raw_archive
+    from tts_erp_v2.storage.raw_archive import _archive_tables
     from tts_erp_v2.sync_worker import queue
 
     table = replace(
         ARCHIVE_TABLES["raw_records"], schema="pg_temp", table="test_archive_tick"
     )
-    monkeypatch.setattr(raw_archive, "ARCHIVE_TABLES", {table.key: table})
+    # 归档循环在子模块里读取本模块全局 ARCHIVE_TABLES，patch 必须打在子模块上。
+    monkeypatch.setattr(_archive_tables, "ARCHIVE_TABLES", {table.key: table})
     store = FakeStore()
     monkeypatch.setattr(raw_archive.MinioRawArchiveStore, "from_env", lambda: store)
     monkeypatch.setattr(
