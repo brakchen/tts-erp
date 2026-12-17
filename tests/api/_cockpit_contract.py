@@ -3,19 +3,12 @@
 
 from __future__ import annotations
 
-
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-
-from tests.api.test_frontend_pages import _bootstrap
-from tts_erp_v2.analytics.spu_profitability import (
-    consistent_read_snapshot,
-)
-
 
 from tests.api._cockpit_shared import (
     ROI_FIELDS,
@@ -36,6 +29,10 @@ from tests.api._cockpit_shared import (
     money,
     same_number,
     same_ratio,
+)
+from tests.api.test_frontend_pages import _bootstrap
+from tts_erp_v2.analytics.spu_profitability import (
+    consistent_read_snapshot,
 )
 
 

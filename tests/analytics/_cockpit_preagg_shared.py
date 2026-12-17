@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
@@ -21,7 +20,6 @@ from tests.analytics.test_bi_preagg import (
 from tts_erp_v2.analytics import bi_preagg
 from tts_erp_v2.analytics import cockpit as cockpit_mod
 from tts_erp_v2.analytics.spu_profitability import _snapshot, consistent_read_snapshot
-
 
 pytestmark = [pytest.mark.domain_reporting, pytest.mark.layer_integration]
 

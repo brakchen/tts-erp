@@ -3,15 +3,12 @@
 
 from __future__ import annotations
 
-
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-
-
 
 from tests.api._cockpit_shared import _seed_cancelled_full_loss
 

@@ -3,17 +3,10 @@
 
 from __future__ import annotations
 
-
 from decimal import Decimal
 
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session
-
-from tests.analytics.test_bi_preagg import (
-    _seed_ad,
-    _seed_spu,
-)
-
 
 from tests.analytics._cockpit_preagg_shared import (
     DAY_A,
@@ -29,6 +22,10 @@ from tests.analytics._cockpit_preagg_shared import (
     _seed_order_at,
 )
 from tests.analytics._cockpit_preagg_shop import _seed_single_order
+from tests.analytics.test_bi_preagg import (
+    _seed_ad,
+    _seed_spu,
+)
 
 
 def test_spu_preagg_falls_back_when_the_scope_table_has_a_hole(

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from contextlib import nullcontext
 from datetime import date
 from decimal import Decimal
@@ -12,6 +11,17 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from tests.analytics.test_forecast_settlement import _tx
+from tests.api._cockpit_model_profit_shared import (
+    BEFORE,
+    DAY,
+    MIDNIGHT,
+    _ad,
+    _check_both,
+    _order,
+    _predict,
+    _quality,
+    _store,
+)
 from tests.api.test_bi_cockpit import _seed_cancelled_full_loss
 from tests.api.test_outstanding_profit import CUT, HOUR, NOW, _observe, _run
 from tts_erp_v2.analytics import cockpit, shop_comparison, spu_profitability
@@ -24,19 +34,6 @@ from tts_erp_v2.db.models.fulfillment import Shipment, TrackingEvent
 from tts_erp_v2.db.models.procurement import ManualProductCost
 from tts_erp_v2.db.models.profit_forecast import (
     ProfitForecastOutcome,
-)
-
-
-from tests.api._cockpit_model_profit_shared import (
-    BEFORE,
-    DAY,
-    MIDNIGHT,
-    _ad,
-    _check_both,
-    _order,
-    _predict,
-    _quality,
-    _store,
 )
 
 

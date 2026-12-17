@@ -3,20 +3,11 @@
 
 from __future__ import annotations
 
-
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
-
-from tests.analytics.test_bi_preagg import (
-    _seed_ad,
-    _seed_spu,
-)
-from tts_erp_v2.analytics import bi_preagg
-from tts_erp_v2.analytics import cockpit as cockpit_mod
-
 
 from tests.analytics._cockpit_preagg_shared import (
     DAY_A,
@@ -36,6 +27,12 @@ from tests.analytics._cockpit_preagg_shared import (
     _stored_day,
     _stored_shop_day,
 )
+from tests.analytics.test_bi_preagg import (
+    _seed_ad,
+    _seed_spu,
+)
+from tts_erp_v2.analytics import bi_preagg
+from tts_erp_v2.analytics import cockpit as cockpit_mod
 
 
 def test_preagg_recent_days_advance_at_vietnam_midnight() -> None:

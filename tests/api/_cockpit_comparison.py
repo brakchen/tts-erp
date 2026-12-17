@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -11,11 +10,6 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-
-from tts_erp_v2.analytics.spu_profitability import (
-    consistent_read_snapshot,
-)
-
 
 from tests.api._cockpit_shared import (
     SELLER,
@@ -25,6 +19,9 @@ from tests.api._cockpit_shared import (
     _seed_order,
     _seed_spu,
     money,
+)
+from tts_erp_v2.analytics.spu_profitability import (
+    consistent_read_snapshot,
 )
 
 

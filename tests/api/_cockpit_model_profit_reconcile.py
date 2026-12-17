@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from contextlib import nullcontext
 from datetime import timedelta
 from decimal import Decimal
@@ -11,13 +10,6 @@ from decimal import Decimal
 import pytest
 
 from tests.analytics.test_forecast_settlement import _tx
-from tests.api.test_outstanding_profit import CUT, HOUR, NOW, _observe, _run
-from tts_erp_v2.analytics import cockpit, spu_profitability
-from tts_erp_v2.analytics.forecast_audit import settlement
-from tts_erp_v2.analytics.forecast_audit.pricing import Prices
-from tts_erp_v2.db.models.procurement import ManualProductCost
-
-
 from tests.api._cockpit_model_profit_shared import (
     BEFORE,
     DAY,
@@ -29,6 +21,11 @@ from tests.api._cockpit_model_profit_shared import (
     _quality,
     _store,
 )
+from tests.api.test_outstanding_profit import CUT, HOUR, NOW, _observe, _run
+from tts_erp_v2.analytics import cockpit, spu_profitability
+from tts_erp_v2.analytics.forecast_audit import settlement
+from tts_erp_v2.analytics.forecast_audit.pricing import Prices
+from tts_erp_v2.db.models.procurement import ManualProductCost
 
 
 def test_latest_official_orders_and_actuals_reconcile_across_shops_and_days(

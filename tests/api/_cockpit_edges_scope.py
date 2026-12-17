@@ -3,23 +3,12 @@
 
 from __future__ import annotations
 
-
-
 import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tests.api import test_bi_cockpit_business_results as ledger
 from tests.api import test_spu_roi_api as seeds
-from tts_erp_v2.analytics.spu_profitability import (
-    ProfitScope,
-    consistent_read_snapshot,
-    read_daily_profit_and_roi_in_snapshot,
-    read_shop_daily_scope_counts_in_snapshot,
-    read_spu_daily_facts_in_snapshot,
-)
-
-
 from tests.api._cockpit_edges_shared import (
     DAY,
     NEXT,
@@ -29,6 +18,13 @@ from tests.api._cockpit_edges_shared import (
     _read,
     _response,
     _seed_two_days,
+)
+from tts_erp_v2.analytics.spu_profitability import (
+    ProfitScope,
+    consistent_read_snapshot,
+    read_daily_profit_and_roi_in_snapshot,
+    read_shop_daily_scope_counts_in_snapshot,
+    read_spu_daily_facts_in_snapshot,
 )
 
 

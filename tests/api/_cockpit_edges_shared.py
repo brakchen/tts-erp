@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from collections.abc import Iterator
 from datetime import date, datetime
 from typing import Any
@@ -14,7 +13,6 @@ from sqlalchemy.orm import Session
 
 from tests.api import test_bi_cockpit_business_results as ledger
 from tts_erp_v2.analytics import bi_preagg
-
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 

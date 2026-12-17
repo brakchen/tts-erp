@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from datetime import UTC, date, datetime
 
 import pytest
@@ -12,9 +11,6 @@ from sqlalchemy.orm import Session
 
 from tests.api import test_bi_cockpit_business_results as ledger
 from tests.api import test_spu_roi_api as seeds
-from tests.api.test_spu_roi_fee_rate import _seed_estimate
-
-
 from tests.api._cockpit_edges_shared import (
     DAY,
     _fx,
@@ -23,6 +19,7 @@ from tests.api._cockpit_edges_shared import (
     _response,
     _unavailable_forecast,
 )
+from tests.api.test_spu_roi_fee_rate import _seed_estimate
 
 
 def test_fx_change_preserves_stored_daily_components_and_revalues_window_totals(

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -20,7 +19,6 @@ from tts_erp_v2.analytics.spu_profitability import (
     read_overview_in_snapshot,
 )
 from tts_erp_v2.db.models import ChannelAccount
-
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 

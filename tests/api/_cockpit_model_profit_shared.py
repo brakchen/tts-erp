@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from contextlib import nullcontext
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -26,7 +25,6 @@ from tts_erp_v2.db.models.fx import ExchangeRate, ExchangeRateSnapshot
 from tts_erp_v2.db.models.profit_forecast import (
     ProfitForecastOrder,
 )
-
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 
