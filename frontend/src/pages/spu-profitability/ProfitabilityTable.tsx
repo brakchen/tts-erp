@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Checkbox, Table, Tooltip } from '@heroui/react';
+import { TableLayout, Virtualizer } from 'react-aria-components/Virtualizer';
 import { useOperationToast } from '../../shared/operation-toast';
 import { displayForecastQuality } from '../../shared/forecast-quality';
 import { optionalRecord, text, type ProfitRow, type RecordValue } from './contracts';
@@ -170,20 +171,31 @@ export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, 
     }
   }
   const visible = useMemo(() => visibleColumns(modelProfit, prices), [modelProfit, prices]);
+  const host = useRef<HTMLDivElement>(null);
+  const [productWidth, setProductWidth] = useState(280);
+  useEffect(() => {
+    const element = host.current!;
+    const resize = () => setProductWidth(element.clientWidth < 600 ? Math.max(100, Math.min(160, element.clientWidth - 156)) : 280);
+    const observer = new ResizeObserver(resize); observer.observe(element); resize();
+    return () => observer.disconnect();
+  }, []);
   const stableToggle = useMemo(() => toggle ? (id: string, active: boolean, shopPk?: string) => latest.current.toggle!(id, active, shopPk) : undefined, [toggle !== undefined]);
   const stableZoom = useMemo(() => (url: string) => latest.current.onZoom(url), []);
   return useMemo(() => <Table variant="secondary" className="erp-table">
-    <Table.ScrollContainer id="rows" className="erp-table-scroll erp-profit-grid" role="region" aria-label="商品明细表格滚动区域" tabIndex={0}>
+    <Table.ScrollContainer ref={host} id="rows" className="erp-table-scroll erp-profit-grid" role="region" aria-label="商品明细表格滚动区域" tabIndex={0}>
+      <Virtualizer layout={TableLayout} layoutOptions={{ rowHeight: productWidth < 280 ? 134 : 112, headingHeight: 64 }}>
       <Table.Content aria-label="SPU 盈利明细表" className="erp-table-content w-full"
+        style={{ maxHeight: 'min(72vh, 880px)', overflow: 'auto', scrollPaddingTop: 64 }}
+        onScroll={event => event.currentTarget.style.setProperty('--spu-scroll-x', `${event.currentTarget.scrollLeft}px`)}
         sortDescriptor={{ column: sort, direction: order === 'asc' ? 'ascending' : 'descending' }}
         onSortChange={({ column, direction }) => latest.current.onSort(String(column), direction === 'ascending' ? 'asc' : 'desc')}>
         <Table.Header className="erp-table-head">
-          <Table.Column id="pick" className="erp-table-column erp-profit-pick">
+          <Table.Column id="pick" width={44} className="erp-table-column erp-profit-pick">
             <SelectionHeader ids={ids} store={selection} onChange={next => ids.forEach(id => { if (selection.has(id) !== next) updateSelection(id, next); })} />
           </Table.Column>
-          <Table.Column id="spu_id" isRowHeader className="erp-table-column erp-profit-frozen">商品</Table.Column>
+          <Table.Column id="spu_id" width={productWidth} isRowHeader className="erp-table-column erp-profit-frozen">商品</Table.Column>
           {visible.map(({ field, title, sortKey }) =>
-            <Table.Column key={field} id={sortKey} data-field={field} allowsSorting className="erp-table-column">
+            <Table.Column key={field} id={sortKey} width={modelProfit && field === 'net_profit' ? 152 : 96} data-field={field} allowsSorting className="erp-table-column">
               {({ sortDirection }) => {
                 const hint = modelProfit && field === 'net_profit'
                   ? optionalRecord(meta.reportScope).kind === 'focused' ? '按整单分摊贡献，仅扣该商品广告费' : modelProfitHint
@@ -196,7 +208,7 @@ export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, 
             </Table.Column>)}
         </Table.Header>
         <Table.Body className="erp-table-body" items={rows} dependencies={[visible, showShops, modelProfit, meta, stableToggle, saving, denied, onZoom]}>
-          {row => <Table.Row key={row.spu_pk} id={row.spu_pk} className="erp-table-row" onClickCapture={event => {
+          {row => <Table.Row key={row.spu_pk} id={row.spu_pk} className="erp-table-row" style={{ width: 'inherit', height: 'inherit' }} onClickCapture={event => {
             shiftClick.current = event.shiftKey;
             if (!event.shiftKey || (event.target instanceof Element && event.target.closest('.erp-profit-pick'))) return;
             event.preventDefault(); event.stopPropagation(); changeRowSelection(row.spu_id, true);
@@ -208,6 +220,7 @@ export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, 
           </Table.Row>}
         </Table.Body>
       </Table.Content>
+      </Virtualizer>
     </Table.ScrollContainer>
-  </Table>, [rows, sort, order, visible, showShops, modelProfit, meta, stableToggle, saving, denied, stableZoom, selection]);
+  </Table>, [rows, sort, order, visible, showShops, modelProfit, meta, stableToggle, saving, denied, stableZoom, selection, productWidth]);
 }
