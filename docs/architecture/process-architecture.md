@@ -8,7 +8,7 @@
 - **生产 API `tts-erp.service`** 在生产机（`85.189.59.112`）使用系统级 systemd，从 `/opt/tts-erp` 运行。
 - **生产 Sync Worker `tts-erp-sync.service`** 在生产机使用独立系统级单元，从
   `/opt/tts-erp-sync/releases/<sha>` 运行 APScheduler。它与 API 共享数据存储，分别发布和回退。
-- **生产 PostgreSQL** 使用云实例。HP desk 承载 MinIO、frpc 和本地测试库。该机旧 API、Sync Worker 与手工视频发布 Worker 均已停用。回退目标见[部署手册](../ops/tts-erp.md)。
+- **生产 PostgreSQL 与 MinIO** 使用云实例。MinIO 与 PostgreSQL 同机，浏览器经生产机 `/minio/` 访问。回退目标见[部署手册](../ops/tts-erp.md)。
 
 - **RunningHub Worker** 由 `tts_erp_v2.runninghub.worker` 提供，按实际部署独立安装。
   它复用 PostgreSQL 和 MinIO，按凭据限制在途任务，优先恢复已受理的任务。见 [RunningHub](../api/runninghub.md)。

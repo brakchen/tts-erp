@@ -2,7 +2,7 @@
 
 > 范围包括 2026-11-03 的首版以及后续的操作流程调整。
 > 范围：在 tts-erp 内新增一个**全局**媒体资产库（图片 / 视频）与**数字人**（人设档案容器）。
-> 上游依赖：MinIO 对象存储（已部署，`docker` 容器 `minio`，127.0.0.1:9000）。
+> 上游依赖：MinIO 对象存储（生产运行在云主机 `tts-erp-minio` 容器，浏览器经生产机 `/minio/` 代理；本地开发使用本机实例）。
 
 ## 1. 目标与边界
 
@@ -209,10 +209,11 @@ bash scripts/test_baseline.sh --scope auto \
 - **新建 bucket**（一次性，加法操作）：
 
   ```bash
-  docker exec minio mc mb --ignore-existing local/tts-erp-media
+  # 在 MinIO 服务端执行（alias 和 bucket 名按实际部署替换）
+  mc mb --ignore-existing <alias>/tts-erp-media
   ```
 
-- **nginx 上传上限**：`~/setup/nginx/conf.d/services.conf` 的 `location /minio/` 段 `client_max_body_size` 从 `10m` 提到 `500m`（否则 200 MiB 视频会被 413 拒），然后 `nginx -t` + reload。
+- **nginx 上传上限**：生产机 Nginx 对 `/minio/` 的 `client_max_body_size` 需允许 200 MiB 视频（建议 `500m`，否则会被 413 拒），修改后执行 `nginx -t` + reload。
 - **生产迁移与重启由部署流水线执行**：正向部署且 `alembic/versions` 有变化时，`prod_deploy.sh` 在重启服务前自动 `alembic upgrade head`（失败即中止不重启）；回滚部署不跑迁移、不做 downgrade。agent 不得手动执行生产迁移。
 
 ## 9. 测试

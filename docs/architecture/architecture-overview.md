@@ -16,7 +16,7 @@ MinIO 和 Fernet。生产 API 与 Sync Worker 由系统级 systemd 单元运行�
 - FastAPI 提供 React 应用入口、业务查询、插件写入与受权限约束的管理操作。Nginx 分发生产前端资源。入口与授权见[页面索引](../guides/current-pages.md)。
 - Sync Worker 同步 TikTok Shop 交易与妙手采购，处理汇率、费率、预测与图片镜像。[进程架构](process-architecture.md)区分排队任务和直接执行路径。
 - Chrome 插件接入广告、订单、1688 和拦截数据。售后跟进写 ERP，采购退款核对读取 1688 数据。财务中心查版本化账单，经营分析按业务口径计算盈利。
-- 生产 PostgreSQL 在云端，MinIO 在 HP desk。每日发布由设备领取执行，换装生成与通知各有独立消费者。部署状态看[运维手册](../ops/tts-erp.md)。
+- 生产 PostgreSQL 和 MinIO 都在云主机。每日发布由设备领取执行，换装生成与通知各有独立消费者。部署状态看[运维手册](../ops/tts-erp.md)。
 
 **TikTok Open API 调用**由同步 job、只读透传 API 和 OAuth 流程发起。签名和客户端实现位于
 `tts_erp_v2/proxy/tts_shop`，凭证由 `tts_erp_v2/proxy/token_service.py` 管理。
