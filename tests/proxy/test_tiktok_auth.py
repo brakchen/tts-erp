@@ -9,7 +9,7 @@ Contract
 * Returns ``{"access_token": ..., "refresh_token": ...,
   "expires_at": <utc datetime>}`` on success.
 * Raises :class:`tts_erp_v2.proxy.errors.ProxyError` on
-  non-zero ``code`` / network errors / missing env config.
+  non-zero ``code`` / network errors / missing App credentials.
 * :func:`build_token_registry()` returns a refresher registry that
   wires TikTok refresh into :func:`refresh_if_needed` and yields a
   no-op refresher for ``"miaoshou"`` (the Miaoshou refresh path is
@@ -30,6 +30,7 @@ from typing import Any
 import pytest
 
 from tests._job_invocation import credential_snapshot
+from tts_erp_v2.proxy.token_service import TikTokAppCredentials
 
 # Constants for credential field names — pulled out so ruff's S105
 # false-positive (triggered on the literal substrings "access_token" /
@@ -86,16 +87,32 @@ class _FakeConn:
 
 
 @pytest.fixture()
-def app_creds(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Ensure TIKTOK_APP_KEY / TIKTOK_APP_SECRET / TIKTOK_AUTH_HOST are set."""
-    monkeypatch.setenv("TIKTOK_SERVICE_ID", "TEST_AUTH_SERVICE")
-    monkeypatch.setenv("TIKTOK_APP_KEY", "test_app_key_xyz")
-    monkeypatch.setenv("TIKTOK_APP_SECRET", "test_app_secret_xyz")
-    monkeypatch.setenv("TIKTOK_AUTH_HOST", "https://auth.example.test")
+def app_creds() -> TikTokAppCredentials:
+    """Explicit shop App pair (no environment fallback)."""
+    return TikTokAppCredentials(
+        service_id="TEST_AUTH_SERVICE",
+        app_key="test_app_key_xyz",
+        app_secret="test_app_secret_xyz",
+        source="test",
+    )
+
+
+def _patch_conn(monkeypatch: pytest.MonkeyPatch, fake: _FakeConn) -> list[str]:
+    """Install the fake HTTPS connection and record the requested host."""
+    from tts_erp_v2.proxy import tiktok_auth
+
+    hosts: list[str] = []
+
+    def factory(host: str, *args: Any, **kwargs: Any) -> _FakeConn:
+        hosts.append(host)
+        return fake
+
+    monkeypatch.setattr(tiktok_auth.http.client, "HTTPSConnection", factory)
+    return hosts
 
 
 def test_refresh_tiktok_token_success(
-    monkeypatch: pytest.MonkeyPatch, app_creds: None
+    monkeypatch: pytest.MonkeyPatch, app_creds: TikTokAppCredentials
 ) -> None:
     """Successful refresh → returns parsed new tokens + expires_at."""
     from tts_erp_v2.proxy import tiktok_auth
@@ -114,12 +131,12 @@ def test_refresh_tiktok_token_success(
         },
     }
     fake = _FakeConn(status=200, body=response_body)
-    monkeypatch.setattr(
-        tiktok_auth.http.client, "HTTPSConnection", lambda *a, **kw: fake
-    )
+    hosts = _patch_conn(monkeypatch, fake)
 
     rt_value = "current_rt_abc"
-    out = tiktok_auth.refresh_tiktok_token(refresh_token=rt_value)
+    out = tiktok_auth.refresh_tiktok_token(
+        refresh_token=rt_value, app_credentials=app_creds
+    )
 
     assert out[AT_KEY] == "new_at_xyz"
     assert out[RT_KEY] == "new_rt_xyz"
@@ -130,6 +147,7 @@ def test_refresh_tiktok_token_success(
     assert 7100 <= delta <= 7300
 
     # Verify the request shape.
+    assert hosts == ["auth.tiktok-shops.com"]
     assert len(fake.calls) == 1
     call = fake.calls[0]
     assert call["method"] == "GET"
@@ -141,7 +159,7 @@ def test_refresh_tiktok_token_success(
 
 
 def test_refresh_tiktok_token_non_zero_code_raises(
-    monkeypatch: pytest.MonkeyPatch, app_creds: None
+    monkeypatch: pytest.MonkeyPatch, app_creds: TikTokAppCredentials
 ) -> None:
     """TikTok returns code != 0 → raise a typed ProxyError carrying the message."""
     from tts_erp_v2.proxy import tiktok_auth
@@ -155,19 +173,19 @@ def test_refresh_tiktok_token_non_zero_code_raises(
             "data": None,
         },
     )
-    monkeypatch.setattr(
-        tiktok_auth.http.client, "HTTPSConnection", lambda *a, **kw: fake
-    )
+    _patch_conn(monkeypatch, fake)
 
     rt_value = "bad_rt"
     with pytest.raises(UpstreamHttpError) as ei:
-        tiktok_auth.refresh_tiktok_token(refresh_token=rt_value)
+        tiktok_auth.refresh_tiktok_token(
+            refresh_token=rt_value, app_credentials=app_creds
+        )
     assert "98001004" in str(ei.value)
     assert "invalid refresh_token" in str(ei.value)
 
 
 def test_refresh_tiktok_token_http_error_raises(
-    monkeypatch: pytest.MonkeyPatch, app_creds: None
+    monkeypatch: pytest.MonkeyPatch, app_creds: TikTokAppCredentials
 ) -> None:
     """HTTP 500 from upstream → raise UpstreamHttpError."""
     from tts_erp_v2.proxy import tiktok_auth
@@ -177,43 +195,50 @@ def test_refresh_tiktok_token_http_error_raises(
         status=500,
         body={"code": 500, "message": "internal error"},
     )
-    monkeypatch.setattr(
-        tiktok_auth.http.client, "HTTPSConnection", lambda *a, **kw: fake
-    )
+    _patch_conn(monkeypatch, fake)
 
     rt_value = "rt"
     with pytest.raises(UpstreamHttpError) as ei:
-        tiktok_auth.refresh_tiktok_token(refresh_token=rt_value)
+        tiktok_auth.refresh_tiktok_token(
+            refresh_token=rt_value, app_credentials=app_creds
+        )
     assert ei.value.status_code == 500
 
 
-def test_refresh_tiktok_token_missing_app_key_raises(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """No TIKTOK_APP_KEY / TIKTOK_APP_SECRET → SigningError, not silent fail."""
+def test_refresh_tiktok_token_missing_app_key_raises() -> None:
+    """Empty App Key / App Secret → SigningError, not silent fail."""
     from tts_erp_v2.proxy import tiktok_auth
     from tts_erp_v2.proxy.errors import SigningError
 
-    monkeypatch.delenv("TIKTOK_APP_KEY", raising=False)
-    monkeypatch.delenv("TIKTOK_APP_SECRET", raising=False)
-
+    incomplete = TikTokAppCredentials(
+        service_id="TEST_AUTH_SERVICE",
+        app_key="",
+        app_secret="",
+        source="test",
+    )
     rt_value = "rt"
     with pytest.raises(SigningError) as ei:
-        tiktok_auth.refresh_tiktok_token(refresh_token=rt_value)
-    assert "TIKTOK_APP_KEY" in str(ei.value)
+        tiktok_auth.refresh_tiktok_token(
+            refresh_token=rt_value, app_credentials=incomplete
+        )
+    assert "App Key" in str(ei.value)
 
 
 def test_refresh_tiktok_token_rejects_non_http_scheme(
-    monkeypatch: pytest.MonkeyPatch, app_creds: None
+    monkeypatch: pytest.MonkeyPatch, app_creds: TikTokAppCredentials
 ) -> None:
-    """If TIKTOK_AUTH_HOST is set to file:// or similar → refuse, don't fetch."""
+    """A non-http(s) token host → refuse, don't fetch."""
     from tts_erp_v2.proxy import tiktok_auth
     from tts_erp_v2.proxy.errors import SigningError
 
-    monkeypatch.setenv("TIKTOK_AUTH_HOST", "file:///etc/passwd")
+    monkeypatch.setattr(
+        tiktok_auth, "DEFAULT_TIKTOK_AUTH_HOST", "file:///etc/passwd"
+    )
     rt_value = "rt"
     with pytest.raises(SigningError) as ei:
-        tiktok_auth.refresh_tiktok_token(refresh_token=rt_value)
+        tiktok_auth.refresh_tiktok_token(
+            refresh_token=rt_value, app_credentials=app_creds
+        )
     assert "scheme" in str(ei.value).lower()
 
 
@@ -247,7 +272,7 @@ def test_build_token_registry_miaoshou_returns_noop() -> None:
 
 
 def test_build_token_registry_tiktok_invokes_refresh(
-    monkeypatch: pytest.MonkeyPatch, app_creds: None, fernet_key: str
+    monkeypatch: pytest.MonkeyPatch, fernet_key: str
 ) -> None:
     """The TikTok branch of the registry actually calls our HTTP refresher.
 

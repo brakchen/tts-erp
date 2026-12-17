@@ -360,9 +360,9 @@ def test_get_product_502_transient_error(api_client, readonly_key, proxy_stub):
 
 
 def test_get_product_500_signing_error(api_client, readonly_key, proxy_stub):
-    """TIKTOK_APP_KEY / TIKTOK_APP_SECRET not configured → our config error."""
+    """The shop's App Key / App Secret configuration is missing → our config error."""
     proxy_stub.side_effect = SigningError(
-        "TIKTOK_APP_KEY / TIKTOK_APP_SECRET not configured"
+        "This shop's App configuration is incomplete"
     )
 
     r = api_client.get(

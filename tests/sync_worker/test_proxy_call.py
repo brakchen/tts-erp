@@ -167,14 +167,6 @@ def fake_client(monkeypatch: pytest.MonkeyPatch) -> _CaptureClient:
     return cap
 
 
-@pytest.fixture()
-def env_setup(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Provide TIKTOK_APP_KEY / TIKTOK_APP_SECRET so build_proxy_call doesn't raise."""
-    monkeypatch.setenv("TIKTOK_SERVICE_ID", "TEST_PROXY_SERVICE")
-    monkeypatch.setenv("TIKTOK_APP_KEY", "test_app_key_xyz")
-    monkeypatch.setenv("TIKTOK_APP_SECRET", "test_app_secret_xyz")
-
-
 # ─── GET lifts ALL body keys to query ───────────────────────────────
 
 
@@ -191,7 +183,6 @@ def test_client_cache_changes_when_app_secret_rotates() -> None:
 
 def test_build_proxy_call_uses_token_bound_service_app_pair(
     db_session,
-    env_setup: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from tts_erp_v2.proxy.token_service import (
@@ -241,10 +232,11 @@ def test_build_proxy_call_uses_token_bound_service_app_pair(
 
     assert captured["app_key"] == "TEST_DATABASE_APP_KEY"
     assert captured["app_secret"] == "TEST_DATABASE_APP_SECRET"
+    assert captured["api_host"] == "https://open-api.tiktokglobalshop.com"
 
 
 def test_get_lifts_all_body_keys_to_query(
-    db_session, env_setup: None, fake_client: _CaptureClient
+    db_session, fake_client: _CaptureClient
 ) -> None:
     """Every body key in a GET request must end up in extra_params
     (i.e. the query string). This is the fix for the finance 24× bug:
@@ -290,7 +282,7 @@ def test_get_lifts_all_body_keys_to_query(
 
 
 def test_post_keeps_whitelist_keys_in_query_rest_in_body(
-    db_session, env_setup: None, fake_client: _CaptureClient
+    db_session, fake_client: _CaptureClient
 ) -> None:
     """POST keeps the legacy whitelist behaviour: page_size/sort_*/page_token
     go to query, everything else stays in body. This is unchanged.
@@ -335,7 +327,6 @@ def test_post_keeps_whitelist_keys_in_query_rest_in_body(
 
 def test_reactive_refresh_on_401_retries_once(
     db_session,
-    env_setup: None,
     fake_client: _CaptureClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -400,7 +391,6 @@ def test_reactive_refresh_on_401_retries_once(
 
 def test_reactive_refresh_on_401_no_infinite_loop(
     db_session,
-    env_setup: None,
     fake_client: _CaptureClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -452,7 +442,6 @@ def test_reactive_refresh_on_401_no_infinite_loop(
 
 def test_reactive_refresh_failure_propagates(
     db_session,
-    env_setup: None,
     fake_client: _CaptureClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -485,7 +474,6 @@ def test_reactive_refresh_failure_propagates(
 
 def test_non_auth_error_not_retried(
     db_session,
-    env_setup: None,
     fake_client: _CaptureClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

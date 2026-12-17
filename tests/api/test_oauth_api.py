@@ -68,14 +68,6 @@ def _grant_payload() -> dict[str, Any]:
     }
 
 
-@pytest.fixture()
-def app_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Conflicting global defaults must never replace a target shop's own App."""
-    monkeypatch.setenv("TIKTOK_SERVICE_ID", "test_service_api_1")
-    monkeypatch.setenv("TIKTOK_APP_KEY", "test_app_key_api")
-    monkeypatch.setenv("TIKTOK_APP_SECRET", "test_app_secret_api")
-
-
 @dataclass(frozen=True, slots=True)
 class OAuthTarget:
     shop_pk: int
@@ -106,7 +98,7 @@ def _create_target(
 
 
 @pytest.fixture()
-def target_shop(db_engine, app_env: None) -> OAuthTarget:
+def target_shop(db_engine) -> OAuthTarget:
     """A registered TEST_ target with its own real token_service App owner."""
     return _create_target(db_engine)
 
@@ -189,10 +181,8 @@ def test_authorize_returns_link(
 
 def test_authorize_missing_target_service_id_is_422(
     api_client, readwrite_key, target_shop: OAuthTarget, db_engine,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An existing target without Service ID is a 422 configuration error."""
-    monkeypatch.delenv("TIKTOK_SERVICE_ID", raising=False)
     with Session(db_engine) as session:
         account = session.get(ChannelAccount, target_shop.shop_pk)
         assert account is not None
@@ -204,7 +194,7 @@ def test_authorize_missing_target_service_id_is_422(
     assert "service id" in r.json()["detail"].lower()
 
 
-def test_authorize_uses_target_app_ignoring_global_service_override(
+def test_authorize_uses_target_app_ignoring_other_shop_and_query_override(
     api_client, readwrite_key, target_shop: OAuthTarget, db_session, db_engine,
 ) -> None:
     """Another shop's App and an extra service_id query cannot choose the App."""
@@ -219,7 +209,6 @@ def test_authorize_uses_target_app_ignoring_global_service_override(
     assert body["service_id"] == target_shop.service_id
     assert parse_qs(urlparse(body["authorize_url"]).query)["service_id"] == [target_shop.service_id]
     assert other.service_id not in body["authorize_url"]
-    assert "test_service_api_1" not in body["authorize_url"]
     state = _state_from_url(body["authorize_url"])
     row = db_session.execute(select(OAuthState).where(
         OAuthState.state_hash == _state_hash(state))).scalar_one()
@@ -247,7 +236,7 @@ def test_callback_is_public() -> None:
 
 
 def test_callback_denied_reports_auth_denied(
-    api_client, admin_key, app_env: None
+    api_client, admin_key
 ) -> None:
     """Seller rejecting at the consent screen → TikTok redirects with
     error=auth_denied and no code → we report it, never 401."""
@@ -259,7 +248,7 @@ def test_callback_denied_reports_auth_denied(
 
 
 def test_callback_forged_state_fails_closed(
-    api_client, app_env: None, fake_exchange: dict[str, Any]
+    api_client, fake_exchange: dict[str, Any]
 ) -> None:
     """A state we never issued → 400 state_invalid; nothing bootstrapped."""
     r = api_client.get(
@@ -382,7 +371,7 @@ def test_callback_reusing_state_is_rejected(
     assert "auth_code_seen" not in fake_exchange
 
 
-def test_callback_html_default_render(api_client, app_env: None) -> None:
+def test_callback_html_default_render(api_client) -> None:
     """Without format=json the callback returns an HTML page for the
     seller's browser — still error-classified, no 401."""
     r = api_client.get(CALLBACK)  # no code → 400 HTML page
@@ -413,7 +402,7 @@ def test_onboard_page_redirects_browser_to_login() -> None:
 
 
 def test_onboard_page_readonly_can_view(
-    api_client, readonly_key, app_env: None
+    api_client, readonly_key
 ) -> None:
     """The console shell is readonly-viewable; a readonly key can load
     the page (button click will be gated server-side at the JSON
@@ -431,7 +420,7 @@ def test_onboard_page_readonly_can_view(
 
 
 
-def test_onboard_page_admin_same_shell(api_client, admin_key, app_env: None) -> None:
+def test_onboard_page_admin_same_shell(api_client, admin_key) -> None:
     """Admin gets the identical shell (the JSON authorize endpoint sits
     one notch lower in role now — readwrite — but the document is the
     same; gating happens on click, not in the HTML itself)."""

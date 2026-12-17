@@ -100,14 +100,6 @@ class _FakeCtx:
         monkeypatch.setattr(flow, "fetch_authorized_shops", _fake_shops)
 
 
-@pytest.fixture(autouse=True)
-def app_credentials_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Unrelated global defaults must not replace the selected shop App."""
-    monkeypatch.setenv("TIKTOK_SERVICE_ID", TEST_SERVICE_ID)
-    monkeypatch.setenv("TIKTOK_APP_KEY", TEST_APP_KEY)
-    monkeypatch.setenv("TIKTOK_APP_SECRET", TEST_APP_SECRET)
-
-
 @pytest.fixture()
 def fake_exchange(monkeypatch: pytest.MonkeyPatch) -> _FakeCtx:
     """Stub the two upstream calls (token/get + authorized shops)."""

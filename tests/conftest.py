@@ -79,19 +79,15 @@ _load_env()
 #   but only when those directories are *collected* — running a
 #   selection such as ``pytest tests/api/...`` leaves the key unset,
 #   which is why the failure set drifted with the selection.
-# - ``TIKTOK_SERVICE_ID``: oauth authorize needs it to build the link,
-#   and the env-fallback app pair below only applies to that exact id.
-# - ``TIKTOK_APP_KEY`` / ``TIKTOK_APP_SECRET``: the authorize 200 path
-#   resolves an App pair for the env service_id (DB pair wins otherwise).
+#
+# TikTok service_id / App Key / App Secret are resolved per shop (explicit
+# fixtures or DB rows), so the suite no longer supplies TIKTOK_* defaults.
 #
 # ``setdefault`` keeps real values winning: ``.env`` (loaded above) or
 # an explicitly exported variable still overrides these, so the main
 # checkout's behaviour is unchanged.
 _TEST_ENV_DEFAULTS = {
     "TTS_ERP_FERNET_KEY": "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
-    "TIKTOK_SERVICE_ID": "test_service_api_1",
-    "TIKTOK_APP_KEY": "test_app_key_api",
-    "TIKTOK_APP_SECRET": "test_app_secret_api",
 }
 for _k, _v in _TEST_ENV_DEFAULTS.items():
     os.environ.setdefault(_k, _v)
