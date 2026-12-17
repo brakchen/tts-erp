@@ -197,8 +197,8 @@ class Reader:
             self.scope.as_of,
             q.get("lo"),
             q.get("hi"),
-            payout_id=q.get("payout_id"),
-            statement_id=q.get("statement_id"),
+            payout_id=q.get("payout_id") if q["resource"] == kind else None,
+            statement_id=q.get("statement_id") if q["resource"] == kind else None,
         )
         sql, bindings = records(window, kind)
         p = q | bindings

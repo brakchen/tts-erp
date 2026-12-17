@@ -1606,17 +1606,17 @@ def test_finance_center_parent_scopes(db_session):
     payout = listing("statements", payout_id="TEST_PAY_A")
     assert payout.metadata()[0]["bills"] == 2
     assert payout.listing("statements")["total"] == 2
-    assert payout.listing("transactions")["total"] == 2
-    assert payout.listing("orders")["total"] == 2
-    components = payout.listing("components")
+    assert listing("transactions", payout_id="TEST_PAY_A").listing("transactions")["total"] == 2
+    assert listing("orders", payout_id="TEST_PAY_A").listing("orders")["total"] == 2
+    components = listing("components", payout_id="TEST_PAY_A").listing("components")
     settlement = next(row for row in components["totals"] if row["code"] == "SETTLEMENT")
     assert settlement["paid"] == "300.0000"
 
     statement = listing("transactions", statement_id="TEST_SCOPE_B1")
     assert statement.metadata()[0]["bills"] == 1
     assert statement.listing("transactions")["total"] == 1
-    assert statement.listing("orders")["total"] == 1
-    components = statement.listing("components")
+    assert listing("orders", statement_id="TEST_SCOPE_B1").listing("orders")["total"] == 1
+    components = listing("components", statement_id="TEST_SCOPE_B1").listing("components")
     settlement = next(row for row in components["totals"] if row["code"] == "SETTLEMENT")
     assert settlement["paid"] == "200.0000"
 
