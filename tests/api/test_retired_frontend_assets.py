@@ -34,7 +34,10 @@ AD_DAILY_PY = REPO / "tts_erp_v2" / "api" / "v2" / "ad_daily.py"
 # ``console.js`` stays on purpose: it is mounted as a public static asset on
 # ``app.py`` (not a page asset) and ``tests/api/test_manual_costs_page_v2.py``
 # asserts against its source. It is not a per-page asset.
-KEPT_JS = frozenset({"console.js"})
+# ``console-render.js`` is the 2026-12-18 lossless-split companion of
+# ``console.js`` (same public asset, split so no script exceeds 800 lines),
+# not a per-page asset either.
+KEPT_JS = frozenset({"console.js", "console-render.js"})
 
 
 def test_no_page_template_may_reappear():
