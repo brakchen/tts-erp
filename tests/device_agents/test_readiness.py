@@ -29,7 +29,7 @@ def seed_ready(db_session: Session, monkeypatch):
     db = db_session
     now = datetime.now(UTC)
     monkeypatch.setattr(
-        "tts_erp_v2.publishing.daily.service.database_now", lambda _: now
+        "tts_erp_v2.publishing.daily._service_bindings.database_now", lambda _: now
     )
     shop = db.scalar(
         text(
