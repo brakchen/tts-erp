@@ -23,6 +23,12 @@ from sqlalchemy.orm import sessionmaker
 
 from tests.support.runninghub_workflow import graph
 from tts_erp_v2.api.v2 import runninghub as api
+from tts_erp_v2.api.v2.runninghub import (
+    _account_routes,
+    _batch_routes,
+    _output_routes,
+    _runtime,
+)
 from tts_erp_v2.db.models.media import (
     DigitalHuman,
     DigitalHumanAsset,
@@ -61,6 +67,16 @@ from tts_erp_v2.runninghub.workflow import (
 )
 
 pytestmark = [pytest.mark.domain_api]
+
+
+def _patch_get_store(monkeypatch, store) -> None:
+    """把 get_store 打到实际读取它的子模块（门面重导出不保 monkeypatch）。"""
+
+    def fake_store():
+        return store
+
+    for module in (_runtime, _account_routes, _batch_routes, _output_routes):
+        monkeypatch.setattr(module, "get_store", fake_store)
 
 
 @pytest.fixture()
@@ -439,7 +455,7 @@ def test_dry_run_full_chain_archives_six_originals_and_zip_plan(
                 media_store.root / final.object_key
             ).read_bytes() == b"TEST_original_video"
 
-    monkeypatch.setattr(api, "get_store", lambda: media_store)
+    _patch_get_store(monkeypatch, media_store)
     with setup["sessions"]() as session:
         response = api.export(setup["batch"], session)
         with zipfile.ZipFile(response.path) as exported:
@@ -505,7 +521,7 @@ def test_artifact_caption_upload_confirm_and_readback(readwrite_key, setup, memo
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    monkeypatch.setattr(api, "get_store", lambda: memory_store)
+    _patch_get_store(monkeypatch, memory_store)
     client = TestClient(app, headers={"Authorization": f"Bearer {readwrite_key}"})
     content = b"WEBVTT\n\n00:00.000 --> 00:01.000\nTEST artifact caption"
     body = {"sizeBytes": len(content), "language": "zh-CN"}
@@ -532,7 +548,7 @@ def test_api_roles_idempotency_resolve_retry_and_export(
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    monkeypatch.setattr(api, "get_store", lambda: memory_store)
+    _patch_get_store(monkeypatch, memory_store)
     client = TestClient(app, headers={"Authorization": f"Bearer {readwrite_key}"})
     rejected = client.put(
         "/v2/runninghub/config", json={"apiKey": "TEST_never_echo_this"}
@@ -881,7 +897,7 @@ def test_first_clip_batch_uses_frozen_template_through_resume_and_zip(
     monkeypatch,
     clip_count,
 ):
-    monkeypatch.setattr(api, "get_store", lambda: media_store)
+    _patch_get_store(monkeypatch, media_store)
     prefix = "/v2/runninghub"
     client = runninghub_api
     sessions = setup["sessions"]
