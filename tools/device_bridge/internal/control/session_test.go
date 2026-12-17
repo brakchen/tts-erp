@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -139,6 +140,18 @@ func TestWakeAndroid(t *testing.T) {
 		if ok := <-done; !ok {
 			t.Fatal("wrong wake command")
 		}
+	}
+}
+
+func TestScrcpyRootCommand(t *testing.T) {
+	path := "/data/local/tmp/tts-01234567.jar"
+	plain := scrcpyCommand(path, "01234567", false)
+	if plain != "shell:CLASSPATH="+path+" app_process / com.genymobile.scrcpy.Server "+Version+" scid=01234567 tunnel_forward=true audio=false control=true clipboard_autosync=false video_codec=h264 max_size=1024 video_bit_rate=4000000 send_device_meta=false send_codec_meta=false send_frame_meta=true send_dummy_byte=true" {
+		t.Fatal(plain)
+	}
+	root := scrcpyCommand(path, "01234567", true)
+	if root != "shell:su -c '"+strings.TrimPrefix(plain, "shell:")+"'" {
+		t.Fatal(root)
 	}
 }
 

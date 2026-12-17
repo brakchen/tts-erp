@@ -156,6 +156,14 @@ func (t transport) wake(ctx context.Context) error {
 	return nil
 }
 
+func scrcpyCommand(path, id string, root bool) string {
+	cmd := "CLASSPATH=" + path + " app_process / com.genymobile.scrcpy.Server " + Version + " scid=" + id + " tunnel_forward=true audio=false control=true clipboard_autosync=false video_codec=h264 max_size=1024 video_bit_rate=4000000 send_device_meta=false send_codec_meta=false send_frame_meta=true send_dummy_byte=true"
+	if root {
+		return "shell:su -c '" + cmd + "'"
+	}
+	return "shell:" + cmd
+}
+
 type Session struct {
 	inputState
 	video, input, process net.Conn
@@ -215,7 +223,7 @@ func Open(parent context.Context, port int, serial string, targets map[string]st
 	if e != nil {
 		return nil, e
 	}
-	_ = t.wake(ctx)
+	root := t.wake(ctx) == nil
 	exe, e := os.Executable()
 	if e != nil {
 		return nil, errTarget
@@ -232,8 +240,7 @@ func Open(parent context.Context, port int, serial string, targets map[string]st
 	if e = t.push(ctx, path, jar); e != nil {
 		return nil, e
 	}
-	cmd := "shell:CLASSPATH=" + path + " app_process / com.genymobile.scrcpy.Server " + Version + " scid=" + id + " tunnel_forward=true audio=false control=true clipboard_autosync=false video_codec=h264 max_size=1024 video_bit_rate=4000000 send_device_meta=false send_codec_meta=false send_frame_meta=true send_dummy_byte=true"
-	proc, e := t.open(ctx, cmd)
+	proc, e := t.open(ctx, scrcpyCommand(path, id, root))
 	if e != nil {
 		return nil, e
 	}
