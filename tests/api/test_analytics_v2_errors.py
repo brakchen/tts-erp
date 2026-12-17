@@ -45,7 +45,7 @@ _BATCHES = "/v2/analytics/sync/dumps"
 # 2026-09-05 reorg:ad_audit_log 表 drop,无需 cleanup fixture。
 # 保留 autouse 占位（若未来需要 DB 隔离,在此实现）。
 @pytest.fixture(autouse=True)
-def _no_db_cleanup_needed():  # noqa: D401 — intentional no-op for reorg transition
+def _no_db_cleanup_needed():
     """2026-09-05 reorg 前用此位清 ``analytics.ad_audit_log`` 的 TEST_ 行；
     表已 drop,fixture 改为 no-op,保留 autouse 是为后续扩展留挂点。"""
     yield
@@ -165,7 +165,7 @@ def test_unsupported_protocol_version_logs_to_stderr(api_client, readwrite_key, 
 
 def test_oversized_body_logs_to_stderr(api_client, readwrite_key, capsys, monkeypatch):
     """413 PAYLOAD_TOO_LARGE goes through the same diagnostic path."""
-    monkeypatch.setattr("tts_erp_v2.api.v2.analytics.MAX_BODY_BYTES", 64)
+    monkeypatch.setattr("tts_erp_v2.api.v2.analytics._dumps.MAX_BODY_BYTES", 64)
     r = api_client.post(
         _BATCHES,
         content=b'{"protocolVersion": 2, "scope": {}, "records": ["' + b"x" * 64,

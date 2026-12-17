@@ -119,8 +119,8 @@ extend-select = ["DTZ", "FA"]
 "tts_erp_v2/api/v2/intercept.py" = ["B008", "BLE001"]
 # Same reason: the Chrome-extension ingest handlers keep legacy
 # ``Query(...)/Depends(...)`` defaults. New modules use ``Annotated``; this
-# file is only linted when it is touched.
-"tts_erp_v2/api/v2/analytics.py" = ["B008"]
+# package is only linted when its files are touched (原 analytics.py 拆分后豁免路径改为包内通配)。
+"tts_erp_v2/api/v2/analytics/*.py" = ["B008"]
 # 1688 mtop 解析器:上游 payload 结构不符时抛 ValueError 是模块既有契约
 # (三个 parse_* 的 docstring 明写「结构不符抛 ValueError」,调用方 intake.py 与
 # tests/plugin/alibaba/test_parser.py 都按 ValueError 捕获)。TRY004 要求改成
