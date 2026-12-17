@@ -21,18 +21,25 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-_CONSOLE_JS = (
+_CONSOLE_JS_DIR = (
     Path(__file__).resolve().parents[2]
     / "tts_erp_v2"
     / "static"
     / "js"
-    / "console.js"
 )
+# 2026-12-18: console.js 无损拆分为 console.js（核心）+ console-render.js
+# （行渲染），两份脚本共享 window.TTSConsole，都挂在同一 public static
+# mount 上。下面的 source-level 断言描述的是拆分前的完整源码语义，所以
+# 这里读取全部拆分文件再断言（只改取数方式，断言不变）。
+_CONSOLE_JS_PARTS = ("console.js", "console-render.js")
 
 
 def _console_js() -> str:
-    """Read the still-mounted console asset."""
-    return _CONSOLE_JS.read_text(encoding="utf-8")
+    """Read the still-mounted console asset (all lossless split parts)."""
+    return "\n".join(
+        (_CONSOLE_JS_DIR / name).read_text(encoding="utf-8")
+        for name in _CONSOLE_JS_PARTS
+    )
 
 
 def test_manual_costs_page_v2_returns_200_html(api_client, readonly_key):
