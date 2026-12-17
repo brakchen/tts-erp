@@ -18,7 +18,7 @@ it('formats server rates, ROI estimates and status flags', async () => {
     ad_system_breakeven_roi: i === 0 ? '1.50' : null, ad_system_breakeven_roi_status: 'estimated_known_costs',
   }));
   const { container } = render(<ProfitabilityTable {...props} rows={rows} meta={{ presentation: { default_cost_alert_message: 'TEST_cost' } }} />);
-  expect([...container.querySelectorAll('tbody [data-field="effective_order_rate"]')].map(el => el.textContent)).toEqual(['59.73%', '0.00%', '100.00%', '—']);
+  expect([...container.querySelectorAll('[role="gridcell"][data-field="effective_order_rate"]')].map(el => el.textContent)).toEqual(['59.73%', '0.00%', '100.00%', '—']);
   expect(screen.getAllByText('已上架')).toHaveLength(4);
   expect(screen.getByText('投广中')).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: '查看缺成本口径，缺成本' }));
@@ -87,7 +87,7 @@ it('toggles all six price columns and uses API keys for keyboard sorting', async
   view.rerender(<ProfitabilityTable {...props} rows={rows} prices />);
   expect(screen.getAllByRole('columnheader')).toHaveLength(20);
   expect(screen.getByText(/≈32/)).toBeVisible();
-  const header = screen.getByText('采购价平均值').closest('th')!;
+  const header = screen.getByText('采购价平均值').closest<HTMLElement>('[role="columnheader"]')!;
   header.focus();
   await userEvent.keyboard('{Enter}');
   expect(props.onSort).toHaveBeenCalledWith('purchasePriceMean', 'asc');
