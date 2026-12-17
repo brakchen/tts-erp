@@ -155,13 +155,6 @@ def key_prefix(plaintext_key: str) -> str:
     return hashlib.sha256(plaintext_key.encode()).hexdigest()[:12]
 
 
-# Backwards-compat alias for the name used by tts_erp_v2.api.v2.auth
-# before the helper moved here. Kept so any third-party reader of
-# the auth module that imported _key_prefix still resolves; the
-# login handler itself has been updated to use the new public name.
-_key_prefix = key_prefix
-
-
 class AccessLogMiddleware:
     """One-line structured access log per HTTP request.
 
