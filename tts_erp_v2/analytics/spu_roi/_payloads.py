@@ -632,5 +632,3 @@ def _overview_payload(
         "totals": totals,
         "meta": meta,
     }
-
-
