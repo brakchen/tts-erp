@@ -49,7 +49,7 @@ def parse_order_response(
 
     for order in main_orders:
         if not isinstance(order, dict):
-            raise ValueError("order response data.main_orders items must be objects")
+            raise ValueError("order response data.main_orders items must be objects")  # noqa: TRY004 - 上游 payload 结构不符时抛 ValueError 是模块既有契约,调用方按 ValueError 捕获
         order_id = str(order.get("main_order_id", ""))
         if not order_id:
             raise ValueError(
@@ -184,11 +184,11 @@ def parse_logistics_response(
         raise ValueError("logistics response missing data.package_list")
     package_list = data["package_list"]
     if not isinstance(package_list, list):
-        raise ValueError("logistics response data.package_list must be a list")
+        raise ValueError("logistics response data.package_list must be a list")  # noqa: TRY004 - 上游 payload 结构不符时抛 ValueError 是模块既有契约,调用方按 ValueError 捕获
 
     for pkg in package_list:
         if not isinstance(pkg, dict):
-            raise ValueError(
+            raise ValueError(  # noqa: TRY004 - 上游 payload 结构不符时抛 ValueError 是模块既有契约,调用方按 ValueError 捕获
                 "logistics response data.package_list items must be objects"
             )
         package_id = str(pkg.get("package_id", ""))

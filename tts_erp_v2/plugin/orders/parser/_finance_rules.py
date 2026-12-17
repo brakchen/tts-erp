@@ -45,7 +45,7 @@ def parse_statement_list_response(
 
     for record in statement_records:
         if not isinstance(record, dict):
-            raise ValueError(
+            raise ValueError(  # noqa: TRY004 - 上游 payload 结构不符时抛 ValueError 是模块既有契约,调用方按 ValueError 捕获
                 "statement response data.statement_records items must be objects"
             )
         statement_id = str(record.get("statement_id", ""))
@@ -114,7 +114,7 @@ def parse_statement_transaction_response(
         raise ValueError("statement transaction response missing data.sku_record")
     sku_record = data["sku_record"]
     if not isinstance(sku_record, dict):
-        raise ValueError(
+        raise ValueError(  # noqa: TRY004 - 上游 payload 结构不符时抛 ValueError 是模块既有契约,调用方按 ValueError 捕获
             "statement transaction response data.sku_record must be an object"
         )
 
@@ -235,7 +235,7 @@ def parse_after_sales_response(
 
     for c in cancellations:
         if not isinstance(c, dict):
-            raise ValueError(
+            raise ValueError(  # noqa: TRY004 - 上游 payload 结构不符时抛 ValueError 是模块既有契约,调用方按 ValueError 捕获
                 "after-sales response data.cancellations items must be objects"
             )
         cancel_id = str(c.get("cancel_id") or "")
