@@ -139,18 +139,16 @@ def test_completed_after_submission(worker, monkeypatch):
     )
 
 
-def test_daily_only_and_stage_failure_releases_next_tick(worker, monkeypatch):
+def test_stage_failure_releases_next_tick(worker, monkeypatch):
     monkeypatch.setenv("TTS_ERP_FORECAST_MODEL_PATH", "TEST_model")
     monkeypatch.setenv("TTS_ERP_FORECAST_MODEL_SHA256", "a" * 64)
-    monkeypatch.setenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "0")
     calls = []
 
-    def daily(session, now, path, digest, *, intraday=False):
-        assert not intraday
-        calls.append(now)
+    def publish(session, now, path, digest, *, intraday=False):
+        calls.append(intraday)
         return {
-            "run_id": str(UUID(int=42)),
-            "as_of_date": "2099-10-09",
+            "run_id": str(UUID(int=43 if intraday else 42)),
+            "as_of_date": "2099-10-10" if intraday else "2099-10-09",
             "inserted": True,
             "order_count": 2,
         }
@@ -158,7 +156,7 @@ def test_daily_only_and_stage_failure_releases_next_tick(worker, monkeypatch):
     def fail(*args, **kwargs):
         raise RuntimeError("TEST_private")
 
-    monkeypatch.setattr(job, "_forecast", daily)
+    monkeypatch.setattr(job, "_forecast", publish)
     monkeypatch.setattr(job, "sync_outcomes", fail)
     tick(worker)
     queue.dispatch(worker, NAME)
@@ -170,7 +168,7 @@ def test_daily_only_and_stage_failure_releases_next_tick(worker, monkeypatch):
         and record.extra["queue_run_id"] == row.id
     )
     assert record.extra["failed_stages"] == ["settlement"]
-    assert len(calls) == 1 and "TEST_private" not in record.error_message
+    assert calls == [False, True] and "TEST_private" not in record.error_message
     tick(worker)
     assert runs(worker)[-1].status == "queued"
 
@@ -208,7 +206,6 @@ def test_unknown_forecast_result(result):
 def test_rollover_during_settlement_cannot_backdate_intraday(worker, monkeypatch):
     monkeypatch.setenv("TTS_ERP_FORECAST_MODEL_PATH", "TEST_model")
     monkeypatch.setenv("TTS_ERP_FORECAST_MODEL_SHA256", "a" * 64)
-    monkeypatch.setenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "1")
 
     def settle(*args, **kwargs):
         Clock.at += timedelta(hours=1)
@@ -265,14 +262,18 @@ def test_replay_preserves_old_slot(worker):
     assert runs(worker)[-1].status == "skipped"
 
 
-def test_pending_first_close_and_disabled_intraday_do_not_spin(worker, monkeypatch):
+def test_pending_first_close_still_retries_hour_snapshot(worker, monkeypatch):
     monkeypatch.setenv("TTS_ERP_FORECAST_MODEL_PATH", "TEST_model")
     monkeypatch.setenv("TTS_ERP_FORECAST_MODEL_SHA256", "a" * 64)
-    monkeypatch.setenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "0")
 
     def pending(*args, intraday=False):
         if intraday:
-            pytest.fail("intraday disabled")
+            return {
+                "run_id": str(UUID(int=5)),
+                "inserted": True,
+                "as_of_date": "2099-10-10",
+                "order_count": 1,
+            }
         return {
             "run_id": None,
             "inserted": False,
@@ -284,13 +285,11 @@ def test_pending_first_close_and_disabled_intraday_do_not_spin(worker, monkeypat
     monkeypatch.setattr(job, "_forecast", pending)
     tick(worker)
     queue.dispatch(worker, NAME)
-    Clock.at += timedelta(minutes=5)
-    tick(worker)
     (row,) = runs(worker)
     assert (
         row.status == "succeeded" and audit(worker, row.id).extra["pending_first_close"]
     )
-    monkeypatch.setenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "1")
+    Clock.at += timedelta(minutes=5)
     tick(worker)
     assert runs(worker)[-1].status == "queued"
 
@@ -298,7 +297,6 @@ def test_pending_first_close_and_disabled_intraday_do_not_spin(worker, monkeypat
 def test_failed_close_retry_counts_only_missing_product(worker, monkeypatch):
     monkeypatch.setenv("TTS_ERP_FORECAST_MODEL_PATH", "TEST_model")
     monkeypatch.setenv("TTS_ERP_FORECAST_MODEL_SHA256", "a" * 64)
-    monkeypatch.setenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "1")
     calls = []
 
     def publish(*args, intraday=False):

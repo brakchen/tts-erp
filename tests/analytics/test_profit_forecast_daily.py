@@ -815,7 +815,6 @@ def test_vietnam_rollover_retry_and_batch_precedence(
 
     monkeypatch.setenv("TTS_ERP_FORECAST_MODEL_PATH", "TEST_model")
     monkeypatch.setenv("TTS_ERP_FORECAST_MODEL_SHA256", "1" * 64)
-    monkeypatch.setenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "1")
     shop, publish, order = setup
     order("before", order_time=CUT - HOUR)
     prior = publish(intraday=True, now=CUT - HOUR / 4)
@@ -891,7 +890,6 @@ def test_queued_forecast_actual_vietnam_dates_and_cutoffs(
     monkeypatch.setenv(
         "TTS_ERP_FORECAST_MODEL_SHA256", sha256(path.read_bytes()).hexdigest()
     )
-    monkeypatch.setenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "1")
     monkeypatch.setenv("TTS_ERP_FORECAST_V16_ENABLED", "0")
     for mod in (scheduler, profit_forecast, runner):
         monkeypatch.setattr(mod, "datetime", Clock)

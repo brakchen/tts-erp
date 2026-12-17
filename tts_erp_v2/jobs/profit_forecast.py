@@ -122,10 +122,7 @@ def run_scheduled(session: Session) -> dict[str, Any]:
                 result["shadow_inserted"] = shadow.inserted
             except Exception:  # noqa: BLE001 - redact receipt data and SQL parameters
                 failures.append("shadow")
-        if (
-            result["forecast_enabled"]
-            and os.getenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "1") != "0"
-        ):
+        if result["forecast_enabled"]:
             try:
                 with session.begin():
                     observed = datetime.now(UTC) if expected is not None else now
