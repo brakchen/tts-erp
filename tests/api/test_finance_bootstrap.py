@@ -133,6 +133,34 @@ def test_finance_http_boundary(db_engine, monkeypatch):
             client.get(base + "statements", params=q | {"limit": "101"}).status_code
             == 422
         )
+        scoped = q | {"shop_pk": shop.shopPk}
+        for path, parent in (
+            ("statements", {"payout_id": "TEST_PAY"}),
+            ("orders", {"payout_id": "TEST_PAY"}),
+            ("transactions", {"payout_id": "TEST_PAY"}),
+            ("components", {"payout_id": "TEST_PAY"}),
+            ("orders", {"statement_id": "TEST_BILL"}),
+            ("transactions", {"statement_id": "TEST_BILL"}),
+            ("components", {"statement_id": "TEST_BILL"}),
+        ):
+            response = client.get(base + path, params=scoped | parent)
+            assert response.status_code == 200, response.text
+            assert response.json()["total"] == 0
+        for path in ("orders", "transactions", "components"):
+            assert client.get(base + path, params=q | {"payout_id": "TEST_PAY"}).status_code == 422
+            assert client.get(
+                base + path,
+                params=scoped | {"payout_id": "TEST_PAY", "statement_id": "TEST_BILL"},
+            ).status_code == 422
+        assert client.get(
+            base + "statements", params=q | {"payout_id": "TEST_PAY"}
+        ).status_code == 422
+        assert client.get(
+            base + "statements", params=q | {"shop_pk": "1", "payout_id": "TEST_PAY"}
+        ).status_code == 404
+        assert client.get(
+            base + "statements", params=scoped | {"payout_id": "x" * 129}
+        ).status_code == 422
         assert (
             client.get(base + "payouts", params=q | {"cursor": "bad"}).status_code
             == 422
