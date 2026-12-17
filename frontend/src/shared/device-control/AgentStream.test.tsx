@@ -144,6 +144,49 @@ it('键盘输入层不会隐藏或拦截画面指针', async () => {
   expect(input).toHaveClass('pointer-events-none');
 });
 
+it('重连不会禁用键盘输入框或阻止恢复焦点', async () => {
+  vi.stubGlobal('WebSocket', Socket);
+  vi.stubGlobal('VideoDecoder', class {});
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(session))));
+  const view = render(<DeviceControlDialog rootPath="/tts" open target={{ deviceSerial: 'TEST01' }}
+    sessionOverride={session} onClose={() => {}} />);
+  await waitFor(() => expect(Socket.all).toHaveLength(1));
+  await act(async () => Socket.all[0].onclose?.({ code: 1006 }));
+  await waitFor(() => expect(Socket.all).toHaveLength(2), { timeout: 3000 });
+  const input = screen.getByLabelText('手机键盘输入');
+  expect(input).not.toBeDisabled();
+  input.focus();
+  expect(document.activeElement).toBe(input);
+  view.unmount();
+});
+
+it('非流媒体阶段发送文字不会清空草稿', async () => {
+  vi.stubGlobal('WebSocket', Socket);
+  vi.stubGlobal('VideoDecoder', class {});
+  const view = render(<DeviceControlDialog rootPath="/tts" open target={{ deviceSerial: 'TEST01' }}
+    sessionOverride={session} onClose={() => {}} />);
+  await waitFor(() => expect(Socket.all).toHaveLength(1));
+  const manual = screen.getByLabelText('发送文字到手机');
+  fireEvent.change(manual, { target: { value: 'TEST 草稿' } });
+  fireEvent.keyDown(manual, { key: 'Enter' });
+  expect(manual).toHaveValue('TEST 草稿');
+  view.unmount();
+});
+
+it('legacy 路径在文本发送完成前不会提前注入后续按键', async () => {
+  let finish: (() => void) | undefined;
+  legacyMocks.controller.injectText.mockReset().mockImplementation(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const input = await openLegacy();
+  fireEvent.keyDown(input, { key: 'a' });
+  fireEvent.keyDown(input, { key: 'Backspace' });
+  await waitFor(() => expect(legacyMocks.controller.injectText).toHaveBeenCalledWith('a'));
+  expect(legacyMocks.controller.injectKeyCode).not.toHaveBeenCalled();
+  finish?.();
+  await waitFor(() => expect(legacyMocks.controller.injectKeyCode).toHaveBeenCalledTimes(2));
+  expect(legacyMocks.controller.injectKeyCode.mock.calls.map(([args]) => [args.action, args.keyCode]))
+    .toEqual([[0, 67], [1, 67]]);
+});
+
 it('legacy 路径直接字符、映射按键和手工文本都调用 controller', async () => {
   legacyMocks.controller.injectText.mockReset();
   legacyMocks.controller.injectText.mockResolvedValue(undefined);

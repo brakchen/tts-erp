@@ -161,7 +161,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
   const viewport = useRef<HTMLDivElement | null>(null);
   const canvasHost = useRef<HTMLDivElement | null>(null);
   const keyboardInputRef = useRef<HTMLInputElement | null>(null);
-  const textQueue = useRef<Promise<void>>(Promise.resolve());
+  const inputQueue = useRef<Promise<void>>(Promise.resolve());
   const preempted = useRef(false);
   const key = targetKey(target);
 
@@ -180,7 +180,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
     let failures = 0;
     const force = attempt.key === key ? attempt.force : false;
     preempted.current = false;
-    textQueue.current = Promise.resolve();
+    inputQueue.current = Promise.resolve();
     setPhase('authorizing');
     setError(undefined);
     setSession(undefined);
@@ -565,55 +565,63 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
     }).catch(() => undefined);
   }
 
+  function queueInput(operation: () => void | Promise<void>) {
+    inputQueue.current = inputQueue.current.then(operation).catch(() => undefined);
+  }
+
   function press(keyCode: AndroidKeyCode, agentKey?: AgentKey) {
     if (agent.current) { agent.current.key(agentKey ?? (keyCode === AndroidKeyCode.AndroidHome ? 'home' : 'recent')); return; }
     const current = runtime.current;
     if (!current) return;
-    void current.controller.injectKeyCode({
-      action: AndroidKeyEventAction.Down,
-      keyCode,
-      metaState: 0,
-      repeat: 0,
-    }).then(() => current.controller.injectKeyCode({
-      action: AndroidKeyEventAction.Up,
-      keyCode,
-      metaState: 0,
-      repeat: 0,
-    })).catch(() => undefined);
+    queueInput(async () => {
+      if (runtime.current !== current) return;
+      await current.controller.injectKeyCode({
+        action: AndroidKeyEventAction.Down,
+        keyCode,
+        metaState: 0,
+        repeat: 0,
+      });
+      if (runtime.current === current) await current.controller.injectKeyCode({
+        action: AndroidKeyEventAction.Up,
+        keyCode,
+        metaState: 0,
+        repeat: 0,
+      });
+    });
   }
 
   function back() {
     if (agent.current) { agent.current.key('back'); return; }
     const current = runtime.current;
     if (!current) return;
-    void current.controller.backOrScreenOn(AndroidKeyEventAction.Down)
-      .then(() => current.controller.backOrScreenOn(AndroidKeyEventAction.Up))
-      .catch(() => undefined);
+    queueInput(async () => {
+      if (runtime.current !== current) return;
+      await current.controller.backOrScreenOn(AndroidKeyEventAction.Down);
+      if (runtime.current === current) await current.controller.backOrScreenOn(AndroidKeyEventAction.Up);
+    });
   }
 
-  function insertText(value: string) {
-    if (!value) return;
+  function insertText(value: string): boolean {
+    if (!value || phase !== 'streaming') return false;
     if (agent.current) {
       agent.current.text(value);
-      return;
+      return true;
     }
     const current = runtime.current;
-    if (!current) return;
+    if (!current) return false;
     for (const chunk of textChunks(value)) {
-      textQueue.current = textQueue.current
-        .then(() => runtime.current === current ? current.controller.injectText(chunk) : undefined)
-        .catch(() => undefined);
+      queueInput(() => runtime.current === current ? current.controller.injectText(chunk) : undefined);
     }
+    return true;
   }
 
   function sendText() {
     const value = text;
-    if (!value) return;
-    insertText(value);
-    setText('');
+    if (insertText(value)) setText('');
   }
 
   function onKeyboard(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (phase !== 'streaming') return;
     const input = keyboardInput(event.nativeEvent);
     if (!input) return;
     event.preventDefault();
@@ -667,6 +675,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
         if (value) insertText(value);
       }}
       onPointerDown={(event) => {
+        event.preventDefault();
         keyboardInputRef.current?.focus();
         event.currentTarget.setPointerCapture(event.pointerId);
         touch(AndroidMotionEventAction.Down, event);
@@ -686,7 +695,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
         aria-label="手机键盘输入"
         autoComplete="off"
         spellCheck={false}
-        disabled={phase !== 'streaming'}
+        readOnly={phase !== 'streaming'}
       />
     </div>
     <div className="flex flex-wrap items-center gap-2">
