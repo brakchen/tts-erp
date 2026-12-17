@@ -1199,7 +1199,9 @@ def test_finance_raw_records_deduped_and_hashed(db_session) -> None:
 
     account = _make_account(db_session)
     pay_payload = _payout_payload_202309("PAY_R1", amount="123456")
-    stmt_payload = _statement_payload("STM_R1", payment_id="PAY_R1")
+    # finance_next snapshot transactions carry the statement's currency (FK
+    # (statement_version_id, currency)); the 202309 transaction helper is VND.
+    stmt_payload = {**_statement_payload("STM_R1", payment_id="PAY_R1"), "currency": "VND"}
 
     def _proxy() -> FakeProxy:
         return FakeProxy(
