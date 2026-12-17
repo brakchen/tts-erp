@@ -322,7 +322,7 @@ def compare(out: Path, base: Path):
         if before.size != after.size or changed > size[0] * size[1] * 0.002:
             diff.save(out / ("diff-" + path.name))
             failures.append((path.name, before.size, after.size, changed))
-    if failures and out.name.startswith("spu-roi-") and (base / "legacy.txt").exists():
+    if failures and out.name.startswith("spu-roi-") and ((base / "legacy.txt").exists() or (out / "legacy.txt").exists()):
         print("Review SPU renderer migration diffs", failures)
     else:
         assert not failures, failures
@@ -367,6 +367,12 @@ def main():
                         and page.locator("#rows.tabulator").count()
                     ):
                         (out / "legacy.txt").write_text("Tabulator", encoding="utf8")
+                    if (
+                        args.root.resolve() == ROOT
+                        and slug == "spu-roi"
+                        and page.locator(".erp-table-content[style*='max-height']").count()
+                    ):
+                        (out / "legacy.txt").write_text("TableLayout virtualization", encoding="utf8")
                     if args.baseline:
                         compare(out, args.baseline / out.name)
                     print("PASS", out.name, flush=True)

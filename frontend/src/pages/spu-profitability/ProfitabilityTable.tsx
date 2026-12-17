@@ -183,7 +183,7 @@ export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, 
   const stableZoom = useMemo(() => (url: string) => latest.current.onZoom(url), []);
   return useMemo(() => <Table variant="secondary" className="erp-table">
     <Table.ScrollContainer ref={host} id="rows" className="erp-table-scroll erp-profit-grid" role="region" aria-label="商品明细表格滚动区域" tabIndex={0}>
-      <Virtualizer layout={TableLayout} layoutOptions={{ rowHeight: 112, headingHeight: 64 }}>
+      <Virtualizer layout={TableLayout} layoutOptions={{ rowHeight: productWidth < 280 ? 134 : 112, headingHeight: 64 }}>
       <Table.Content aria-label="SPU 盈利明细表" className="erp-table-content w-full"
         style={{ maxHeight: 'min(72vh, 880px)', overflow: 'auto', scrollPaddingTop: 64 }}
         onScroll={event => event.currentTarget.style.setProperty('--spu-scroll-x', `${event.currentTarget.scrollLeft}px`)}
