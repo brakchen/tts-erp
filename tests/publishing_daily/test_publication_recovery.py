@@ -24,7 +24,12 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyExecutorGrant,
     DailyVideoTask,
 )
-from tts_erp_v2.publishing.daily import service
+from tts_erp_v2.publishing.daily import (
+    _service_actions,
+    _service_batches,
+    _service_claim,
+    service,
+)
 
 pytestmark = [pytest.mark.domain_publishing]
 
@@ -170,8 +175,14 @@ def test_verification_unknown_never_downgrades_a_submitted_video(db_session):
     assert observer.status == "blocked"
 
 
+def open_publish_window(monkeypatch):
+    """Split modules bind the window reader themselves, so patch every reader."""
+    for module in (_service_actions, _service_batches, _service_claim):
+        monkeypatch.setattr(module, "_open_publish_window", lambda *a, **k: True)
+
+
 def test_a_never_submitted_video_can_be_declared_again(db_session, monkeypatch):
-    monkeypatch.setattr(service, "_open_publish_window", lambda *a, **k: True)
+    open_publish_window(monkeypatch)
     owner, token = executor(db_session)
     parent = batch(db_session)
     row = video(db_session, parent)
@@ -191,7 +202,7 @@ def test_a_never_submitted_video_can_be_declared_again(db_session, monkeypatch):
 
 
 def test_an_unresolved_video_is_still_refused(db_session, monkeypatch):
-    monkeypatch.setattr(service, "_open_publish_window", lambda *a, **k: True)
+    open_publish_window(monkeypatch)
     owner, token = executor(db_session)
     parent = batch(db_session)
     row = video(db_session, parent)
