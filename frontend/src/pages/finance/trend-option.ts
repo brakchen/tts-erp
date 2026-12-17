@@ -44,12 +44,16 @@ export const ZOOM_DAYS = 31;
 export const TREND_GRID = { left: 8, right: 8, top: 44, bottom: 8, containLabel: true };
 export const TREND_GRID_ZOOM = { ...TREND_GRID, bottom: 58 };
 
-/** 条目始终存在、只切换 disabled：setOption 默认合并，删掉条目不会移除已有滑块。 */
+/**
+ * 条目始终存在、只切换开关：setOption 默认合并，删掉条目不会移除已有组件。
+ * inside 用 disabled 关闭；slider 不读 disabled（ECharts 6.1.0 的 SliderZoomView
+ * 只看 show），必须切 show 才会真正隐藏。
+ */
 export function buildTrendZoom(dayCount: number): DataZoomComponentOption[] {
-  const disabled = dayCount <= ZOOM_DAYS;
+  const zoomed = dayCount > ZOOM_DAYS;
   return [
-    { type: 'inside', xAxisIndex: 0, disabled },
-    { type: 'slider', xAxisIndex: 0, disabled },
+    { type: 'inside', xAxisIndex: 0, disabled: !zoomed },
+    { type: 'slider', xAxisIndex: 0, disabled: !zoomed, show: zoomed },
   ];
 }
 
@@ -67,6 +71,13 @@ function barPoint(row: F.Trend, item: TrendSeries, muted: string) {
 export function buildTrendOption(rows: F.Trend[], all: boolean): EChartsOption {
   const colors = chartColors();
   const byDay = new Map(rows.map((row) => [row.day, row] as const));
+  const points = TREND_SERIES.map((item) => rows.map((row) => barPoint(row, item, colors.muted)));
+  const plotted = points.flatMap((series) =>
+    series.flatMap((point) => (point === null ? [] : typeof point === 'number' ? [point] : [point.value])),
+  );
+  const lowest = plotted.reduce((low, value) => Math.min(low, value), 0);
+  // 全是 0 或负数时零线落在纵轴顶端，barMinHeight 撑起来的柱子会被裁掉：给零线上方留一点空间。
+  const headroom = plotted.some((value) => value > 0) ? undefined : Math.max(1, -lowest * 0.1);
   return {
     animation: false,
     color: TREND_SERIES.map((item) => item.color),
@@ -110,11 +121,12 @@ export function buildTrendOption(rows: F.Trend[], all: boolean): EChartsOption {
     },
     yAxis: {
       type: 'value',
+      ...(headroom === undefined ? {} : { max: headroom }),
       axisLabel: { color: colors.muted, formatter: (value) => axisMoney(Number(value)) },
       splitLine: { lineStyle: { color: colors.rule } },
     },
     dataZoom: buildTrendZoom(rows.length),
-    series: TREND_SERIES.map((item) => ({
+    series: TREND_SERIES.map((item, index) => ({
       name: trendName(item),
       type: 'bar',
       barGap: '10%',
@@ -122,7 +134,7 @@ export function buildTrendOption(rows: F.Trend[], all: boolean): EChartsOption {
       barMinHeight: 4,
       itemStyle: { color: item.color, borderRadius: 3 },
       emphasis: { focus: 'series' },
-      data: rows.map((row) => barPoint(row, item, colors.muted)),
+      data: points[index],
     })),
   };
 }

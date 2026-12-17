@@ -39,6 +39,7 @@ vi.mock('echarts/renderers', () => ({ CanvasRenderer: {} }));
 type TrendOptionShape = {
   grid: { left: number; right: number; top: number; bottom: number; containLabel: boolean };
   xAxis: { data: string[]; axisLabel: { hideOverlap?: boolean } };
+  yAxis: { max?: number };
   legend: { data: string[]; selectedMode: boolean };
   tooltip: { formatter: (params: { name: string; seriesName: string; marker: string }[]) => string };
   series: {
@@ -47,7 +48,7 @@ type TrendOptionShape = {
     barMinHeight: number;
     data: (number | null | { value: number; itemStyle: { color: string } })[];
   }[];
-  dataZoom: { type?: string; xAxisIndex?: number; disabled?: boolean }[];
+  dataZoom: { type?: string; xAxisIndex?: number; disabled?: boolean; show?: boolean }[];
 };
 
 afterEach(() => {
@@ -135,15 +136,30 @@ it('keeps negative amounts on the value axis and shows authoritative amounts in 
   expect(tooltip('2026-12-12')).toContain('金额暂不可用');
 });
 
-it('zooms only long ranges and reserves slider space below the date labels', () => {
+it('zooms only long ranges and hides the slider instead of leaving it over the plot', () => {
   const short = buildTrendOption(records(10), true) as unknown as TrendOptionShape;
   expect(short.dataZoom).toHaveLength(2);
-  expect(short.dataZoom.every((zoom) => zoom.disabled)).toBe(true);
+  expect(short.dataZoom[0]).toMatchObject({ type: 'inside', disabled: true });
+  expect(short.dataZoom[1]).toMatchObject({ type: 'slider', disabled: true, show: false });
   expect(short.grid).toEqual(TREND_GRID);
   const long = buildTrendOption(records(ZOOM_DAYS + 1), true) as unknown as TrendOptionShape;
-  expect(long.dataZoom.every((zoom) => zoom.disabled)).toBe(false);
+  expect(long.dataZoom[0]).toMatchObject({ type: 'inside', disabled: false });
+  expect(long.dataZoom[1]).toMatchObject({ type: 'slider', disabled: false, show: true });
   expect(long.grid).toEqual(TREND_GRID_ZOOM);
   expect(long.xAxis.axisLabel.hideOverlap).toBe(true);
+});
+
+it('leaves headroom above zero when a range has no positive amount', () => {
+  const rows = records(6).map((row) => ({
+    day: row.day,
+    totals: { ...row.totals, billedAmount: '-40', paidAmount: null, paidCount: 0 },
+  })) as Trend[];
+  rows[2].totals.paidCount = 1;
+  const option = buildTrendOption(rows, false) as unknown as TrendOptionShape;
+  expect(option.yAxis.max).toBeGreaterThan(0);
+  expect(option.series[0].data[0]).toBe(-40);
+  const mixed = buildTrendOption(records(6), false) as unknown as TrendOptionShape;
+  expect(mixed.yAxis.max).toBeUndefined();
 });
 
 it('shows an empty state instead of an empty chart when no day has records', () => {
