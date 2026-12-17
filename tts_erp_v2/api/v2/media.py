@@ -269,12 +269,8 @@ def _asset_out(
 def _presigned_get(
     store: MediaObjectStore, object_key: str
 ) -> tuple[str | None, datetime | None]:
-    """Return a read URL for one object, preferring a public CDN base."""
-    public_url = store.public_url_or_none(object_key)
-    if public_url is not None:
-        return public_url, None
-    url, expires_at = store.presign_get(object_key)
-    return url, expires_at
+    """Return a presigned read URL for one object."""
+    return store.presign_get(object_key)
 
 
 def _required_store() -> MediaObjectStore:

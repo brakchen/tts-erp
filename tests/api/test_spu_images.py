@@ -80,7 +80,6 @@ def fake_minio() -> MagicMock:
         datetime.now(UTC) + timedelta(minutes=15),
     )
     m.stat.return_value = {"size": 1024, "content_type": "image/jpeg", "etag": "abc"}
-    m.public_url_or_none.return_value = None
     m.remove.return_value = None
     return m
 

@@ -370,17 +370,6 @@ def confirm_upload(
             "failed to mark image ready",
         )
 
-    public_url = minio.public_url_or_none(updated.object_key)
-    if public_url is not None:
-        return ConfirmOut(
-            image_id=updated.id,
-            status=updated.status,
-            object_key=updated.object_key,
-            size_bytes=updated.size_bytes,
-            content_type=updated.content_type,
-            url=public_url,
-            url_expires_at=None,
-        )
     url, expires_at = minio.presign_get(updated.object_key)
     return ConfirmOut(
         image_id=updated.id,
@@ -411,11 +400,7 @@ def list_images(
     minio = get_minio_client()
     out: list[ImageOut] = []
     for r in rows:
-        public_url = minio.public_url_or_none(r.object_key)
-        if public_url is not None:
-            url, expires_at = public_url, None
-        else:
-            url, expires_at = minio.presign_get(r.object_key)
+        url, expires_at = minio.presign_get(r.object_key)
         out.append(
             ImageOut(
                 image_id=r.id,
