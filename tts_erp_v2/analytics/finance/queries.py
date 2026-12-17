@@ -16,6 +16,8 @@ class Scope:
     start: datetime | None = None
     end: datetime | None = None
     order_pks: tuple[int, ...] | None = None
+    payout_id: str | None = None
+    statement_id: str | None = None
 
     def __post_init__(self):
         if not self.shop_pks or any(
@@ -26,6 +28,12 @@ class Scope:
             type(x) is not int or x <= 0 for x in self.order_pks
         ):
             raise ValueError("无效订单主键")
+        if self.payout_id is not None and self.statement_id is not None:
+            raise ValueError("打款和账单筛选不能同时使用")
+        if (self.payout_id is not None or self.statement_id is not None) and len(
+            self.shop_pks
+        ) != 1:
+            raise ValueError("父级筛选必须限定一个店铺")
         for x in (self.as_of, self.start, self.end):
             if x is not None and x.utcoffset() is None:
                 raise ValueError("时间必须含时区")
@@ -218,6 +226,10 @@ def build(report: str, scope: Scope) -> tuple[str, dict]:
     if report != "orders" and scope.order_pks is not None:
         raise ValueError("订单筛选仅适用于 orders")
     params = {"shops": list(scope.shop_pks)}
+    if scope.payout_id is not None:
+        params["scope_payout_id"] = scope.payout_id
+    if scope.statement_id is not None:
+        params["scope_statement_id"] = scope.statement_id
     base = "shop_pk = ANY(CAST(:shops AS bigint[]))"
     if scope.as_of is not None:
         base += " AND published_at <= :cutoff"
@@ -237,6 +249,14 @@ def build(report: str, scope: Scope) -> tuple[str, dict]:
         return f"""SELECT DISTINCT ON (shop_pk,{key}) *
                    FROM finance_next.{table} WHERE {base}
                    ORDER BY shop_pk,{key},revision DESC"""
+
+    def parent(alias=""):
+        result = ""
+        if scope.payout_id is not None:
+            result += f" AND {alias}external_payout_id=:scope_payout_id"
+        if scope.statement_id is not None:
+            result += f" AND {alias}external_statement_id=:scope_statement_id"
+        return result
 
     parts = []
 
@@ -279,6 +299,7 @@ LEFT JOIN commerce.sales_orders o ON o.shop_pk=s.shop_pk AND o.order_id=t.extern
 LEFT JOIN finance_next.settlement_components c
   ON c.transaction_id=t.id AND c.component_code='SETTLEMENT'
 WHERE s.details_verified AND t.transaction_type='ORDER' AND t.external_order_id IS NOT NULL"""
+            + parent("s.")
             + order_filter,
         )
         body = _ORDER_TOTALS.format(window=window("order_time"))
@@ -291,6 +312,7 @@ WHERE s.details_verified AND t.transaction_type='ORDER' AND t.external_order_id 
         add(
             "selected_bills",
             f"SELECT * FROM {source} WHERE true"
+            + parent()
             + window("statement_time")
             + (
                 " AND details_verified"

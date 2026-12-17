@@ -1534,6 +1534,137 @@ def test_finance_center_read_models(db_session):
     assert stale.value.status_code == 409
 
 
+def test_finance_center_parent_scopes(db_session):
+    from datetime import UTC, datetime
+
+    from fastapi import HTTPException
+    from sqlalchemy import text
+
+    from tts_erp_v2.analytics.finance.center import Reader
+    from tts_erp_v2.api.v2.finance_models import Shop
+    from tts_erp_v2.jobs.tiktok import finance_snapshots as writer
+
+    shop = _make_account(db_session).id
+    stores = {shop: Shop(shopPk=str(shop), label="TEST_store")}
+    now = datetime.now(UTC)
+    for index, (payout_id, net) in enumerate(
+        (("TEST_PAY_A", "100"), ("TEST_PAY_A", "200"), ("TEST_PAY_B", "300"))
+    ):
+        header = _statement_payload(f"TEST_SCOPE_B{index}", payment_id=payout_id)
+        header.update(payment_status="PAID", settlement_amount=net)
+        item = {
+            "order_create_time": 1700000000 + index,
+            "id": f"TEST_SCOPE_TX{index}",
+            "type": "ORDER",
+            "order_id": f"TEST_SCOPE_ORDER{index}",
+            "settlement_amount": net,
+            "fee_amount": f"-{index + 1}",
+        }
+        writer.statement(db_session, shop, header, [item], now)
+    raw_ids = list(
+        db_session.scalars(
+            text(
+                "SELECT raw_record_id FROM finance_next.settlement_statements "
+                "WHERE shop_pk=:pk ORDER BY external_statement_id"
+            ),
+            {"pk": shop},
+        )
+    )
+    for payout_id, amount, raw_id in zip(
+        ("TEST_PAY_A", "TEST_PAY_B"), ("300", "300"), raw_ids[:2], strict=True
+    ):
+        money = {"value": amount, "currency": "USD"}
+        writer.payout(
+            db_session,
+            shop,
+            {
+                "id": payout_id,
+                "amount": money,
+                "status": "PAID",
+                "settlement_amount": money,
+                "paid_time": 1700001100,
+            },
+            raw_id,
+            now,
+        )
+    as_of = db_session.scalar(text("SELECT clock_timestamp()"))
+
+    def listing(resource: str, **parent):
+        return Reader(
+            db_session,
+            stores,
+            {
+                "resource": resource,
+                "as_of": as_of,
+                "currency": "USD",
+                "all_time": True,
+                **parent,
+            },
+            1,
+        )
+
+    payout = listing("statements", payout_id="TEST_PAY_A")
+    assert payout.metadata()[0]["bills"] == 2
+    assert payout.listing("statements")["total"] == 2
+    assert listing("transactions", payout_id="TEST_PAY_A").listing("transactions")["total"] == 2
+    assert listing("orders", payout_id="TEST_PAY_A").listing("orders")["total"] == 2
+    components = listing("components", payout_id="TEST_PAY_A").listing("components")
+    settlement = next(row for row in components["totals"] if row["code"] == "SETTLEMENT")
+    assert settlement["paid"] == "300.0000"
+
+    statement = listing("transactions", statement_id="TEST_SCOPE_B1")
+    assert statement.metadata()[0]["bills"] == 1
+    assert statement.listing("transactions")["total"] == 1
+    assert listing("orders", statement_id="TEST_SCOPE_B1").listing("orders")["total"] == 1
+    components = listing("components", statement_id="TEST_SCOPE_B1").listing("components")
+    settlement = next(row for row in components["totals"] if row["code"] == "SETTLEMENT")
+    assert settlement["paid"] == "200.0000"
+
+    assert listing("statements", payout_id="TEST_PAY_A", status="PAID").listing(
+        "statements"
+    )["total"] == 2
+    assert listing("statements", payout_id="TEST_PAY_A", status="PROCESSING").listing(
+        "statements"
+    )["total"] == 0
+    assert listing(
+        "transactions",
+        payout_id="TEST_PAY_A",
+        component_code="SETTLEMENT",
+        nonzero=True,
+    ).listing("transactions")["total"] == 2
+
+    first = Reader(
+        db_session,
+        stores,
+        {
+            "resource": "statements",
+            "as_of": as_of,
+            "currency": "USD",
+            "all_time": True,
+            "payout_id": "TEST_PAY_A",
+            "limit": 1,
+        },
+        1,
+    )
+    cursor = first.listing("statements")["nextCursor"]
+    assert cursor
+    paged = Reader(
+        db_session,
+        stores,
+        {**first.q, "cursor": cursor},
+        1,
+    )
+    assert paged.listing("statements")["total"] == 2
+    with pytest.raises(HTTPException) as stale:
+        Reader(
+            db_session,
+            stores,
+            {**first.q, "payout_id": "TEST_PAY_B", "cursor": cursor},
+            1,
+        )
+    assert stale.value.status_code == 409
+
+
 def test_parallel_requires_transaction_list(monkeypatch):
     monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
     pages = iter([{"code": 0, "data": {"statement_transactions": [{"id": "TEST_TX"}],

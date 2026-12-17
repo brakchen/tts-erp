@@ -192,7 +192,14 @@ class Reader:
 
     def listing(self, kind):
         q = self.q
-        window = Scope(self.scope.shop_pks, self.scope.as_of, q.get("lo"), q.get("hi"))
+        window = Scope(
+            self.scope.shop_pks,
+            self.scope.as_of,
+            q.get("lo"),
+            q.get("hi"),
+            payout_id=q.get("payout_id") if q["resource"] == kind else None,
+            statement_id=q.get("statement_id") if q["resource"] == kind else None,
+        )
         sql, bindings = records(window, kind)
         p = q | bindings
         where = []
@@ -431,7 +438,15 @@ class Reader:
     def metadata(self):
         q = self.q
         basis = BASIS.get(q["resource"], "ALL_TIME")
-        bills, p = build("statements", self.scope)
+        scope = self.scope
+        if q["resource"] in {"statements", "orders", "transactions", "components"}:
+            scope = Scope(
+                scope.shop_pks,
+                scope.as_of,
+                payout_id=q.get("payout_id"),
+                statement_id=q.get("statement_id"),
+            )
+        bills, p = build("statements", scope)
         payouts, _ = build("payouts", self.scope)
         window = basis in ("MIXED", "STATEMENT_TIME")
         predicate = (

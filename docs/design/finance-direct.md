@@ -35,6 +35,12 @@
 
 [财务列表](../../frontend/src/pages/finance/Views.tsx)中可点击的表头使用服务端排序。金额项按字典顺序先升序，其他可排序列先降序。再次点击反向，第三次恢复默认排序。更新 `sort`、`direction` 后，从新结果第一页开始，不能继续使用旧查询的游标。从详情返回时核对日期、筛选和页码。
 
+### 打款与账单范围联动
+
+打款列表的「N 张账单」和打款详情的「查看全部关联账单」进入该打款范围；账单详情的「查看交易 / 查看订单结算 / 查看费用分析」进入该账单范围。范围栏持续显示店铺、打款号和账单号，列表标题同时标明当前对象和视图。范围内锁定店铺与原币，日期、状态、排序和其他筛选继续生效；「查看全部」退出范围并重置分页，浏览器后退恢复进入前的完整页面状态。
+
+范围通过显式请求参数约束服务端查询：`statements` 接受 `payout_id`，`orders`、`transactions`、`components` 接受互斥的 `payout_id` 或 `statement_id`。父级参数必须搭配已授权的 `shop_pk`，缺少店铺或同时指定两个父级返回 422。`statement_id` 使用详情响应中保留交易明细的标准 `statementId`，不是归并前的 `aliasId`。父级条件与日期、币种及普通过滤条件取交集，订单仍按下单日，其余视图沿用各自日期轴；未核验账单仍不进入订单、流水和费用。范围内的账单数、已核验数、分页总数和费用公式项汇总均只描述当前范围。
+
 ### 运费分列期间的账单核对
 
 财务中心先按查询截点取每个账单号的最新版本，再核对运费分列前后的账单。用下面的条件判断两张账单能否作为一笔结算展示。
@@ -48,7 +54,7 @@
 
 ### 验证
 
-验收时使用隔离库 tests/jobs_tiktok/test_finance_job.py 中 test_finance_center_read_models 核对跨期差额、分页与 93 天窗口。tests/api/test_finance_bootstrap.py 覆盖参数及空库，tests/api/test_frontend_pages.py 覆盖会话角色。前端组件和构建契约由[隔离入口](../guides/commands-reference.md)验证。路由字段见[端点清单](../api/_generated/endpoints.md)。
+验收时使用隔离库 tests/jobs_tiktok/test_finance_job.py 中 test_finance_center_read_models 核对跨期差额、分页与 93 天窗口，test_finance_center_parent_scopes 核对打款/账单范围、组合筛选、费用汇总及游标。tests/api/test_finance_bootstrap.py 覆盖参数及空库，tests/api/test_frontend_pages.py 覆盖会话角色。前端组件和构建契约由[隔离入口](../guides/commands-reference.md)验证。路由字段见[端点清单](../api/_generated/endpoints.md)。
 
 ## 经营报表切换
 

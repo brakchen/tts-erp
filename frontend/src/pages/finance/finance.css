@@ -20,6 +20,7 @@
 .fc h3 {
   font-size: 16px;
   font-weight: 620;
+  overflow-wrap: anywhere;
 }
 .fc small,
 .fc-muted {
@@ -60,6 +61,18 @@
   border-radius: 14px;
   padding: 16px;
   min-width: 0;
+}
+.fc-scope {
+  justify-content: space-between;
+}
+.fc-scope > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fc .fc-scope strong {
+  display: inline;
+  margin: 0;
+  font-size: inherit;
 }
 .fc-cards,
 .fc-split {
@@ -293,6 +306,10 @@
     grid-column: span 3;
     width: 100%;
     padding-inline: 4px;
+  }
+  .fc .fc-scope {
+    display: flex;
+    align-items: flex-start;
   }
 }
 

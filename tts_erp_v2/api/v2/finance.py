@@ -250,6 +250,12 @@ def read(
     q["resource"] = resource
     if any(len(request.query_params.getlist(k)) != 1 for k in request.query_params):
         raise HTTPException(422, "重复参数")
+    parents = {"payout_id", "statement_id"}.intersection(q)
+    if parents:
+        if "shop_pk" not in q:
+            raise HTTPException(422, "父级筛选必须指定店铺")
+        if len(parents) > 1:
+            raise HTTPException(422, "打款和账单筛选不能同时使用")
     if isinstance(params, models.WindowParams):
         if params.all_time:
             if "start" in q or "end" in q:

@@ -318,6 +318,7 @@ class StatementsParams(WindowParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     currency: str = Field(pattern="^[A-Z]{3}$")
+    payout_id: str | None = Field(default=None, min_length=1, max_length=128)
     limit: int | None = Field(default=None, ge=1, le=100)
     cursor: str | None = Field(default=None)
     direction: Literal["asc", "desc"] | None = Field(default=None)
@@ -379,6 +380,8 @@ class OrdersParams(WindowParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     currency: str = Field(pattern="^[A-Z]{3}$")
+    payout_id: str | None = Field(default=None, min_length=1, max_length=128)
+    statement_id: str | None = Field(default=None, min_length=1, max_length=128)
     limit: int | None = Field(default=None, ge=1, le=100)
     cursor: str | None = Field(default=None)
     direction: Literal["asc", "desc"] | None = Field(default=None)
@@ -403,6 +406,8 @@ class TransactionsParams(WindowParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     currency: str = Field(pattern="^[A-Z]{3}$")
+    payout_id: str | None = Field(default=None, min_length=1, max_length=128)
+    statement_id: str | None = Field(default=None, min_length=1, max_length=128)
     limit: int | None = Field(default=None, ge=1, le=100)
     cursor: str | None = Field(default=None)
     direction: Literal["asc", "desc"] | None = Field(default=None)
@@ -420,6 +425,8 @@ class ComponentsParams(WindowParams):
     shop_pk: str | None = Field(default=None, pattern="^[1-9][0-9]{0,18}$")
     as_of: datetime
     currency: str = Field(pattern="^[A-Z]{3}$")
+    payout_id: str | None = Field(default=None, min_length=1, max_length=128)
+    statement_id: str | None = Field(default=None, min_length=1, max_length=128)
     limit: int | None = Field(default=None, ge=1, le=100)
     cursor: str | None = Field(default=None)
     direction: Literal["asc", "desc"] | None = Field(default=None)
