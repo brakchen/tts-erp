@@ -3,7 +3,7 @@ import * as echarts from 'echarts/core';
 import { displayForecastQuality } from '../../shared/forecast-quality';
 import type { CockpitSeriesPoint } from './contracts';
 import { buildZoomOptions, CHART_GRID } from './chart-zoom';
-import { chartColors, chartSeriesColors } from './chart-theme';
+import { chartColors, chartSeriesColors } from '../../shared/chart-theme';
 import { formatCompact, formatInteger, formatMoney, toNumber } from './format';
 
 // paletteIndex 绑定 chartSeriesColors() 的固定下标,系列重排时颜色不跟着漂移

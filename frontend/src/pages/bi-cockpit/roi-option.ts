@@ -2,7 +2,7 @@ import type { EChartsOption } from 'echarts';
 import * as echarts from 'echarts/core';
 import type { CockpitSeriesPoint } from './contracts';
 import { buildZoomOptions, CHART_GRID } from './chart-zoom';
-import { chartColors, chartSeriesColors } from './chart-theme';
+import { chartColors, chartSeriesColors } from '../../shared/chart-theme';
 import { formatRoi, toNumber } from './format';
 
 const ROI_SERIES = [
