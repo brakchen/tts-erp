@@ -110,9 +110,7 @@
   padding: 8px 0;
   cursor: pointer;
 }
-.fc-scroll,
-.fc-trend-scroll,
-.fc-bars {
+.fc-scroll {
   overflow: auto;
   max-width: 100%;
   margin: 12px 0;
@@ -157,71 +155,6 @@
 }
 .fc button:hover:not(:disabled) {
   filter: brightness(0.94);
-}
-.fc-bars {
-  display: flex;
-  gap: 3px;
-  height: 178px;
-  background: linear-gradient(transparent 49.5%, var(--line) 50%, transparent 50.5%);
-}
-.fc-day {
-  position: relative;
-  min-width: 46px;
-  flex: 1;
-  text-align: center;
-}
-.fc .billedAmount { --bar: #92d5c5; }
-.fc .paidAmount { --bar: #028477; }
-.fc-legend {
-  font-size: 12px;
-  white-space: nowrap;
-}
-.fc-legend::before {
-  content: '';
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  background: var(--bar);
-  border-radius: 2px;
-  margin-right: 5px;
-}
-.fc-bars button {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  padding: 0;
-  background: transparent;
-  pointer-events: none;
-}
-.fc-bars i {
-  position: absolute;
-  left: 0;
-  right: 0;
-  margin: auto;
-  width: var(--width, 50%);
-  border-radius: 3px;
-  pointer-events: auto;
-  cursor: pointer;
-}
-.fc-bars .paidAmount i {
-  width: calc(var(--width, 50%) * 0.6);
-}
-.fc-bars i::after {
-  content: '';
-  position: absolute;
-  inset: -4px 0;
-}
-.fc-bars button:focus-visible i {
-  outline: 2px solid var(--ink);
-}
-.fc-bars small {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  font-size: 10px;
 }
 .fc-sheet {
   width: min(100vw, 590px);
@@ -335,39 +268,9 @@
   font-weight: 700;
 }
 
-.fc-trend-scroll {
-  margin: 0;
+.fc-trend-table {
+  margin-top: 12px;
 }
-.fc-bars.fc-compact {
-  gap: 0;
-  margin-bottom: 0;
-  overflow: hidden;
-}
-.fc-compact .fc-day {
-  min-width: 0;
-  --width: min(76%, 32px);
-}
-.fc-axis {
-  position: relative;
-  height: 24px;
-  color: var(--muted);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  container-type: inline-size;
-}
-.fc-axis span {
-  position: absolute;
-  white-space: nowrap;
-  transform: translateX(-50%);
-}
-.fc-axis span:first-child {
-  transform: none;
-}
-.fc-axis span:last-child {
-  transform: translateX(-100%);
-}
-@container (max-width: 420px) {
-  .fc-axis span:nth-child(even) {
-    display: none;
-  }
+.fc-trend-table > summary {
+  cursor: pointer;
 }

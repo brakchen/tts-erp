@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import CockpitTrend from './CockpitTrend';
 import { buildTrendOption } from './trend-option';
 import { CHART_GRID } from './chart-zoom';
-import { chartSeriesColors } from './chart-theme';
+import { chartSeriesColors } from '../../shared/chart-theme';
 
 const probe = vi.hoisted(() => ({ option: undefined as Record<string, unknown> | undefined }));
 vi.mock('echarts-for-react/lib/core', () => ({

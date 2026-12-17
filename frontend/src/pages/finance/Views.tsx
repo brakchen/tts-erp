@@ -1,7 +1,15 @@
-import { Button, Tooltip, Table, Checkbox, Label, ListBox, Select } from '@heroui/react';
-import { type ReactNode } from 'react';
+import { Button, Table, Checkbox, Label, ListBox, Select } from '@heroui/react';
+import { useId, useMemo, type ReactNode } from 'react';
+import ReactEChartsCore from 'echarts-for-react/lib/core';
+import * as echarts from 'echarts/core';
+import { BarChart } from 'echarts/charts';
+import { DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
 import { amount, dateTime, day, label, type Query, type Resources } from './api';
 import type * as F from './contracts';
+import { buildTrendOption, trendDisplay, trendName, TREND_SERIES, type TrendKey } from './trend-option';
+
+echarts.use([BarChart, GridComponent, LegendComponent, TooltipComponent, DataZoomComponent, CanvasRenderer]);
 export type Tab = 'overview' | 'payouts' | 'statements' | 'orders' | 'transactions' | 'components';
 export type Entity = 'payout' | 'statement' | 'transaction' | 'order' | 'lookup';
 export type Open = (k: Entity, q: Query) => void;
@@ -92,85 +100,101 @@ export function Grid({ titles, rows, sorting }: { titles: string; rows: ReactNod
     <p className="fc-muted">当前条件下无记录</p>
   );
 }
-const series = [
-  { key: 'billedAmount', count: 'billCount', label: '账单结算额', date: '出账日' },
-  { key: 'paidAmount', count: 'paidCount', label: '平台已打款', date: '付款日' },
-] as const;
+
+/** 每天的柱子跳到对应列表，并把日期锁定为当天。 */
+function openDay(key: TrendKey, day: string, go: Go) {
+  const range = { start: day, end: day };
+  if (key === 'paidAmount') go('payouts', paid, range);
+  else go('statements', {}, range);
+}
 
 export function DailyTrend({ records, all, go }: {
   records: F.Trend[];
   all: boolean;
   go: Go;
 }) {
-  const days = all ? records.filter(({ totals }) => totals.billCount || totals.paidCount) : records;
+  const days = useMemo(
+    () => (all ? records.filter(({ totals }) => totals.billCount || totals.paidCount) : records),
+    [records, all],
+  );
+  const option = useMemo(() => buildTrendOption(days, all), [days, all]);
+  const tableId = useId();
+  const onEvents = useMemo(
+    () => ({
+      click: (params: unknown) => {
+        const event = params as { seriesName?: string; name?: string };
+        const item = TREND_SERIES.find((candidate) => trendName(candidate) === event.seriesName);
+        if (!item || !event.name) return;
+        openDay(item.key, event.name, go);
+      },
+    }),
+    [go],
+  );
   if (!days.length) return <p className="fc-muted">当前条件下无记录</p>;
-  const max = days.reduce((peak, { totals }) =>
-    Math.max(peak, Math.abs(Number(totals.billedAmount)), Math.abs(Number(totals.paidAmount))), 0) || 1;
-  const compact = all && days.length > 5;
   return (
-    <div className="fc-trend-scroll">
-      <div style={compact ? { minWidth: days.length * 40 } : undefined}>
-        <div className={compact ? 'fc-bars fc-compact' : 'fc-bars'}>
-          {days.map(({ day, totals }) => {
-            const values = series.map((item) => {
-              const value = totals[item.key];
-              const missing = value === null && totals[item.count] > 0;
-              const display = missing ? '金额暂不可用' : amount(value);
-              return { ...item, value, missing, display };
-            });
-            const range = { start: day, end: day };
-            return (
-              <div className="fc-day" key={day}>
-                {values.map(({ key, label, value, missing, display }) => {
-                  if (value === null && !missing) return null;
-                  const positive = Number(value) >= 0;
-                  return (
-                    <Tooltip key={key} delay={0} closeDelay={0}>
-                      <Button
-                        variant="ghost"
-                        className={key}
-                        aria-label={day + ' · ' + label + ' · ' + display}
-                        onPress={() => key === 'paidAmount'
-                          ? go('payouts', paid, range)
-                          : go('statements', {}, range)}
-                      >
-                        <i style={{
-                          height: missing ? 4 : Math.max(1, Math.abs(Number(value)) / max * 74),
-                          bottom: positive ? '50%' : undefined,
-                          top: positive ? undefined : '50%',
-                          background: missing ? 'var(--muted)' : 'var(--bar)',
-                        }} />
-                      </Button>
-                      <Tooltip.Content placement="top" className="pointer-events-none px-3 py-2">
-                        <div className="text-xs">{day}</div>
-                        {values.map((item) => (
-                          <div key={item.key} className="tabular-nums">
-                            {item.label}（{item.date}） <strong>{item.display}</strong>
-                          </div>
-                        ))}
-                      </Tooltip.Content>
-                    </Tooltip>
-                  );
-                })}
-                {!compact && <small>{all ? day.slice(2) : day.slice(5)}</small>}
-              </div>
-            );
-          })}
-        </div>
-        {compact && (
-          <div className="fc-axis" aria-hidden="true">
-            {[0, 1, 2, 3, 4].map((tick) => {
-              const index = Math.round((days.length - 1) * tick / 4);
-              return (
-                <span key={tick} style={{ left: ((index + 0.5) / days.length) * 100 + '%' }}>
-                  {days[index].day.slice(2)}
-                </span>
-              );
-            })}
-          </div>
-        )}
+    <>
+      <div
+        className="min-w-0 w-full overflow-hidden"
+        role="img"
+        aria-label={`账单结算额（出账日）与平台已打款（付款日）每日趋势，共 ${days.length} 天`}
+        aria-details={tableId}
+      >
+        <ReactEChartsCore
+          echarts={echarts}
+          option={option}
+          opts={{ renderer: 'canvas' }}
+          onEvents={onEvents}
+          style={{ height: 300, width: '100%' }}
+        />
       </div>
-    </div>
+      <details className="fc-trend-table">
+        <summary className="fc-muted">查看等价数据表</summary>
+        <div
+          className="erp-table erp-table-scroll fc-scroll"
+          role="region"
+          aria-label="每日趋势表格滚动区域"
+          tabIndex={0}
+        >
+          <table id={tableId} aria-label="每日趋势数据" className="erp-table-content">
+            <thead>
+              <tr>
+                <th scope="col">日期</th>
+                {TREND_SERIES.map((item) => (
+                  <th key={item.key} scope="col">
+                    {trendName(item)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {days.map((row) => (
+                <tr key={row.day}>
+                  <th scope="row">{row.day}</th>
+                  {TREND_SERIES.map((item) => {
+                    const text = trendDisplay(row, item);
+                    const absent = row.totals[item.key] === null && !row.totals[item.count];
+                    return (
+                      <td key={item.key}>
+                        {absent ? (
+                          '—'
+                        ) : (
+                          <button
+                            aria-label={row.day + ' · ' + item.label + ' · ' + text}
+                            onClick={() => openDay(item.key, row.day, go)}
+                          >
+                            {text}
+                          </button>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </>
   );
 }
 
@@ -215,9 +239,6 @@ export function Overview({
         <section className="fc-box">
           <div className="fc-row">
             <h3>每日趋势{!data.meta.start && ' · 仅有记录日期'}</h3>
-            {series.map(({ key, label, date }) => (
-              <span key={key} className={'fc-legend ' + key}>{label}（{date}）</span>
-            ))}
           </div>
           <DailyTrend records={data.days} all={!data.meta.start} go={go} />
         </section>

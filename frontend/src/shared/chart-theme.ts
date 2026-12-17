@@ -20,9 +20,10 @@ export function chartColors(): ChartColors {
 }
 
 /**
- * Series palette shared by the cockpit charts, so the trend card and the ROI card
- * cannot drift apart. The first tone is the theme accent; the rest are fixed
- * to keep the original series colors stable when adding a forecast.
+ * Series palette shared by the console charts, so the cockpit trend card, the ROI
+ * card and any other chart cannot drift apart. The first tone is the theme
+ * accent; the rest are fixed to keep the original series colors stable when
+ * adding a forecast.
  */
 export function chartSeriesColors(): string[] {
   const colors = chartColors();
