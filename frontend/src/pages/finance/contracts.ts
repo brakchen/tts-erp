@@ -27,6 +27,9 @@ export interface Shop {
   shopPk: Pk;
   label: Text;
 }
+export type FinanceScope =
+  | { kind: 'payout'; shop: Shop; payoutId: Id; currency: Currency }
+  | { kind: 'statement'; shop: Shop; payoutId?: Id; statementId: Id; currency: Currency };
 export interface Meta {
   displayCurrency: 'CNY';
   fxUpdatedAt: string | null;

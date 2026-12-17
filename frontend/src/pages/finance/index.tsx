@@ -6,7 +6,7 @@ import { Picker, Toggle } from './Views';
 import { Button, Input, Drawer } from '@heroui/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PageProps } from '../../shared/contracts';
-import type { Bootstrap } from './contracts';
+import type { Bootstrap, FinanceScope } from './contracts';
 import { useFinance, shift, label, type Query } from './api';
 import {
   Overview,
@@ -18,10 +18,11 @@ import {
   type Entity,
   type Open,
   type Go,
+  type Enter,
 } from './Views';
 import './finance.css';
 
-type Screen = { tab: Tab; range: Query; filters: Query; cursors: string[] };
+type Screen = { tab: Tab; range: Query; filters: Query; cursors: string[]; scope: FinanceScope | null };
 type Frame = { k: Entity; q: Query; cursors: string[] };
 const names: Query = {
   PAYMENT: '实际打款币',
@@ -139,9 +140,10 @@ function Center({
       },
       filters: {},
       cursors: [],
+      scope: null,
     },
   );
-  const { tab, range, filters, cursors } = screen;
+  const { tab, range, filters, cursors, scope } = screen;
   const [draft, edit] = useState(range),
     [word, type] = useState(filters.q || '');
   const [readRevision, setReadRevision] = useState(0);
@@ -163,12 +165,19 @@ function Center({
   const [stack, frames] = useState<Frame[]>([]);
   const current = stack.at(-1);
   const dialog = useRef<HTMLDivElement>(null);
+  const parentQuery: Query =
+    scope?.kind === 'payout' && tab !== 'overview' && tab !== 'payouts'
+      ? { payout_id: scope.payoutId }
+      : scope?.kind === 'statement' && ['orders', 'transactions', 'components'].includes(tab)
+        ? { statement_id: scope.statementId }
+        : {};
   const request = useFinance(
     root,
     tab,
     {
       ...range,
       ...filters,
+      ...parentQuery,
       all_time: !range.start && !range.end ? 'true' : '',
       as_of: b.asOf,
       fx_snapshot_id: b.fxSnapshotId ?? '0',
@@ -268,7 +277,21 @@ function Center({
     pastRef.current = [...past, screen];
     remember(pastRef.current);
     pushPageEntry({ financePast: past.length + 1 }, location.href);
-    change({ tab, filters, range: { ...range, ...extra }, cursors: [] });
+    const nextScope = screen.tab === 'overview' || tab === 'overview' || tab === 'payouts' ? null : scope;
+    change({ tab, filters, range: { ...range, ...extra }, cursors: [], scope: nextScope });
+  };
+  const enter: Enter = (nextScope, tab, filters = {}) => {
+    scrolls.current.push(window.scrollY);
+    pastRef.current = [...past, screen];
+    remember(pastRef.current);
+    pushPageEntry({ financePast: past.length + 1 }, location.href);
+    change({
+      tab,
+      filters,
+      range: { ...range, shop_pk: nextScope.shop.shopPk, currency: nextScope.currency },
+      cursors: [],
+      scope: nextScope,
+    });
   };
   const apply = (r: Query) => {
     pastRef.current = [];
@@ -316,12 +339,29 @@ function Center({
     if (stack.length) history.go(-stack.length);
     refresh();
   };
+  const scopeTitle = scope
+    ? scope.kind === 'payout'
+      ? `打款 ${scope.payoutId}`
+      : `${scope.payoutId ? `打款 ${scope.payoutId} › ` : ''}账单 ${scope.statementId}`
+    : '全部数据';
   return (
     <>
       <div className="fc-row">
         <h2>财务中心</h2>
         <small>越南时间 · 最新出账 {b.latestBillDay || '—'}</small>
       </div>
+      <nav className="fc-box fc-row fc-scope" aria-label="当前财务范围">
+        <span>当前范围：{scope?.shop.label ? `${scope.shop.label} › ` : ''}<strong>{scopeTitle}</strong></span>
+        {scope && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onPress={() => change({ ...screen, scope: null, cursors: [] })}
+          >
+            查看全部
+          </Button>
+        )}
+      </nav>
       <nav className="fc-row" aria-label="财务报表">
         {(Object.keys(tabs) as Tab[]).map((k) => (
           <Button
@@ -338,7 +378,8 @@ function Center({
               pastRef.current = [];
               scrolls.current = [];
               remember([]);
-              change({ tab: k, range, filters: {}, cursors: [] });
+              const clearScope = k === 'overview' || k === 'payouts' || (k === 'statements' && scope?.kind === 'statement');
+              change({ tab: k, range, filters: {}, cursors: [], scope: clearScope ? null : scope });
             }}
           >
             {tabs[k]}
@@ -354,6 +395,7 @@ function Center({
       >
         <Picker
           title="店铺"
+          isDisabled={!!scope}
           value={draft.shop_pk}
           onChange={(v) => edit({ ...draft, shop_pk: v })}
           options={[['', '全部店铺'], ...b.shops.map((s): [string, string] => [s.shopPk, s.label])]}
@@ -361,6 +403,7 @@ function Center({
         {b.currencies.length > 1 && (
           <Picker
             title="原币筛选"
+            isDisabled={!!scope}
             value={draft.currency}
             onChange={(v) => edit({ ...draft, currency: v })}
             options={b.currencies.map((c) => [c, '原币 ' + c])}
@@ -400,6 +443,7 @@ function Center({
           </Button>
         ))}
         {dirty && <b>筛选未应用</b>}
+        {scope && <small>查看全部后可修改店铺和币种</small>}
       </form>
       <div className="fc-row fc-muted">
         {past.length > 0 && past.at(-1)?.tab !== 'overview' && (
@@ -509,7 +553,7 @@ function Center({
           blocked={request.blocked}
           retry={reload}
         />
-      ) : data.meta.coverage === 'NO_ROWS' ? (
+      ) : data.meta.coverage === 'NO_ROWS' && !scope ? (
         <p>尚未观察到新财务数据</p>
       ) : 'days' in data ? (
         <Overview data={data} go={go} />
@@ -527,7 +571,8 @@ function Center({
             }
           }}
         >
-          {listing(data, open, go, filters, filter)}
+          <h3>{scopeTitle} · {tabs[tab]}</h3>
+          {listing(data, open, go, filters, filter, enter, range.currency)}
           <Pager list={data} cursors={cursors} set={(c) => set({ ...screen, cursors: c })} />
         </section>
       )}
@@ -561,7 +606,7 @@ function Center({
                   {child.data ? (
                     <>
                       <FxInfo meta={child.data.meta} />
-                      {detail(child.data, open, range, current.q.include_adjustments === 'true', () =>
+                      {detail(child.data, open, enter, range, current.q.include_adjustments === 'true', () =>
                         frames([
                           ...stack.slice(0, -1),
                           {

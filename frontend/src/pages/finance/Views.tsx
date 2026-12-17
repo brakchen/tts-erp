@@ -6,6 +6,7 @@ export type Tab = 'overview' | 'payouts' | 'statements' | 'orders' | 'transactio
 export type Entity = 'payout' | 'statement' | 'transaction' | 'order' | 'lookup';
 export type Open = (k: Entity, q: Query) => void;
 export type Go = (t: Tab, q: Query, range?: Query) => void;
+export type Enter = (scope: F.FinanceScope, tab: Tab, filters?: Query) => void;
 export const tabs: Record<Tab, string> = {
   overview: '财务概览',
   payouts: '打款',
@@ -295,7 +296,15 @@ export function flow(items: F.Transaction[], open: Open, selected = false, sorti
     />
   );
 }
-export function listing(data: Resources[Exclude<Tab, 'overview'>], open: Open, go: Go, q: Query, update: Sorting["update"]) {
+export function listing(
+  data: Resources[Exclude<Tab, 'overview'>],
+  open: Open,
+  go: Go,
+  q: Query,
+  update: Sorting['update'],
+  enter: Enter,
+  currency: string,
+) {
   const sorting = { query: q, update };
   const first = data.items[0];
   if ('totals' in data) {
@@ -347,7 +356,7 @@ export function listing(data: Resources[Exclude<Tab, 'overview'>], open: Open, g
   if ('payoutId' in first)
     return (
       <Grid
-        sorting={sorting} titles="打款号|店铺|付款时间|平台状态|实际打款|账单合计|结算金额|差额|核对"
+        sorting={sorting} titles="打款号|店铺|付款时间|平台状态|实际打款|账单合计|结算金额|差额|核对|关联账单"
         rows={(data.items as F.Payout[]).map((p) => [
           <button onClick={() => open('payout', { shop_pk: p.shop.shopPk, payout_id: p.payoutId })}>
             {p.payoutId}
@@ -360,6 +369,20 @@ export function listing(data: Resources[Exclude<Tab, 'overview'>], open: Open, g
           amount(p.settlementAmount),
           amount(p.delta),
           label(p.check),
+          <button
+            disabled={!p.billCount}
+            onClick={() => enter(
+              {
+                kind: 'payout',
+                shop: p.shop,
+                payoutId: p.payoutId,
+                currency: p.settlementCurrency || p.currency || currency,
+              },
+              'statements',
+            )}
+          >
+            {p.billCount} 张账单
+          </button>,
         ])}
       />
     );
@@ -394,6 +417,7 @@ export function hit(h: F.Hit, open: Open) {
 export function detail(
   data: Resources[Entity],
   open: Open,
+  enter: Enter,
   range: Query,
   adjust: boolean,
   toggle: () => void,
@@ -445,6 +469,20 @@ export function detail(
           换汇前折合 {amount(i.beforeExchangeAmount)} · 平台原始汇率 {i.exchangeRate || '—'} · 预留金{' '}
           {amount(i.reserveAmount)}
         </p>
+        <Button
+          size="sm"
+          onPress={() => enter(
+            {
+              kind: 'payout',
+              shop: p.shop,
+              payoutId: p.payoutId,
+              currency: p.settlementCurrency || p.currency || range.currency,
+            },
+            'statements',
+          )}
+        >
+          查看全部关联账单
+        </Button>
         <h3>关联账单 · {p.openBills} 张未付款</h3>
         {bills(data.items, open, range)}
       </>
@@ -470,6 +508,32 @@ export function detail(
         ) : (
           label(b.link)
         )}
+        <div className="fc-row">
+          {([
+            ['查看交易', 'transactions'],
+            ['查看订单结算', 'orders'],
+            ['查看费用分析', 'components'],
+          ] as [string, Tab][]).map(([title, tab]) => (
+            <Button
+              key={tab}
+              size="sm"
+              variant="secondary"
+              isDisabled={!b.verified}
+              onPress={() => enter(
+                {
+                  kind: 'statement',
+                  shop: b.shop,
+                  payoutId: b.payoutId || undefined,
+                  statementId: b.statementId,
+                  currency: b.currency,
+                },
+                tab,
+              )}
+            >
+              {title}
+            </Button>
+          ))}
+        </div>
         {b.verified ? flow(data.items, open) : <p>明细待核验，暂不展示交易</p>}
       </>
     );
@@ -530,15 +594,18 @@ export function Picker({
   value,
   options,
   onChange,
+  isDisabled = false,
 }: {
   title: string;
   value: string;
   options: [string, string][];
   onChange: (v: string) => void;
+  isDisabled?: boolean;
 }) {
   return (
     <Select
       aria-label={title}
+      isDisabled={isDisabled}
       value={value || '__all'}
       onChange={(k) => {
         if (typeof k === 'string') onChange(k === '__all' ? '' : k);

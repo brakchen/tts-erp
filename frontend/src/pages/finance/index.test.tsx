@@ -3,7 +3,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import Finance from './index';
 
-const { reads } = vi.hoisted(() => ({ reads: vi.fn() }));
+const { reads, fixtures } = vi.hoisted(() => ({
+  reads: vi.fn(),
+  fixtures: { rows: false, verified: true },
+}));
 vi.mock('./api', async (load) => ({
   ...(await load<typeof import('./api')>()),
   useFinance: (_: string, tab: string, query: Record<string, string> | null, revision?: number) => {
@@ -15,16 +18,52 @@ vi.mock('./api', async (load) => ({
     } };
     const meta = { missingRates: [], bills: 1, verifiedBills: tab === 'statements' ? 0 : 1 };
     if (tab === 'overview') return { data: { meta, totals: null, days: [] } };
+    if (fixtures.rows) {
+      const shop = { shopPk: '1', label: 'TEST_shop' };
+      const payout = {
+        shop, payoutId: 'TEST_PAY_A', paidAt: '2026-12-15T00:00:00Z', status: 'PAID', rawStatus: 'PAID',
+        amount: '300.0000', currency: 'VND', settlementAmount: '300.0000', settlementCurrency: 'VND',
+        billCount: 2, openBills: 0, billNet: '300.0000', delta: '0.0000', check: 'MATCH', revision: 1,
+      };
+      const statement = {
+        shop, statementId: 'TEST_BILL_A', aliasId: null, statementTime: '2026-12-15T00:00:00Z',
+        currency: 'VND', net: '100.0000', status: 'PAID', rawStatus: 'PAID', link: 'LINKED',
+        payoutId: 'TEST_PAY_A', check: fixtures.verified ? 'MATCH' : 'UNVERIFIED', verified: fixtures.verified,
+        delta: '0.0000', formulaDelta: '0.0000', formulaIssues: fixtures.verified ? 0 : null, revision: 1,
+      };
+      if (tab === 'payouts') return { data: { meta, items: [payout], total: 2, nextCursor: query.cursor ? null : 'next' } };
+      if (tab === 'statements') return { data: { meta, items: [statement], total: 2, nextCursor: query.cursor ? null : 'next' } };
+      if (tab === 'payout') return { data: {
+        meta, item: payout,
+        info: { beforeExchangeAmount: null, beforeExchangeCurrency: null, reserveAmount: null, reserveCurrency: null, exchangeRate: null },
+        items: [statement], total: 1, nextCursor: null,
+      } };
+      if (tab === 'statement') return { data: {
+        meta, item: statement, revenue: '100.0000', fee: '0.0000', adjustment: '0.0000', paymentTime: null,
+        detailNet: fixtures.verified ? '100.0000' : null, detailCount: fixtures.verified ? 1 : null,
+        items: [], total: fixtures.verified ? 0 : null, nextCursor: null,
+      } };
+      if (tab === 'components') return { data: {
+        meta, totals: [], total: 1, nextCursor: null,
+        items: [{ code: 'SETTLEMENT', label: '结算净额', category: '结算', role: 'NET', currency: 'VND',
+          paid: '100.0000', processing: null, other: null, presentCount: 1, nonzeroCount: 1 }],
+      } };
+    }
     return { data: { meta, items: [], total: query.check ? 0 : 2, nextCursor: query.cursor ? null : 'next' } };
   },
 }));
 
 beforeEach(() => {
   reads.mockClear();
+  fixtures.rows = false;
+  fixtures.verified = true;
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-12-15T06:00:00Z'));
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 it('preserves the active tab and avoids redundant navigation for empty and pending results', () => {
   const props = { bootstrap: { rootPath: '' } } as PageProps;
@@ -185,4 +224,76 @@ it('recalculates rolling shortcuts from the current Vietnam day after midnight',
   fireEvent.click(screen.getByRole('button', { name: '近7天' }));
   expect(calls().at(-1)?.query).toMatchObject({ start: '2026-12-10', end: '2026-12-16' });
   expect(screen.getByLabelText('结束日期')).toHaveValue('2026-12-16');
+});
+
+it('enters a payout scope, preserves it across views, and exits with reset pagination', () => {
+  fixtures.rows = true;
+  render(<Finance {...({ bootstrap: { rootPath: '' } } as PageProps)} />);
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const last = (tab: string) => reads.mock.calls.map(([call]) => call).filter((call) => call.tab === tab).at(-1);
+  click('打款');
+  click('2 张账单');
+  expect(last('statements')?.query).toMatchObject({ payout_id: 'TEST_PAY_A', shop_pk: '1', currency: 'VND' });
+  expect(screen.getByRole('navigation', { name: '当前财务范围' }).textContent).toContain('打款 TEST_PAY_A');
+  expect(screen.getByLabelText('店铺')).toBeDisabled();
+  click('交易流水');
+  expect(last('transactions')?.query).toMatchObject({ payout_id: 'TEST_PAY_A' });
+  click('费用分析');
+  expect(last('components')?.query).toMatchObject({ payout_id: 'TEST_PAY_A' });
+  click('账单');
+  click('下一页');
+  expect(last('statements')?.query).toMatchObject({ cursor: 'next', payout_id: 'TEST_PAY_A' });
+  click('查看全部');
+  expect(last('statements')?.query).toMatchObject({ cursor: '' });
+  expect(last('statements')?.query.payout_id).toBeUndefined();
+  expect(screen.getByRole('navigation', { name: '当前财务范围' }).textContent).toContain('全部数据');
+});
+
+it('uses canonical statement scope for detail views and component drilldown', () => {
+  fixtures.rows = true;
+  render(<Finance {...({ bootstrap: { rootPath: '' } } as PageProps)} />);
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const last = (tab: string) => reads.mock.calls.map(([call]) => call).filter((call) => call.tab === tab).at(-1);
+  click('打款');
+  click('TEST_PAY_A');
+  click('查看全部关联账单');
+  click('TEST_BILL_A');
+  click('查看费用分析');
+  expect(last('components')?.query).toMatchObject({ statement_id: 'TEST_BILL_A', shop_pk: '1' });
+  expect(last('components')?.query.payout_id).toBeUndefined();
+  expect(screen.getByRole('navigation', { name: '当前财务范围' }).textContent).toContain('打款 TEST_PAY_A');
+  expect(screen.getByRole('navigation', { name: '当前财务范围' }).textContent).toContain('账单 TEST_BILL_A');
+  click('订单结算');
+  expect(last('orders')?.query).toMatchObject({ statement_id: 'TEST_BILL_A' });
+  click('费用分析');
+  click('¥100.00');
+  expect(last('transactions')?.query).toMatchObject({
+    statement_id: 'TEST_BILL_A', component_code: 'SETTLEMENT', status: 'PAID', sort: 'selectedAmount',
+  });
+});
+
+it('restores the previous unscoped screen with browser history', () => {
+  vi.stubGlobal('scrollTo', vi.fn());
+  fixtures.rows = true;
+  render(<Finance {...({ bootstrap: { rootPath: '' } } as PageProps)} />);
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  click('打款');
+  click('2 张账单');
+  fireEvent.popState(window, new PopStateEvent('popstate', { state: { financePast: 0 } }));
+  const payouts = reads.mock.calls.map(([call]) => call).filter((call) => call.tab === 'payouts');
+  expect(payouts.at(-1)?.query.payout_id).toBeUndefined();
+  expect(screen.getByRole('navigation', { name: '当前财务范围' }).textContent).toContain('全部数据');
+});
+
+it('disables statement detail navigation while statement details are unverified', () => {
+  fixtures.rows = true;
+  fixtures.verified = false;
+  render(<Finance {...({ bootstrap: { rootPath: '' } } as PageProps)} />);
+  const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  click('打款');
+  click('2 张账单');
+  click('TEST_BILL_A');
+  expect(screen.getByRole('button', { name: '查看交易' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '查看订单结算' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '查看费用分析' })).toBeDisabled();
 });
