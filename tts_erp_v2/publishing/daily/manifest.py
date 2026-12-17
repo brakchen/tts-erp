@@ -13,9 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any
-from uuid import NAMESPACE_URL, uuid4, uuid5
-
-from .execution_client import input_hash
+from uuid import NAMESPACE_URL, uuid5
 
 CAPTION_FILES = ("越南语TikTok带货文案.txt", "视频越南语简介与流量标签.txt")
 SECTION = re.compile(r"^\d+[｜|、.．]\s*")
@@ -164,14 +162,3 @@ def build_store_plan(shop_pk: int, business_date: str, sources: list[Source],
                 "captionSource": caption_source, "captionSha256": file_hash(captions),
                 "deviceSerial": serial})
     return {"shopPk": shop_pk, "videos": rows}
-
-
-def build_manifest(business_date: str, store_plans: list[dict[str, Any]], *,
-                   request_id: str | None = None, policy_version: str = "v1") -> dict[str, Any]:
-    date.fromisoformat(business_date)
-    if not store_plans or len({p["shopPk"] for p in store_plans}) != len(store_plans):
-        raise ValueError("STORE_SCOPE_INVALID")
-    return {"schemaVersion": 1, "workflowKey": "daily-video", "businessDate": business_date,
-            "timezone": "Asia/Shanghai", "policyVersion": policy_version,
-            "requestId": request_id or str(uuid4()), "storePlans": store_plans,
-            "sourceManifestHash": input_hash(store_plans)}

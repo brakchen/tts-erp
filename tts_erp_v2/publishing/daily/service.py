@@ -450,11 +450,9 @@ def _day_batch(session: Session, day: date, actor: str, *, policy_version: str =
 
 
 def create_batch(session: Session, actor: str, params: dict) -> dict:
-    """Ensure the day's root batch exists; no plan is frozen here.
+    """Ensure the day's root batch exists; only the root batch is registered.
 
-    A payload that still carries ``storePlans`` takes the legacy frozen-plan
-    path (kept for historical batches and their tests). New publishers never
-    send one: they declare each video at send time.
+    No plan is accepted here: publishers declare each video at send time.
     """
     if "executionMode" in params or "executionMode" in (params.get("policy") or {}):
         raise DailyError("EXECUTION_MODE_CONFLICT")

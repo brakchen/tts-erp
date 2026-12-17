@@ -2,21 +2,13 @@
 
 宿主需配置私有 Python、`TTS_ERP_URL`（ERP 根地址，可含 `/tts`）和 `TTS_ERP_EXECUTOR_TOKEN` 环境变量。除 localhost 开发实例外使用 HTTPS。凭据由宿主注入，不写配置、manifest、命令参数或日志。以下 `<python>` 为该私有解释器，`<journal>` 为当前用户私有路径。
 
-规划与执行是操作职责约定，当前没有保证两个角色在所有 API 上互斥。宿主明确分配规划职责后才建批。
+规划/执行凭据的独立权限隔离已延期，当前没有保证两个角色在所有 API 上互斥；新流程由第一台设备的领取动作建批。
 
-## 当日首次规划
+## 当日首次建批
 
-1. 使用已批准、已按日期展开的 planner 配置构建 manifest，保存 JSON。完成标准是全部已批准源目录和账号份额均在计划内，源文件 SHA256、正文、caption 来源齐备。
-2. 发送 preview，保存返回 JSON；核对数量、账号、正文和每视频 `#tkd...` 精确标记。preview 不发布视频。
-3. 将保存的 preview 返回交给 submit。相同 workflow/date、相同计划幂等，冲突需报告宿主。完成标准是服务端返回 batch 身份。
+新流程没有独立的规划入口：批次由第一台设备的领取动作幂等创建（同 workflow/date 只有一个根批次）。发布机按已批准的 planner 配置本地扫描素材，发送前逐条占位，发送后回传事实并核对每视频 `#tkd...` 标记。`client_cli` 已不再提供 `manifest`/`preview`/`submit` 子命令。
 
-```text
-<python> -m tts_erp_v2.publishing.daily.client_cli manifest --config <dated-planner.json> --date YYYY-MM-DD
-<python> -m tts_erp_v2.publishing.daily.client_cli --journal <journal> preview --manifest <offline-manifest.json> --key <stable-preview-key>
-<python> -m tts_erp_v2.publishing.daily.client_cli --journal <journal> submit --manifest <saved-preview-response.json> --key <stable-submit-key>
-```
-
-ERP 不扫描本机目录。若宿主尚未配置当日规划，执行会话遇到 `wait` 应报告未建批，不临时扩大职责。系统不会因安装 skill 而出现定时唤醒。
+若宿主尚未配置当日 planner/runner/adapter，执行会话遇到 `wait` 应报告未建批，不临时扩大职责。系统不会因安装 skill 而出现定时唤醒。
 
 ## 普通执行
 

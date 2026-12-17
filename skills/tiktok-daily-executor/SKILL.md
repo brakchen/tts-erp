@@ -5,7 +5,7 @@ description: 通过 tts-erp 规划每日视频批次，领取、执行和回传�
 
 使用宿主配置的私有 Python 运行 `-m tts_erp_v2.publishing.daily.client_cli`。安装后的全部参考文件在本 skill 内。首次接入 Windows 读 [本机准备](references/windows.md)；日常运行读 [规划与执行](references/execution.md)；导出审计资料读 [证据归档](references/evidence.md)。
 
-规划模式（仅宿主明确指定的规划职责）：ERP 不扫描本机素材目录。每日第一次使用已经批准的店铺、账号和日期素材配置执行 manifest→preview→submit；保存并核对规范正文、publicationMarker 与身份。同 workflow/date 幂等；配置冲突报告宿主，不自行改范围。未建批时领取只会 wait。
+规划模式已下线：批次由第一台设备的领取动作幂等创建（同 workflow/date 只有一个根批次）；素材由发布机按已批准的 planner 配置本地扫描，发送前逐条占位、发送后回传事实。配置冲突报告宿主，不自行改范围。未建批时领取只会 wait。
 
 执行模式（普通定时唤醒与继续执行）：
 

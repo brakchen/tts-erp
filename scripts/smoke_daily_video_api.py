@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """daily-video API 接口预验证（smoke）。
 
-只通过 HTTP API 操作，不直连数据库。默认只做只读 + preview 校验；
+只通过 HTTP API 操作，不直连数据库。默认只做只读校验；
 --write 才执行建批/授权/注册/领取等写步骤（additive，TEST_ 前缀标识）。
 
 用法：
@@ -62,54 +62,6 @@ def code_of(body: dict) -> str:
     return str(detail or "")[:80]
 
 
-def test_manifest(date: str, shop_pk: int) -> dict:
-    # 确定性 publicationKey：同一业务日重跑得到同一 manifest，幂等重放才能命中缓存
-    ns = uuid.UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
-    key1 = str(uuid.uuid5(ns, f"TEST-smoke-{date}-1"))
-    key2 = str(uuid.uuid5(ns, f"TEST-smoke-{date}-2"))
-    return {
-        "schemaVersion": 1,
-        "workflowKey": "daily-video",
-        "businessDate": date,
-        "timezone": "Asia/Shanghai",
-        "policyVersion": "v1",
-        "storePlans": [{
-            "shopPk": shop_pk,
-            "accountsSnapshot": [{
-                "accountId": "TEST-smoke-account-1",
-                "deviceSerial": "TEST-smoke-serial",
-                "accountName": "TEST_smoke_shop_user",
-            }],
-            "videos": [
-                {
-                    "publicationKey": key1,
-                    "sourceId": f"TEST-smoke-src-{date}",
-                    "relativePath": "TEST_SPU_A/video_1.mp4",
-                    "sha256": "a" * 64,
-                    "sizeBytes": 1024,
-                    "videoIndex": 0,
-                    "productId": "TEST_SPU_A",
-                    "caption": "TEST smoke caption",
-                    "accountId": "TEST-smoke-account-1",
-                    "deviceSerial": "TEST-smoke-serial",
-                },
-                {
-                    "publicationKey": key2,
-                    "sourceId": f"TEST-smoke-src-{date}",
-                    "relativePath": "TEST_SPU_A/video_2.mp4",
-                    "sha256": "b" * 64,
-                    "sizeBytes": 2048,
-                    "videoIndex": 1,
-                    "productId": "TEST_SPU_A",
-                    "caption": "TEST smoke caption 2",
-                    "accountId": "TEST-smoke-account-1",
-                    "deviceSerial": "TEST-smoke-serial",
-                },
-            ],
-        }],
-    }
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true", help="enable additive write steps (batch/grant/session/claim)")
@@ -139,56 +91,24 @@ def main() -> int:
     step("GET /me", status == 200 and str(me.get("actor", "")).startswith(("key:", "user:")),
          f"status={status} actor={me.get('actor', code_of(me))}")
 
-    # 2. CSRF 合同：cookie 鉴权的写请求才强制 X-Requested-With；Bearer API key 豁免
-    # （deps.require_cookie_csrf）。cookie 登录已下线，这里验证 Bearer 路径按合同不受约束。
-    manifest = test_manifest(args.business_date, args.shop_pk)
-    status, body = call(base, token, "POST", "/v2/daily-video/plans/preview", manifest, csrf=False)
-    step("Bearer 写请求豁免 cookie CSRF（合同）", status == 200,
-         f"status={status} {code_of(body)}")
-
-    # 3. preview：规范化 + plannedCount + publicationMarker
-    status, body = call(base, token, "POST", "/v2/daily-video/plans/preview", manifest)
-    videos = (body.get("storePlans") or [{}])[0].get("videos", []) if status == 200 else []
-    marker_ok = all(v.get("publicationMarker") == "#tkd" + uuid.UUID(v["publicationKey"]).hex
-                    and v["caption"].split().count(v["publicationMarker"]) == 1 for v in videos)
-    step("POST preview 规范化", status == 200 and body.get("plannedCount") == 2
-         and bool(body.get("manifestHash")) and marker_ok,
-         f"status={status} plannedCount={body.get('plannedCount')} videos={len(videos)} marker_ok={marker_ok}")
-
-    # 4. 校验拒绝：重复 publicationKey → 422 DUPLICATE_PUBLICATION_KEY
-    bad = json.loads(json.dumps(manifest))
-    dup_key = bad["storePlans"][0]["videos"][0]["publicationKey"]
-    bad["storePlans"][0]["videos"][1]["publicationKey"] = dup_key
-    status, body = call(base, token, "POST", "/v2/daily-video/plans/preview", bad)
-    step("重复 publicationKey 被拒绝", status == 422 and code_of(body) == "DUPLICATE_PUBLICATION_KEY",
-         f"status={status} code={code_of(body)}")
-
-    # 5. 校验拒绝：非 UUID publicationKey → 422 PUBLICATION_KEY_UUID_REQUIRED
-    bad2 = json.loads(json.dumps(manifest))
-    bad2["storePlans"][0]["videos"][0]["publicationKey"] = "TEST-not-a-uuid"
-    status, body = call(base, token, "POST", "/v2/daily-video/plans/preview", bad2)
-    step("非 UUID publicationKey 被拒绝", status == 422 and code_of(body) == "PUBLICATION_KEY_UUID_REQUIRED",
-         f"status={status} code={code_of(body)}")
-
     if not args.write:
         print("（未加 --write，跳过建批/授权/注册/领取写步骤）")
         print_summary()
         return 0 if all(ok for _, ok, _ in RESULTS) else 1
 
-    # 6. submit 建批 + 幂等
+    # 2. 建批 + 幂等
     req_id = f"TEST-smoke-submit-{args.business_date}"
-    status, body = call(base, token, "POST", "/v2/daily-video/batches",
-                        {**manifest, "requestId": req_id})
+    batch_body = {"businessDate": args.business_date, "requestId": req_id}
+    status, body = call(base, token, "POST", "/v2/daily-video/batches", batch_body)
     batch_id = body.get("batchId")
     step("POST /batches 建批", status == 200 and batch_id,
          f"status={status} batchId={batch_id} code={code_of(body)}")
     if status == 200:
-        status2, body2 = call(base, token, "POST", "/v2/daily-video/batches",
-                              {**manifest, "requestId": req_id})
+        status2, body2 = call(base, token, "POST", "/v2/daily-video/batches", batch_body)
         step("同 requestId 重放幂等", status2 == 200 and body2.get("batchId") == batch_id,
              f"status={status2} batchId={body2.get('batchId')}")
 
-    # 7. 读回批次与逐视频事实
+    # 3. 读回批次与逐视频事实
     if batch_id:
         status, body = call(base, token, "GET", f"/v2/daily-video/batches/{batch_id}")
         counts = body.get("counts", {})
@@ -200,10 +120,10 @@ def main() -> int:
                       and str(i.get("deviceLabel", "")).startswith("设备 …")
                       and "TEST-smoke-serial" not in json.dumps(i) for i in items)
         step("GET /batches/{id}/videos（页面投影：无 marker、设备掩码）",
-             status == 200 and len(items) == 2 and proj_ok,
+             status == 200 and proj_ok,
              f"status={status} items={len(items)} proj_ok={proj_ok}")
 
-    # 8. admin 授权 executor grant（grant 给自己的 actor）
+    # 4. admin 授权 executor grant（grant 给自己的 actor）
     # 已存在且范围一致时只读验证（grant 的 requestId 与 payload 绑定，版本推进后同 key 重放
     # 必然 REQUEST_ID_REUSED，这是幂等合同本身）；范围漂移才用新 requestId 写入。
     status, me = call(base, token, "GET", "/v2/daily-video/me")
@@ -231,7 +151,7 @@ def main() -> int:
         step("POST /executor-grants 授权", status == 200 and body.get("actor") == actor,
              f"status={status} rowVersion={body.get('rowVersion')} code={code_of(body)}")
 
-    # 9. 注册执行会话 + 领取（sessionToken 按日确定性生成，保证同 requestId 重放幂等）
+    # 5. 注册执行会话 + 领取（sessionToken 按日确定性生成，保证同 requestId 重放幂等）
     ns = uuid.UUID("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
     session_token = "TEST-smoke-session-" + uuid.uuid5(ns, f"TEST-smoke-session-{args.business_date}").hex
     reg_body = {
@@ -258,7 +178,7 @@ def main() -> int:
         step("POST /executor/claim", status == 200 and outcome in ("wait", "hold", "done", "claimed", "action"),
              f"status={status} outcome={outcome} reason={reason} keys={sorted(body)[:8]}")
 
-    # 10. holds / resources / events 只读（events 传 cursor=0：服务端不接受缺省 None）
+    # 6. holds / resources / events 只读（events 传 cursor=0：服务端不接受缺省 None）
     for path in ("/v2/daily-video/holds", "/v2/daily-video/resources", "/v2/daily-video/events?cursor=0"):
         status, body = call(base, token, "GET", path)
         step(f"GET {path.rsplit('/', 1)[-1].split('?')[0]}", status == 200,

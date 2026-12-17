@@ -7,14 +7,12 @@ import json
 import os
 import re
 import sys
-from datetime import date
 from pathlib import Path
 from typing import Any
 
 from .adapters import execute
 from .evidence_archive import archive, export_receipt, verify
 from .execution_client import DurableJournal, ExecutionClient, ExecutionError
-from .manifest import Source, build_manifest, build_store_plan
 
 
 def _read(path: str) -> dict[str, Any]:
@@ -33,26 +31,12 @@ def _public(value: Any) -> Any:
     return value
 
 
-def _store_plans(config: dict[str, Any], business_date: str) -> list[dict[str, Any]]:
-    date.fromisoformat(business_date)
-    plans = []
-    for store in config["stores"]:
-        sources = [Source(s["sourceId"], Path(s["directory"]), Path(s["allowedRoot"])) for s in store["sources"]]
-        devices = sorted({a["deviceSerial"] for a in store["accounts"] if a.get("enabled", True)})
-        plans.append(build_store_plan(store["shopPk"], business_date, sources, devices))
-    return plans
-
-
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="ERP daily-video skill client; external execution defaults to dry-run")
     parser.add_argument("--journal", type=Path, help="private durable receipt file; retain across skill sessions")
     commands = parser.add_subparsers(dest="command", required=True)
-    manifest = commands.add_parser("manifest", help="read materials without accessing a device or ERP")
-    manifest.add_argument("--config", required=True)
-    manifest.add_argument("--date", required=True)
-    manifest.add_argument("--request-id")
     evidence = commands.add_parser("export-evidence", help="export an actual hash-checked observation from the local journal")
     evidence.add_argument("--ref", required=True)
     bundle = commands.add_parser("archive-evidence", help="archive selected receipts and hash-checked images; never export the journal")
@@ -118,11 +102,6 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 result = archive(journal, args.ref, args.output, evidence_root=args.evidence_root,
                     attachments=_read(args.attachments)["attachments"] if args.attachments else None)
-        elif args.command == "manifest":
-            config = _read(args.config)
-            plans = _store_plans(config, args.date)
-            result = build_manifest(args.date, plans, request_id=args.request_id,
-                                    policy_version=config.get("policyVersion", "v1"))
         elif args.command == "run":
             from .runner import device_scopes, run_devices
             planner, runner_config, adapter = _read(args.planner), _read(args.runner), _read(args.adapter)
