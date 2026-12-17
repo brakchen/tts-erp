@@ -310,7 +310,8 @@ def _query_spu_roi(
         "net_revenue": sum((r["net_revenue"] for r in wide_rows), Decimal(0)),
         "cogs_total": sum((r["cogs_total"] for r in wide_rows), Decimal(0)),
     }
-    if focus_mode and model_spend != money_total["spend"]:
+    # model_spend 只在请求模型利润时计算，未请求时不做这项对账。
+    if focus_mode and model_profit and model_spend != money_total["spend"]:
         raise ValueError("focus advertising spend does not reconcile")
     spu_pks_in_scope = sorted(wide_pks)
     scope_queries = {

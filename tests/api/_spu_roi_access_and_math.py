@@ -214,7 +214,8 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     presentation = body["meta"]["presentation"]
     assert presentation["rubric_label"] == f"盈利 {RUBRIC_VERSION}"
     assert presentation["refund_rate_alert_threshold"] == "0.3000"
-    assert "fee_rate_used" in presentation["pnl_hints"]["unsettled"]
+    # 2026-12-18 固定 V2 契约（#14）：model 口径的未结算提示改为 V15 预测说明。
+    assert "V15" in presentation["pnl_hints"]["unsettled"]
     assert "0.308" not in presentation["pnl_hints"]["unsettled"]
     assert body["totals"]["profit_status"] == "unavailable"
     assert body["totals"]["roi_status"] in {"negative", "non_negative", "unavailable"}
@@ -328,8 +329,9 @@ def test_spu_roi_projects_undelivered_loss_from_terminal_delivery_outcomes(
     # expected_projected_profit = (
     #     Decimal(100_000) * vnd_cny + expected_unsettled_net - Decimal(240)
     # )
-    # assert item["projected_net_profit"] == m4(expected_projected_profit)
-    assert item["projected_net_profit"] is None
+    # 2026-12-18 固定 V2 契约（#14）：model 口径下 projected_net_profit 与 net_profit 同为 V15 模型预测。
+    assert item["projected_net_profit"] is not None
+    assert item["projected_net_profit"] == item["net_profit"]
 
 
 def test_spu_roi_projects_unsettled_orders_from_independent_samples(
