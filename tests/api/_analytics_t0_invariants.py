@@ -3,11 +3,9 @@
 
 from __future__ import annotations
 
-
 from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import CheckConstraint, text
-
 
 from tests.api._analytics_t0_support import ADVERTISER, ENDPOINT, SELLER
 

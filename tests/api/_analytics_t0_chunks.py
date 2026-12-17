@@ -3,10 +3,6 @@
 
 from __future__ import annotations
 
-
-
-
-
 from tests.api._analytics_t0_support import SELLER, _dump, _one, _post, _row, _scalar
 
 

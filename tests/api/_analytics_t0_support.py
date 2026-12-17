@@ -3,11 +3,8 @@
 
 from __future__ import annotations
 
-
-
 import pytest
 from sqlalchemy import text
-
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 

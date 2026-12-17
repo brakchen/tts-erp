@@ -3,12 +3,6 @@
 
 from __future__ import annotations
 
-
-
-
-from tts_erp_v2.plugin.orders.repository import _terminal_reason
-
-
 from tests.api._order_sync_support import (
     LOGISTICS_ORDER_ID,
     ORDER_ID_1,
@@ -19,6 +13,7 @@ from tests.api._order_sync_support import (
     _order_response,
     _order_response_with_main_status,
 )
+from tts_erp_v2.plugin.orders.repository import _terminal_reason
 
 
 def test_logistics_terminal_rule_requires_code_or_exact_status():

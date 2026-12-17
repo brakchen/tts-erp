@@ -3,12 +3,8 @@
 
 from __future__ import annotations
 
-
-
 import pytest
 from sqlalchemy import text
-
-
 
 from tests.api._order_sync_support import (
     ORDER_ID_1,

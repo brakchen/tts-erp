@@ -3,11 +3,8 @@
 
 from __future__ import annotations
 
-
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
-
-
 
 from tests.api._analytics_t0_support import SELLER, _dump, _one, _post, _row, _scalar
 

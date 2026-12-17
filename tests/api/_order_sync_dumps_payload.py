@@ -3,11 +3,6 @@
 
 from __future__ import annotations
 
-
-
-
-
-
 from tests.api._order_sync_support import (
     LOGISTICS_ORDER_ID,
     ORDER_ID_1,
@@ -20,7 +15,6 @@ from tests.api._order_sync_support import (
     _statement_list_response,
     _statement_transaction_response,
 )
-
 
 # ─── dumps: order inserted ─────────────────────────────────────────
 

@@ -3,11 +3,9 @@
 
 from __future__ import annotations
 
-
 from concurrent.futures import ThreadPoolExecutor
 
 from sqlalchemy import text
-
 
 from tests.api._analytics_t0_support import (
     ADVERTISER,
