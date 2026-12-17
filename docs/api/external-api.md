@@ -692,7 +692,7 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 
 ### 财务中心
 
-`GET /v2/pages/finance` 和 `GET /v2/finance/*` 仅接受 readonly 及以上且持有 `page:finance` 的站点会话。[处理器](../../tts_erp_v2/api/v2/finance.py)要求用户身份，单独使用 API key 返回 403。该权限覆盖全部仍具平台授权的 TikTok 店铺。页面默认查询昨天结束的七天，可选「全部」；手工日期由「查询」应用，快捷日期点击即应用，相同条件也可重复查询。跨日期定位使用 `GET /v2/finance/lookup` API，页面不单独提供查单入口。参数与响应字段见[生成的端点清单](_generated/endpoints.md)。
+`GET /v2/pages/finance` 和 `GET /v2/finance/*` 仅接受 readonly 及以上且持有 `page:finance` 的站点会话。[处理器](../../tts_erp_v2/api/v2/finance.py)要求用户身份，单独使用 API key 返回 403。该权限覆盖全部仍具平台授权的 TikTok 店铺。页面默认查询包含今天的最近七天，可选「全部」；手工日期由「查询」应用，快捷日期点击即应用，相同条件也可重复查询。跨日期定位使用 `GET /v2/finance/lookup` API，页面不单独提供查单入口。参数与响应字段见[生成的端点清单](_generated/endpoints.md)。
 
 | GET 子路径 | 查询目的 |
 | --- | --- |
@@ -702,6 +702,8 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 | `statements`、`statement`、`payouts`、`payout` | 账单与打款列表、详情 |
 
 调用时先取 `bootstrap`，后续读取复用其 `as_of`。自定义日期最多 93 天。`all_time=true` 时省略 `start` 和 `end`。财务中心读取 `finance_next`，金额由服务端换算为人民币。不同报表的日期轴、账单修订与经营报表读源见[财务直查与并行核对](../design/finance-direct.md)。
+
+范围查询使用显式父级参数：`statements` 接受 `payout_id`；`orders`、`transactions`、`components` 接受 `payout_id` 或 `statement_id`。父级参数必须搭配 `shop_pk`，两个父级参数互斥；缺少店铺或参数冲突返回 422，店铺不可见返回 404，合法范围无子记录返回空列表。父级条件与日期、币种、状态、搜索、排序及分页组合生效，范围内元信息也按同一条件计算。具体页面联动见[范围联动](../design/finance-direct.md#打款与账单范围联动)。
 
 账单详情中 `statementId` 指向保留交易明细的账单，`aliasId` 是归并的运费单列账单号，未归并时为 null。两个编号都可查，金额只计一次。归并限财务中心，详见[归并条件](../design/finance-direct.md#运费分列期间的账单核对)。
 
