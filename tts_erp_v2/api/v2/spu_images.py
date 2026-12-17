@@ -31,13 +31,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 
 from tts_erp_v2.api.deps import (
     get_session,
     require_destructive_guard,
     require_role_at_least,
 )
+from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 from tts_erp_v2.storage.minio_client import (
     ALLOWED_CONTENT_TYPES,
     MAX_SIZE_BYTES,
