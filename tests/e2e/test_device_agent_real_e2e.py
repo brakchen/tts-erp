@@ -10,346 +10,72 @@ build of the Go agent test binary. Run through scripts/test_isolated.sh:
 No production services or installed TTS device agent service/pipe are used.
 """
 
+
 from __future__ import annotations
 
-import json
-import os
-import re
 import secrets
-import shutil
-import socket
-import ssl
-import subprocess
 import sys
-import time
-import urllib.request
 import uuid
-import xml.etree.ElementTree as ET
-from contextlib import closing, suppress
-from pathlib import Path
 
-import pytest
-from sqlalchemy import text
-from sqlalchemy.orm import Session
-
-REPO = Path(__file__).resolve().parents[2]
-SERIAL = "2d1a8b73"
-
-PROBE_INIT_SCRIPT = r"""
-(() => {
-  window.__e2eProbe = window.__e2eProbe || {
-    maxDecodeQueue: 0, decodeSamples: 0, closes: []
-  };
-  if (typeof VideoDecoder !== 'undefined' && !VideoDecoder.prototype.__e2eDecodeWrapped) {
-    const originalDecode = VideoDecoder.prototype.decode;
-    VideoDecoder.prototype.decode = function(chunk) {
-      const result = originalDecode.call(this, chunk);
-      const probe = window.__e2eProbe;
-      if (probe) {
-        probe.decodeSamples += 1;
-        if (this.decodeQueueSize > probe.maxDecodeQueue) {
-          probe.maxDecodeQueue = this.decodeQueueSize;
-        }
-      }
-      return result;
-    };
-    VideoDecoder.prototype.__e2eDecodeWrapped = true;
-  }
-  if (typeof WebSocket !== 'undefined' && !WebSocket.prototype.__e2eCloseWrapped) {
-    const originalClose = WebSocket.prototype.close;
-    WebSocket.prototype.close = function(code, reason) {
-      const probe = window.__e2eProbe;
-      if (probe) {
-        probe.closes.push({
-          url: this.url,
-          code: code === undefined ? null : code,
-          at: Date.now(),
-          stack: (new Error()).stack,
-        });
-      }
-      return originalClose.call(this, code, reason);
-    };
-    WebSocket.prototype.__e2eCloseWrapped = true;
-  }
-})();
-"""
-
-
-def _require_opt_in() -> None:
-    if os.getenv("TTS_E2E_REAL_DEVICE") != "1":
-        pytest.skip("set TTS_E2E_REAL_DEVICE=1 to run the real device-agent E2E")
-    if not (REPO / "tts_erp_v2/static/frontend/release.json").is_file():
-        pytest.skip("frontend release assets missing; run scripts/build_frontend.sh")
-
-
-def _free_port() -> int:
-    with closing(socket.socket()) as s:
-        s.bind(("0.0.0.0", 0))
-        return int(s.getsockname()[1])
-
-
-def _windows_path_to_wsl(value: str) -> str:
-    return subprocess.check_output(["wslpath", "-u", value], text=True).strip()
-
-
-def _wsl_path_to_windows(value: Path) -> str:
-    return subprocess.check_output(["wslpath", "-w", str(value)], text=True).strip()
-
-
-def _find_adb() -> str:
-    explicit = os.getenv("TTS_E2E_ADB")
-    if explicit:
-        return explicit
-    for candidate in (
-        "/mnt/c/Users/chen/AppData/Local/Microsoft/WinGet/Packages/Google.PlatformTools_Microsoft.Winget.Source_8wekyb3d8bbwe/platform-tools/adb.exe",
-        shutil.which("adb.exe") or "",
-        shutil.which("adb") or "",
-    ):
-        if candidate and Path(candidate).exists():
-            return candidate
-    raise AssertionError("adb not found; set TTS_E2E_ADB")
-
-
-def _find_go() -> str:
-    explicit = os.getenv("TTS_E2E_GO_EXE")
-    for candidate in (
-        explicit,
-        shutil.which("go.exe"),
-        "/mnt/c/Users/chen/tools/go/bin/go.exe",
-    ):
-        if candidate and Path(candidate).exists():
-            return candidate
-    out = subprocess.run(
-        ["cmd.exe", "/c", "where", "go"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    if out:
-        return out.splitlines()[0].strip()
-    raise AssertionError("Windows go.exe not found; set TTS_E2E_GO_EXE")
-
-
-def _find_browser() -> str:
-    explicit = os.getenv("TTS_E2E_BROWSER")
-    if explicit and Path(explicit).exists():
-        return explicit
-    roots = sorted(Path.home().glob(".cache/ms-playwright/chromium-*/chrome-linux64/chrome"))
-    if roots:
-        return str(roots[-1])
-    raise AssertionError("Playwright Chromium not found; set TTS_E2E_BROWSER")
-
-
-def _wsl_ip() -> str:
-    raw = subprocess.check_output(["hostname", "-I"], text=True).split()
-    addresses = [item for item in raw if ":" not in item]
-    if not addresses:
-        raise AssertionError("no IPv4 address for WSL instance")
-    return addresses[0]
-
-
-def _generate_certificates(work: Path, ip: str) -> tuple[str, str]:
-    ca_key = work / "ca.key"
-    ca_crt = work / "ca.crt"
-    srv_key = work / "server.key"
-    srv_csr = work / "server.csr"
-    srv_crt = work / "server.crt"
-    ext = work / "ext.cnf"
-    ext.write_text(
-        "basicConstraints=CA:FALSE\n"
-        "keyUsage=digitalSignature,keyEncipherment\n"
-        "extendedKeyUsage=serverAuth\n"
-        f"subjectAltName=DNS:localhost,IP:127.0.0.1,IP:{ip}\n",
-        encoding="ascii",
-    )
-    subprocess.run(
-        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-         "-keyout", str(ca_key), "-out", str(ca_crt), "-days", "2",
-         "-subj", "/CN=TTS E2E Local CA"],
-        check=True, capture_output=True,
-    )
-    subprocess.run(
-        ["openssl", "req", "-newkey", "rsa:2048", "-nodes",
-         "-keyout", str(srv_key), "-out", str(srv_csr),
-         "-subj", "/CN=localhost"],
-        check=True, capture_output=True,
-    )
-    subprocess.run(
-        ["openssl", "x509", "-req", "-in", str(srv_csr), "-CA", str(ca_crt),
-         "-CAkey", str(ca_key), "-CAcreateserial", "-out", str(srv_crt),
-         "-days", "2", "-extfile", str(ext)],
-        check=True, capture_output=True,
-    )
-    return str(srv_crt), str(srv_key)
-
-
-class Adb:
-    def __init__(self, exe: str) -> None:
-        self.exe = exe
-        self.baseline_scids: set[str] = set()
-
-    def run(self, *args: str, timeout: float = 15, check: bool = True) -> str:
-        command = [self.exe, "-s", SERIAL, *args]
-        completed = None
-        for attempt in range(3):
-            completed = subprocess.run(
-                command, check=False, capture_output=True, text=True, encoding="utf-8",
-                errors="replace", timeout=timeout,
-            )
-            if completed.returncode == 0:
-                break
-            stderr = completed.stderr
-            if "UtilAcceptVsock" not in stderr and "WSL (" not in stderr:
-                break
-            if attempt < 2:
-                time.sleep(0.5)
-        assert completed is not None
-        if check and completed.returncode != 0:
-            raise AssertionError(
-                f"adb {' '.join(args)} failed rc={completed.returncode}: "
-                f"{completed.stdout[-500:]} {completed.stderr[-500:]}"
-            )
-        return completed.stdout.replace("\r\n", "\n").strip()
-
-    def shell(self, command: str, timeout: float = 15) -> str:
-        return self.run("shell", command, timeout=timeout)
-
-    def dump_ui(self, attempts: int = 20) -> ET.Element:
-        last = ""
-        for _ in range(attempts):
-            out = self.shell(
-                "su -c 'rm -f /data/local/tmp/tts-e2e-ui.xml; "
-                "uiautomator dump --compressed /data/local/tmp/tts-e2e-ui.xml 2>&1; "
-                "cat /data/local/tmp/tts-e2e-ui.xml 2>/dev/null; true'"
-            )
-            start = out.find("<?xml")
-            if start >= 0:
-                xml = out[start:]
-                end = xml.rfind("</hierarchy>")
-                if end >= 0:
-                    try:
-                        return ET.fromstring(xml[: end + len("</hierarchy>")])
-                    except ET.ParseError as exc:
-                        last = str(exc)
-            last = out[-300:]
-            time.sleep(0.25)
-        raise AssertionError(f"uiautomator dump failed: {last}")
-
-    def focus(self) -> str:
-        return self.shell("dumpsys window windows | grep -E 'mCurrentFocus' || true")
-
-    def wake_home(self) -> None:
-        self.shell("su -c 'input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; input keyevent KEYCODE_HOME'")
-
-    def launch_settings(self) -> None:
-        self.wake_home()
-        self.shell("am force-stop com.android.settings")
-        self.shell("am start -n com.android.settings/.Settings")
-        deadline = time.monotonic() + 30
-        stable_since = 0.0
-        while time.monotonic() < deadline:
-            focus = self.focus()
-            if "com.android.settings" in focus and "MiuiSettings" in focus:
-                stable_since = stable_since or time.monotonic()
-                if time.monotonic() - stable_since >= 1.2:
-                    return
-            else:
-                stable_since = 0.0
-            time.sleep(0.3)
-        raise AssertionError(f"Settings did not open: {self.focus()}")
-
-    def scrcpy_processes(self) -> list[dict[str, str]]:
-        out = self.shell(
-            "ps -A -o PID,STAT,ARGS 2>/dev/null | grep com.genymobile.scrcpy.Server || true"
-        )
-        rows = []
-        for line in out.splitlines():
-            line = line.strip()
-            if not line or "grep " in line:
-                continue
-            match = re.match(r"(\d+)\s+(\S+)\s+(.*)", line)
-            if not match:
-                continue
-            state = match.group(2)
-            if state.startswith("Z"):
-                continue
-            args = match.group(3)
-            if not args.startswith("app_process / com.genymobile.scrcpy.Server"):
-                continue
-            jar = re.search(r"/data/local/tmp/tts-([0-9a-f]{8})\.jar", args)
-            scid_match = re.search(r"scid=([0-9a-f]+)", args)
-            scid = scid_match.group(1) if scid_match else ""
-            preexisting = scid in self.baseline_scids
-            rows.append(
-                {
-                    "pid": match.group(1),
-                    "state": state,
-                    "args": args,
-                    "session_jar": bool(scid) and not preexisting,
-                    "preexisting": preexisting,
-                    "jar_id": jar.group(1) if jar else (scid[:8] if scid else ""),
-                    "scid": scid,
-                }
-            )
-        return rows
-
-    def scrcpy_sockets(self) -> list[str]:
-        out = self.shell("grep scrcpy /proc/net/unix || true")
-        return sorted({m.group(0) for m in re.finditer(r"@scrcpy_[0-9a-f]+", out)})
-
-
-def _http_json(url: str, method: str = "GET", timeout: float = 10) -> tuple[int, dict]:
-    context = ssl._create_unverified_context()
-    request = urllib.request.Request(url, method=method)
-    if method == "POST":
-        request.data = b""
-    try:
-        with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
-            raw = response.read().decode()
-            return response.status, json.loads(raw) if raw else {}
-    except urllib.error.HTTPError as exc:
-        raw = exc.read().decode()
-        try:
-            return exc.code, json.loads(raw)
-        except json.JSONDecodeError:
-            return exc.code, {"raw": raw}
-
-
-def _wait_http(url: str, timeout: float = 30) -> None:
-    deadline = time.monotonic() + timeout
-    last: Exception | None = None
-    while time.monotonic() < deadline:
-        try:
-            status, _ = _http_json(url, timeout=2)
-            if status == 200:
-                return
-        except Exception as exc:  # noqa: BLE001
-            last = exc
-        time.sleep(0.3)
-    raise AssertionError(f"server did not become ready at {url}: {last}")
-
-
-class Steps:
-    def __init__(self) -> None:
-        self.results: list[dict] = []
-
-    def run(self, name: str, fn):
-        started = time.monotonic()
-        try:
-            detail = fn()
-            self.results.append(
-                {"name": name, "ok": True, "detail": detail,
-                 "seconds": round(time.monotonic() - started, 2)}
-            )
-            print(f"E2E_STEP PASS {name}: {json.dumps(detail, ensure_ascii=False)}", flush=True)
-            return detail
-        except Exception as exc:  # noqa: BLE001
-            self.results.append(
-                {"name": name, "ok": False, "error": f"{type(exc).__name__}: {exc}",
-                 "seconds": round(time.monotonic() - started, 2)}
-            )
-            print(f"E2E_STEP FAIL {name}: {type(exc).__name__}: {exc}", flush=True)
-            return None
+from tests.e2e._harness import (
+    ET,  # noqa: F401
+    PROBE_INIT_SCRIPT,
+    REPO,
+    SERIAL,
+    Adb,
+    Path,
+    Steps,
+    _find_adb,
+    _find_browser,
+    _find_go,
+    _free_port,
+    _generate_certificates,
+    _http_json,
+    _require_opt_in,
+    _wait_http,
+    _windows_path_to_wsl,
+    _wsl_ip,
+    _wsl_path_to_windows,
+    closing,  # noqa: F401
+    json,
+    os,
+    pytest,
+    re,
+    shutil,
+    socket,  # noqa: F401
+    ssl,  # noqa: F401
+    subprocess,
+    time,
+    urllib,  # noqa: F401
+)
+from tests.e2e._ui_flows import (
+    Session,
+    _bounds,
+    _canvas_stats,
+    _canvas_viewport_point,
+    _close_dialog_verified,
+    _create_binding_ui,
+    _edit_text,
+    _find_search_bar,
+    _focus_settings_search_adb,
+    _focused_edit,
+    _latest_meta,
+    _lease_row,
+    _login,
+    _open_control_dialog,
+    _poll_edit_text,
+    _recent_sent_texts,
+    _record_ws_frame,
+    _viewer_sockets,
+    _wait_edit_text,
+    _wait_focus_contains,
+    _wait_no_control,
+    _wait_page_ready,
+    _wait_viewer_meta,  # noqa: F401
+    _ws_summary,
+    suppress,
+    text,
+)
 
 
 def test_real_device_agent_remote_control(db_engine) -> None:
@@ -1949,344 +1675,4 @@ def test_real_device_agent_remote_control(db_engine) -> None:
             + "; ".join(f"{item['name']}: {item.get('error')}" for item in failed)
         )
 
-
-def _login(page, base_url: str, username: str, password: str) -> dict:
-    response = page.goto(
-        base_url + "/v2/pages/daily-video-devices",
-        wait_until="domcontentloaded",
-        timeout=90000,
-    )
-    assert response is not None and response.status in (200, 302), response
-    page.wait_for_url(re.compile(r"/v2/auth/login"), timeout=90000)
-    form = page.get_by_role("form", name="登录表单")
-    form.locator('input[name="username"]').fill(username)
-    form.locator('input[name="password"]').fill(password)
-    with page.expect_response(
-        lambda r: r.url.endswith("/v2/auth/login") and r.request.method == "POST",
-        timeout=90000,
-    ) as info:
-        form.get_by_role("button", name=re.compile(r"^登录")).click()
-    status = info.value.status
-    assert status == 200, f"login failed: {status}"
-    page.wait_for_url(
-        lambda url: "/v2/auth/login" not in url
-        and "/v2/pages/daily-video-devices" in url,
-        timeout=90000,
-    )
-    _wait_page_ready(page)
-    page.get_by_text("设备绑定管理").first.wait_for(state="visible")
-    me = page.evaluate(
-        "async () => (await fetch('/v2/auth/me', {credentials: 'same-origin'})).json()"
-    )
-    return {"url": page.url, "title": page.title(), "loginStatus": status, "me": me}
-
-
-def _wait_page_ready(page) -> None:
-    page.locator("#frontend-root main").wait_for(state="visible", timeout=90000)
-    with suppress(Exception):
-        page.locator("[data-page-skeleton]").wait_for(state="hidden", timeout=30000)
-
-
-def _create_binding_ui(page, serial: str, machine_label: str, shop_id: str) -> dict:
-    _wait_page_ready(page)
-    page.get_by_role("button", name="新增绑定").click()
-    form = page.get_by_role("form", name="设备绑定表单")
-    form.wait_for(state="visible")
-    form.locator('input[name="deviceSerial"]').fill(serial)
-    # HeroUI Select: open by label, choose the TEST_ shop option.
-    form.get_by_label("绑定店铺").click()
-    option = page.get_by_role("option", name=re.compile(re.escape(shop_id)))
-    option.wait_for(state="visible")
-    option.click()
-    form.locator('input[name="machineLabel"]').fill(machine_label)
-    form.locator('input[name="machineIndex"]').fill("1")
-    form.get_by_role("button", name="保存").click()
-    form.wait_for(state="hidden", timeout=60000)
-    page.locator("tr", has_text=serial).wait_for(state="visible", timeout=60000)
-    return {
-        "serial": serial,
-        "machineLabel": machine_label,
-        "shopOption": shop_id,
-    }
-
-
-def _canvas_stats(page) -> dict | None:
-    return page.evaluate(
-        """() => {
-            const dialog = document.querySelector('[role="dialog"]');
-            if (!dialog) return null;
-            const canvas = dialog.querySelector('canvas');
-            if (!canvas || !canvas.width || !canvas.height) return null;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) return null;
-            const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-            let nonBlack = 0, sampled = 0, sum = 0;
-            const colors = new Set();
-            const step = Math.max(1, Math.floor((data.length / 4) / 4000));
-            for (let px = 0; px < data.length / 4; px += step) {
-                const i = px * 4;
-                const r = data[i], g = data[i + 1], b = data[i + 2];
-                const total = r + g + b;
-                sum += total;
-                if (total > 36) nonBlack += 1;
-                if (colors.size < 128) colors.add((r >> 4) << 8 | (g >> 4) << 4 | (b >> 4));
-                sampled += 1;
-            }
-            return {
-                width: canvas.width,
-                height: canvas.height,
-                sampled,
-                nonBlack,
-                non_black_ratio: sampled ? nonBlack / sampled : 0,
-                mean: sampled ? sum / (sampled * 3) : 0,
-                colors: colors.size,
-            };
-        }"""
-    )
-
-
-def _ws_summary(websockets: list[dict]) -> list[dict]:
-    return [
-        {
-            "url": w["url"],
-            "meta": w.get("meta"),
-            "metas": w.get("metas", []),
-            "recvBinary": w["recv_binary"],
-            "sentBinary": w["sent_binary"],
-            "sentText": len(w["sent_text"]),
-            "recvText": len(w["recv_text"]),
-        }
-        for w in websockets
-    ]
-
-
-def _bounds(node: ET.Element) -> tuple[int, int, int, int]:
-    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.attrib.get("bounds", ""))
-    assert match, node.attrib
-    return tuple(int(match.group(i)) for i in range(1, 5))  # type: ignore[return-value]
-
-
-def _find_search_bar(root: ET.Element) -> ET.Element | None:
-    for node in root.iter("node"):
-        if node.attrib.get("resource-id") == "android:id/input" and "搜索" in node.attrib.get("text", ""):
-            return node
-    return None
-
-
-def _focused_edit(root: ET.Element) -> ET.Element | None:
-    for node in root.iter("node"):
-        cls = node.attrib.get("class", "")
-        if "EditText" in cls:
-            return node
-    return None
-
-
-def _edit_text(adb: Adb) -> str:
-    root = adb.dump_ui(attempts=4)
-    edit = _focused_edit(root)
-    if edit is None:
-        return ""
-    return edit.attrib.get("text", "")
-
-
-def _wait_edit_text(adb: Adb, expected: str, timeout: float = 60) -> str:
-    deadline = time.monotonic() + timeout
-    last = ""
-    while time.monotonic() < deadline:
-        try:
-            last = _edit_text(adb)
-        except AssertionError as exc:
-            last = str(exc)
-            time.sleep(0.4)
-            continue
-        if last == expected:
-            return last
-        time.sleep(0.4)
-    raise AssertionError(f"EditText text={last!r}, expected={expected!r}")
-
-
-def _poll_edit_text(adb: Adb, expected: str, timeout: float = 12) -> str:
-    deadline = time.monotonic() + timeout
-    last = ""
-    while time.monotonic() < deadline:
-        try:
-            last = _edit_text(adb)
-        except AssertionError as exc:
-            last = f"dump_error: {exc}"
-        if last == expected:
-            return last
-        time.sleep(0.4)
-    return last
-
-
-def _focus_settings_search_adb(adb: Adb) -> dict:
-    adb.launch_settings()
-    last = ""
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        try:
-            ui = adb.dump_ui(attempts=10)
-            if _focused_edit(ui) is not None:
-                return {"alreadyFocused": True}
-            node = _find_search_bar(ui)
-            assert node is not None, "Settings search bar not found"
-            x1, y1, x2, y2 = _bounds(node)
-            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            adb.shell(f"input tap {cx} {cy}")
-            wait_until = time.monotonic() + 15
-            while time.monotonic() < wait_until:
-                ui2 = adb.dump_ui(attempts=4)
-                edit = _focused_edit(ui2)
-                if edit is not None:
-                    return {
-                        "tap": [cx, cy],
-                        "editClass": edit.get("class"),
-                        "editFocused": edit.get("focused"),
-                    }
-                time.sleep(0.3)
-        except AssertionError as exc:
-            last = str(exc)
-        time.sleep(0.3)
-    raise AssertionError(f"could not focus settings search via adb: {last}")
-
-
-def _record_ws_frame(info: dict, payload, direction: str) -> None:
-    binary = isinstance(payload, (bytes, bytearray))
-    if direction == "recv":
-        if binary:
-            info["recv_binary"] = int(info.get("recv_binary", 0)) + 1
-        else:
-            with suppress(Exception):
-                msg = json.loads(str(payload))
-                if isinstance(msg, dict) and msg.get("type") == "meta":
-                    info["meta"] = msg
-    elif not binary:
-        info["sent_text"] = int(info.get("sent_text", 0)) + 1
-
-
-def _viewer_sockets(websockets: list[dict]) -> list[dict]:
-    return [w for w in websockets if w["url"].endswith("/v2/device-agents/viewer")]
-
-
-def _latest_meta(websockets: list[dict]) -> dict | None:
-    sockets = _viewer_sockets(websockets)
-    for item in reversed(sockets):
-        if item.get("meta"):
-            return item["meta"]
-    return None
-
-
-def _recent_sent_texts(websockets: list[dict], limit: int = 12) -> list[str]:
-    values: list[str] = []
-    for ws in _viewer_sockets(websockets):
-        for payload in ws.get("sent_text", []):
-            with suppress(Exception):
-                msg = json.loads(payload)
-                if isinstance(msg, dict) and msg.get("type") == "text":
-                    values.append(str(msg.get("text")))
-    return values[-limit:]
-
-
-def _wait_viewer_meta(websockets: list[dict], predicate, timeout: float = 12) -> dict:
-    deadline = time.monotonic() + timeout
-    last = None
-    while time.monotonic() < deadline:
-        last = _latest_meta(websockets)
-        if last is not None and predicate(last):
-            return last
-        time.sleep(0.25)
-    raise AssertionError(f"viewer meta condition not met: last={last}")
-
-
-def _open_control_dialog(page_obj) -> object:
-    row = page_obj.locator("tr", has_text=SERIAL)
-    row.wait_for(state="visible", timeout=90000)
-    button = row.get_by_role("button", name="远程操控")
-    button.wait_for(state="visible", timeout=30000)
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        if button.is_enabled():
-            break
-        page_obj.wait_for_timeout(200)
-    assert button.is_enabled(), "远程操控 button disabled"
-    button.click()
-    dialog = page_obj.get_by_role("dialog")
-    dialog.wait_for(state="visible", timeout=30000)
-    return dialog
-
-
-def _lease_row(db_engine) -> dict | None:
-    with Session(db_engine) as session:
-        row = session.execute(
-            text(
-                "SELECT session_id, generation, expires_at, holder_actor "
-                "FROM publishing.daily_device_control_leases WHERE device_serial = :s"
-            ),
-            {"s": SERIAL},
-        ).first()
-    if row is None:
-        return None
-    return {
-        "sessionId": str(row[0]),
-        "generation": int(row[1]),
-        "expiresAt": row[2].isoformat(),
-        "holderActor": row[3],
-    }
-
-
-def _wait_no_control(adb: Adb, db_engine, base_url: str, timeout: float = 30) -> dict:
-    deadline = time.monotonic() + timeout
-    health = None
-    lease_count = None
-    procs = []
-    while time.monotonic() < deadline:
-        with Session(db_engine) as session:
-            lease_count = int(
-                session.execute(
-                    text(
-                        "SELECT count(*) FROM publishing.daily_device_control_leases "
-                        "WHERE device_serial = :s"
-                    ),
-                    {"s": SERIAL},
-                ).scalar_one()
-            )
-        _, health = _http_json(base_url + "/__e2e__/health")
-        procs = [p for p in adb.scrcpy_processes() if p["session_jar"]]
-        if lease_count == 0 and health.get("streams") == 0 and not procs:
-            return {"leaseCount": lease_count, "health": health, "scrcpy": procs}
-        time.sleep(0.3)
-    raise AssertionError(
-        f"control cleanup not reached: lease={lease_count} health={health} procs={procs}"
-    )
-
-
-def _close_dialog_verified(dialog, adb: Adb, db_engine, base_url: str) -> dict:
-    dialog.get_by_role("button", name="关闭").click()
-    dialog.wait_for(state="hidden", timeout=30000)
-    return _wait_no_control(adb, db_engine, base_url)
-
-
-def _wait_focus_contains(adb: Adb, needle: str, timeout: float = 30) -> str:
-    deadline = time.monotonic() + timeout
-    last = ""
-    while time.monotonic() < deadline:
-        last = adb.focus()
-        if needle in last:
-            return last
-        time.sleep(0.3)
-    raise AssertionError(f"focus did not contain {needle!r}: {last}")
-
-
-def _canvas_viewport_point(page, width: int, height: int, u: float, v: float) -> tuple[float, float]:
-    return page.evaluate(
-        """({w, h, u, v}) => {
-            const dialog = document.querySelector('[role="dialog"]');
-            const canvas = dialog.querySelector('canvas');
-            const rect = canvas.getBoundingClientRect();
-            const scale = Math.min(rect.width / w, rect.height / h);
-            const left = rect.left + (rect.width - w * scale) / 2;
-            const top = rect.top + (rect.height - h * scale) / 2;
-            return [left + u * w * scale, top + v * h * scale];
-        }""",
-        {"w": width, "h": height, "u": u, "v": v},
-    )
+# 无损拆分提示：原模块的以下名字没有任何子模块在运行时绑定，未重导出：secrets, sys, uuid
