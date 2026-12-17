@@ -72,7 +72,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections.abc import Callable
+
+from tts_erp_v2.analytics import business_history
 
 from ._definitions import _AD_DAILY_ENDPOINT as _AD_DAILY_ENDPOINT
 from ._definitions import _AD_SQL as _AD_SQL
@@ -172,6 +175,10 @@ from ._write import _insert_spu_rows as _insert_spu_rows
 from ._write import _lock_connection as _lock_connection
 from ._write import _try_lock as _try_lock
 from ._write import _unlock as _unlock
+
+# 拆分前本模块与 business_history 同在 tts_erp_v2.analytics 层级，main() 里的
+# 延迟导入仍按该层级书写；搬进 bi_preagg 子包后把规范模块登记回本包名下。
+sys.modules[__name__ + ".business_history"] = business_history
 
 
 def _rewrite_stale_day(
@@ -318,7 +325,3 @@ def main(argv: Sequence[str] | None = None) -> int:
         flush=True,
     )
     return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

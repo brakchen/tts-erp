@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -12,7 +13,13 @@ from fastapi import HTTPException, Request
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.analytics import bi_preagg, shop_comparison
+from tts_erp_v2.analytics import (
+    bi_preagg,
+    business_history,
+    forecast_audit,
+    shop_comparison,
+)
+from tts_erp_v2.analytics.forecast_audit import freshness
 from tts_erp_v2.analytics.spu_profitability import (
     REPORTING_TIMEZONE,
     ProfitScope,
@@ -54,6 +61,14 @@ from ._spu_preagg import (
     _spu_preagg_overview,
     _spu_preagg_table_ready,
 )
+
+# 拆分前本模块与 forecast_audit / business_history 同在 tts_erp_v2.analytics
+# 层级，函数里的延迟导入仍按该层级书写；搬进 cockpit 子包后把规范模块登记
+# 回本包名下，这些相对导入仍解析到同一模块对象。
+_PACKAGE = __name__.rpartition(".")[0]
+sys.modules[_PACKAGE + ".business_history"] = business_history
+sys.modules[_PACKAGE + ".forecast_audit"] = forecast_audit
+sys.modules[_PACKAGE + ".forecast_audit.freshness"] = freshness
 
 
 def _fx_error(request: Request):
