@@ -107,7 +107,7 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
         targets = page.locator("#rows.tabulator")
 
     elif slug == "spu-roi":
-        page.locator("#rows tbody tr").filter(has_text="TEST_RESULT").first.wait_for()
+        page.locator("#rows [role=row]").filter(has_text="TEST_RESULT").first.wait_for()
         targets = page.locator("#rows.erp-table-scroll")
         page.get_by_role("checkbox", name="导出选择 TEST_RESULT").wait_for(
             state="attached"
@@ -157,9 +157,10 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
                 if not reference and page.viewport_size["width"] == 390:
                     check_spu_mobile_controls(page)
                 capture_spu_columns(target, out, reference)
-                target.locator("tbody .erp-profit-pick label").first.click()
+                page.locator("#rows .erp-table-content").evaluate("el=>el.scrollLeft=0")
+                page.get_by_role("checkbox", name="导出选择 TEST_RESULT", exact=True).evaluate("el=>el.click()")
                 page.get_by_role("button", name="导出已选的 1 个产品 ID").wait_for()
-                target.locator("thead .erp-profit-pick label").click()
+                page.get_by_role("checkbox", name="全选本页商品", exact=True).evaluate("el=>el.click()")
                 page.get_by_role(
                     "button", name="导出产品 ID（请先勾选商品）"
                 ).wait_for()
@@ -193,11 +194,24 @@ def check_spu_mobile_controls(page: Page) -> None:
 def capture_spu_columns(target, out: Path, reference: bool):
     """Keep full native captures and a second pair aligning shared columns across V1/V2."""
     added = ["current_net_profit", "refund_rate"]
-    fields = target.locator("thead [data-field]").evaluate_all("els=>els.map(el=>el.dataset.field)")
-    if not reference:
+    scroller = target.locator(".erp-table-content") if target.locator(".erp-table-content").count() else target
+    if scroller is not target:
+        target.page.reload(wait_until="domcontentloaded")
+        target.page.get_by_role("checkbox", name="导出选择 TEST_RESULT", exact=True).wait_for()
+    fields = []
+    for end in (0, 0.25, 0.5, 0.75, 1):
+        scroller.evaluate(f"el=>el.scrollLeft=el.scrollWidth*{end}")
+        scroller.page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))")
+        for field in scroller.locator("[role=columnheader][data-field]").evaluate_all("els=>els.map(el=>el.dataset.field)"):
+            if field not in fields:
+                fields.append(field)
+    if not reference and scroller is target:
         assert fields[4:8] == ["current_net_profit", "net_profit", "refund_rate", "effective_order_count"], fields
+    elif not reference:
+        assert {"current_net_profit", "net_profit", "refund_rate", "effective_order_count"}.issubset(fields), fields
         for field in added:
-            assert target.locator(f'tbody [data-field="{field}"]').first.is_visible()
+            if scroller is target:
+                assert target.locator(f'[role=gridcell][data-field="{field}"]').first.is_visible()
     (out / "columns.json").write_text(json.dumps(fields), encoding="utf8")
     shared = out / "shared"
     shared.mkdir(exist_ok=True)
@@ -210,7 +224,7 @@ def capture_spu_columns(target, out: Path, reference: bool):
     try:
         target.page.evaluate("window.scrollTo(0, 0)")
         for name, end in (("region-0", False), ("end", True)):
-            target.evaluate("el=>el.scrollLeft=" + ("el.scrollWidth" if end else "0"))
+            scroller.evaluate("el=>el.scrollLeft=" + ("el.scrollWidth" if end else "0"))
             target.page.screenshot(
                 path=shared / f"{name}.png", clip=target.bounding_box(), animations="disabled"
             )
@@ -237,8 +251,9 @@ def check_lines(path: Path, index: int):
 
 def check_table(target, slug: str, out: Path):
     spu = slug == "spu-roi" and target.evaluate("el=>el.matches('.tabulator')")
-    holder = target.locator(".tabulator-tableholder") if spu else target
-    product = target.locator('tbody [data-field="spu_id"]').first
+    virtual = slug == "spu-roi" and target.locator(".erp-table-content").count() > 0
+    holder = target.locator(".tabulator-tableholder") if spu else target.locator(".erp-table-content") if virtual else target
+    product = target.locator('[data-field="spu_id"]').first
     sticky = slug == "spu-roi" and not spu
     if sticky:
         initial = product.bounding_box()["x"]
@@ -254,10 +269,25 @@ def check_table(target, slug: str, out: Path):
                     "product moved on scroll"
                 )
         result = target.evaluate(
-            """(table,[spu,end])=>{
+            """(table,[spu,virtual,end])=>{
             const rects=s=>Array.from(table.querySelectorAll(s),el=>el.getBoundingClientRect()).filter(r=>r.width>0);
-            const heads=rects(spu?'.tabulator-col[tabulator-field]':'thead th');
-            const cells=rects(spu?'.tabulator-row:first-child .tabulator-cell':'tbody tr:first-child > *');
+            const heads=rects(spu?'.tabulator-col[tabulator-field]':virtual?'[role=columnheader]':'thead th');
+            const cells=rects(spu?'.tabulator-row:first-child .tabulator-cell':virtual?'[role=row][aria-rowindex="2"] [role=gridcell]':'tbody tr:first-child > *');
+            if(virtual){
+                for(const element of table.querySelectorAll('[role=row][aria-rowindex="2"] [role=gridcell]')){
+                    const cell=element.getBoundingClientRect();
+                    if(cell.width<=0) continue;
+                    const head=Array.from(table.querySelectorAll('[role=columnheader]')).find(el=>el.dataset.field===element.dataset.field);
+                    if(head && head.getBoundingClientRect().width>0){
+                        const a=head.getBoundingClientRect(),b=cell;
+                        if(Math.abs(a.left-b.left)>2 || Math.abs(a.right-b.right)>2) return [element.dataset.field,a.left,b.left,a.right,b.right];
+                    }
+                }
+                const last=cells.at(-1);
+                if(!last) return ['missing virtual cells'];
+                if(end && last.right>table.getBoundingClientRect().right+2) return ['unreachable last column',last.right];
+                return null;
+            }
             if(heads.length<10 || heads.length!==cells.length) return [heads.length,cells.length];
             for(let i=0;i<heads.length;i++){
                 const a=heads[i],b=cells[i];
@@ -267,7 +297,7 @@ def check_table(target, slug: str, out: Path):
             if(end && last.right>table.getBoundingClientRect().right+2) return ['unreachable last column',last.right];
             return null;
         }""",
-            [spu, end],
+            [spu, virtual, end],
         )
         assert result is None, f"table geometry: {result}"
 

@@ -94,12 +94,12 @@
 }
 .erp-profit-grid { max-width: 100%; --pick-width: 44px; --product-width: 280px; max-height: min(72vh, 880px); overflow: auto; }
 .erp-profit-grid .erp-table-column { position: sticky; top: 0; z-index: 2; }
-.erp-profit-grid .erp-profit-pick, .erp-profit-grid .erp-profit-frozen { position: sticky; z-index: 1; }
+.erp-profit-grid .erp-profit-pick, .erp-profit-grid .erp-profit-frozen { position: sticky; z-index: 1; transform: translateX(var(--spu-scroll-x, 0px)); }
 .erp-profit-grid .erp-profit-pick { left: 0; width: var(--pick-width); min-width: var(--pick-width); padding-inline: 10px; text-align: center; }
 .erp-profit-grid .erp-profit-frozen { left: var(--pick-width); width: var(--product-width); min-width: var(--product-width); max-width: var(--product-width); border-right: 1px solid var(--rule); }
 .erp-profit-grid .erp-table-cell.erp-profit-frozen { background: var(--surface); }
 .erp-profit-grid .erp-table-column:is(.erp-profit-pick, .erp-profit-frozen) { z-index: 3; }
-.erp-profit-grid .erp-table-number { min-width: 100px; }
+.erp-profit-grid .erp-table-number { min-width: 0; }
 .erp-profit-grid .erp-table-action { padding-inline: 0; }
 @media (max-width: 767px) {
   .erp-profit-grid { --product-width: clamp(112px, 42vw, 180px); }
