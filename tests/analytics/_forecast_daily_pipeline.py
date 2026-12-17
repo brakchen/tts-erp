@@ -3,13 +3,13 @@
 
 from __future__ import annotations
 
-
 from decimal import Decimal
 from uuid import UUID
 
 import pytest
 from sqlalchemy import select
 
+from tests.analytics._forecast_daily_support import CUT, HOUR, _add, _model
 from tests.analytics.test_forecast_settlement import _tx
 from tts_erp_v2.analytics.forecast_audit.daily import run_daily
 from tts_erp_v2.analytics.forecast_audit.review import review_run
@@ -22,9 +22,6 @@ from tts_erp_v2.db.models.commerce import (
 )
 from tts_erp_v2.db.models.integration import RawRecord, SyncJob
 from tts_erp_v2.db.models.profit_forecast import ProfitForecastRun
-
-
-from tests.analytics._forecast_daily_support import CUT, HOUR, _add, _model
 
 
 def test_intraday_freezes_new_orders_and_keeps_close(db_session, setup):

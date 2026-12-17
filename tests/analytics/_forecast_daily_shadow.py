@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 import json
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -13,6 +12,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import select
 
+from tests.analytics._forecast_daily_support import CUT, HOUR, _add, _model
 from tests.analytics.test_forecast_settlement import _tx
 from tts_erp_v2.analytics.forecast_audit.review import review_run
 from tts_erp_v2.analytics.forecast_audit.settlement import sync_outcomes
@@ -21,9 +21,6 @@ from tts_erp_v2.db.models.commerce import (
 )
 from tts_erp_v2.db.models.integration import SyncJob
 from tts_erp_v2.db.models.profit_forecast import ProfitForecastRun
-
-
-from tests.analytics._forecast_daily_support import CUT, HOUR, _add, _model
 
 
 def test_delivery_day_fifteen_uses_live_risk_and_recent_receipts(db_session, setup):

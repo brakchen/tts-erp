@@ -3,11 +3,11 @@
 
 from __future__ import annotations
 
-
 from datetime import UTC, date, datetime
 
 import pytest
 
+from tests.storage._raw_archive_support import FakeRepo, FakeStore, _payload_row, _seed
 from tts_erp_v2.jobs import raw_cold_archive as job
 from tts_erp_v2.storage.raw_archive import (
     PurgeNotConfirmedError,
@@ -15,10 +15,6 @@ from tts_erp_v2.storage.raw_archive import (
     assert_purge_confirmed,
     purge_tables,
 )
-
-
-from tests.storage._raw_archive_support import FakeRepo, FakeStore, _payload_row, _seed
-
 
 # ── purge confirmation and guards ────────────────────────────────────
 

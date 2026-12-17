@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 import gzip
 import io
 import json
@@ -17,6 +16,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests.storage._raw_archive_support import FakeRepo, FakeStore, _payload_row, _seed
 from tts_erp_v2.jobs import raw_cold_archive as job
 from tts_erp_v2.storage.raw_archive import (
     ARCHIVE_TABLES,
@@ -39,9 +39,6 @@ from tts_erp_v2.storage.raw_archive import (
     upload_row,
     write_archive_gzip,
 )
-
-
-from tests.storage._raw_archive_support import FakeRepo, FakeStore, _payload_row, _seed
 
 
 def test_archive_document_hash_matches_fields() -> None:

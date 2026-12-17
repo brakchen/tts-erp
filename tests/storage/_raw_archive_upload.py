@@ -3,12 +3,12 @@
 
 from __future__ import annotations
 
-
 import gzip
 from datetime import UTC, date, datetime
 
 import pytest
 
+from tests.storage._raw_archive_support import FakeRepo, FakeStore, _payload_row, _seed
 from tts_erp_v2.storage.raw_archive import (
     ARCHIVE_TABLES,
     DEFAULT_BATCH_SIZE,
@@ -24,10 +24,6 @@ from tts_erp_v2.storage.raw_archive import (
     sha256_hex,
     upload_row,
 )
-
-
-from tests.storage._raw_archive_support import FakeRepo, FakeStore, _payload_row, _seed
-
 
 # ── object key / date rules ──────────────────────────────────────────
 

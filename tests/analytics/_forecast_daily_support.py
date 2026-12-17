@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 import json
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -22,7 +21,6 @@ from tts_erp_v2.db.models.commerce import (
 from tts_erp_v2.db.models.fx import ExchangeRate, ExchangeRateSnapshot
 from tts_erp_v2.db.models.integration import SyncJob
 from tts_erp_v2.db.models.procurement import ManualProductCost
-
 
 CUT = datetime(2099, 10, 9, 17, tzinfo=UTC)
 

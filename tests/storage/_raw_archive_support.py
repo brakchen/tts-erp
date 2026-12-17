@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -19,7 +18,6 @@ from tts_erp_v2.storage.raw_archive import (
     pending_meta_sql,
     sha256_hex,
 )
-
 
 pytestmark = [pytest.mark.layer_unit]
 
