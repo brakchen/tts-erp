@@ -180,7 +180,8 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     return () => { toast.close(id); };
   }, [dateError]);
 
-  // 店铺与日期都只改草稿，点「查询」才统一提交并发起请求。
+  // 店铺与自由日期只改草稿，点「查询」才统一提交；预设周期点击后立即按自身日期查询，
+  // 保留已生效的店铺筛选且不改动未提交的店铺草稿，重复点击也重新读取。
   // 起止日期必须成对：店铺对比接口只接受完整区间，缺一端按校验失败处理。
   const runQuery = () => {
     if (performance.now() < (cooldown.current?.deadline ?? 0)) return;
@@ -213,6 +214,9 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     setDraftPeriod(next);
     setDraftRange(selected.range ?? { start: '', end: '' });
     setDateError('');
+    setPreset(selected);
+    setAppliedRange(null);
+    setRefresh((value) => value + 1);
   };
 
   const empty = payload?.empty;

@@ -878,11 +878,10 @@ class LivePage:
     # --- 筛选动作（真实 DOM 事件）---
 
     def set_window(self, start: str, end: str) -> None:
-        """填写起止日期并派发 change。
+        """填写起止日期并派发 change，只更新草稿，由调用方点击查询。
 
-        两个输入各自触发一次重取。派发顺序要避免中途出现 `start > end`：页面
-        对 start 晚于 end 的中间态会走校验错误分支，所以先派发不会造成非法区间
-        的那个字段（两个方向里至多一个非法）。
+        派发顺序要避免中途出现 `start > end`：页面对 start 晚于 end 的中间态会走
+        校验错误分支，所以先派发不会造成非法区间的那个字段（两个方向里至多一个非法）。
         """
         previous_end = self.page.locator("#filter-w-end").input_value()
         illegal_if_start_first = bool(start and previous_end and start > previous_end)
@@ -890,7 +889,7 @@ class LivePage:
         for which in order:
             field = self.page.locator("#filter-w-start" if which == "start" else "#filter-w-end")
             field.fill(start if which == "start" else end)
-            field.blur()  # An empty focused date is committed only after blur.
+            field.blur()  # Blur keeps the manual-input draft without submitting it.
 
     def apply_all_history_preset(self) -> None:
         self.page.locator('[data-date-preset="all"]').click()

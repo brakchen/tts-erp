@@ -692,7 +692,7 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 
 ### 财务中心
 
-`GET /v2/pages/finance` 和 `GET /v2/finance/*` 仅接受 readonly 及以上且持有 `page:finance` 的站点会话。[处理器](../../tts_erp_v2/api/v2/finance.py)要求用户身份，单独使用 API key 返回 403。该权限覆盖全部仍具平台授权的 TikTok 店铺。页面默认查询昨天结束的七天，可选「全部」，日期由「查询」应用且相同条件也可重复查询。跨日期定位使用 `GET /v2/finance/lookup` API，页面不单独提供查单入口。参数与响应字段见[生成的端点清单](_generated/endpoints.md)。
+`GET /v2/pages/finance` 和 `GET /v2/finance/*` 仅接受 readonly 及以上且持有 `page:finance` 的站点会话。[处理器](../../tts_erp_v2/api/v2/finance.py)要求用户身份，单独使用 API key 返回 403。该权限覆盖全部仍具平台授权的 TikTok 店铺。页面默认查询昨天结束的七天，可选「全部」；手工日期由「查询」应用，快捷日期点击即应用，相同条件也可重复查询。跨日期定位使用 `GET /v2/finance/lookup` API，页面不单独提供查单入口。参数与响应字段见[生成的端点清单](_generated/endpoints.md)。
 
 | GET 子路径 | 查询目的 |
 | --- | --- |

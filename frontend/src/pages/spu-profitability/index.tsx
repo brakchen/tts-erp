@@ -24,6 +24,7 @@ const emptyRows: ProfitRow[] = [];
 const emptyOverview = { items: emptyRows, total: 0, totals: {}, meta: {} };
 function freshnessSources(value: RecordValue | undefined): RecordValue[] { return Array.isArray(value?.sources) ? value.sources.map((raw) => optionalRecord(raw)) : []; }
 function freshnessSourceLabel(source: RecordValue): string { return text(source.label ?? source.key); }
+function invertedDates(start: string, end: string) { return /^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(end) && start > end; }
 function newBatch(scope: string, firstPath: string | null) {
   return { scope, firstPath, changed: false, id: Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('') };
 }
@@ -55,8 +56,8 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const hasShopScope = Boolean(shop) || allShops;
   const day = useReportingDay();
   const today = hasShopScope ? day : null;
-  const dateInverted = /^\d{4}-\d{2}-\d{2}$/.test(dateStart) && /^\d{4}-\d{2}-\d{2}$/.test(dateEnd) && dateStart > dateEnd;
-  const appliedDateInverted = /^\d{4}-\d{2}-\d{2}$/.test(query.wStart) && /^\d{4}-\d{2}-\d{2}$/.test(query.wEnd) && query.wStart > query.wEnd;
+  const dateInverted = invertedDates(dateStart, dateEnd);
+  const appliedDateInverted = invertedDates(query.wStart, query.wEnd);
   const automaticDatesReady = query.datesTouched || Boolean(query.wStart && query.wEnd);
   const params = useMemo(() => queryParams(query, focused), [query, focused]);
   const basePath = hasShopScope && !appliedDateInverted && automaticDatesReady ? `/v2/analytics/spu-roi?${params}` : null;
@@ -168,23 +169,27 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     if (keyword) url.searchParams.set('q', keyword); else url.searchParams.delete('q');
     if (ids.length) url.searchParams.set('spu_ids', ids.join(',')); else url.searchParams.delete('spu_ids'); history.replaceState(null, '', url);
   }
-  function applyReport(ids: string[], keyword = "") {
-    if (blocked || dateInverted) return;
+  function applyReport(ids: string[], keyword = "", dates?: { start: string; end: string; presetId?: string }) {
+    const start = dates ? dates.start : dateStart;
+    const end = dates ? dates.end : dateEnd;
+    const presetId = dates ? dates.presetId : datePreset;
+    if (blocked || invertedDates(start, end)) return;
     const url = new URL(location.href);
-    if (datePreset && datePreset !== 'all') {
+    if (presetId && presetId !== 'all') {
       url.searchParams.delete('w_start'); url.searchParams.delete('w_end');
     } else {
-      url.searchParams.set('w_start', dateStart); url.searchParams.set('w_end', dateEnd);
+      url.searchParams.set('w_start', start); url.searchParams.set('w_end', end);
     }
     if (keyword) url.searchParams.set('q', keyword); else url.searchParams.delete('q');
     if (ids.length) url.searchParams.set('spu_ids', ids.join(',')); else url.searchParams.delete('spu_ids');
     history.replaceState(null, '', url);
-    setQuery(old => ({ ...old, spuIds: ids, keyword, wStart: dateStart, wEnd: dateEnd,
-      datesTouched: true, presetId: datePreset, offset: 0 }));
+    setQuery(old => ({ ...old, spuIds: ids, keyword, wStart: start, wEnd: end,
+      datesTouched: true, presetId, offset: 0 }));
     setRevision((value) => value + 1);
   }
   function preset(start: string, end: string, presetId: string) {
     setDateStart(start); setDateEnd(end); setDatePreset(presetId);
+    applyReport(query.spuIds, query.keyword ?? '', { start, end, presetId });
   }
   function selectToday() {
     const day = reportingDate(new Date());
@@ -255,7 +260,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="上架状态" value={`choice:${query.listingStatus}`} onChange={(key) => { if (typeof key === 'string') { update({ listingStatus: parseListingStatus(key.slice(7)) }); } }}><Label>上架状态</Label><Select.Trigger id="filter-listing-status" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{LISTING_STATUS_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
       <Select className="w-32 max-w-full" isDisabled={blocked} aria-label="投广状态" value={`choice:${query.adDelivery}`} onChange={(key) => { if (typeof key === 'string') { update({ adDelivery: parseAdDelivery(key.slice(7)) }); } }}><Label>投广状态</Label><Select.Trigger id="filter-ad-delivery" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{AD_DELIVERY_OPTIONS.map(({ value, label }) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover></Select>
       {hasShopScope && (focused || allShops ?
-        <form className="erp-detail-search" key={query.shopPk + String(focused) + revision} onSubmit={event => {
+        <form className="erp-detail-search" key={query.shopPk + String(focused) + query.keyword} onSubmit={event => {
           event.preventDefault(); applyReport([], String(new FormData(event.currentTarget).get('keyword') ?? '').trim());
         }}>
           <Input name="keyword" aria-label="按 SPU ID / 标题搜索" maxLength={200} defaultValue={query.keyword}
