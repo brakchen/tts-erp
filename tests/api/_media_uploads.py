@@ -1,0 +1,375 @@
+"""媒体库测试：上传签名、字幕、视频包、上传票据与确认（upload-url / confirm / caption / packs）— 由 test_media_api.py 无损拆分而来。"""
+
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import text
+
+from tests.api._media_harness import _ready_video, _upload_one
+
+# ---------------------------------------------------------------------------
+# POST /v2/media/assets/upload-url
+# ---------------------------------------------------------------------------
+
+
+def test_upload_url_requires_readwrite(api_client_focused, readonly_key):
+    r = api_client_focused.post(
+        "/v2/media/assets/upload-url",
+        headers={"Authorization": f"Bearer {readonly_key}"},
+        json={
+            "filename": "TEST_a.jpg",
+            "contentType": "image/jpeg",
+            "sizeBytes": 1024,
+        },
+    )
+    assert r.status_code == 403, r.text
+
+
+def test_upload_url_happy_path(api_client_focused, readwrite_key):
+    r = api_client_focused.post(
+        "/v2/media/assets/upload-url",
+        headers={"Authorization": f"Bearer {readwrite_key}"},
+        json={
+            "filename": "TEST_Packing-Slip-Front.JPG",
+            "contentType": "image/jpeg",
+            "sizeBytes": 184320,
+        },
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert isinstance(body["asset_id"], int)
+    assert body["object_key"].startswith("assets/")
+    assert body["object_key"].endswith("-test-packing-slip-front.jpg")
+    assert body["upload_url"].startswith("http://127.0.0.1:9000/")
+    assert body["required_headers"] == {"Content-Type": "image/jpeg"}
+    assert "upload_expires_at" in body
+
+
+def test_upload_url_rejects_unknown_content_type(api_client_focused, readwrite_key):
+    r = api_client_focused.post(
+        "/v2/media/assets/upload-url",
+        headers={"Authorization": f"Bearer {readwrite_key}"},
+        json={
+            "filename": "TEST_payload.html",
+            "contentType": "text/html",
+            "sizeBytes": 1024,
+        },
+    )
+    assert r.status_code == 400, r.text
+
+
+def test_upload_url_rejects_oversize_image(api_client_focused, readwrite_key):
+    r = api_client_focused.post(
+        "/v2/media/assets/upload-url",
+        headers={"Authorization": f"Bearer {readwrite_key}"},
+        json={
+            "filename": "TEST_huge.jpg",
+            "contentType": "image/jpeg",
+            "sizeBytes": 20 * 1024 * 1024 + 1,
+        },
+    )
+    assert r.status_code == 400, r.text
+
+
+def test_upload_url_accepts_video(api_client_focused, readwrite_key):
+    r = api_client_focused.post(
+        "/v2/media/assets/upload-url",
+        headers={"Authorization": f"Bearer {readwrite_key}"},
+        json={
+            "filename": "TEST_clip.mp4",
+            "contentType": "video/mp4",
+            "sizeBytes": 50 * 1024 * 1024,
+        },
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["object_key"].endswith(".mp4")
+
+
+def test_upload_url_rejects_oversize_video(api_client_focused, readwrite_key):
+    r = api_client_focused.post(
+        "/v2/media/assets/upload-url",
+        headers={"Authorization": f"Bearer {readwrite_key}"},
+        json={
+            "filename": "TEST_huge.mp4",
+            "contentType": "video/mp4",
+            "sizeBytes": 200 * 1024 * 1024 + 1,
+        },
+    )
+    assert r.status_code == 400, r.text
+
+
+def test_caption_upload_confirm_and_readback(api_client_focused, readwrite_key, readonly_key, fake_store):
+    asset_id = _ready_video(api_client_focused, readwrite_key)
+    write = {"Authorization": f"Bearer {readwrite_key}"}
+    content = b"WEBVTT\n\n00:00.000 --> 00:01.000\nTEST caption"
+    fake_store.stat.return_value["size"] = len(content)
+    body = {"sizeBytes": len(content), "language": "zh-CN"}
+    ticket = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/caption/upload-url", headers=write, json=body
+    )
+    assert ticket.status_code == 201, ticket.text
+    assert ticket.json()["object_key"].endswith(".captions.vtt")
+    assert ticket.json()["required_headers"] == {"Content-Type": "text/vtt"}
+    fake_store.get_bytes.return_value = content
+    confirmed = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/caption/confirm", headers=write, json=body
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["captionLanguage"] == "zh-CN"
+    assert confirmed.json()["captionUrl"].startswith("http://127.0.0.1:9000/")
+    detail = api_client_focused.get(
+        f"/v2/media/assets/{asset_id}", headers={"Authorization": f"Bearer {readonly_key}"}
+    )
+    assert detail.status_code == 200
+    assert detail.json()["captionLanguage"] == "zh-CN"
+    assert detail.json()["captionUrl"]
+
+
+def test_caption_confirm_rejects_invalid_webvtt(api_client_focused, readwrite_key, fake_store):
+    asset_id = _ready_video(api_client_focused, readwrite_key)
+    write = {"Authorization": f"Bearer {readwrite_key}"}
+    content = b"not a caption"
+    fake_store.stat.return_value["size"] = len(content)
+    body = {"sizeBytes": len(content), "language": "zh-CN"}
+    assert api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/caption/upload-url", headers=write, json=body
+    ).status_code == 201
+    fake_store.get_bytes.return_value = content
+    response = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/caption/confirm", headers=write, json=body
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == "INVALID_WEBVTT"
+    detail = api_client_focused.get(f"/v2/media/assets/{asset_id}", headers=write)
+    assert detail.json()["captionUrl"] is None
+
+
+def test_caption_upload_requires_readwrite(api_client_focused, readwrite_key, readonly_key):
+    asset_id = _ready_video(api_client_focused, readwrite_key)
+    response = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/caption/upload-url",
+        headers={"Authorization": f"Bearer {readonly_key}"},
+        json={"sizeBytes": 1024, "language": "zh-CN"},
+    )
+    assert response.status_code == 403
+
+
+def test_video_packs_share_assets_and_preserve_originals(
+    api_client_focused, readwrite_key, readonly_key, fake_store
+):
+    client = api_client_focused
+    root = "/v2/media"
+    write = {"Authorization": f"Bearer {readwrite_key}"}
+    read = {"Authorization": f"Bearer {readonly_key}"}
+    video = _upload_one(client, readwrite_key, filename="TEST_pack.webm", contentType="video/webm")
+    pending = _upload_one(client, readwrite_key, filename="TEST_pending.webm", contentType="video/webm")
+    image = _upload_one(client, readwrite_key, filename="TEST_pack.jpg")
+    for asset_id in (video, image):
+        assert client.post(f"{root}/assets/{asset_id}/confirm", headers=write).status_code == 200
+    humans = [
+        client.post(f"{root}/digital-humans", headers=write, json={"name": f"TEST_pack_{i}"}).json()["digital_human_id"]
+        for i in range(2)
+    ]
+    human_path = f"{root}/digital-humans/{humans[0]}"
+    packs_path = f"{root}/packs"
+    body = {"name": "TEST_indoor", "creationToken": str(uuid4()), "assetIds": [video], "digitalHumanId": humans[0]}
+    assert client.post(packs_path, headers=read, json=body).status_code == 403
+    for invalid_id in (pending, image):
+        rejected = client.post(packs_path, headers=write, json={**body, "assetIds": [video, invalid_id]})
+        assert (rejected.status_code, rejected.json()["detail"]) == (422, "PACK_REQUIRES_READY_VIDEOS")
+    assert client.get(packs_path, headers=read).json()["total"] == 0
+
+    created = client.post(packs_path, headers=write, json=body)
+    assert created.status_code == 201, created.text
+    pack = created.json()
+    assert pack["videoCount"] == 1
+    assert client.post(packs_path, headers=write, json=body).json() == pack
+    pack_id = pack["packId"]
+    path = f"{packs_path}/{pack_id}"
+    assert client.get(packs_path, headers=read, params={"digitalHumanId": humans[0]}).json()["items"] == [pack]
+    assert client.get(packs_path, headers=read, params={"excludeDigitalHumanId": humans[0]}).json()["items"] == []
+    assert client.get(human_path, headers=read).json()["asset_ids"] == []
+    combined = client.get(human_path, headers=read, params={"includePackVideos": "true"}).json()
+    assert combined["asset_ids"] == [video]
+    assert combined["assets"][0]["asset_id"] == video
+    assert client.post(f"{human_path}/assets", headers=write, json={"assetId": video}).status_code == 200
+    other = f"{root}/digital-humans/{humans[1]}"
+    for _ in range(2):
+        assert client.post(f"{other}/packs", headers=write, json={"packId": pack_id}).json() == pack
+    assert client.get(f"{root}/assets/{video}", headers=read).json()["usageCount"] == 2
+
+    assert client.post(f"{root}/assets/{pending}/confirm", headers=write).status_code == 200
+    for _ in range(2):
+        added = client.post(f"{path}/videos", headers=write, json={"assetIds": [video, pending]})
+        assert added.status_code == 200 and added.json()["videoCount"] == 2
+    members = client.get(f"{root}/assets", headers=read, params={"packId": pack_id}).json()
+    assert {item["asset_id"] for item in members["items"]} == {video, pending}
+    for human in (human_path, other):
+        assert client.delete(f"{human}/packs/{pack_id}", headers=write).status_code == 204
+    assert client.get(path, headers=read).json()["videoCount"] == 2
+    references = client.get(f"{root}/assets/{pending}", headers=read).json()
+    assert references["usedByPacks"] == [{"packId": pack_id, "name": body["name"]}]
+    assert not references["used_by"]
+    assert client.delete(f"{root}/assets/{pending}", headers=write).status_code == 409
+    fake_store.remove.assert_not_called()
+    for _ in range(2):
+        assert client.delete(f"{path}/videos/{pending}", headers=write).status_code == 204
+    assert client.get(f"{root}/assets/{pending}", headers=read).status_code == 200
+    fake_store.remove.assert_not_called()
+
+
+def test_failed_ticket_signing_does_not_leave_an_asset(
+    api_client_focused, readwrite_key, fake_store
+):
+    fake_store.presign_put.side_effect = RuntimeError("TEST upload signing unavailable")
+    filename = "TEST_ticket_signing_failure.jpg"
+    with pytest.raises(RuntimeError, match="TEST upload signing unavailable"):
+        _upload_one(
+            api_client_focused,
+            readwrite_key,
+            filename=filename,
+            tags=["TEST_ticket_orphan"],
+        )
+
+    listing = api_client_focused.get(
+        "/v2/media/assets",
+        headers={"Authorization": f"Bearer {readwrite_key}"},
+        params={"keyword": filename},
+    )
+    assert listing.status_code == 200
+    assert listing.json()["total"] == 0
+
+
+def test_upload_ticket_saves_normalized_tags_before_confirmation(
+    api_client_focused, readwrite_key, db_engine
+):
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    asset_id = _upload_one(
+        api_client_focused,
+        readwrite_key,
+        tags=["  TEST_upload  tag ", "TEST_upload\ttag", "", "  ", "TEST_second"],
+    )
+    expected = ["TEST_upload tag", "TEST_second"]
+    with db_engine.connect() as conn:
+        assert (
+            conn.scalar(
+                text("SELECT tags FROM media.media_assets WHERE id = :id"),
+                {"id": asset_id},
+            )
+            == expected
+        )
+    path = f"/v2/media/assets/{asset_id}"
+    pending = api_client_focused.get(path, headers=headers)
+    assert pending.json()["tags"] == expected
+    assert pending.json()["status"] == "awaiting_upload"
+    assert (
+        api_client_focused.post(f"{path}/confirm", headers=headers).status_code == 200
+    )
+    confirmed = api_client_focused.get(path, headers=headers).json()
+    assert confirmed["status"] == "ready"
+    assert confirmed["tags"] == expected
+
+
+def test_confirm_marks_ready(api_client_focused, readwrite_key):
+    asset_id = _upload_one(api_client_focused, readwrite_key)
+    r = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/confirm",
+        headers={"Authorization": f"Bearer {readwrite_key}"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "ready"
+
+
+def test_confirm_retry_survives_storage_and_preview_failures(
+    api_client_focused, readwrite_key, fake_store
+):
+    from tts_erp_v2.media.object_store import ObjectNotFound
+
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    asset_id = _upload_one(api_client_focused, readwrite_key)
+    path = f"/v2/media/assets/{asset_id}"
+    fake_store.stat.side_effect = ObjectNotFound("TEST_upload_pending")
+    missing = api_client_focused.post(f"{path}/confirm", headers=headers)
+    assert missing.status_code == 409
+    assert missing.json()["detail"] == "UPLOAD_NOT_FOUND"
+
+    fake_store.stat.side_effect = None
+    fake_store.presign_get.side_effect = RuntimeError(
+        "TEST preview signing unavailable"
+    )
+    confirmed = api_client_focused.post(f"{path}/confirm", headers=headers)
+    assert confirmed.status_code == 200
+    assert confirmed.json()["asset_id"] == asset_id
+    assert confirmed.json()["status"] == "ready"
+    assert confirmed.json()["url"] is None
+    before = api_client_focused.get(path, headers=headers).json()
+    assert before["uploaded_at"] is not None
+    assert before["failure_reason"] is None
+
+    fake_store.stat.side_effect = ObjectNotFound("TEST replay must not HEAD")
+    replayed = api_client_focused.post(f"{path}/confirm", headers=headers)
+    assert replayed.status_code == 200
+    assert replayed.json()["status"] == "ready"
+    assert fake_store.stat.call_count == 2
+    after = api_client_focused.get(path, headers=headers).json()
+    assert after["uploaded_at"] == before["uploaded_at"]
+
+
+def test_concurrent_missing_result_does_not_downgrade_confirmed_asset(
+    api_client_focused, readwrite_key, fake_store
+):
+    from tts_erp_v2.media.object_store import ObjectNotFound
+
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    asset_id = _upload_one(api_client_focused, readwrite_key)
+    path = f"/v2/media/assets/{asset_id}/confirm"
+    started = Event()
+    release = Event()
+
+    def stat(_object_key: str) -> dict[str, int]:
+        if started.is_set():
+            return {"size": 1024}
+        started.set()
+        assert release.wait(timeout=10), "TEST concurrent confirmation did not finish"
+        raise ObjectNotFound("TEST stale missing result")
+
+    fake_store.stat.side_effect = stat
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        stale = executor.submit(api_client_focused.post, path, headers=headers)
+        try:
+            assert started.wait(timeout=10), "TEST first confirmation did not start"
+            confirmed = api_client_focused.post(path, headers=headers)
+            assert confirmed.status_code == 200
+        finally:
+            release.set()
+        replayed = stale.result(timeout=10)
+
+    assert replayed.status_code == 200
+    assert replayed.json()["status"] == "ready"
+
+
+def test_confirm_rejects_size_mismatch(api_client_focused, readwrite_key, fake_store):
+    asset_id = _upload_one(api_client_focused, readwrite_key)
+    fake_store.stat.return_value = {
+        "size": 999999,
+        "content_type": "image/jpeg",
+        "etag": "abc",
+    }
+    r = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/confirm",
+        headers={"Authorization": f"Bearer {readwrite_key}"},
+    )
+    assert r.status_code == 409, r.text
+
+
+def test_confirm_unknown_asset_is_404(api_client_focused, readwrite_key):
+    r = api_client_focused.post(
+        "/v2/media/assets/99999999/confirm",
+        headers={"Authorization": f"Bearer {readwrite_key}"},
+    )
+    assert r.status_code == 404, r.text

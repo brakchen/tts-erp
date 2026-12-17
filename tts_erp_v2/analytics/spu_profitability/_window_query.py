@@ -4,91 +4,91 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta  # noqa: F401
 from decimal import Decimal
 
-from sqlalchemy import text
+from sqlalchemy import text  # noqa: F401
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.forecast_audit.quality import ForecastTotal
 from tts_erp_v2.analytics.spu_profitability import (
-    _context,
+    _context,  # noqa: F401
     _formula_v10,
     _query_reader,
-    _sql,
+    _sql,  # noqa: F401
 )
 from tts_erp_v2.analytics.spu_profitability._assembly import (
-    assemble_projection,
-    spu_window_facts_from_rows,
+    assemble_projection,  # noqa: F401
+    spu_window_facts_from_rows,  # noqa: F401
 )
 from tts_erp_v2.analytics.spu_profitability._assembly import (
     row_int as _row_int,
 )
-from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
+from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE  # noqa: F401
 from tts_erp_v2.analytics.spu_profitability._context import (
-    _CASE_COMPLETED_STATUSES,
-    _DELIVERY_TERMINAL_ORDER_STATUSES,
-    _DELIVERY_TERMINAL_SHIPMENT_STATUSES,
-    _TRACK_ACTION_CODE_DELIVERED,
+    _CASE_COMPLETED_STATUSES,  # noqa: F401
+    _DELIVERY_TERMINAL_ORDER_STATUSES,  # noqa: F401
+    _DELIVERY_TERMINAL_SHIPMENT_STATUSES,  # noqa: F401
+    _TRACK_ACTION_CODE_DELIVERED,  # noqa: F401
     _TRACK_ACTION_CODE_OVERSEAS,
-    _TRACK_ACTION_CODE_RETURNED_TO_SELLER,
+    _TRACK_ACTION_CODE_RETURNED_TO_SELLER,  # noqa: F401
     FEE_RATE_BASELINE,
-    K1_DEFAULT_CNY,
-    MAX_ESTIMATE_AGE_DAYS,
-    _ad_window_dates,
-    _costs_from_prices,
-    _fee_estimates_from_rows,
-    _window_dates,
+    K1_DEFAULT_CNY,  # noqa: F401
+    MAX_ESTIMATE_AGE_DAYS,  # noqa: F401
+    _ad_window_dates,  # noqa: F401
+    _costs_from_prices,  # noqa: F401
+    _fee_estimates_from_rows,  # noqa: F401
+    _window_dates,  # noqa: F401
 )
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
-    FormulaOutput,
+    FormulaOutput,  # noqa: F401
     calculate_order_metrics,
     scope_overall_ratios,
 )
 from tts_erp_v2.analytics.spu_profitability._price_stats import (
-    PriceStatsBasis,
-    PriceStatsOverview,
-    PriceStatsRequest,
-    build_price_stats,
+    PriceStatsBasis,  # noqa: F401
+    PriceStatsOverview,  # noqa: F401
+    PriceStatsRequest,  # noqa: F401
+    build_price_stats,  # noqa: F401
     is_price_sort_field,
     price_sort_value,
-    price_stats_capability_query,
-    price_stats_query,
-    split_price_rows,
+    price_stats_capability_query,  # noqa: F401
+    price_stats_query,  # noqa: F401
+    split_price_rows,  # noqa: F401
 )
 from tts_erp_v2.analytics.spu_profitability._projection import (
-    ProjectionPolicy,
+    ProjectionPolicy,  # noqa: F401
     # 2026-12-13 统计投影下线：投影 warning 码生成暂不使用，导入注释保留待恢复
     projection_warning_codes,  # noqa: F401
 )
 from tts_erp_v2.analytics.spu_profitability._projection_scope import (
     _projection_scope_aggregate,
-    _projection_scope_counts,
+    _projection_scope_counts,  # noqa: F401
 )
 from tts_erp_v2.analytics.spu_profitability._query_reader import ReadQuery
 from tts_erp_v2.analytics.spu_profitability._selection import (
-    selected_spu_query,
-    wide_spu_query,
+    selected_spu_query,  # noqa: F401
+    wide_spu_query,  # noqa: F401
 )
 from tts_erp_v2.analytics.spu_profitability._sql import (
-    _AD_DELIVERY_NONE,
-    _RESOLVED_SHOP_FACTS,
-    _SQL_ROI_AD,
-    _SQL_ROI_AD_STATUS,
+    _AD_DELIVERY_NONE,  # noqa: F401
+    _RESOLVED_SHOP_FACTS,  # noqa: F401
+    _SQL_ROI_AD,  # noqa: F401
+    _SQL_ROI_AD_STATUS,  # noqa: F401
     _SQL_ROI_DATA_WINDOW,
     _SQL_ROI_ORDER_SCOPE,
-    _SQL_ROI_PROJECTION,
+    _SQL_ROI_PROJECTION,  # noqa: F401
     _SQL_ROI_REFUND_SCOPE,
-    _SQL_ROI_REFUNDS,
-    _SQL_ROI_ROW_STATUS,
+    _SQL_ROI_REFUNDS,  # noqa: F401
+    _SQL_ROI_ROW_STATUS,  # noqa: F401
     _SQL_ROI_UNATTRIBUTED,
     _SQL_ROI_WINDOW,
-    _SQL_SHOP_FEE_RATES,
-    _SQL_SHOP_FEE_TABLE_EXISTS,
+    _SQL_SHOP_FEE_RATES,  # noqa: F401
+    _SQL_SHOP_FEE_TABLE_EXISTS,  # noqa: F401
 )
 from tts_erp_v2.analytics.spu_profitability._types import (
     EmptyFocusedOverview,
-    FocusedSelection,
+    FocusedSelection,  # noqa: F401
     FormulaStatus,
     ProfitabilityBasis,
     ProfitabilityOverview,
@@ -100,25 +100,37 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     ProjectionBasis,  # noqa: F401
     ProjectionStatus,  # noqa: F401
     ReportInfo,
-    ShopFeeRateEntry,
+    ShopFeeRateEntry,  # noqa: F401
     SpuProfitability,
     SpuSelection,
 )
+from tts_erp_v2.analytics.spu_profitability._window_query_row_stages import (
+    _build_window_rows,
+    _init_window_accumulators,
+)
+from tts_erp_v2.analytics.spu_profitability._window_query_stages import (
+    _build_fact_params,
+    _build_fact_queries_and_read,
+    _map_window_fact_rows,
+    _resolve_window_bounds,
+    _resolve_window_preflight,
+    _select_window_catalogs,
+)
 from tts_erp_v2.commerce.shop_access import (
-    authorized_shop_clause,
-    require_authorized_shop,
+    authorized_shop_clause,  # noqa: F401
+    require_authorized_shop,  # noqa: F401
 )
 from tts_erp_v2.db.constants import (
-    PAID_SALES_ORDER_STATUSES,
-    SHOP_FEE_RATE_CALCULATION_VERSION,
+    PAID_SALES_ORDER_STATUSES,  # noqa: F401
+    SHOP_FEE_RATE_CALCULATION_VERSION,  # noqa: F401
 )
 from tts_erp_v2.plugin.ads.campaign_status import (
     ad_delivery_filter_matches,
-    spu_ad_delivery_view,
+    spu_ad_delivery_view,  # noqa: F401
 )
 from tts_erp_v2.reporting.purchase_cost import (
-    effective_purchase_prices_query,
-    purchase_prices_from_rows,
+    effective_purchase_prices_query,  # noqa: F401
+    purchase_prices_from_rows,  # noqa: F401
 )
 
 log = logging.getLogger(__name__)
@@ -163,593 +175,87 @@ def _query_spu_roi(
     model_projection: bool = False,
     publish_current=None,
 ) -> ProfitabilityOverview | EmptyFocusedOverview:
-    # 逐店使用未过期实测费率，无可用快照时回退全局基线。
-    fee_fresh_before = (
-        calculated_at.astimezone(REPORTING_TIMEZONE).date()
-        - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
+    fee_fresh_before, focus_mode, preflight, focus_catalog, focused_pks = (
+        _resolve_window_preflight(
+            sess, q=q, shop_pk=shop_pk, selection=selection,
+            active_only=active_only, delisted_only=delisted_only,
+            tiktok_only=tiktok_only, wide_totals=wide_totals,
+            only_spu_pk=only_spu_pk, report_v2=report_v2,
+            calculated_at=calculated_at,
+        )
     )
-    focus_mode = report_v2 and isinstance(selection, FocusedSelection)
-    catalog_q = q if shop_pk is None and not report_v2 else None
-    preflight_queries = {
-        "fee_table": ReadQuery(_SQL_SHOP_FEE_TABLE_EXISTS, {}),
-        "catalog": selected_spu_query(
-            selection=selection,
-            shop_pk=shop_pk,
-            catalog_search=catalog_q,
-            active_only=active_only,
-            delisted_only=delisted_only,
-            platform="tiktok" if tiktok_only else None,
-        ),
-        # 大盘集合的目录读：同店铺、同授权范围，不带任何目录过滤。
-        # 大盘集合的目录读：同店铺、同授权范围，不带任何目录过滤。
-        # 内部批量调用方只消费明细行，可以关掉它让事实查询保持批次边界。
-        **(
-            {"wide_catalog": wide_spu_query(shop_pk=shop_pk, only_spu_pk=only_spu_pk, platform="tiktok" if tiktok_only else None)}
-            if wide_totals
-            else {}
-        ),
-    }
-    # An unfiltered focused detail query already reads the complete membership.
-    reuse_focus = focus_mode and not active_only and not delisted_only
-    if report_v2 and not reuse_focus:
-        preflight_queries["focus_catalog"] = selected_spu_query(
-            selection=FocusedSelection(), shop_pk=shop_pk, catalog_search=None,
-            active_only=False, delisted_only=False, platform="tiktok",
-        )
-    if shop_pk is not None:
-        preflight_queries["price_table"] = price_stats_capability_query()
-        preflight_queries["shop"] = ReadQuery(
-            text(
-                "SELECT s.id FROM commerce.shops s WHERE s.id = :shop_pk AND "
-                + authorized_shop_clause("s")
-            ),
-            {"shop_pk": shop_pk},
-        )
-    elif only_spu_pk is not None:
-        preflight_queries["shop"] = ReadQuery(
-            text(
-                "SELECT s.id FROM commerce.products_spu p "
-                "JOIN commerce.shops s ON s.id = p.shop_pk WHERE p.id = :spu_pk AND "
-                + authorized_shop_clause("s")
-            ),
-            {"spu_pk": only_spu_pk},
-        )
-    preflight = _query_reader.read_batch(sess, preflight_queries)
-    shop_rows = preflight.get("shop", [])
-    if shop_pk is not None and not shop_rows:
-        require_authorized_shop(sess, shop_pk=shop_pk)
-    focus_catalog = preflight["catalog"] if reuse_focus else preflight.get("focus_catalog", [])
-    focused_pks = frozenset(int(row["spu_pk"]) for row in focus_catalog)
     if focus_mode and not focused_pks:
         return EmptyFocusedOverview(shop_pk, w_start, w_end, calculated_at)
-    fx_basis = _context._resolve_fx_basis(sess)
-    fx_usd_cny = fx_basis.usd_cny
-    fx_usd_vnd = fx_basis.usd_vnd
-    vnd_per_cny = fx_usd_vnd / fx_usd_cny
-    reporting_timezone = REPORTING_TIMEZONE
-    fee_table_available = bool(next(iter(preflight["fee_table"][0].values())))
-    price_table_available = shop_pk is not None and bool(
-        next(iter(preflight["price_table"][0].values()))
+    (
+        fx_basis, fx_usd_cny, fx_usd_vnd, vnd_per_cny, reporting_timezone,
+        fee_table_available, price_table_available, ws_dt, we_dt,
+        projection_sample_start, projection_sample_end, projection_as_of_end,
+        ad_start, ad_end, paid_statuses, st0, st1,
+    ) = _resolve_window_bounds(
+        sess, preflight=preflight, shop_pk=shop_pk, w_start=w_start,
+        w_end=w_end, projection_lookback_days=projection_lookback_days,
+        calculated_at=calculated_at, log=log,
     )
-    if not fee_table_available:
-        log.warning(
-            "reporting.shop_fee_rate_estimates missing (migration not applied?); falling back to baseline %s",
-            FEE_RATE_BASELINE,
-        )
-    ws_dt, we_dt = _window_dates(w_start, w_end, reporting_timezone)
-    projection_policy = ProjectionPolicy(lookback_days=projection_lookback_days)
-    projection_window = projection_policy.window(calculated_at, reporting_timezone)
-    projection_sample_start, projection_sample_end = _window_dates(
-        projection_window.sample_start,
-        projection_window.sample_end,
-        reporting_timezone,
+    cats, model_catalog, wide_cats, active_pks = _select_window_catalogs(
+        preflight=preflight, only_spu_pk=only_spu_pk, wide_totals=wide_totals,
+        focus_catalog=focus_catalog, focus_mode=focus_mode,
+        focused_pks=focused_pks,
     )
-    _, projection_as_of_end = _window_dates(
-        projection_window.as_of,
-        projection_window.as_of,
-        reporting_timezone,
+    (
+        detail_pks, selected_pks, common_fact_params,
+        paid_fact_params, projection_params,
+    ) = _build_fact_params(
+        cats=cats, wide_cats=wide_cats, ws_dt=ws_dt, we_dt=we_dt,
+        paid_statuses=paid_statuses, st0=st0, st1=st1,
+        projection_sample_start=projection_sample_start,
+        projection_sample_end=projection_sample_end,
+        projection_as_of_end=projection_as_of_end,
     )
-    ad_start, ad_end = _ad_window_dates(w_start, w_end)
-    paid_statuses = list(PAID_SALES_ORDER_STATUSES)
-    st0, st1 = _CASE_COMPLETED_STATUSES
-
-    cats = preflight["catalog"]
-    if only_spu_pk is not None:
-        cats = [cat for cat in cats if int(cat["spu_pk"]) == only_spu_pk]
-    # The complete catalog remains available for order-level model evidence.
-    model_catalog = preflight["wide_catalog"] if wide_totals else cats
-    wide_cats = focus_catalog if focus_mode else model_catalog
-    if focus_mode:
-        cats = [row for row in cats if int(row["spu_pk"]) in focused_pks]
-    active_pks: set[int] = set()
-
-    # Resolve the selected relation once, then push it into every expensive fact
-    # query. This keeps focused scopes bounded without duplicating formulas.
-    # 明细集合（目录过滤后）与大盘集合（授权范围内全部 SPU）共用同一次事实取数：
-    # 取数范围是两者并集，之后用两套筛选分别得到明细行与大盘行。
-    detail_pks = {int(cat["spu_pk"]) for cat in cats}  # pi-lens-ignore: no-try-except
-    selected_pks = sorted(
-        detail_pks | {int(cat["spu_pk"]) for cat in wide_cats}  # pi-lens-ignore: no-try-except
+    facts, price_request = _build_fact_queries_and_read(
+        sess, selected_pks=selected_pks, ad_start=ad_start, ad_end=ad_end,
+        common_fact_params=common_fact_params, paid_fact_params=paid_fact_params,
+        projection_params=projection_params, resolve_shop_lines=resolve_shop_lines,
+        shop_pk=shop_pk, fee_table_available=fee_table_available,
+        manual_costs_only=manual_costs_only, ws_dt=ws_dt, we_dt=we_dt,
+        price_table_available=price_table_available,
     )
-    selected_seller_ids = sorted(
-        {str(cat["shop_id"]) for cat in cats if cat.get("shop_id")}
-        | {str(cat["shop_id"]) for cat in wide_cats if cat.get("shop_id")}
+    (
+        shop_fee, ad_map, ad_delivery_map, sales_map, rs_map, refund_map,
+        projection_map, projection_scope_counts_row, cost_map, price_stats,
+    ) = _map_window_fact_rows(
+        facts=facts, cats=cats, wide_cats=wide_cats, selected_pks=selected_pks,
+        fee_fresh_before=fee_fresh_before, calculated_at=calculated_at,
+        fx_basis=fx_basis, price_request=price_request,
+        price_table_available=price_table_available,
     )
-    common_fact_params = {
-        "selected_pks": selected_pks,
-        "selected_seller_ids": selected_seller_ids,
-        "ws": ws_dt,
-        "we": we_dt,
-    }
-
-    paid_fact_params = {
-        **common_fact_params,
-        "paid_statuses": paid_statuses,
-        "st0": st0,
-        "st1": st1,
-    }
-    projection_params = {
-        **paid_fact_params,
-        "ws": None,
-        "we": None,
-        "current_start": ws_dt,
-        "current_end": we_dt,
-        "projection_sample_start": projection_sample_start,
-        "projection_sample_end": projection_sample_end,
-        "projection_as_of_end": projection_as_of_end,
-        "projection_target_start": ws_dt,
-        "projection_target_end": we_dt,
-        "delivery_terminal_order_statuses": list(_DELIVERY_TERMINAL_ORDER_STATUSES),
-        "delivery_terminal_shipment_statuses": list(
-            _DELIVERY_TERMINAL_SHIPMENT_STATUSES
-        ),
-        "delivered_action_code": _TRACK_ACTION_CODE_DELIVERED,
-        "overseas_action_code": _TRACK_ACTION_CODE_OVERSEAS,
-        "returned_to_seller_action_code": _TRACK_ACTION_CODE_RETURNED_TO_SELLER,
-    }
-    # Selection and date/FX validation are complete. These facts are independent;
-    # send them together on the same read-only snapshot before doing any math.
-    fact_queries = (
-        {
-            "ads": ReadQuery(
-                _SQL_ROI_AD,
-                {**common_fact_params, "ad_start": ad_start, "ad_end": ad_end},
-            ),
-            "ad_status": ReadQuery(_SQL_ROI_AD_STATUS, common_fact_params),
-            "sales": ReadQuery(_sql._SQL_ROI_SALES, paid_fact_params),
-            "row_status": ReadQuery(
-                _SQL_ROI_ROW_STATUS,
-                {**paid_fact_params, "ac": _TRACK_ACTION_CODE_OVERSEAS},
-            ),
-            "refunds": ReadQuery(_SQL_ROI_REFUNDS, paid_fact_params),
-            "projection": ReadQuery(_SQL_ROI_PROJECTION, projection_params),
-        }
-        if selected_pks
-        else {}
+    (
+        all_rows, current_by_spu, total_spend, total_net_revenue_cny,
+        total_strict_full_loss_cost, wide_pks, contributions, forecast_total,
+        model_spend, model_total, sources, groups, model_products,
+    ) = _init_window_accumulators(
+        wide_cats=wide_cats, publish_current=publish_current, sess=sess,
+        shop_pk=shop_pk, w_start=w_start, w_end=w_end,
+        model_profit=model_profit, model_projection=model_projection,
+        calculated_at=calculated_at, focus_mode=focus_mode, ad_map=ad_map,
+        focused_pks=focused_pks, fx_usd_cny=fx_usd_cny, vnd_per_cny=vnd_per_cny,
+        model_catalog=model_catalog,
     )
-    if resolve_shop_lines:
-        if shop_pk is None:
-            raise ValueError("resolving order-line products requires a shop")
-        for name, statement in _RESOLVED_SHOP_FACTS.items():
-            if name in fact_queries:
-                fact_queries[name] = ReadQuery(
-                    statement, {**fact_queries[name].params, "resolved_shop_pk": shop_pk}
-                )
-    if fee_table_available:
-        fact_queries["fees"] = ReadQuery(
-            _SQL_SHOP_FEE_RATES,
-            {"calculation_version": SHOP_FEE_RATE_CALCULATION_VERSION},
-        )
-    if selected_pks:
-        fact_queries["costs"] = ReadQuery(
-            *effective_purchase_prices_query(selected_pks, manual_only=manual_costs_only)
-        )
-    price_request = (
-        PriceStatsRequest(
-            shop_pk=shop_pk,
-            selected_spu_pks=tuple(selected_pks),
-            window_start_utc=ws_dt,
-            window_end_exclusive_utc=we_dt,
-        )
-        if shop_pk is not None
-        else None
+    (
+        all_rows, current_by_spu, active_pks, total_spend, total_net_revenue_cny,
+        total_strict_full_loss_cost,
+    ) = _build_window_rows(
+        wide_cats=wide_cats, ad_map=ad_map, sales_map=sales_map, rs_map=rs_map,
+        refund_map=refund_map, projection_map=projection_map, cost_map=cost_map,
+        shop_fee=shop_fee, fx_usd_cny=fx_usd_cny, fx_usd_vnd=fx_usd_vnd,
+        vnd_per_cny=vnd_per_cny, contributions=contributions,
+        forecast_total=forecast_total, model_profit=model_profit,
+        model_products=model_products, publish_current=publish_current,
+        focus_mode=focus_mode, include_without_activity=include_without_activity,
+        detail_pks=detail_pks, ad_delivery_map=ad_delivery_map,
+        all_rows=all_rows, current_by_spu=current_by_spu, active_pks=active_pks,
+        total_spend=total_spend, total_net_revenue_cny=total_net_revenue_cny,
+        total_strict_full_loss_cost=total_strict_full_loss_cost,
     )
-    if price_table_available and price_request is not None:
-        fact_queries["prices"] = price_stats_query(price_request)
-    facts = _query_reader.read_batch(sess, fact_queries)
-    shop_fee_estimates = _fee_estimates_from_rows(facts.get("fees", []))
-    # 店铺费率解析（覆写 > 实测快照 > 基线）按 shop_pk 一次性算好，行级与
-    # meta 共用同一份结果，避免两处各自推导出不一致口径。
-    shop_fee: dict[int, ShopFeeRateEntry] = {}
-    for cat in [*cats, *wide_cats]:
-        spk = cat["shop_pk"]
-        if spk in shop_fee:
-            continue
-        shop_fee[spk] = _context._resolve_shop_fee(
-            spk,
-            shop_name=cat["shop_name"],
-            estimates=shop_fee_estimates,
-            fresh_before=fee_fresh_before,
-        )
-
-    ad_rows = facts.get("ads", [])
-    ad_map = {
-        int(r["spu_pk"]): r for r in ad_rows if r["spu_pk"] is not None
-    }  # pi-lens-ignore: no-try-except
-
-    ad_status_rows = facts.get("ad_status", [])
-    linked_snapshots: dict[int, list[dict | None]] = {}
-    for r in ad_status_rows:
-        pk = int(r["spu_pk"])
-        snapshot = (
-            {
-                "product_status": r["product_status"],
-                "source_kind": r.get("source_kind"),
-                "raw_primary_status": r["raw_primary_status"],
-                "raw_status": r["raw_status"],
-                "raw_opt_status": r["raw_opt_status"],
-                "observed_at": r["observed_at"],
-                "received_at": r["received_at"],
-            }
-            if r["observed_at"] is not None
-            else None
-        )
-        linked_snapshots.setdefault(pk, []).append(snapshot)
-    ad_delivery_map = {
-        pk: spu_ad_delivery_view(snaps) for pk, snaps in linked_snapshots.items()
-    }
-
-    sales_rows = facts.get("sales", [])
-    sales_map = {
-        int(r["spu_pk"]): r for r in sales_rows if r["spu_pk"] is not None
-    }  # pi-lens-ignore: no-try-except
-
-    rs_rows = facts.get("row_status", [])
-    rs_map = {
-        int(r["spu_pk"]): r for r in rs_rows if r["spu_pk"] is not None
-    }  # pi-lens-ignore: no-try-except
-
-    refund_rows = facts.get("refunds", [])
-    refund_map = {
-        int(r["spu_pk"]): r for r in refund_rows if r["spu_pk"] is not None
-    }  # pi-lens-ignore: no-try-except
-
-    projection_rows = facts.get("projection", [])
-    projection_map = {
-        int(r["spu_pk"]): r for r in projection_rows if r["spu_pk"] is not None
-    }  # pi-lens-ignore: no-try-except
-    # 合并后的投影语句同时给出 per-SPU 行和一行全范围行（spu_pk 为空）；
-    # scope 计数就是那一行，per-SPU 口径与全局口径因此来自同一次读取。
-    projection_scope_counts_row = _projection_scope_counts(projection_rows)
-
-    cost_map = _costs_from_prices(
-        purchase_prices_from_rows(facts.get("costs", [])), selected_pks
-    )
-    price_stats: PriceStatsOverview | None = (
-        build_price_stats(
-            basis=PriceStatsBasis(
-                calculated_at=calculated_at,
-                fx=fx_basis,
-                unit_costs_cny=cost_map,
-                default_k1_cny=K1_DEFAULT_CNY,
-            ),
-            request=price_request,
-            rows=split_price_rows(facts["prices"]),
-        )
-        if price_table_available and price_request is not None
-        else None
-    )
-
-    all_rows: list[dict] = []
-    current_by_spu: dict[int, FormulaOutput] = {}
-    total_spend = Decimal(0)
-    total_net_revenue_cny = Decimal(0)
-    total_strict_full_loss_cost = Decimal(0)
-    # 大盘集合 = 宽集合里的全部 SPU（目录过滤与活动范围都不影响它）。
-    # 大盘口径（row_count 与 scope 计数）覆盖宽集合里的全部 SPU；建行仍只针对
-    # 有活动的 SPU，避免为无活动 SPU 白算公式与投影。
-    wide_pks = {int(cat["spu_pk"]) for cat in wide_cats}
-    contributions: dict[int, ForecastTotal] = {}
-    forecast_total = None
-    model_spend = Decimal(0)
-    model_total = None
-    sources = None
-    groups = None
-    model_products = set()
-    if publish_current is not None:
-        from ._model_profit import order_groups
-
-        groups = list(order_groups(sess, shop_pk, w_start, w_end))
-        # _allocate always returns every product key, even for missing valuations.
-        model_products = {
-            key for _, _, orders in groups for order in orders
-            for key in order["product_pks"] if key is not None
-        }
-    elif model_profit or model_projection:
-        from tts_erp_v2.analytics.forecast_audit.freshness import source_status
-
-        sources = source_status(sess, shop_pk, calculated_at, w_start, w_end)
-        from ._model_profit import read_model_profit
-
-        focus_spend = None
-        if focus_mode:
-            focus_spend = sum(
-                (Decimal(ad["spend"] or 0) * fx_usd_cny
-                 for pk, ad in ad_map.items() if pk in focused_pks), Decimal(0)
-            )
-        contributions, forecast_total, model_spend = read_model_profit(
-            focus_pks=focused_pks if focus_mode else None, focus_spend=focus_spend,
-            session=sess, shop_pk=shop_pk, catalog=model_catalog, start=w_start, end=w_end,
-            now=calculated_at, usd_cny=fx_usd_cny, vnd_per_cny=vnd_per_cny,
-        )
-        model_total = forecast_total.profit(model_spend)
-
-    for cat in wide_cats:
-        pk = int(cat["spu_pk"])
-        ad = ad_map.get(pk)
-        sales = sales_map.get(pk)
-        rs = rs_map.get(pk)
-        refund = refund_map.get(pk)
-        projection_facts = projection_map.get(pk)
-        # 已读事实行 → 规范窗口事实 → FormulaInput：装配由 _assembly 单一所有。
-        facts = spu_window_facts_from_rows(
-            ad=ad,
-            sales=sales,
-            row_status=rs,
-            refunds=refund,
-            full_loss=projection_facts,
-        )
-
-        # 成本解析（D1 全链）与纯 v10 公式。
-        unit_cost_cny, cost_source = cost_map.get(pk, (K1_DEFAULT_CNY, "DEFAULT_K1"))
-        fee_entry = shop_fee[int(cat["shop_pk"])]
-        row_rate, row_fee_source = fee_entry.fee_rate, fee_entry.source
-        formula = _formula_v10.calculate(
-            facts.formula_input(
-                unit_cost_cny=unit_cost_cny,
-                usd_cny=fx_usd_cny,
-                usd_vnd=fx_usd_vnd,
-                fee_rate=row_rate,
-            )
-        )
-        current_by_spu[pk] = formula
-        has_activity = (
-            ad is not None
-            or sales is not None
-            or refund is not None
-            or rs is not None
-            or facts.strict_full_loss_order_count != 0
-            or (model_profit and (pk in contributions or pk in model_products))
-        )
-        # 明细集合保留“无活动也进目录行”的旧开关；无活动的 SPU 不建行。
-        if has_activity:
-            active_pks.add(pk)
-        if publish_current is None and not has_activity and not focus_mode and not (
-            include_without_activity and pk in detail_pks
-        ):
-            continue
-
-        # 原始投影行 → ProjectionInput → 行级投影：同样由 _assembly 单一所有。
-        assembled = assemble_projection(
-            projection_facts,
-            formula=formula,
-            fee_rate=row_rate,
-            vnd_per_cny=vnd_per_cny,
-        )
-        proj_in = assembled.input
-        # 2026-12-13 统计投影下线（逻辑保留待恢复）：不再计算行级统计投影，
-        # 恢复时解开下一行并把行级输出键还原为 projection.* 取值。
-        # projection = _formula_v10.calculate_projection(proj_in)
-        profit = formula.net_profit_cny
-        # 2026-12-13 统计投影下线：原 projection 回退值（projection.projected_net_profit_cny）置 None，
-        # 仅保留 V15 模型预测（forecast_total/contributions）输出。
-        projected_profit = None
-        if forecast_total is not None:
-            projected_profit = contributions.setdefault(pk, ForecastTotal()).profit(formula.spend_cny)
-            # Only legacy model_projection retains current profit in net_profit.
-            if model_profit:
-                profit = projected_profit
-
-        all_rows.append(
-            {
-                "spu_pk": pk,
-                "spu_id": cat["spu_id"],
-                "title": cat["title"],
-                "status": cat["status"],
-                "main_image_url": cat["main_image_url"],
-                "shop_id": cat["shop_id"],
-                "shop_name": cat["shop_name"],
-                "ad_count": facts.ad_count,
-                "ad_orders": facts.ad_orders,
-                "spend": formula.spend_cny,
-                "gmv_ad": formula.ad_gmv_cny,
-                "roi_l0": formula.roi_l0,
-                "ad_first_day": facts.ad_first_day,
-                "ad_last_day": facts.ad_last_day,
-                "ad_delivery": ad_delivery_map.get(pk) or _AD_DELIVERY_NONE,
-                "order_count": facts.order_count,
-                "cancelled_order_count": facts.cancelled_orders,
-                "total_orders": formula.total_orders,
-                "effective_order_count": formula.effective_order_count,
-                "effective_order_rate": formula.effective_order_rate,
-                "refund_order_count": formula.refund_order_count,
-                "strict_full_loss_order_count": formula.strict_full_loss_order_count,
-                "domestic_cancelled_order_count": facts.domestic_cancelled_orders,
-                "overseas_cancelled_order_count": facts.overseas_cancelled_orders,
-                "units_sold": facts.units_sold,
-                "sales": formula.sales_cny,
-                "effective_sales": formula.effective_sales_cny,
-                "gmv_sales": formula.gmv_sales_cny,
-                "cancel_rate": formula.cancel_rate,
-                "refund_rate_qty": formula.refund_rate_qty,
-                "refund_only_qty": facts.refund_only_qty,
-                "refund_only_amount": formula.refund_only_cny,
-                "refund_return_qty": facts.refund_return_qty,
-                "refund_return_amount": formula.refund_return_cny,
-                "refund_net_qty": facts.refund_only_qty + facts.refund_return_qty,
-                "refund_net_amount": formula.refund_net_cny,
-                "refund_rate": formula.refund_rate,
-                "refund_amount_rate": formula.refund_amount_rate,
-                "refund_cancelled_qty": facts.refund_cancelled_qty,
-                "refund_cancelled_amount": formula.refund_cancelled_cny,
-                "refund_cancelled_missing_lines": facts.refund_cancelled_missing_lines,
-                "strict_full_loss_cost": formula.strict_full_loss_cost_cny,
-                "net_profit": profit,
-                "platform_fee": formula.platform_fee_cny,
-                "roi_real": formula.roi_real,
-                "roi_breakeven": formula.roi_breakeven,
-                "cpa": formula.cpa_cny,
-                "unit_cost_used": formula.unit_cost_cny,
-                "cost_source": cost_source,
-                # v7 新增字段（§4）
-                "net_revenue": formula.net_revenue_cny,
-                "settled_net": formula.settled_net_cny,
-                "unsettled_net": formula.unsettled_net_cny,
-                "settled_sales": formula.settled_sales_cny,
-                "unsettled_sales": formula.unsettled_sales_cny,
-                "cogs_sold": formula.cogs_sold_cny,
-                "strict_full_loss_cancelled_cogs": formula.strict_full_loss_cancelled_cogs_cny,
-                "cogs_total": formula.cogs_all_cny,
-                "settled_order_count": facts.settled_order_count,
-                "strict_full_loss_qty": facts.strict_full_loss_qty,
-                "strict_full_loss_cancelled_qty": facts.strict_full_loss_cancelled_qty,
-                "strict_full_loss_rate": formula.strict_full_loss_rate,
-                "strict_full_loss_qty_rate": formula.strict_full_loss_qty_rate,
-                "ad_system_actual_roi": formula.ad_system_actual_roi,
-                "ad_system_breakeven_roi": formula.ad_system_breakeven_roi,
-                "ad_system_max_ad_spend": formula.ad_system_max_ad_spend_cny,
-                "ad_system_remaining_ad_spend_capacity": (
-                    formula.ad_system_remaining_ad_spend_capacity_cny
-                ),
-                "ad_system_breakeven_roi_status": (FormulaStatus.ESTIMATED_KNOWN_COSTS),
-                "fee_rate_used": row_rate,
-                "fee_source": row_fee_source,
-                # 2026-12-13 统计投影下线（逻辑保留待恢复）：成熟样本统计与状态不再输出，键保留置 None。
-                # "projection_status": projection.status,
-                "projection_status": None,
-                # "projection_basis_order_count": proj_in.projection_basis_order_count,
-                "projection_basis_order_count": None,
-                # "projection_basis_qty": int(proj_in.projection_basis_qty),
-                "projection_basis_qty": None,
-                # "projection_basis_sales": proj_in.projection_basis_sales_cny,
-                "projection_basis_sales": None,
-                # "projection_basis_refund_amount": proj_in.projection_basis_refund_amount_cny,
-                "projection_basis_refund_amount": None,
-                # "projection_terminal_basis_order_count": proj_in.projection_terminal_basis_order_count,
-                "projection_terminal_basis_order_count": None,
-                # "projection_terminal_basis_sales": proj_in.projection_terminal_basis_sales_cny,
-                "projection_terminal_basis_sales": None,
-                # "projection_terminal_full_loss_sales": proj_in.projection_terminal_full_loss_sales_cny,
-                "projection_terminal_full_loss_sales": None,
-                # "projection_terminal_full_loss_order_count": proj_in.projection_terminal_full_loss_order_count,
-                "projection_terminal_full_loss_order_count": None,
-                # "projection_terminal_full_loss_qty": int(proj_in.projection_terminal_full_loss_qty),
-                "projection_terminal_full_loss_qty": None,
-                # "projection_completed_basis_order_count": proj_in.projection_completed_basis_order_count,
-                "projection_completed_basis_order_count": None,
-                # "projection_completed_full_loss_order_count": proj_in.projection_completed_full_loss_order_count,
-                "projection_completed_full_loss_order_count": None,
-                # "projection_delivered_basis_order_count": proj_in.projection_delivered_basis_order_count,
-                "projection_delivered_basis_order_count": None,
-                # "projection_delivered_full_loss_order_count": proj_in.projection_delivered_full_loss_order_count,
-                "projection_delivered_full_loss_order_count": None,
-                # "projection_refund_amount_rate": projection.refund_amount_rate,
-                "projection_refund_amount_rate": None,
-                # "completed_full_loss_rate": projection.completed_full_loss_rate,
-                "completed_full_loss_rate": None,
-                # "delivered_full_loss_rate": projection.delivered_full_loss_rate,
-                "delivered_full_loss_rate": None,
-                "unsettled_order_count": proj_in.unsettled_order_count,
-                "delivered_unsettled_order_count": max(
-                    0,
-                    proj_in.unsettled_order_count
-                    - proj_in.full_loss_exposure_unsettled_order_count,
-                ),
-                "full_loss_exposure_unsettled_order_count": (
-                    proj_in.full_loss_exposure_unsettled_order_count
-                ),
-                "confirmed_full_loss_exposure_order_count": (
-                    proj_in.confirmed_full_loss_exposure_order_count
-                ),
-                "confirmed_full_loss_exposure_qty": int(
-                    proj_in.confirmed_full_loss_exposure_qty
-                ),
-                "unresolved_unsettled_order_count": (
-                    proj_in.unresolved_unsettled_order_count
-                ),
-                "unresolved_full_loss_exposure_order_count": (
-                    proj_in.unresolved_full_loss_exposure_order_count
-                ),
-                "unresolved_unsettled_qty": int(proj_in.unresolved_unsettled_qty),
-                "unresolved_full_loss_exposure_qty": int(
-                    proj_in.unresolved_full_loss_exposure_qty
-                ),
-                "unresolved_unsettled_sales": (
-                    assembled.unresolved_unsettled_sales_cny
-                ),
-                "full_loss_exposure_unsettled_sales": (
-                    assembled.full_loss_exposure_unsettled_sales_cny
-                ),
-                "confirmed_unsettled_refund_amount": (
-                    assembled.confirmed_unsettled_refund_amount_cny
-                ),
-                "confirmed_full_loss_exposure_refund_amount": (
-                    assembled.confirmed_full_loss_exposure_refund_amount_cny
-                ),
-                "confirmed_unsettled_full_loss_order_count": (
-                    proj_in.confirmed_unsettled_full_loss_order_count
-                ),
-                "confirmed_unsettled_full_loss_qty": int(
-                    proj_in.confirmed_unsettled_full_loss_qty
-                ),
-                # 2026-12-13 统计投影下线（逻辑保留待恢复）：全部 projected_* 预测值不再输出，键保留置 None；
-                # 例外：projected_net_profit 走 V15 模型预测（forecast_total），
-                # projected_net_revenue 在 model_profit 模式下走模型预测收入。
-                # "projected_future_refund_amount": projection.projected_future_refund_amount_cny,
-                "projected_future_refund_amount": None,
-                # "projected_terminal_refund_amount": projection.projected_terminal_refund_amount_cny,
-                "projected_terminal_refund_amount": None,
-                # "projected_future_full_loss_order_count": projection.projected_future_full_loss_order_count,
-                "projected_future_full_loss_order_count": None,
-                # "projected_future_full_loss_qty": projection.projected_future_full_loss_qty,
-                "projected_future_full_loss_qty": None,
-                # "projected_terminal_full_loss_qty": projection.projected_terminal_full_loss_qty,
-                "projected_terminal_full_loss_qty": None,
-                # "projected_full_loss_cost": projection.projected_full_loss_cost_cny,
-                "projected_full_loss_cost": None,
-                # "projected_unsettled_net": projection.projected_unsettled_net_cny,
-                "projected_unsettled_net": None,
-                # "projected_net_revenue": (
-                #     contributions[pk].projected_net_revenue
-                #     if model_profit else projection.projected_net_revenue_cny
-                # ),
-                "projected_net_revenue": (
-                    contributions[pk].projected_net_revenue if model_profit and forecast_total is not None else None
-                ),
-                # "projected_net_profit": projected_profit,
-                "projected_net_profit": projected_profit,
-                # "projected_roi_real": projection.projected_roi_real,
-                "projected_roi_real": None,
-                # "projected_roi_breakeven": projection.projected_roi_breakeven,
-                "projected_roi_breakeven": None,
-                # "projected_nc_prime": projection.projected_nc_prime_cny,
-                "projected_nc_prime": None,
-                # "projected_cogs_kept": projection.projected_cogs_kept_cny,
-                "projected_cogs_kept": None,
-                # "projected_ad_gmv": projection.projected_ad_gmv_cny,
-                "projected_ad_gmv": None,
-                # "projected_ad_system_actual_roi": projection.projected_ad_system_actual_roi,
-                "projected_ad_system_actual_roi": None,
-                # "projected_ad_system_max_ad_spend": projection.projected_ad_system_max_ad_spend_cny,
-                "projected_ad_system_max_ad_spend": None,
-                # "projected_ad_system_breakeven_roi": projection.projected_ad_system_breakeven_roi,
-                "projected_ad_system_breakeven_roi": None,
-            }
-        )
-        if has_activity:
-            total_spend += formula.spend_cny
-            total_net_revenue_cny += formula.net_revenue_cny
-            total_strict_full_loss_cost += formula.strict_full_loss_cost_cny
 
     # 明细行 = 目录过滤后的集合（无活动的行仍受旧开关约束）；大盘行 = 宽集合
     # 里的全部 SPU。目录过滤与活动范围都只改明细，不改大盘 totals。
