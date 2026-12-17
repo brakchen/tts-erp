@@ -25,8 +25,9 @@ const number = (value: number) => value.toLocaleString('en-US');
 type Drill = (filter: Partial<Filters>) => void;
 function DistributionTable({ title, rows, field, drill }: { title: string; rows: Distribution[]; field: keyof Filters; drill?: Drill }) {
   return <section className="min-w-0 space-y-2"><h3>{title}分布{title === '域名' ? '（前 10）' : ''}</h3>
-    <VirtualizedTable variant="secondary" className="erp-table" aria-label={`${title}分布`} contentClassName="erp-table-content">
-      <Table.Header className="erp-table-head"><Table.Column className="erp-table-column" isRowHeader>{title}</Table.Column><Table.Column className="erp-table-column erp-table-number">请求数</Table.Column><Table.Column className="erp-table-column erp-table-number">占比（服务端）</Table.Column></Table.Header>
+    <VirtualizedTable variant="secondary" className="erp-table" aria-label={`${title}分布`} contentClassName="erp-table-content min-w-[296px]">
+      {/* 虚拟化表格按 1fr 均分列宽；不换行的数字列与表头需要最小宽度，否则窄屏会溢出到相邻单元格。 */}
+      <Table.Header className="erp-table-head"><Table.Column className="erp-table-column" isRowHeader>{title}</Table.Column><Table.Column className="erp-table-column erp-table-number" minWidth={96}>请求数</Table.Column><Table.Column className="erp-table-column erp-table-number" minWidth={104}>占比（服务端）</Table.Column></Table.Header>
       <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无{title}数据</div>}>{rows.map((row, index) => <Table.Row className="erp-table-row" key={index} id={index}>
         <Table.Cell className="erp-table-cell" focusMode="child">{drill && row.label !== '未知' ? <Button variant="tertiary" size="sm" className="h-auto max-w-full whitespace-normal break-all text-left" onPress={() => drill({ [field]: row.label })}>{row.label}</Button> : <span className="break-all">{row.label}</span>}</Table.Cell>
         <Table.Cell className="erp-table-cell erp-table-number">{number(row.count)}</Table.Cell><Table.Cell className="erp-table-cell erp-table-number">{row.percentage}%</Table.Cell>

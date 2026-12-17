@@ -66,7 +66,8 @@
 }
 .asv [role="grid"] {
   width: 100%;
-  white-space: nowrap;
+  /* 虚拟化表格按 1fr 均分列宽：给网格最小宽度，窄屏改为横向滚动，而不是把列挤到 75px。 */
+  min-width: 1160px;
   font-variant-numeric: tabular-nums;
 }
 .asv :is([role="columnheader"], [role="rowheader"], [role="gridcell"]) {
@@ -77,6 +78,16 @@
 .asv [role="columnheader"] {
   background: #eff5f2;
   font-size: 13px;
+  white-space: nowrap;
+}
+/* 单元格允许换行：内容再长也不会压到相邻单元格；按钮文字随之换行并撑高。 */
+.asv :is([role="rowheader"], [role="gridcell"]) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.asv :is([role="rowheader"], [role="gridcell"]) button {
+  height: auto;
+  white-space: normal;
 }
 .asv [role="gridcell"] i {
   display: inline-block;

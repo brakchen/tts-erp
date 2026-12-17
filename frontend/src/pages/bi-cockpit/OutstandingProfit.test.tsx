@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decodeOutstandingProfit, type ForecastMetrics, type ForecastRun } from './contracts';
 import { reportingDate } from '../../shared/reporting-time';
 import OutstandingProfit from './OutstandingProfit';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const shop = { id: 7, shop_id: 'TEST_7', account_name: 'TEST_甲店', shop_alias: null, platform: 'tiktok', region: 'VN' };
 const official: ForecastRun = {

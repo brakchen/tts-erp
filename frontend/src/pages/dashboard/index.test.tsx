@@ -4,6 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import Dashboard from './index';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'dashboard', releaseId: 'TEST', navigation: [
   { id: 'shops', label: '店铺注册', group: 'TEST', href: '/v2/pages/shops' },

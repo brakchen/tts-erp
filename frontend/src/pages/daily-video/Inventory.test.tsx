@@ -1,6 +1,10 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Inventory } from './Inventory';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const view = { businessDate: '2026-12-15', batchId: null, startState: 'not_started', mode: 'inventory_v2',
   knownExpected: 0, unscanned: 1, updatedAt: '2026-12-15T12:00:00+08:00', shops: [] };

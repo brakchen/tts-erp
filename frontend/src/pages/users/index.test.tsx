@@ -4,6 +4,10 @@ import { Toast, toastQueue } from '@heroui/react';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import Page from './index';
 import type { PageProps } from '../../shared/contracts';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 // jsdom has no Web Animations API; HeroUI's public tabs use it for transitions.
 const originalAnimations = Object.getOwnPropertyDescriptor(Element.prototype, 'getAnimations');

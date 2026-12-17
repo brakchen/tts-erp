@@ -4,6 +4,10 @@ import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import DailyVideoDevices from './index';
 import type { PageProps } from '../../shared/contracts';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'daily-video-devices', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } } };
 const listUrl = '/tts/v2/daily-video/device-bindings';

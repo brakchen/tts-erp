@@ -5,6 +5,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import summaryContract from '../../../../tests/fixtures/ad_daily_summary.json';
 import AdDaily from './index';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 const row = { id: 7, seller_id: '900719925474099312345', shop_pk: null, shop_name: null, advertiser_id: 'TEST_ADV', campaign_id: 'TEST_CAMPAIGN', product_id: 'TEST_PRODUCT', product_title: null, endpoint: '/TEST/a?x=1&y=2', day: '2026-09-03', mixed_real_cost: '9999999999999999.9999', onsite_roi2_shopping_sku: 0, onsite_roi2_shopping_value: '0.0000', onsite_mixed_real_roi2_shopping: null, metrics_extra: { clicks: 0 }, created_at: '2026-09-03T00:00:00+00:00', updated_at: '2026-09-03T00:00:00+00:00' };
 const payload = { items: [row], total: 1, limit: 50, offset: 0, summary: { row_count: 1, spend: row.mixed_real_cost, attributed_orders: 0, attributed_gmv: '0.0000', weighted_roi: null, currency: 'USD' } };
 const options = { sellers: [{ seller_id: row.seller_id, shop_name: null, row_count: 1 }], advertisers: [{ seller_id: row.seller_id, advertiser_id: row.advertiser_id, row_count: 1 }], endpoints: [{ endpoint: row.endpoint, row_count: 1 }], min_day: row.day, max_day: row.day };
@@ -295,4 +299,25 @@ it('只挂载可视窗口内的广告日明细行并暴露总行数', async () =
   expect(within(grid).getAllByRole('row').length).toBeLessThan(items.length);
   expect(within(grid).getByText('TEST_CAMPAIGN_0')).toBeVisible();
   expect(within(grid).queryByText('TEST_CAMPAIGN_59')).toBeNull();
+});
+
+// 虚拟化表格按 1fr 均分列宽；时间戳与状态徽标不换行，必须给这些列留出最小宽度，
+// 否则内容会溢出到相邻单元格。
+function columnWidth(table: HTMLElement, name: string) {
+  const header = within(table).getByRole('columnheader', { name });
+  const wrapper = header.closest('[role="presentation"]') as HTMLElement | null;
+  return Number.parseFloat(wrapper?.style.width ?? '0');
+}
+it('给不换行的时间戳列与状态列留出最小宽度', async () => {
+  api({ ...payload, items: [{ ...row, campaignStatus: {
+    code: 'paused', label: '已暂停', detail: null, isStale: true,
+    observedAt: '2026-11-29T06:10:00Z', receivedAt: '2026-11-29T06:11:00Z',
+    rawPrimaryStatus: 'disable', rawStatus: 'campaign_disable', rawOptStatus: '1',
+  } }] });
+  await mount();
+  const table = await screen.findByRole('grid', { name: '广告日明细' });
+  await within(table).findByText('上次：已暂停');
+  expect(columnWidth(table, '最近更新')).toBeGreaterThanOrEqual(160);
+  expect(columnWidth(table, '状态最后同步')).toBeGreaterThanOrEqual(160);
+  expect(columnWidth(table, '当前计划状态')).toBeGreaterThanOrEqual(152);
 });

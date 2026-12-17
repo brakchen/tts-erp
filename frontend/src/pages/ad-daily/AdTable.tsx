@@ -7,6 +7,8 @@ import { formatReportingTimestamp, REPORTING_TIME_LABEL } from '../../shared/rep
 import type { AdRow } from './contracts';
 import { displayDecimal, sorts, type Query, type Sort } from './query';
 export const columnLabels = ['日期', '店铺', '计划', '商品', '消耗 USD', '归因订单', '归因 GMV USD', '源 ROI', '最近更新'];
+// 虚拟化表格按 1fr 均分列宽，不换行的时间戳与状态徽标需要最小宽度，否则内容会溢出到相邻单元格。
+const columnMinWidths: Partial<Record<Sort, number>> = { updated_at: 160 };
 export function displayRoi(value: string | null) { return value === null ? '—' : `${displayDecimal(value)}×`; }
 function AdTime({ value }: { value: string | null }) {
   const displayTime = formatReportingTimestamp(value);
@@ -47,13 +49,13 @@ export default function AdTable({ items, query, disabled, onSort }: { items: AdR
   }
   return <div className="space-y-3">
     <p className="text-sm" role="note">{campaignStatusNote}</p>
-    <VirtualizedTable variant="secondary" className="erp-table" aria-label="广告日明细" contentClassName="w-full min-w-[1520px] text-sm erp-table-content"
+    <VirtualizedTable variant="secondary" className="erp-table" aria-label="广告日明细" contentClassName="w-full min-w-[1620px] text-sm erp-table-content"
       scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '广告明细表格滚动区域', tabIndex: 0 }}
       sortDescriptor={{ column: query.sort, direction: query.order === 'asc' ? 'ascending' : 'descending' }}
       onSortChange={(descriptor) => { if (!disabled) onSort(descriptor.column as Sort); }}>
-        <Table.Header className="erp-table-head">{sorts.map((key, index) => <Table.Column key={key} id={key} isRowHeader={index === 0} className="p-3 text-left whitespace-nowrap erp-table-column" allowsSorting={!disabled}>
+        <Table.Header className="erp-table-head">{sorts.map((key, index) => <Table.Column key={key} id={key} isRowHeader={index === 0} minWidth={columnMinWidths[key]} className="p-3 text-left whitespace-nowrap erp-table-column" allowsSorting={!disabled}>
           {({ sortDirection }) => <Table.SortableColumnHeader className="erp-table-action justify-start gap-1" sortDirection={sortDirection}>{columnLabels[index]}</Table.SortableColumnHeader>}
-        </Table.Column>)}<Table.Column id="campaignStatus" className="erp-table-column">当前计划状态</Table.Column><Table.Column id="statusSyncedAt" className="erp-table-column">状态最后同步</Table.Column><Table.Column id="detail" className="erp-table-column">详情</Table.Column></Table.Header>
+        </Table.Column>)}<Table.Column id="campaignStatus" minWidth={152} className="erp-table-column">当前计划状态</Table.Column><Table.Column id="statusSyncedAt" minWidth={160} className="erp-table-column">状态最后同步</Table.Column><Table.Column id="detail" className="erp-table-column">详情</Table.Column></Table.Header>
         <Table.Body className="erp-table-body">{items.map((item) => <Table.Row key={item.id} id={String(item.id)} className="border-b align-top erp-table-row">
           <Table.Cell className="p-3 whitespace-nowrap erp-table-cell">{item.day ?? '—'}</Table.Cell>
           <Table.Cell className="p-3 erp-table-cell"><strong>{item.shop_name ?? item.seller_id}</strong><div className="break-all">shop {item.seller_id}</div><div className="break-all">adv {item.advertiser_id}</div></Table.Cell>

@@ -4,6 +4,10 @@ import CockpitTrend from './CockpitTrend';
 import { buildTrendOption } from './trend-option';
 import { CHART_GRID } from './chart-zoom';
 import { chartSeriesColors } from '../../shared/chart-theme';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const probe = vi.hoisted(() => ({ option: undefined as Record<string, unknown> | undefined }));
 vi.mock('echarts-for-react/lib/core', () => ({

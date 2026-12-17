@@ -6,6 +6,10 @@ import type { PageProps } from '../../shared/contracts';
 import DailyVideo from './index';
 import example from './contract.example.json';
 import { decodeBatch, decodeHold, type Hold } from './contracts';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'daily-video', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } } };
 const batch = example.batch;

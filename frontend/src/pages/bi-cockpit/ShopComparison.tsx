@@ -9,6 +9,10 @@ import { ComparisonSkeleton } from './LoadingSkeleton';
 import { forecastProfitNote, formatValue, metrics, valueOf, type Comparison, type ComparisonRow, type Metric, type Period } from './comparison';
 
 const columns = Object.keys(metrics) as Metric[];
+// 虚拟化表格按 1fr 均分列宽；金额与 ROI 不换行，需要最小宽度，避免压到相邻列。
+const metricMinWidths: Partial<Record<Metric, number>> = {
+  gmv: 128, breakeven: 96, ads: 112, procurement: 112, cost: 112, profit: 112, forecast: 120,
+};
 
 function missingDetails(row: ComparisonRow) {
   return [
@@ -134,15 +138,15 @@ export function ComparisonTable({ data, shopPk, loading, failed, rowCount = 4 }:
           variant="secondary"
           className="erp-table"
           aria-label="店铺各项指标的本期值"
-          contentClassName="w-full whitespace-nowrap text-center text-sm tabular-nums"
+          contentClassName="w-full min-w-[1120px] whitespace-nowrap text-center text-sm tabular-nums"
           scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '店铺经营对比表格滚动区域', tabIndex: 0 }}
         >
           <Table.Header className="bg-default/40 text-center">
-            <Table.Column isRowHeader className="bg-surface px-2">店铺</Table.Column>
-            {columns.map(k => <Table.Column key={k} className="px-2 py-2">{metrics[k]}</Table.Column>)}
+            <Table.Column isRowHeader minWidth={136} className="bg-surface px-2">店铺</Table.Column>
+            {columns.map(k => <Table.Column key={k} minWidth={metricMinWidths[k]} className="px-2 py-2">{metrics[k]}</Table.Column>)}
           </Table.Header>
           <Table.Body>{rows.map(row => <Table.Row key={row.shopPk ?? 'all'} id={row.shopPk ?? 'all'} className={'border-t border-default ' + (row.shopPk === null ? 'bg-default/30 font-semibold' : '')}>
-            <Table.Cell className="max-w-36 truncate bg-surface px-2 text-left">{row.name}</Table.Cell>
+            <Table.Cell className="max-w-36 truncate bg-surface px-2 text-left"><span className="block truncate" title={row.name}>{row.name}</span></Table.Cell>
             {columns.map(k => {
               const n = valueOf(row.current[k]);
               return <Table.Cell key={k} className="px-2 py-0.5 leading-tight">

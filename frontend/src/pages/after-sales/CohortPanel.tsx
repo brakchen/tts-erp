@@ -92,6 +92,7 @@ export function CohortPanel({
               ].map((t) => (
                 <Table.Column
                   isRowHeader={String(t) === "店铺 / SPU"}
+                  minWidth={String(t) === "店铺 / SPU" ? 192 : undefined}
                   key={t}
                 >
                   {t}

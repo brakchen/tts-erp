@@ -61,7 +61,7 @@ export function VirtualizedTable({
   const { className: scrollClassName, ...scrollRest } = scrollContainerProps ?? {};
 
   return (
-    <Table variant={variant} className={className}>
+    <Table variant={variant} className={className} data-erp-virtual-table="">
       <Table.ScrollContainer
         className={scrollClassName ?? 'erp-table-scroll'}
         role="region"

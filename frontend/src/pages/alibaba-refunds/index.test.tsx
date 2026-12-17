@@ -4,6 +4,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Toast, toastQueue } from '@heroui/react';
 import Page from './index';
 import { decodeDetail, decodeList } from './decode';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const now='2026-12-15T12:00:00+08:00';
 const row={accountId:'TEST_A',refundId:'900719925474099312',orderId:'TEST_P',productTitle:'<script>TEST</script>',sellerName:null,itemCount:1,kindCount:1,sameOrderCount:2,titleType:null,capturedAt:now,pickup:null};

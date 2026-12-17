@@ -6,6 +6,10 @@ import { Toast, toastQueue } from '@heroui/react';
 import EnumMapEditor from './EnumMapEditor';
 import { decodeEnumEntries, type EnumRemoval } from './enum-map';
 import { stringifyRuntime } from './json';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const entries = [
   { enumType: 'order_status', enumValue: 'TEST_ORDER', labelZh: 'TEST 订单', sortOrder: 1 },

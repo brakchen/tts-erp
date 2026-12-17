@@ -4,6 +4,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Toast, toastQueue } from '@heroui/react';
 import ShopComparison from './ShopComparison';
 import type { Period, Values } from './comparison';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); });
 

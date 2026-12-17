@@ -36,11 +36,11 @@ export default function BatchRecords({ batches, loading, error, canWrite, busy, 
       </div>
     </div>
     <ReadToast title="读取失败" error={error} />
-    <VirtualizedTable variant="secondary" className="erp-table erp-compact-table" aria-label="批次记录" contentClassName="erp-table-content min-w-[31rem]" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '批次记录表格滚动区域', tabIndex: 0 }}>
+    <VirtualizedTable variant="secondary" className="erp-table erp-compact-table" aria-label="批次记录" contentClassName="erp-table-content min-w-[33rem]" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '批次记录表格滚动区域', tabIndex: 0 }}>
           <Table.Header className="erp-table-head">
             <Table.Column className="erp-table-column" isRowHeader>批次</Table.Column>
             <Table.Column className="erp-table-column">状态</Table.Column>
-            <Table.Column className="erp-table-column">成片进度</Table.Column>
+            <Table.Column className="erp-table-column" minWidth={152}>成片进度</Table.Column>
             <Table.Column className="erp-table-column">操作</Table.Column>
           </Table.Header>
           <Table.Body className="erp-table-body" renderEmptyState={() => (

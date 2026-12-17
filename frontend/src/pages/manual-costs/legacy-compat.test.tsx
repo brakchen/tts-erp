@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import type { Product } from './contracts';
 import ManualCosts from './index';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 // Active React counterparts to the retained template contracts in
 // tests/api/test_manual_costs_page_v2.py. No legacy DOM hooks are required here.

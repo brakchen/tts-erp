@@ -3,7 +3,11 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 import { VirtualizedTable } from './VirtualizedTable';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 interface Row {
   id: string;
@@ -129,5 +133,35 @@ describe('VirtualizedTable', () => {
 
     await userEvent.click(screen.getByRole('rowheader', { name: '名称 0' }));
     expect(onRowAction).toHaveBeenCalledWith('row-0');
+  });
+
+  it('标记表格根节点，供测试环境的尺寸桩限定范围', () => {
+    const { container } = renderTable(makeRows(2));
+
+    expect(container.querySelector('[data-erp-virtual-table]')).not.toBeNull();
+  });
+
+  it('只对表格内部元素提供虚拟化尺寸，外部保持 jsdom 默认值', () => {
+    render(
+      <>
+        <div data-testid="outside" />
+        <VirtualizedTable aria-label="测试表格">
+          <Table.Header>
+            <Table.Column isRowHeader>名称</Table.Column>
+            <Table.Column>数值</Table.Column>
+          </Table.Header>
+          <Table.Body>
+            <Table.Row id="row-0">
+              <Table.Cell>名称 0</Table.Cell>
+              <Table.Cell>值 0</Table.Cell>
+            </Table.Row>
+          </Table.Body>
+        </VirtualizedTable>
+      </>,
+    );
+
+    // jsdom 没有布局：未打桩的元素宽度为 0，表格内部的桩值为 1200（见 test/virtual-table-size-stub.ts）。
+    expect(screen.getByTestId('outside').clientWidth).toBe(0);
+    expect(screen.getByRole('grid', { name: '测试表格' }).clientWidth).toBe(1200);
   });
 });

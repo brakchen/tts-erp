@@ -4,6 +4,18 @@ import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import InterceptConfigs from './index';
 import type { PageProps } from '../../shared/contracts';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
+// 列最小宽度合计 1920px（网格 min-w-[120rem]）：把虚拟视口与 jsdom window 放宽到同一宽度，保证 11 列都挂载。
+Object.defineProperty(window, 'innerWidth', { configurable: true, value: 2400 });
+for (const name of ['clientWidth', 'scrollWidth'] as const) {
+  Object.defineProperty(HTMLElement.prototype, name, {
+    configurable: true,
+    get(this: HTMLElement) { return this.closest('[data-erp-virtual-table]') ? 1920 : 0; },
+  });
+}
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'intercept-configs', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } } };
 const row = { id: 41, domain: 'TEST.example', endpoint: '/api/*', mode: 'whitelist', capture_headers: true, capture_body: false, description: null, tags: ['TEST_tag'], enabled: true, created_at: null, updated_at: null };
 const json = (data: unknown, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });

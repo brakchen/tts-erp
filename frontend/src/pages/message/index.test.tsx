@@ -2,6 +2,10 @@ import { render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { FrontendBootstrap, MessagePageData } from '../../shared/contracts';
 import MessagePage from './index';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const data: MessagePageData = { kind: 'message', title: 'TEST_授权结果', message: 'TEST_已完成', tone: 'success',
   action: 'shops', sections: [{ title: 'TEST_店铺', facts: [{ label: '店铺 ID', value: 'TEST_9007199254740993' }] }] };

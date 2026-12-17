@@ -12,6 +12,10 @@ import {
   ZOOM_DAYS,
 } from './trend-option';
 import { DailyTrend, Grid } from './Views';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 type ChartProps = {
   option: unknown;

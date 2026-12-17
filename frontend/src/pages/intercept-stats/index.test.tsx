@@ -4,6 +4,10 @@ import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import InterceptMonitor from './index';
 import type { PageCapabilities } from '../../shared/contracts';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 vi.mock('uplot-react', () => ({ default: ({ data }: { data: number[][] }) => <div data-testid="TEST_plot_data">{JSON.stringify(data)}</div> }));
 const capabilities: PageCapabilities = { runtimeConfigs: false, interceptConfigs: false, interceptStats: true, interceptRequests: true };
