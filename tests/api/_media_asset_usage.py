@@ -11,7 +11,7 @@ from tests.api._media_harness import _upload_one
 def test_metadata_is_available_without_configured_object_storage(
     api_client_focused, readwrite_key, monkeypatch
 ):
-    from tts_erp_v2.api.v2 import media
+    from tts_erp_v2.api.v2.media import _asset_routes, _helpers
     from tts_erp_v2.storage.minio_client import MinioConfigError
 
     headers = {"Authorization": f"Bearer {readwrite_key}"}
@@ -35,7 +35,8 @@ def test_metadata_is_available_without_configured_object_storage(
     def unavailable():
         raise MinioConfigError("TEST storage not configured")
 
-    monkeypatch.setattr(media, "get_store", unavailable)
+    monkeypatch.setattr(_helpers, "get_store", unavailable)
+    monkeypatch.setattr(_asset_routes, "get_store", unavailable)
     listing = api_client_focused.get("/v2/media/assets", headers=headers)
     assert listing.status_code == 200
     row = next(row for row in listing.json()["items"] if row["asset_id"] == asset_id)

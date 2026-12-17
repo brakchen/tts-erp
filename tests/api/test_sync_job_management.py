@@ -252,11 +252,11 @@ def test_sync_jobs_shop_alias_keeps_original_identity(
     api_client, readwrite_key, db_engine, monkeypatch, shop_alias
 ) -> None:
     from tests._job_invocation import authorize_test_shop
-    from tts_erp_v2.api.v2 import sync_status
+    from tts_erp_v2.api.v2.sync_status import _dashboard
     from tts_erp_v2.db.models import ChannelAccount
 
     # Permit only this TEST_ fixture in the read-only selector; no job is triggered.
-    monkeypatch.setattr(sync_status, "NON_PRODUCTION_SHOP_PREFIXES", ("MOCK_",))
+    monkeypatch.setattr(_dashboard, "NON_PRODUCTION_SHOP_PREFIXES", ("MOCK_",))
     with Session(db_engine) as session, session.begin():
         shop = ChannelAccount(
             platform="tiktok",

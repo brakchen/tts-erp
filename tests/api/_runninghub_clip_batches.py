@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
-from tests.api._runninghub_harness import tick
+from tests.api._runninghub_harness import _patch_get_store, tick
 from tts_erp_v2.api.v2 import runninghub as api
 from tts_erp_v2.db.models.media import (
     DigitalHumanAsset,
@@ -45,7 +45,7 @@ def test_first_clip_batch_uses_frozen_template_through_resume_and_zip(
     monkeypatch,
     clip_count,
 ):
-    monkeypatch.setattr(api, "get_store", lambda: media_store)
+    _patch_get_store(monkeypatch, media_store)
     prefix = "/v2/runninghub"
     client = runninghub_api
     sessions = setup["sessions"]

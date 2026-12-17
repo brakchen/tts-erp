@@ -44,6 +44,11 @@ from tests.api._runninghub_harness import Path as Path
 from tests.api._runninghub_harness import TestClient as TestClient
 from tests.api._runninghub_harness import VideoTemplate as VideoTemplate
 from tests.api._runninghub_harness import WorkflowVersion as WorkflowVersion
+from tests.api._runninghub_harness import _account_routes as _account_routes
+from tests.api._runninghub_harness import _batch_routes as _batch_routes
+from tests.api._runninghub_harness import _output_routes as _output_routes
+from tests.api._runninghub_harness import _patch_get_store as _patch_get_store
+from tests.api._runninghub_harness import _runtime as _runtime
 from tests.api._runninghub_harness import annotations as annotations
 from tests.api._runninghub_harness import api as api
 from tests.api._runninghub_harness import build_plan as build_plan

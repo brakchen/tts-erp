@@ -15,7 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from tests.api._runninghub_harness import tick
+from tests.api._runninghub_harness import _patch_get_store, tick
 from tts_erp_v2.api.v2 import runninghub as api
 from tts_erp_v2.db.models.runninghub import (
     CloudQuota,
@@ -76,7 +76,7 @@ def test_dry_run_full_chain_archives_six_originals_and_zip_plan(
                 media_store.root / final.object_key
             ).read_bytes() == b"TEST_original_video"
 
-    monkeypatch.setattr(api, "get_store", lambda: media_store)
+    _patch_get_store(monkeypatch, media_store)
     with setup["sessions"]() as session:
         response = api.export(setup["batch"], session)
         with zipfile.ZipFile(response.path) as exported:
@@ -142,7 +142,7 @@ def test_artifact_caption_upload_confirm_and_readback(readwrite_key, setup, memo
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    monkeypatch.setattr(api, "get_store", lambda: memory_store)
+    _patch_get_store(monkeypatch, memory_store)
     client = TestClient(app, headers={"Authorization": f"Bearer {readwrite_key}"})
     content = b"WEBVTT\n\n00:00.000 --> 00:01.000\nTEST artifact caption"
     body = {"sizeBytes": len(content), "language": "zh-CN"}
@@ -169,7 +169,7 @@ def test_api_roles_idempotency_resolve_retry_and_export(
     app = FastAPI()
     app.include_router(api.router)
     app.add_middleware(AuthMiddleware)
-    monkeypatch.setattr(api, "get_store", lambda: memory_store)
+    _patch_get_store(monkeypatch, memory_store)
     client = TestClient(app, headers={"Authorization": f"Bearer {readwrite_key}"})
     rejected = client.put(
         "/v2/runninghub/config", json={"apiKey": "TEST_never_echo_this"}

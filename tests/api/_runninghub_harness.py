@@ -15,6 +15,12 @@ from sqlalchemy.orm import sessionmaker
 
 from tests.support.runninghub_workflow import graph
 from tts_erp_v2.api.v2 import runninghub as api
+from tts_erp_v2.api.v2.runninghub import (
+    _account_routes,
+    _batch_routes,
+    _output_routes,
+    _runtime,
+)
 from tts_erp_v2.db.models.media import (
     DigitalHuman,
     DigitalHumanAsset,
@@ -44,6 +50,16 @@ from tts_erp_v2.runninghub.workflow import (
 )
 
 pytestmark = [pytest.mark.domain_api]
+
+
+def _patch_get_store(monkeypatch, store) -> None:
+    """把 get_store 打到实际读取它的子模块（门面重导出不保 monkeypatch）。"""
+
+    def fake_store():
+        return store
+
+    for module in (_runtime, _account_routes, _batch_routes, _output_routes):
+        monkeypatch.setattr(module, "get_store", fake_store)
 
 
 @pytest.fixture()
