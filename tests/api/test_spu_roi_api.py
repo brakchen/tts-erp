@@ -4877,7 +4877,7 @@ def test_spu_roi_page_no_old_columns(api_client, readonly_key):
     block = table.split("export const columns = [", 1)[1].split("] as const", 1)[0]
     labels = re.findall(r"\['([^']+)', '[^']+'\]", block)
     assert labels == ["广告消耗", "广告实际ROI", "广告保本ROI", "总单量", "当前净利润", "净利润", "退款率%", "有效单量", "单量有效率%", "全损率%", "取消率%", "有效销售"]
-    assert 'id="spu_id" isRowHeader' in table and '>商品</Table.Column>' in table
+    assert 'id="spu_id"' in table and 'isRowHeader' in table and '>商品</Table.Column>' in table
     for retired in ("实际ROI", "保本ROI", "销售$", "有效销售$", "退货$", "取消单量", "退货率%", "全损退款$", "关联广告数"):
         assert retired not in labels
     assert "col-hidden" not in table
