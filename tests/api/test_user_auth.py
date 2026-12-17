@@ -251,9 +251,11 @@ def test_change_password_success_revokes_other_sessions(api_client, ua_user_fact
     assert r.json() == {"ok": True}
 
     # 其他会话全部失效：旧 cookie 立即无效。
+    api_client.cookies.clear()
     api_client.cookies.set("tts_erp_session", token_first)
     assert _me(api_client) == {"authenticated": False}
     # 当前会话保留。
+    api_client.cookies.clear()
     api_client.cookies.set("tts_erp_session", token_second)
     assert _me(api_client)["authenticated"] is True
 

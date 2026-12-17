@@ -682,7 +682,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
       <div ref={canvasHost} className="absolute inset-0" />
       <input
         ref={keyboardInputRef}
-        className="absolute inset-0 h-full w-full cursor-none opacity-0"
+        className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
         aria-label="手机键盘输入"
         autoComplete="off"
         spellCheck={false}

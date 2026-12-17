@@ -138,6 +138,12 @@ async function openLegacy() {
   return screen.getByLabelText('手机键盘输入');
 }
 
+it('键盘输入层不会隐藏或拦截画面指针', async () => {
+  const input = await openLegacy();
+  expect(input).not.toHaveClass('cursor-none');
+  expect(input).toHaveClass('pointer-events-none');
+});
+
 it('legacy 路径直接字符、映射按键和手工文本都调用 controller', async () => {
   legacyMocks.controller.injectText.mockReset();
   legacyMocks.controller.injectText.mockResolvedValue(undefined);
