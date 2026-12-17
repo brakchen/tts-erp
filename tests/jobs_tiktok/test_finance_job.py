@@ -1609,16 +1609,16 @@ def test_finance_center_parent_scopes(db_session):
     assert payout.listing("transactions")["total"] == 2
     assert payout.listing("orders")["total"] == 2
     components = payout.listing("components")
-    settlement = next(row for row in components["totals"] if row.code == "SETTLEMENT")
-    assert settlement.paid == "300.0000"
+    settlement = next(row for row in components["totals"] if row["code"] == "SETTLEMENT")
+    assert settlement["paid"] == "300.0000"
 
     statement = listing("transactions", statement_id="TEST_SCOPE_B1")
     assert statement.metadata()[0]["bills"] == 1
     assert statement.listing("transactions")["total"] == 1
     assert statement.listing("orders")["total"] == 1
     components = statement.listing("components")
-    settlement = next(row for row in components["totals"] if row.code == "SETTLEMENT")
-    assert settlement.paid == "200.0000"
+    settlement = next(row for row in components["totals"] if row["code"] == "SETTLEMENT")
+    assert settlement["paid"] == "200.0000"
 
     assert listing("statements", payout_id="TEST_PAY_A", status="PAID").listing(
         "statements"
