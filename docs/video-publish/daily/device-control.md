@@ -407,4 +407,4 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 
 见[运行基线、监控、测试与回退](device-agent-pilot.md)和[接口索引](../../api/device-agents.md)。未迁移设备保留旧桥接，已迁移设备断线时拒绝申请，恢复旧路由必须显式审批。
 
-新链路在采集前先通过机队已授权的 `su` 通道发送 `KEYCODE_WAKEUP` 并退出 keyguard，会话绑定后再发送 scrcpy `SET_DISPLAY_POWER(true)` 恢复物理显示。系统唤醒与显示电源分开处理，避免 MIUI 拦截 shell 按键注入后持续回传黑帧。root 探测成功后 scrcpy 也经 `su` 启动，使触控、键盘和视频使用同一有效权限；无 root 的设备保留普通 shell 路径。若仍显示黑帧，检查客户机版本、Magisk 的 Shell 授权和手机实际电源状态；旧桥接继续使用 scrcpy 默认的启动唤醒。
+新链路在采集前先通过机队已授权的 `su` 通道发送 `KEYCODE_WAKEUP` 并退出 keyguard，会话绑定后再发送 scrcpy `SET_DISPLAY_POWER(true)` 恢复物理显示。系统唤醒与显示电源分开处理，避免 MIUI 拦截 shell 按键注入后持续回传黑帧。scrcpy 服务端仍以普通 shell（uid 2000）启动：Android 9 `ClipboardService` 会校验调用方 uid 是否拥有 `com.android.shell` 包，以 root（uid 0）启动时剪贴板读写会抛出 `SecurityException` 并导致控制线程退出。Unicode 文本（中文、emoji、混合文本）通过 scrcpy `SET_CLIPBOARD` + 回读校验 + `KEYCODE_PASTE` 注入，ASCII 仍走 `INJECT_TEXT`。若仍显示黑帧，检查客户机版本、Magisk 的 Shell 授权和手机实际电源状态；旧桥接继续使用 scrcpy 默认的启动唤醒。
