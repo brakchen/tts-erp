@@ -6,8 +6,8 @@ in ``tts_erp_v2/api/v2/*.py``.
 Middleware order (FastAPI ``add_middleware`` wraps in REVERSE order,
 so the LAST ``add_middleware`` call is the OUTERMOST layer):
 
-    registration order = RateLimit → Auth → CORS → AccessLog
-    resulting order    = AccessLog → CORS → Auth → RateLimit
+    registration order = RateLimit → Auth → DocsAuth → CORS → AccessLog
+    resulting order    = AccessLog → CORS → DocsAuth → Auth → RateLimit
 
 AccessLog is the outermost layer on purpose: it needs to see the
 FINAL response status and total request duration (after RateLimit

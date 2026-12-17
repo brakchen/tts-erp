@@ -26,7 +26,7 @@
 
 ## 已固化的白名单
 
-代码 `tts_erp_v2/db/constants.py:73-83`：
+代码 `tts_erp_v2/db/constants.py:67-83`：
 
 ```python
 PAID_SALES_ORDER_STATUSES = frozenset({

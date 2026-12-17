@@ -14,7 +14,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 from check_enum_values import (
+    check_anchors,
     doc_confirmed_values,
+    load_anchors,
+    load_constant_defs,
     load_constants,
     load_constraints,
     load_declarations,
@@ -210,6 +213,118 @@ def test_constraints_and_constants_are_parsed_from_code(tmp_path: Path) -> None:
     constants = load_constants(constants_file)
     assert constants["ON_STATES"] == frozenset({"on"})
     assert constants["OFF_STATES"] == frozenset({"off", "archived"})
+
+
+def test_anchor_covering_definition_line_passes(tmp_path: Path) -> None:
+    source = (
+        CONSTRAINT_SOURCE + "\n"
+        "- 文档锚点: `models/widget.py:4`\n"
+        "- 文档锚点: `models/widget.py:2-8`\n"
+    )
+    doc = build_doc(
+        "| ✅ | `daily` | 天级 |\n| ✅ | `today` | 实时 |\n",
+        source=source,
+    )
+    assert main(write_tree(tmp_path, doc)) == 0
+
+
+def test_stale_anchor_fails_with_actual_line_and_suggestion(
+    tmp_path: Path, capsys
+) -> None:
+    source = CONSTRAINT_SOURCE + "\n- 文档锚点: `models/widget.py:1-2`\n"
+    doc = build_doc(
+        "| ✅ | `daily` | 天级 |\n| ✅ | `today` | 实时 |\n",
+        source=source,
+    )
+    assert main(write_tree(tmp_path, doc)) == 1
+    out = capsys.readouterr().out
+    assert "models/widget.py:1-2" in out
+    assert "定义行 4" in out
+    assert "建议区间" in out
+    assert "widget.py:4" in out
+
+
+def test_constant_anchor_must_cover_assignment_line(tmp_path: Path, capsys) -> None:
+    source = (
+        "- 固化常量: `ON_STATES`, `OFF_STATES`(constants.py)\n"
+        "- 文档锚点: `constants.py:1-2`\n"
+    )
+    doc = build_doc(
+        "| ✅ | `on` | 开 |\n"
+        "| ✅ | `off` | 关 |\n"
+        "| ✅ | `archived` | 归档 |\n",
+        source=source,
+    )
+    assert main(write_tree(tmp_path, doc)) == 1
+    out = capsys.readouterr().out
+    assert "ON_STATES" in out and "定义行 3" in out
+    assert "OFF_STATES" in out and "定义行 4" in out
+
+
+def test_missing_anchor_is_reported_but_not_a_failure(tmp_path: Path, capsys) -> None:
+    doc = build_doc(
+        "| ✅ | `daily` | 天级 |\n| ✅ | `today` | 实时 |\n",
+        source=CONSTRAINT_SOURCE,
+    )
+    assert main(write_tree(tmp_path, doc)) == 0
+    out = capsys.readouterr().out
+    assert "anchor skipped (no path:line anchor)" in out
+
+
+def test_comma_anchor_form_is_ignored(tmp_path: Path, capsys) -> None:
+    source = CONSTRAINT_SOURCE + "\n- 文档锚点: `models/widget.py:1,4`\n"
+    doc = build_doc(
+        "| ✅ | `daily` | 天级 |\n| ✅ | `today` | 实时 |\n",
+        source=source,
+    )
+    assert main(write_tree(tmp_path, doc)) == 0
+    out = capsys.readouterr().out
+    assert "anchor skipped (no path:line anchor)" in out
+
+
+def test_load_anchors_reads_only_line_and_range_forms() -> None:
+    text = (
+        "- 代码: `tts_erp_v2/a.py:10`\n"
+        "- 文档锚点: `tts_erp_v2/b.py:3-7`\n"
+        "- 其他: `tts_erp_v2/c.py:100,151`、`docs/x.md:5`、`tts_erp_v2/d.py`\n"
+    )
+    anchors = load_anchors(text)
+    assert [(anchor.path, anchor.start, anchor.end) for anchor in anchors] == [
+        ("tts_erp_v2/a.py", 10, 10),
+        ("tts_erp_v2/b.py", 3, 7),
+    ]
+
+
+def test_constant_defs_carry_assignment_lines(tmp_path: Path) -> None:
+    constants_file = tmp_path / "constants.py"
+    constants_file.write_text(CONSTANTS_SOURCE, encoding="utf-8")
+    definitions = load_constant_defs(constants_file)
+    assert definitions["ON_STATES"].line == 3
+    assert definitions["OFF_STATES"].line == 4
+
+
+def test_check_anchors_accepts_definition_span() -> None:
+    from pathlib import Path as _Path
+
+    anchors = load_anchors("- 代码: `tts_erp_v2/a.py:10-12`")
+    issues, missing = check_anchors(
+        "doc.md",
+        anchors,
+        [("CheckConstraint ck_x", _Path("tts_erp_v2/a.py"), 11, 12)],
+    )
+    assert issues == []
+    assert missing == []
+
+
+def test_coverage_counts_are_printed(tmp_path: Path, capsys) -> None:
+    doc = build_doc(
+        "| ✅ | `daily` | 天级 |\n| ✅ | `today` | 实时 |\n",
+        source=CONSTRAINT_SOURCE,
+    )
+    assert main(write_tree(tmp_path, doc)) == 0
+    out = capsys.readouterr().out
+    assert "覆盖统计" in out
+    assert "含「等级」列 1" in out
 
 
 def test_repository_enum_docs_pass() -> None:
