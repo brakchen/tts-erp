@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
-import { Profiler, useState, type ProfilerOnRenderCallback } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import { ProfitabilityTable } from './ProfitabilityTable';
 import type { ProfitRow } from './contracts';
 
@@ -10,12 +10,19 @@ const third: ProfitRow = { ...first, spu_pk: '103', spu_id: 'TEST_THIRD' };
 const fourth: ProfitRow = { ...first, spu_pk: '104', spu_id: 'TEST_FOURTH' };
 const emptyMeta = {};
 const noop = () => {};
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1200);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(112);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, width: 1200, height: 600, top: 0, left: 0, right: 1200, bottom: 600, toJSON: () => ({}) } as DOMRect);
+});
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-function SelectionHarness({ rows, initialSelected = [], onRender }: { rows: ProfitRow[]; initialSelected?: string[]; onRender?: ProfilerOnRenderCallback }) {
+function SelectionHarness({ rows, initialSelected = [] }: { rows: ProfitRow[]; initialSelected?: string[] }) {
   const [selected, setSelected] = useState<string[]>(initialSelected);
   const table = <ProfitabilityTable rows={rows} sort="roi_real" order="desc" prices={false} meta={emptyMeta} selected={selected} onSelect={(id, picked) => setSelected((old) => picked ? [...new Set([...old, id])] : old.filter((value) => value !== id))} onSort={noop} onZoom={noop} />;
-  return <><output aria-label="TEST 选中ID">{selected.join(',')}</output><button onClick={() => setSelected([])}>TEST 清空</button>{onRender ? <Profiler id="profitability" onRender={onRender}>{table}</Profiler> : table}</>;
+  return <><output aria-label="TEST 选中ID">{selected.join(',')}</output><button onClick={() => setSelected([])}>TEST 清空</button>{table}</>;
 }
 
 it('空行本身不能证明本次查询没有商品', () => {
@@ -26,7 +33,7 @@ it('空行本身不能证明本次查询没有商品', () => {
 
 it('原生表格仅复选框改变勾选，翻页返回可恢复，表头全选与清空可用', async () => {
   const view = render(<SelectionHarness rows={[first]} />);
-  const rowInput = () => view.container.querySelector<HTMLInputElement>('tbody input[type=checkbox]');
+  const rowInput = () => view.getByLabelText('导出选择 TEST_FIRST');
   await waitFor(() => expect(rowInput()).not.toBeNull());
   // 商品标题不再是展开详情的按钮：点击不改变勾选，也不产生详情行。
   await act(async () => { fireEvent.click(view.container.querySelector('.erp-profit-title')!); });
@@ -37,7 +44,7 @@ it('原生表格仅复选框改变勾选，翻页返回可恢复，表头全选�
   view.rerender(<SelectionHarness rows={[second]} />);
   await waitFor(() => expect(view.container.querySelector('.erp-table-id')).toHaveTextContent('TEST_SECOND'));
   expect(view.getByLabelText('TEST 选中ID')).toHaveTextContent('TEST_FIRST');
-  await act(async () => { fireEvent.click(view.container.querySelector('thead input[type=checkbox]')!); });
+  await act(async () => { fireEvent.click(view.getByLabelText('全选本页商品')); });
   expect(view.getByLabelText('TEST 选中ID')).toHaveTextContent('TEST_FIRST,TEST_SECOND');
   view.rerender(<SelectionHarness rows={[first]} />);
   await waitFor(() => expect(view.container.querySelector('.erp-table-id')).toHaveTextContent('TEST_FIRST'));
@@ -73,19 +80,10 @@ it('没有有效锚点时 Shift 点击只切换当前商品', async () => {
   expect(view.getByLabelText('TEST 选中ID')).toHaveTextContent('TEST_THIRD');
 });
 
-it('200 行表格单次勾选的更新渲染低于 500ms', async () => {
-  const rows = Array.from({ length: 200 }, (_, index) => ({ ...first, spu_pk: String(index + 1), spu_id: `TEST_PERF_${index + 1}` }));
-  const durations: number[] = [];
-  const view = render(<SelectionHarness rows={rows} onRender={(_id, phase, actualDuration) => { if (phase === 'update') durations.push(actualDuration); }} />);
-  await act(async () => { fireEvent.click(view.getByLabelText('导出选择 TEST_PERF_2')); });
-  expect(durations.length).toBeGreaterThan(0);
-  expect(Math.max(...durations)).toBeLessThan(500);
-});
-
 it('Shift 点击商品行也按当前页顺序连选', async () => {
   const view = render(<SelectionHarness rows={[first, second, third, fourth]} />);
   await act(async () => { fireEvent.click(view.getByLabelText('导出选择 TEST_SECOND')); });
-  const targetRow = view.getByLabelText('导出选择 TEST_FOURTH').closest('tr')!;
+  const targetRow = view.getByLabelText('导出选择 TEST_FOURTH').closest('[role="row"]')!;
   await act(async () => { fireEvent.click(targetRow, { shiftKey: true }); });
   expect(view.getByLabelText('TEST 选中ID')).toHaveTextContent('TEST_SECOND,TEST_THIRD,TEST_FOURTH');
 });

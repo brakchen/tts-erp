@@ -1,133 +1,31 @@
 import { ReadToast } from '../../shared/read-toast';
 import { openDatePicker } from '../../shared/date-input';
-import { Button, Input, Modal, Table, Select, ListBox } from "@heroui/react";
-import { useRealtimeRead } from "../../shared/realtime/useRealtimeRead";
+import { Button, Input, Table, Select, ListBox } from "@heroui/react";
 import { useRef, useState, useEffect } from "react";
 import type { PageProps } from "../../shared/contracts";
-import { requestJson, ApiError } from "../../shared/api/client";
 import { Cases } from "./index";
 import type {
   CohortPage,
-  Coverage,
   Metric,
   Overview,
   GroupPage,
   EvidencePage,
 } from "./contracts";
+import {
+  missingWatermark,
+  tabs,
+  reasons,
+  labels,
+  metrics,
+  pct,
+  delta,
+  CoverageNote,
+  type Detail,
+} from "./workspaceShared";
+import { useRead } from "./useWorkspaceRead";
+import { CohortPanel } from "./CohortPanel";
+import { EvidenceDrawer } from "./EvidenceDrawer";
 import "./analysis.css";
-const missingWatermark = "同步水位不足，订单、物流或售后数据尚未同步完整。";
-const tabs = ["异常监控", "签收批次", "售后明细", "监控规则"];
-const reasons = {
-  wrong: "拍错尺码",
-  fit: "太大或太小",
-  description: "描述不符",
-  wrong_product: "发错商品",
-  variation: "改颜色或尺寸",
-  pickup_timeout: "超时未揽收",
-};
-const labels = { ...reasons, size: "尺码问题" };
-const metrics = {
-  size: "尺码问题",
-  description: "描述不符",
-  either: "两类去重",
-};
-const signal = {
-  NO_DELIVERIES: "无签收",
-  LOW_SAMPLE: "样本偏少",
-  LOW_BASE: "基线不足",
-  ZERO_BASE: "历史零问题",
-  REVIEW: "建议复核",
-  CHECK_PARTS: "分项核查",
-  NORMAL: "常规观察",
-};
-const pct = (n: number | null) =>
-  n == null ? "—" : (n * 100).toFixed(2) + "%";
-const delta = (n: number | null) =>
-  n == null ? "—" : (n > 0 ? "+" : "") + n.toFixed(2) + " pp";
-const sources = {orders: "订单", after_sales: "售后", logistics: "物流"};
-function CoverageNote({value, shops}: {value?: Coverage; shops: Record<string,string>}) {
-  if (!value) return null;
-  return <div className="cohort-coverage">
-    <strong>{value.mode === "HISTORICAL" ? "仅供历史查看 · " : ""}
-      签收统计参与 {value.includedCount}/{value.authorizedCount} 店
-    </strong>
-    {value.shops.map(shop => <details key={shop.shopPk} open={shop.state !== "READY"}>
-      <summary>{shops[shop.shopPk] || "店铺 " + shop.shopPk}
-        {shop.logistics.updating && " · 物流更新中"}
-        {shop.missingSources.map(k => " · 缺少" + sources[k] + "完整记录")}
-        {shop.staleSources.map(k => " · " + sources[k] + "同步滞后")}
-        {shop.failedSources.map(k => " · " + sources[k] + "最近一轮未完成")}
-        {shop.completeThrough && " · 完整截至 " + shop.completeThrough}
-      </summary>
-      {Object.entries(shop.sourceTimes).map(([k,t]) =>
-        <div key={k}>{sources[k as keyof typeof sources]}上次成功 {t ?
-          new Date(t).toLocaleString("zh-CN", {timeZone:"Asia/Ho_Chi_Minh"}) : "—"}</div>)}
-      {shop.logistics.failedOrders != null && <div>物流失败 {shop.logistics.failedOrders} 单 · 未处理 {shop.logistics.unprocessedOrders ?? "—"} 单</div>}
-    </details>)}
-  </div>;
-}
-
-function useRead<T>(root: string, path: string, revision: number) {
-  return useRealtimeRead<T>({
-    root,
-    path: path ? "/v2/after-sales/" + path : null,
-    revision,
-    decode(data) {
-      if (
-        !data ||
-        typeof data !== "object" ||
-        (!path.startsWith("shops?") &&
-          (!("watermark" in data) ||
-            (path.startsWith("monitor/overview")
-              ? !(
-                  "matrix" in data &&
-                  Array.isArray(data.matrix) &&
-                  "summary" in data
-                )
-              : !(
-                  "items" in data &&
-                  Array.isArray(data.items) &&
-                  "total" in data
-                ))))
-      )
-        throw Error("响应格式错误");
-      const coverage = (data as {watermark?: {coverage?: Coverage}}).watermark?.coverage;
-      if (coverage !== undefined && (!coverage || !Array.isArray(coverage.shops) ||
-        !Number.isInteger(coverage.includedCount) || !Number.isInteger(coverage.authorizedCount) ||
-        !Array.isArray(coverage.includedShopPks) || coverage.shops.some(s => !s ||
-          !Number.isInteger(s.shopPk) || !s.logistics || !s.sourceTimes ||
-          ![s.missingSources,s.staleSources,s.failedSources].every(a =>
-            Array.isArray(a) && a.every(k => Object.hasOwn(sources,k))) ||
-          ![s.logistics.failedOrders,s.logistics.unprocessedOrders].every(
-            n => n === null || (Number.isInteger(n) && n >= 0)))))
-        throw Error("响应格式错误");
-      return data as T;
-    },
-    message(e) {
-      if (!(e instanceof ApiError) || e.retryAfter) return undefined;
-      return (
-        (
-          {
-            403: "无访问权限",
-            409: "数据已更新，请关闭详情并刷新",
-            422: "日期或筛选条件无效",
-            503: e.detail === "MISSING_SOURCE_WATERMARK"
-              ? missingWatermark
-              : "服务暂不可用，请稍后刷新。",
-          } as Record<number, string>
-        )[e.status] || "加载失败"
-      );
-    },
-  });
-}
-type Detail = {
-  title: string;
-  body?: React.ReactNode;
-  path?: string;
-  event?: string;
-  version?: number;
-  state?: string;
-};
 export default function Workspace(props: PageProps) {
   const root = props.bootstrap.rootPath;
   const [filter, set] = useState(() => new URLSearchParams(location.search));
@@ -435,178 +333,15 @@ export default function Workspace(props: PageProps) {
         )}
         <ReadToast loading={overview.loading || list.loading || batch.loading} title="正在加载售后数据…" />
         {tab === 1 && b && (
-          <>
-            <small>
-              状态截至生成时间 {b.watermark.generatedAt} · 最近 14 天仍在观察
-            </small>
-            {b.warnings.map((w) => (
-              <p key={w.code}>
-                {(
-                  {
-                    STALE_SOURCE: "同步滞后",
-                    PARTIAL_COVERAGE: "未纳入签收统计的店铺数",
-                    INVALID_UNITS: "件数缺失",
-                    UNKNOWN_STATUS: "未知申请状态",
-                    UNMAPPED_SPU: "商品关联不全",
-                    MISSING_DELIVERY_TIME: "已签收但缺少时间（全量排查）",
-                  } as Record<string, string>
-                )[w.code] || w.code}{" "}
-                {w.count ?? ""}
-              </p>
-            ))}
-            <p>
-              签收 {b.window.signedFrom} – {b.window.signedTo}　前 28 天{" "}
-              {b.window.baselineFrom} – {b.window.baselineTo}　每单观察 336 小时
-            </p>
-            <div className="band">
-              <div>
-                签收订单
-                <strong>
-                  {b.summary.current.orders} 单 /{" "}
-                  {b.summary.current.units ?? "—"} 件
-                </strong>
-              </div>
-              {(Object.keys(metrics) as Metric[]).map((k) => {
-                const m = b.summary.metrics[k];
-                return (
-                  <Button
-                    variant="ghost"
-                    key={k}
-                    aria-pressed={metric === k}
-                    onPress={() => change({ metric: k })}
-                  >
-                    {metrics[k]}发生率
-                    <strong>
-                      {pct(m.rate)} · {b.summary.current[k]}/
-                      {b.summary.current.orders} 单
-                    </strong>
-                    前期 {pct(m.baselineRate)} · {b.summary.baseline[k]}/
-                    {b.summary.baseline.orders}　{delta(m.deltaPp)}
-                  </Button>
-                );
-              })}
-            </div>
-            <p>
-              拍错尺码 {b.summary.current.wrong} 单，太大或太小{" "}
-              {b.summary.current.fit} 单。排除撤回、取消及观察窗外申请。
-            </p>
-            <Table variant="secondary">
-              <Table.ScrollContainer className="scroll">
-                <Table.Content aria-label="签收批次" className="responsive">
-                  <Table.Header>
-                    {[
-                      "店铺 / SPU",
-                      "签收单 / 件",
-                      "本期发生率",
-                      "历史基线",
-                      "变化 / 倍数",
-                      "问题 / 销量占比",
-                      "占比差",
-                      "判断",
-                      "核查",
-                    ].map((t) => (
-                      <Table.Column
-                        isRowHeader={String(t) === "店铺 / SPU"}
-                        key={t}
-                      >
-                        {t}
-                      </Table.Column>
-                    ))}
-                  </Table.Header>
-                  <Table.Body>
-                    {b.items.map((r) => {
-                      const m = r.metrics[metric],
-                        s = m.shares;
-                      return (
-                        <Table.Row
-                          key={r.shopPk + "-" + r.spuPk}
-                          id={r.shopPk + "-" + r.spuPk}
-                        >
-                          <Table.Cell data-heading="店铺 / SPU">
-                            {shops[String(r.shopPk)]}{" "}
-                            {r.spuId || (
-                              <Button
-                                variant="ghost"
-                                onPress={() =>
-                                  change({ shopPk: r.shopPk!, scope: "spu" })
-                                }
-                              >
-                                查 SPU
-                              </Button>
-                            )}
-                          </Table.Cell>
-                          <Table.Cell data-heading="签收单 / 件">
-                            {r.current.orders} / {r.current.units ?? "—"}
-                          </Table.Cell>
-                          <Table.Cell data-heading="本期发生率">
-                            {pct(m.rate)} · {r.current[metric]} 单
-                          </Table.Cell>
-                          <Table.Cell data-heading="历史基线">
-                            {pct(m.baselineRate)} · {r.baseline[metric]}/
-                            {r.baseline.orders}
-                          </Table.Cell>
-                          <Table.Cell data-heading="变化 / 倍数">
-                            {delta(m.deltaPp)} / {m.multiple?.toFixed(2) ?? "—"}
-                            ×
-                          </Table.Cell>
-                          <Table.Cell data-heading="问题 / 销量占比">
-                            {s ? pct(s.problem) + " / " + pct(s.units) : "—"}
-                          </Table.Cell>
-                          <Table.Cell data-heading="占比差">
-                            {delta(s?.problemMinusUnitsPp ?? null)}
-                          </Table.Cell>
-                          <Table.Cell data-heading="判断">
-                            {signal[m.signal]}
-                          </Table.Cell>
-                          <Table.Cell data-heading="核查">
-                            {["current", "baseline"].map((period, i) => (
-                              <Button
-                                variant="ghost"
-                                key={period}
-                                onPress={(e) => {
-                                  const q = new URLSearchParams(co);
-                                  q.delete("offset");
-                                  q.set("shopPk", String(r.shopPk));
-                                  if (!shop) q.set("allScope", "true");
-                                  if (r.spuPk) q.set("spuPk", String(r.spuPk));
-                                  q.set("period", period);
-                                  const s = i ? r.baselineShares : m.shares;
-                                  q.set("revision", b.watermark.revision);
-                                  q.set("signedTo", b.window.signedTo);
-                                  showDetail(e.target, {
-                                    title:
-                                      (r.spuId || shops[String(r.shopPk)]) +
-                                      " · " +
-                                      metrics[metric],
-                                    path: "cohorts/evidence?" + q,
-                                    body: (
-                                      <p>
-                                        {i ? "历史" : "本期"}　
-                                        {!i && signal[m.signal]}　
-                                        {s && (
-                                          <>
-                                            问题 {pct(s.problem)} · 签收件数{" "}
-                                            {pct(s.units)} · 签收订单{" "}
-                                            {pct(s.orders)}
-                                          </>
-                                        )}
-                                      </p>
-                                    ),
-                                  });
-                                }}
-                              >
-                                {i ? "历史" : "本期"}
-                              </Button>
-                            ))}
-                          </Table.Cell>
-                        </Table.Row>
-                      );
-                    })}
-                  </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
-          </>
+          <CohortPanel
+            b={b}
+            metric={metric}
+            change={change}
+            shops={shops}
+            co={co}
+            shop={shop}
+            showDetail={showDetail}
+          />
         )}
         {tab === 0 && o && (
           <>
@@ -912,153 +647,20 @@ export default function Workspace(props: PageProps) {
           </div>
         )}
         {drawer && (
-          <Modal.Backdrop
-            isOpen
-            onOpenChange={(v) => {
-              if (!v) closeDetail();
-            }}
-          >
-            <Modal.Container size="lg">
-              <Modal.Dialog aria-label="核查证据">
-                <Modal.CloseTrigger aria-label="关闭" />
-                <Modal.Header>
-                  <Modal.Heading>{drawer.title}</Modal.Heading>
-                </Modal.Header>
-                <Modal.Body>
-                  <div className="asv">
-                    {drawer.body}
-                    {tab !== 3 &&
-                      props.bootstrap.roleCapabilities?.readwrite &&
-                      drawer.state !== "CLOSED" &&
-                      drawer.event && (
-                        <form
-                          onSubmit={async (e) => {
-                            e.preventDefault();
-                            try {
-                              await requestJson(
-                                root,
-                                "/v2/after-sales/events/" +
-                                  drawer.event +
-                                  "/follow",
-                                {
-                                  method: "POST",
-                                  body: JSON.stringify({
-                                    ...Object.fromEntries(
-                                      new FormData(e.currentTarget),
-                                    ),
-                                    reviewOn:
-                                      new FormData(e.currentTarget).get(
-                                        "reviewOn",
-                                      ) || null,
-                                    expectedVersion: drawer.version,
-                                  }),
-                                },
-                              );
-                              closeDetail();
-                              reload(rev + 1);
-                            } catch {
-                              msg("更新失败，请确认权限并刷新");
-                            }
-                          }}
-                        >
-                          <select name="state">
-                            {drawer.state === "OPEN" ? (
-                              <option value="IN_PROGRESS">跟进中</option>
-                            ) : drawer.state === "IN_PROGRESS" ? (
-                              <option value="OBSERVING">观察中</option>
-                            ) : (
-                              <option value="CLOSED">关闭</option>
-                            )}
-                          </select>
-                          <Input name="owner" placeholder="负责人" />
-                          <Input name="subtype" placeholder="复核子原因" />
-                          <Input name="note" placeholder="证据和备注" />
-                          <Input name="reviewOn" type="date" onClick={openDatePicker} />
-                          <Button variant="ghost" type="submit">
-                            记录
-                          </Button>
-                          {message}
-                        </form>
-                      )}{" "}
-                    {detail.data && (
-                      <p>
-                        本次订单 {detail.data.total} · 归档证据{" "}
-                        {detail.data.archiveTotal ?? 0}
-                      </p>
-                    )}
-                    {detail.data &&
-                      [-50, 50].map((d) => (
-                        <Button
-                          variant="ghost"
-                          key={d}
-                          isDisabled={
-                            detail.data!.offset + d < 0 ||
-                            detail.data!.offset + d >=
-                              Math.max(
-                                detail.data!.total,
-                                detail.data!.archiveTotal ?? 0,
-                              )
-                          }
-                          onPress={() =>
-                            open({
-                              ...drawer,
-                              path:
-                                drawer.path!.replace(/&offset=\d+/g, "") +
-                                "&offset=" +
-                                (detail.data!.offset + d),
-                            })
-                          }
-                        >
-                          {d < 0 ? "上一页" : "下一页"}
-                        </Button>
-                      ))}
-                    {detail.data?.archive?.map((x) => (
-                      <p key={x.cycle + "-" + x.casePk}>
-                        归档 · 第 {x.cycle} 期 ·{" "}
-                        <Button
-                          variant="ghost"
-                          onPress={() => evidence(x.orderId)}
-                        >
-                          {x.orderId}
-                        </Button>{" "}
-                        {x.reasonCode} {x.rules.join(" / ")}
-                      </p>
-                    ))}
-                    {detail.data?.changes?.map((c) => (
-                      <p key={c.created_at}>
-                        {c.actor} · {c.payload.state} {c.payload.subtype}{" "}
-                        {c.payload.note} {c.created_at.slice(0, 10)}
-                      </p>
-                    ))}
-                    {detail.data?.contributors?.map((c) => (
-                      <p key={c.spuId}>
-                        {c.spuId} · {c.orders} 单
-                      </p>
-                    ))}
-                    <ReadToast loading={detail.loading} title="正在加载证据…" />
-                    {detail.error ||
-                      detail.data?.items.map((x) => (
-                        <p key={x.orderPk}>
-                          <Button
-                            variant="ghost"
-                            onPress={() => evidence(x.orderId)}
-                          >
-                            {x.orderId}
-                          </Button>{" "}
-                          {x.signedAt?.slice(0, 10)} · {x.cases.length} 条申请{" "}
-                          {x.cases.map((c) => (
-                            <small key={c.casePk}>
-                              {labels[c.reason]} {c.createdAt.slice(0, 10)}{" "}
-                              {c.handledAt ? "已标记" : ""} {c.reasonCode}{" "}
-                            </small>
-                          ))}
-                        </p>
-                      ))}
-                  </div>
-                </Modal.Body>
-              </Modal.Dialog>
-            </Modal.Container>
-          </Modal.Backdrop>
+          <EvidenceDrawer
+            drawer={drawer}
+            detail={detail}
+            tab={tab}
+            props={props}
+            root={root}
+            rev={rev}
+            message={message}
+            closeDetail={closeDetail}
+            reload={reload}
+            msg={msg}
+            open={open}
+            evidence={evidence}
+          />
         )}
       </div>
       {tab === 2 && (
