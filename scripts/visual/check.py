@@ -194,7 +194,7 @@ def check_spu_mobile_controls(page: Page) -> None:
 def capture_spu_columns(target, out: Path, reference: bool):
     """Keep full native captures and a second pair aligning shared columns across V1/V2."""
     added = ["current_net_profit", "refund_rate"]
-    scroller = target.locator(".erp-table-content") if target.locator(".erp-table-content").count() else target
+    scroller = target.locator(".erp-table-content[style*='max-height']") if target.locator(".erp-table-content[style*='max-height']").count() else target
     if scroller is not target:
         target.page.reload(wait_until="domcontentloaded")
         target.page.get_by_role("checkbox", name="导出选择 TEST_RESULT", exact=True).wait_for()
@@ -251,7 +251,7 @@ def check_lines(path: Path, index: int):
 
 def check_table(target, slug: str, out: Path):
     spu = slug == "spu-roi" and target.evaluate("el=>el.matches('.tabulator')")
-    virtual = slug == "spu-roi" and target.locator(".erp-table-content").count() > 0
+    virtual = slug == "spu-roi" and target.locator(".erp-table-content[style*='max-height']").count() > 0
     holder = target.locator(".tabulator-tableholder") if spu else target.locator(".erp-table-content") if virtual else target
     product = target.locator('[data-field="spu_id"]').first
     sticky = slug == "spu-roi" and not spu
