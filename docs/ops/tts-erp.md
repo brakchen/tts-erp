@@ -201,7 +201,7 @@ Nginx 的 `/minio/` 段（`/etc/nginx/snippets/proxy-to-aliyun-minio.conf`）转
 `plugin.ad_coverage_daily`；商品级覆盖仍读取 `plugin.ad_daily`。
 鉴权与页面权限固定强制执行。没有新旧路径或 off/shadow 运行模式。
 历史归档、业务表及配置 revision 审计字段保留，本次无数据库迁移。
-BI 的 `TTS_ERP_BI_PREAGG_READ` 及自动现算回退保持原样。
+BI 的 `TTS_ERP_BI_PREAGG_READ` 开关已于 2026-12-18 移除，预聚合读取固定开启；缺表、缺列、覆盖不全、版本不符或快照过期时仍自动回退现算。
 
 2026-12-12 已完成随部署清理：生产 `.env` 中的 `TTS_ERP_AUTH_MODE`、
 `TTS_ERP_AD_COVERAGE_READ_SOURCE` 与 Worker drop-in

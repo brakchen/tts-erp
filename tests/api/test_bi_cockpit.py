@@ -483,7 +483,7 @@ def test_cockpit_daily_net_profit_includes_full_loss_cancellation(
     assert money(total) == payload["totals"]["net_profit"]
 
 
-def test_cockpit_profit_basis_matches_comparison_with_cancelled_loss_and_ads(
+def test_business_panel_matches_comparison_with_cancelled_loss_and_ads(
     api_client, readonly_key, seeded, db_engine, monkeypatch,
 ):
     from tts_erp_v2.analytics import cockpit
@@ -536,16 +536,12 @@ def test_cockpit_profit_basis_matches_comparison_with_cancelled_loss_and_ads(
             assert Decimal(current["cost"]) == sold_cost + 40 + spend
             expected_profit = money(net_revenue - sold_cost - 40 - spend)
             assert money(Decimal(current["profit"])) == expected_profit
-            params = {"profit_basis": "shop_comparison", **bounds}
+            scoped_params = dict(bounds)
             if row["shopPk"] is not None:
-                params["shop_pk"] = row["shopPk"]
-            dashboard = api_client.get("/v2/bi/cockpit", params=params, headers=headers)
-            assert dashboard.status_code == 200, dashboard.text
-            old = dashboard.json()
-            assert old["totals"]["net_profit"] == expected_profit
-            assert old["totals"]["net_revenue"] == money(net_revenue)
-            assert old["totals"]["ad_spend"] == money(spend)
-            trend = {point["date"]: point["net_profit"] for point in old["series"]}
+                scoped_params["shop_pk"] = row["shopPk"]
+            scoped = api_client.get("/v2/bi/business", params=scoped_params, headers=headers)
+            assert scoped.status_code == 200, scoped.text
+            trend = {point["date"]: point["net_profit"] for point in scoped.json()["series"]}
             assert trend["2026-09-01"] == money(Decimal(row["days"][-1]["values"]["profit"]))
 
 
@@ -1306,11 +1302,11 @@ def test_business_history_matches_live_and_skips_historical_valuation(
         assert response.status_code == 200, response.text
         return response.json()
 
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
-    live = panel()
+    with monkeypatch.context() as guard:
+        guard.setattr(business_history, "load", lambda *args, **kwargs: ({}, None))
+        live = panel()
     assert live["history_at"] is None
     business_history.refresh(sessionmaker(bind=db_engine))
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "1")
 
     def unexpected_read(*args, **kwargs):
         pytest.fail("covered historical days should not read orders again")
@@ -1335,5 +1331,4 @@ def test_business_history_matches_live_and_skips_historical_valuation(
     headers = {"X-API-Key": readonly_key}
     unbounded = api_client.get("/v2/bi/business", headers=headers).json()
     assert unbounded["history_at"] is None
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
     assert unbounded["comparison"] == api_client.get("/v2/bi/business", headers=headers).json()["comparison"]

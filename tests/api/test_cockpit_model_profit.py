@@ -196,8 +196,7 @@ def _check_both(
     for shop, amounts in expected.items():
         row = rows[shop]
         dashboard = read(
-            "cockpit",
-            profit_basis="shop_comparison",
+            "business",
             **({"shop_pk": shop} if shop is not None else {}),
         )
         assert dashboard["range"]["timezone"] == "Asia/Ho_Chi_Minh"
@@ -228,8 +227,12 @@ def _check_both(
         else:
             assert Decimal(row["current"]["forecast"]) == sum(amounts)
         if reconciled:
+            daily_total = sum(
+                (Decimal(point["net_profit"]) for point in dashboard["series"]),
+                Decimal(0),
+            )
             assert (
-                Decimal(dashboard["totals"]["net_profit"])
+                daily_total
                 == Decimal(row["current"]["profit"])
                 == Decimal(row["current"]["forecast"])
             )
@@ -914,7 +917,7 @@ def test_delayed_daily_run_does_not_silently_use_stale_forecasts(
     _check_both(read, {store[0]: [0, 0, None, 0]})
 
 
-def test_all_history_can_end_at_vietnam_yesterday_without_clipping_custom_ranges(
+def test_all_history_includes_vietnam_today_without_clipping_custom_ranges(
     db_session, read
 ):
     store = _store(db_session, 3)
@@ -923,23 +926,12 @@ def test_all_history_can_end_at_vietnam_yesterday_without_clipping_custom_ranges
     _order(db_session, store, CUT)
     _ad(db_session, store, 12, 2)
     # NOW is still Dec 11 UTC. In Vietnam CUT is already Dec 12 at midnight.
-    history = {"start_date": None, "end_date": None, "through_yesterday": True}
-    row = read("shop-comparison", period="all", **history)["rows"][0]
-    body = read("cockpit", profit_basis="shop_comparison", **history)
-    assert [day["date"] for day in row["days"]] == ["2026-12-11"]
-    assert [point["date"] for point in body["series"]] == ["2026-12-11"]
-    assert row["current"]["orders"] == "1"
-    assert body["totals"]["order_count"] == 1
-    assert Decimal(row["current"]["forecast"]) == 27
-    assert Decimal(body["series"][0]["forecast_profit"]) == 27
-    _quality(row, covered=1)
-    # The original API and explicitly selected dates can still include today.
     for params in (
         {"start_date": None, "end_date": None},
         {"start_date": "2026-12-11", "end_date": "2026-12-12"},
     ):
         row = read("shop-comparison", period="all", **params)["rows"][0]
-        body = read("cockpit", profit_basis="shop_comparison", **params)
+        body = read("business", **params)
         assert row["days"][-1]["date"] == body["series"][-1]["date"] == "2026-12-12"
         assert Decimal(row["current"]["forecast"]) == 13
         assert body["series"][-1]["forecast_profit"] is None

@@ -68,7 +68,6 @@ def build_tools(client: ErpClient) -> list[Callable[..., Any]]:
         delisted_only: bool | None = None,
         ad_delivery: str | None = None,
         view: str | None = None,
-        through_yesterday: bool | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> str:
@@ -97,7 +96,6 @@ def build_tools(client: ErpClient) -> list[Callable[..., Any]]:
                 "delisted_only": delisted_only,
                 "ad_delivery": ad_delivery,
                 "view": view,
-                "through_yesterday": through_yesterday,
                 "limit": limit,
                 "offset": offset,
             },
@@ -107,14 +105,11 @@ def build_tools(client: ErpClient) -> list[Callable[..., Any]]:
         shop_pk: int | None = None,
         start_date: str | None = None,
         end_date: str | None = None,
-        profit_basis: str | None = None,
-        through_yesterday: bool | None = None,
     ) -> str:
         """查询经营驾驶舱聚合（GET /v2/bi/cockpit）。
 
         返回窗口汇总、每日趋势、店铺拆分与 Top SPU；窗口与利润口径由服务端计算。
         shop_pk 省略表示全部店铺；start_date/end_date 为 YYYY-MM-DD。
-        profit_basis 可传 "shop_comparison" 以在日趋势中加入 V15 预测净利。
         """
         return await _get(
             client,
@@ -123,8 +118,6 @@ def build_tools(client: ErpClient) -> list[Callable[..., Any]]:
                 "shop_pk": shop_pk,
                 "start_date": start_date,
                 "end_date": end_date,
-                "profit_basis": profit_basis,
-                "through_yesterday": through_yesterday,
             },
         )
 

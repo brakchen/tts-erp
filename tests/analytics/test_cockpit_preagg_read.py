@@ -5,7 +5,7 @@
   利润引擎现算；
 * 单店口径下预聚合值与现算路径逐字段一致；
 * 单店和全店的现算及预聚合均按越南日界，``timezone_source`` 为 ``vietnam``；
-* 窗口覆盖不全、快照过旧、开关关闭时整窗回退现算，不做混合；
+* 窗口覆盖不全、快照过旧、预聚合不可用时整窗回退现算，不做混合；
 * 零填充行不会把没有业务的店铺带进 shops，也不会把「不传日期」的有效区间撑大。
 """
 
@@ -60,6 +60,12 @@ def _freeze(monkeypatch, moment: datetime) -> None:
             return moment.astimezone(tz) if tz else moment
 
     monkeypatch.setattr(_snapshot, "datetime", _FrozenDateTime)
+
+
+def _engine_only(monkeypatch) -> None:
+    """Treat the pre-aggregation tables as unavailable: the reader falls back."""
+    monkeypatch.setattr(cockpit_mod, "_preagg_table_ready", lambda session: False)
+    monkeypatch.setattr(cockpit_mod, "_spu_preagg_table_ready", lambda session: False)
 
 
 def _seed_order_at(
@@ -316,7 +322,7 @@ def test_preagg_serves_facts_and_matches_the_engine_path(
     assert served["range"]["timezone_source"] == "vietnam"
     assert served["previous"] is not None
 
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
+    _engine_only(monkeypatch)
     engine_payload = _payload(
         db_engine, shop_pk=env["shop_pk"], start_date=DAY_A, end_date=DAY_B
     )
@@ -345,7 +351,7 @@ def test_all_shops_preagg_and_engine_share_the_vietnam_day(
     assert Decimal(served_gmv["2026-10-06"]) > 0
     assert Decimal(served_gmv["2026-10-05"]) == 0
 
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
+    _engine_only(monkeypatch)
     engine_payload = _payload(
         db_engine, shop_pk=None, start_date=DAY_A, end_date=DAY_B
     )
@@ -400,24 +406,6 @@ def test_stale_snapshot_falls_back_to_the_engine(
     assert stale["data_source"] == "engine"
 
 
-def test_kill_switch_forces_the_engine_path(
-    db_engine: Engine, env: dict, monkeypatch
-) -> None:
-    with Session(db_engine) as session:
-        _seed_order_at(
-            session, shop_pk=env["shop_pk"], spu_pk=env["spu_pk"], key="a", at=MORNING_AT
-        )
-        session.commit()
-
-    _freeze(monkeypatch, FROZEN_NOW)
-    assert _run_job(db_engine).skipped is False
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
-    served = _payload(
-        db_engine, shop_pk=env["shop_pk"], start_date=DAY_A, end_date=DAY_B
-    )
-    assert served["data_source"] == "engine"
-
-
 def test_zero_filled_rows_do_not_widen_the_open_window_or_list_idle_shops(
     db_engine: Engine, env: dict, monkeypatch
 ) -> None:
@@ -446,7 +434,7 @@ def test_zero_filled_rows_do_not_widen_the_open_window_or_list_idle_shops(
     # 没有业务的授权店铺不进 shops。
     assert [shop["shop_pk"] for shop in served["shops"]] == [env["shop_pk"]]
 
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
+    _engine_only(monkeypatch)
     engine_payload = _payload(db_engine, shop_pk=None, start_date=None, end_date=None)
     assert engine_payload["range"]["start"] == "2026-10-05"
     assert engine_payload["range"]["end"] == "2026-10-06"
@@ -578,8 +566,8 @@ def test_totals_and_top_spus_match_the_engine_path(
     )
     assert served["totals_source"] == "preagg"
 
-    # 引擎现算路径：关掉预聚合开关（整窗回退，不混合）。
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
+    # 引擎现算路径：预聚合不可用（整窗回退，不混合）。
+    _engine_only(monkeypatch)
     engine = _payload(
         db_engine, shop_pk=env["shop_pk"], start_date=DAY_A, end_date=DAY_B
     )
@@ -813,8 +801,8 @@ def test_all_shops_preagg_totals_equal_the_sum_of_per_shop_engine_totals(
     preagg = _payload(db_engine, shop_pk=None, start_date=DAY_A, end_date=DAY_B)
     assert preagg["totals_source"] == "preagg"
 
-    # 引擎现算路径：关掉预聚合开关（整窗回退，不混合）。
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
+    # 引擎现算路径：预聚合不可用（整窗回退，不混合）。
+    _engine_only(monkeypatch)
     per_shop = [
         _payload(db_engine, shop_pk=shop_pk, start_date=DAY_A, end_date=DAY_B)
         for shop_pk in _authorized_shop_pks(env)

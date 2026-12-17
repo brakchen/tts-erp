@@ -1,4 +1,4 @@
-"""Adversarial ledgers for scope, fallback, FX and the page's live profit basis.
+"""Adversarial ledgers for scope, fallback and FX.
 
 All amounts are independently worked literals. Corrupting owned test snapshots
 is intentional: a fallback must discard their amounts, not just change a label.
@@ -36,11 +36,6 @@ book = ledger.book
 source = ledger.source
 
 
-@pytest.fixture(params=[None, "shop_comparison"], ids=["default-basis", "page-basis"])
-def profit_basis(request: pytest.FixtureRequest) -> str | None:
-    return request.param
-
-
 @pytest.fixture
 def fx_ids(db_engine: Engine, book: dict[str, int]) -> Iterator[list[int]]:
     owned: list[int] = []
@@ -58,15 +53,13 @@ def _job(db_engine: Engine, *, now: datetime = ledger.NOW) -> None:
     assert not result.skipped
 
 
-def _response(api_client, key: str, book: dict[str, int], basis: str | None, **params):
+def _response(api_client, key: str, book: dict[str, int], **params):
     query = {
         "shop_pk": book["shop_pk"],
         "start_date": DAY.isoformat(),
         "end_date": DAY.isoformat(),
         **params,
     }
-    if basis is not None:
-        query["profit_basis"] = basis
     return api_client.get(
         "/v2/bi/cockpit",
         headers={"X-API-Key": key},
@@ -74,14 +67,10 @@ def _response(api_client, key: str, book: dict[str, int], basis: str | None, **p
     )
 
 
-def _read(
-    api_client, key: str, book: dict[str, int], basis: str | None, **params
-) -> dict[str, Any]:
-    response = _response(api_client, key, book, basis, **params)
+def _read(api_client, key: str, book: dict[str, int], **params) -> dict[str, Any]:
+    response = _response(api_client, key, book, **params)
     assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["profit_basis"] == basis
-    return body
+    return response.json()
 
 
 def _fx(db_engine: Engine, owned: list[int], rates: dict[str, str]) -> None:
@@ -120,23 +109,7 @@ def _seed_two_days(db_engine: Engine, book: dict[str, int]) -> None:
         session.commit()
 
 
-def _unavailable_forecast(basis: str | None, orders: int) -> dict[str, Any]:
-    if basis != "shop_comparison":
-        return {}
-    return {
-        "forecast_profit": None,
-        "forecast_quality": {
-            "total_count": orders,
-            "covered_count": 0,
-            "estimated_count": 0,
-            "missing_count": orders,
-            "coverage_rate": "0" if orders else None,
-        },
-    }
-
-
 def _assert_two_days(body: dict[str, Any]) -> None:
-    missing = _unavailable_forecast(body["profit_basis"], 1)
     assert body["totals"] == {
         "gmv": "1500.0000",
         "sales": "1500.0000",
@@ -155,7 +128,6 @@ def _assert_two_days(body: dict[str, Any]) -> None:
             "order_count": 1,
             "ad_spend": "100.0000",
             "net_profit": "620.0000",
-            **missing,
             "roi_real": "8.0000",
             "roi_breakeven": "1.1111",
             "ad_system_actual_roi": "5.0000",
@@ -167,7 +139,6 @@ def _assert_two_days(body: dict[str, Any]) -> None:
             "order_count": 1,
             "ad_spend": "200.0000",
             "net_profit": "120.0000",
-            **missing,
             "roi_real": "2.0000",
             "roi_breakeven": "1.2500",
             "ad_system_actual_roi": "5.0000",
@@ -194,13 +165,12 @@ def test_multiday_roi_uses_window_components_not_daily_average(
     db_engine,
     book,
     source,
-    profit_basis,
 ) -> None:
     _seed_two_days(db_engine, book)
     if source == "preagg":
         _job(db_engine)
     body = _read(
-        api_client, readonly_key, book, profit_basis, end_date=NEXT.isoformat()
+        api_client, readonly_key, book, end_date=NEXT.isoformat()
     )
     assert (body["data_source"], body["totals_source"]) == (source, source)
     _assert_two_days(body)
@@ -212,7 +182,6 @@ def test_revoked_shop_with_same_product_id_cannot_pollute_any_response_section(
     db_engine,
     book,
     source,
-    profit_basis,
 ) -> None:
     with Session(db_engine) as session:
         ledger._order(session, book)
@@ -245,7 +214,7 @@ def test_revoked_shop_with_same_product_id_cannot_pollute_any_response_section(
             {"pk": blocked},
         )
     for scope in (book["shop_pk"], None):
-        body = _read(api_client, readonly_key, book, profit_basis, shop_pk=scope)
+        body = _read(api_client, readonly_key, book, shop_pk=scope)
         assert (body["data_source"], body["totals_source"]) == (source, source)
         assert body["scope"]["shop_count"] == 1
         assert body["totals"] == {
@@ -268,7 +237,7 @@ def test_revoked_shop_with_same_product_id_cannot_pollute_any_response_section(
         assert [
             (r["gmv"], r["net_profit"], r["order_count"]) for r in body["series"]
         ] == [("1000.0000", "620.0000", 1)]
-    denied = _response(api_client, readonly_key, book, profit_basis, shop_pk=blocked)
+    denied = _response(api_client, readonly_key, book, shop_pk=blocked)
     assert denied.status_code == 404
     assert denied.json()["detail"] == "shop not found or not authorized"
 
@@ -291,11 +260,8 @@ def test_bad_preagg_discards_poisoned_amounts_for_the_whole_window(
     readonly_key,
     db_engine,
     book,
-    profit_basis,
-    monkeypatch,
     fault,
 ) -> None:
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "1")
     _seed_two_days(db_engine, book)
     _job(db_engine)
     table = {"shop": "bi_shop_daily", "scope": "bi_scope_daily", "spu": "bi_spu_daily"}[
@@ -336,7 +302,7 @@ def test_bad_preagg_discards_poisoned_amounts_for_the_whole_window(
                 {"pk": book["shop_pk"]},
             )
     body = _read(
-        api_client, readonly_key, book, profit_basis, end_date=NEXT.isoformat()
+        api_client, readonly_key, book, end_date=NEXT.isoformat()
     )
     expected = (
         ("engine", "preagg") if fault.startswith("shop-") else ("preagg", "engine")
@@ -389,7 +355,6 @@ def test_open_windows_have_exact_financials_without_inventing_previous_periods(
     db_engine,
     book,
     source,
-    profit_basis,
     mode,
     bounds,
     gmv,
@@ -403,7 +368,7 @@ def test_open_windows_have_exact_financials_without_inventing_previous_periods(
     _seed_two_days(db_engine, book)
     if source == "preagg":
         _job(db_engine)
-    body = _read(api_client, readonly_key, book, profit_basis, **bounds)
+    body = _read(api_client, readonly_key, book, **bounds)
     assert (body["data_source"], body["totals_source"]) == (source, source)
     assert body["totals"] == {
         "gmv": gmv,
@@ -430,7 +395,6 @@ def test_undated_paid_order_survives_unbounded_totals_without_an_invented_trend_
     db_engine,
     book,
     source,
-    profit_basis,
 ) -> None:
     _seed_two_days(db_engine, book)
     if source == "preagg":
@@ -445,7 +409,7 @@ def test_undated_paid_order_survives_unbounded_totals_without_an_invented_trend_
         )
         session.commit()
     body = _read(
-        api_client, readonly_key, book, profit_basis, start_date=None, end_date=None
+        api_client, readonly_key, book, start_date=None, end_date=None
     )
     assert body["data_source"] == source
     assert body["totals_source"] == "engine"
@@ -476,7 +440,6 @@ def test_fx_change_preserves_stored_daily_components_and_revalues_window_totals(
     db_engine,
     book,
     source,
-    profit_basis,
     fx_ids,
 ) -> None:
     with Session(db_engine) as session:
@@ -486,7 +449,7 @@ def test_fx_change_preserves_stored_daily_components_and_revalues_window_totals(
     if source == "preagg":
         _job(db_engine)
     _fx(db_engine, fx_ids, {"USD": "1", "VND": "10000", "CNY": "20"})
-    body = _read(api_client, readonly_key, book, profit_basis)
+    body = _read(api_client, readonly_key, book)
     assert (body["data_source"], body["totals_source"]) == (source, source)
     assert body["totals"] == {
         "gmv": "2000.0000",
@@ -506,10 +469,7 @@ def test_fx_change_preserves_stored_daily_components_and_revalues_window_totals(
             "gmv": "2000.0000",
             "order_count": 1,
             "ad_spend": "200.0000",
-            "net_profit": "620.0000"
-            if stored and profit_basis is None
-            else "1320.0000",
-            **_unavailable_forecast(profit_basis, 1),
+            "net_profit": "620.0000" if stored else "1320.0000",
             "roi_real": "8.0000",
             "roi_breakeven": "1.1111" if stored else "1.0526",
             "ad_system_actual_roi": "5.0000",
@@ -524,7 +484,6 @@ def test_ad_campaigns_endpoints_have_exact_spend_and_profit(
     db_engine,
     book,
     source,
-    profit_basis,
 ) -> None:
     with Session(db_engine) as session:
         ledger._order(session, book)
@@ -553,7 +512,7 @@ def test_ad_campaigns_endpoints_have_exact_spend_and_profit(
         session.commit()
     if source == "preagg":
         _job(db_engine)
-    body = _read(api_client, readonly_key, book, profit_basis)
+    body = _read(api_client, readonly_key, book)
     assert body["totals"] == {
         "gmv": "1000.0000",
         "sales": "1000.0000",
@@ -585,14 +544,12 @@ def test_vn_and_gb_on_dst_transition_share_vietnam_midnight_in_all_source_combin
     readonly_key,
     db_engine,
     book,
-    profit_basis,
     monkeypatch,
     data_source,
     totals_source,
 ) -> None:
     # GB changes clocks on Oct 25; report dates remain Vietnam's UTC+7 dates.
     monkeypatch.setattr(ledger, "NOW", datetime(2026, 10, 26, 12, tzinfo=UTC))
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "1")
     with Session(db_engine) as session:
         other = seeds._seed_shop(session, "TEST_COCKPIT_BOOK_GB", region="GB")
         other_spu = seeds._seed_spu(session, other, "TEST_COCKPIT_BOOK_GB_SPU")
@@ -647,7 +604,6 @@ def test_vn_and_gb_on_dst_transition_share_vietnam_midnight_in_all_source_combin
         api_client,
         readonly_key,
         book,
-        profit_basis,
         shop_pk=None,
         start_date="2026-10-25",
         end_date="2026-10-25",
@@ -673,8 +629,6 @@ def test_vn_and_gb_on_dst_transition_share_vietnam_midnight_in_all_source_combin
             "order_count": 2,
             "ad_spend": "400.0000",
             "net_profit": "680.0000",
-            # Neither alias is in the all-shop comparison scope.
-            **_unavailable_forecast(profit_basis, 0),
             "roi_real": "3.0000",
             "roi_breakeven": "1.1111",
             "ad_system_actual_roi": "5.0000",
@@ -724,16 +678,14 @@ def test_bad_latest_fx_snapshot_returns_explicit_503_even_with_valid_cached_metr
     book,
     fx_ids,
     rates,
-    monkeypatch,
 ) -> None:
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "1")
     with Session(db_engine) as session:
         ledger._order(session, book)
         ledger._ad(session)
         session.commit()
     _job(db_engine)
     _fx(db_engine, fx_ids, rates)
-    response = _response(api_client, readonly_key, book, "shop_comparison")
+    response = _response(api_client, readonly_key, book)
     assert response.status_code == 503
     body = response.json()
     assert body["code"] == "FX_RATE_UNAVAILABLE"
@@ -749,12 +701,11 @@ def test_empty_unbounded_scope_has_no_invented_range_or_previous_period(
     db_engine,
     book,
     source,
-    profit_basis,
 ) -> None:
     if source == "preagg":
         _job(db_engine)
     body = _read(
-        api_client, readonly_key, book, profit_basis, start_date=None, end_date=None
+        api_client, readonly_key, book, start_date=None, end_date=None
     )
     assert body["range"]["start"] is None
     assert body["range"]["end"] is None
@@ -788,7 +739,7 @@ def test_no_usd_snapshot_returns_the_fx_error_instead_of_zero_totals(
             .all()
         )
     try:
-        response = _response(api_client, readonly_key, book, "shop_comparison")
+        response = _response(api_client, readonly_key, book)
         assert response.status_code == 503
         body = response.json()
         assert body["code"] == "FX_RATE_UNAVAILABLE"
@@ -858,7 +809,6 @@ def test_only_undated_orders_keep_totals_and_have_an_empty_trend(
     db_engine,
     book,
     source,
-    profit_basis,
 ) -> None:
     with Session(db_engine) as session:
         pk = ledger._order(session, book, key="ONLY_UNDATED", price="100000")
@@ -872,7 +822,7 @@ def test_only_undated_orders_keep_totals_and_have_an_empty_trend(
     if source == "preagg":
         _job(db_engine)
     body = _read(
-        api_client, readonly_key, book, profit_basis, start_date=None, end_date=None
+        api_client, readonly_key, book, start_date=None, end_date=None
     )
     assert body["totals_source"] == "engine"
     assert body["totals"] == {
