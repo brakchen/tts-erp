@@ -3,11 +3,9 @@
 
 from __future__ import annotations
 
-
 from sqlalchemy import text
 
 from tts_erp_v2.analytics.finance.source import COMPONENT_SOURCE, TX_SOURCE
-
 
 # 预计利润投影 ── 中间 CTE 链 order_facts → exposed_orders → completed_orders
 # → classified_orders 每层只被引用一次，PostgreSQL 会内联它们，把 order_facts

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 import hashlib
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -19,7 +18,6 @@ from decimal import (
 )
 from types import MappingProxyType
 
-
 from tts_erp_v2.analytics.spu_profitability._price_math import (
     summarize_weighted_prices,
 )
@@ -28,9 +26,7 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     PriceFxUnavailable,
 )
 
-
 from ._models import PriceCoverageStatus, PriceMetric, PriceSource
-
 
 # Line currencies that can be converted inside the read snapshot.  Anything else
 # is rejected instead of guessed (docs/design/spu-price-statistics.md §2.3).

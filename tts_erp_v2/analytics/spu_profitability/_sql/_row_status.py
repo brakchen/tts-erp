@@ -3,10 +3,7 @@
 
 from __future__ import annotations
 
-
 from sqlalchemy import text
-
-
 
 # 主表 SQL ── 行级取消/退货订单统计（v9：取消拆国内/海外两桶，
 # 海外取消(CANCELLED∧38301)与全损重叠 → 取消率只计国内取消）

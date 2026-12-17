@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import (
@@ -11,15 +10,12 @@ from decimal import (
 )
 from typing import Any
 
-
 from tts_erp_v2.analytics.spu_profitability._types import (
     DEFAULT_COST_SOURCE,
 )
 
-
 from ._metrics import summarize_price_metric
 from ._models import PriceCoverage, PriceMetric, PriceSource
-
 
 # ─── aggregation ─────────────────────────────────────────────────────
 

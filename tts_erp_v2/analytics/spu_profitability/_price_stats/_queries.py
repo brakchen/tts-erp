@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from collections.abc import Iterable, Mapping
 from decimal import (
     Decimal,
@@ -20,12 +19,16 @@ from tts_erp_v2.analytics.spu_profitability._types import (
 )
 from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
 
-
-from ._aggregation import _MetricAggregate, _coverage_from_row, _field_metric, _purchase_metric
+from ._aggregation import (
+    _coverage_from_row,
+    _field_metric,
+    _MetricAggregate,
+    _purchase_metric,
+)
 from ._metrics import (
-    SUPPORTED_PRICE_CURRENCIES,
     _ORIGINAL,
     _PAID,
+    SUPPORTED_PRICE_CURRENCIES,
     _cny_unit_price,
     _conversion_context,
     _cost_basis_fingerprint,

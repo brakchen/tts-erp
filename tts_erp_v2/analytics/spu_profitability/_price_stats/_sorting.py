@@ -3,18 +3,13 @@
 
 from __future__ import annotations
 
-
 from collections.abc import Mapping
 from decimal import (
     Decimal,
 )
 from types import MappingProxyType
 
-
-
-
 from ._models import PriceStatsOverview
-
 
 # ─── independent price sort identifiers (§4.4) ───────────────────────
 

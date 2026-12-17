@@ -3,13 +3,11 @@
 
 from __future__ import annotations
 
-
 from decimal import Decimal
 
 from tts_erp_v2.analytics.spu_profitability._types import (
     ProjectionStatus,
 )
-
 
 from ._models import ProjectionInput, ProjectionOutput
 

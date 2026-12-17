@@ -3,10 +3,7 @@
 
 from __future__ import annotations
 
-
 from sqlalchemy import text
-
-
 
 # 主表 SQL ── 退款拆分（窗口跟随原订单，退款发生时间只作明细展示）
 # 窗口/日共用：SELECT 列与 FROM/WHERE 各一份，日版只在头部多切归属日

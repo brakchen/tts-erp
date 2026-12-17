@@ -32,11 +32,11 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from tests._job_invocation import authorize_test_shop
-from tts_erp_v2.analytics.spu_profitability import _price_stats
 from tts_erp_v2.analytics.spu_profitability._price_stats import (
     PriceCoverageStatus,
     PriceStatsBasis,
     PriceStatsRequest,
+    _queries,
     read_price_stats,
 )
 from tts_erp_v2.analytics.spu_profitability._types import FxBasis
@@ -1821,7 +1821,7 @@ def test_price_stats_fields_omitted_when_observation_table_missing(
 
     # 注入「观察表不存在」：探测语句走 read_price_stats 的同一分支。
     monkeypatch.setattr(
-        _price_stats,
+        _queries,
         "_SQL_PRICE_OBSERVATION_TABLE_EXISTS",
         text(
             "SELECT to_regclass("

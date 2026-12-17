@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from collections import defaultdict
 from collections.abc import Iterable
 from decimal import Decimal
@@ -13,7 +12,6 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     SpuDailyFacts,
     SpuFormulaConstants,
 )
-
 
 from ._models import FormulaInput, OrderMetrics, SpuDailySums
 

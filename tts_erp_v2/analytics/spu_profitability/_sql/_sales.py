@@ -3,11 +3,9 @@
 
 from __future__ import annotations
 
-
 from sqlalchemy import text
 
 from tts_erp_v2.analytics.finance.source import COMPONENT_SOURCE, TX_SOURCE
-
 
 # 主表 SQL ── 销售域（v7 CTE：已/未结算分层 + line_net 分摊 + per-SPU 桶）
 # Bound orders before reading evidence; order_gmv still includes every line of

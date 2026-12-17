@@ -3,11 +3,9 @@
 
 from __future__ import annotations
 
-
 from sqlalchemy import text
 
 from tts_erp_v2.plugin.ads.campaign_status import spu_ad_delivery_view
-
 
 # ═════════════════════════════════════════════════════════════════════
 # §3.2 SQL 常量集

@@ -3,10 +3,7 @@
 
 from __future__ import annotations
 
-
 from sqlalchemy import text
-
-
 
 # 主表 SQL ── 跨 SPU 范围退款订单数（全局 distinct refunded orders）
 # 窗口/日共用 FROM/WHERE；日版头部多切店铺与归属日 report_day，尾部补

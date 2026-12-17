@@ -3,18 +3,19 @@
 
 from __future__ import annotations
 
-
 from sqlalchemy import text
 
 from tts_erp_v2.analytics._shop_sales_lines import with_resolved_shop_lines
 from tts_erp_v2.analytics.finance.source import RATE_TABLE
 
-
-from ._projection import _DAILY_LOSS_SELECT, _SQL_ROI_PROJECTION, _SQL_ROI_PROJECTION_BODY
+from ._projection import (
+    _DAILY_LOSS_SELECT,
+    _SQL_ROI_PROJECTION,
+    _SQL_ROI_PROJECTION_BODY,
+)
 from ._refunds import _SQL_ROI_REFUNDS
 from ._row_status import _SQL_ROI_ROW_STATUS
 from ._sales import _DAILY_SALES_LINES, _SQL_ROI_SALES, _SQL_ROI_SALES_AGGREGATES
-
 
 _SQL_ROI_WINDOW = text(
     "SELECT min(day) AS first_day, max(day) AS last_day "
