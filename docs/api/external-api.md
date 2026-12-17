@@ -319,7 +319,7 @@ All list endpoints accept `limit` (1..500, default 100) + `offset` (≥0).
 | `GET /v2/commerce/channel-accounts/{shop_pk}` | — | one account; 404 if unknown |
 | `GET /v2/commerce/channel-accounts/by-external/{shop_id}` | [`api/channel-accounts-by-external.md`](channel-accounts-by-external.md) | reverse-lookup by upstream shop_id; `?platform=tiktok` default; 404 if unknown |
 | `GET /v2/commerce/channel-accounts/{shop_pk}/order-stats` | — | `{order_count, payment_amount_sum}` aggregate (0/0 when empty) |
-| `GET /v2/commerce/channel-products` | `shop_pk`, `status`, `q`, `has_orders`, `missing_purchase_cost`; `sort` 为 `id`（默认）、`created_at`、`updated_at`、`unit_cost` 或 `status`，`order` 为 `asc`（默认）或 `desc` | SPU list: `{id, shop_pk, spu_id, title, status, unit_cost, currency, cost_method, purchase_unit_cost, source_created_at, source_updated_at}`；`unit_cost` 为统一生效采购价，`cost_method` 有价时为 `PURCHASE_PRICE`、缺价时为 `null`；`purchase_unit_cost` 保留已核实历史成交价；`unit_cost` 排序使用生效采购价；`q` 在服务端对 `spu_id/title` 做大小写不敏感子串过滤；`missing_purchase_cost=true` 仅筛无生效采购价的 SPU（`missing_manual_cost` 为兼容别名）；`X-Total-Count` 返回分页前总数 |
+| `GET /v2/commerce/channel-products` | `shop_pk`, `status`, `q`, `has_orders`, `missing_purchase_cost`; `sort` 为 `id`（默认）、`created_at`、`updated_at`、`unit_cost` 或 `status`，`order` 为 `asc`（默认）或 `desc` | SPU list: `{id, shop_pk, spu_id, title, status, unit_cost, currency, cost_method, source_created_at, source_updated_at}`；`unit_cost` 为统一生效采购价，唯一来源是 `procurement.manual_product_costs` 当前维护记录，`cost_method` 有价时为 `PURCHASE_PRICE`、缺价时为 `null`；`unit_cost` 排序使用生效采购价；`q` 在服务端对 `spu_id/title` 做大小写不敏感子串过滤；`missing_purchase_cost=true` 仅筛无生效采购价的 SPU（`missing_manual_cost` 为兼容别名）；`X-Total-Count` 返回分页前总数 |
 | `GET /v2/commerce/channel-product-options` | required `shop_pk`; optional `q`, `spu_ids`, `limit` (1..100, default 50) | Bootstrap multi-select 的轻量 SPU 选项：`[{spu_id,title,status}]`。`q` 对 `spu_id/title` 做 ILIKE；`spu_ids` 按中英文逗号拆分后精确匹配，最多 100 个。 |
 | `GET /v2/commerce/channel-products/{spu_pk}` | — | one SPU; 404 if unknown |
 | `GET /v2/commerce/channel-products/{spu_pk}/variants` | — | SKU list: `{id, spu_pk, sku_id, seller_sku, variant_name}` |
@@ -351,16 +351,17 @@ require valid storage settings. Other query and processing errors remain failure
 
 Focused membership 按 `(shop_pk, spu_id)` 隔离；每店 active 关注总数没有业务上限。新增 ID 必须属于路径店铺；add/remove trim/去空/去重后重叠返回 422。详见 [关注名单与报表](../design/focused-spus.md)。
 
-采购价由 `tts_erp_v2.reporting.purchase_cost` 统一解析：当前维护记录
-（`procurement.manual_product_costs.valid_to IS NULL`）优先；没有维护记录时，
-使用同店同 SPU 已核实的历史成交价。历史成交价必须为 `matched_shop`、正数 CNY，
-且有成交时间；取最新成交时间，同一时间出现不同价格时不采用该历史来源。
+采购价由 `tts_erp_v2.reporting.purchase_cost` 统一解析：唯一来源是
+`procurement.manual_product_costs` 当前维护记录（`valid_to IS NULL`）。
+没有维护记录即为缺价，盈利解析回退 `40 CNY/件`。
 列表、详情、缺价筛选和盈利解析共用这一生效规则。
 
+`miaoshou.purchase_prices` 仅保留历史数据，不再参与任何定价；妙手
+`miaoshou.purchase_price_clean` 定时任务已退役（从调度注册和任务实现移除，
+认证调用触发或重新启用返回 404），详见[部署手册](../ops/tts-erp.md)。
 商品 API 使用 `cost_method=PURCHASE_PRICE`，不再按维护记录的历史表名返回 `MANUAL_ENTRY`。
 `/v2/reporting/manual-costs` 的 GET/POST 保留为 `/v2/reporting/purchase-prices`
-的兼容别名。妙手 `miaoshou.purchase_price_clean` 已恢复注册，周期为一小时，人工维护价仍优先。
-实际执行需核对 Worker 版本、任务开关和最近成功记录，详见[部署手册](../ops/tts-erp.md)。
+的兼容别名。
 
 2026-12-03：旧成本快照与粗毛利日报任务、重算实现及其 GET
 `/v2/reporting/cost-snapshots`、`/v2/reporting/profit-daily` 接口已退役；
@@ -1396,16 +1397,15 @@ Monitor 使用 `POST /v2/plugin/shops/{sellerId}/telemetry`，要求 readwrite �
 
 The procurement workbench exposes one effective purchase price, `unit_cost`,
 with its `currency`. The catalogue, row editor, import preview, missing-price
-filter and profitability resolver use the same existing effective-price rule.
-Listing references never become purchase prices. Import previews include the
-current price even when it comes from retained transaction history.
+filter and profitability resolver all read the open
+`procurement.manual_product_costs` entry (`valid_to IS NULL`); products without
+one have no price and profitability falls back to 40 CNY. Listing references
+and retained `miaoshou.purchase_prices` history never become purchase prices.
 
 - `GET/POST /v2/reporting/purchase-prices` maintain the price and its history.
 - `POST /v2/reporting/purchase-prices/import` parses and imports prices in one request.
 - `GET /v2/commerce/channel-products?missing_purchase_cost=true` selects products
   without a price; its count header uses the identical rule.
-- `purchase_unit_cost` on the legacy product response is a deprecated transport
-  reference. Current clients consume only `unit_cost`.
 - Previously distributed clients retain hidden `/v2/reporting/manual-costs`
   aliases and the deprecated `missing_manual_cost` query alias. They call the
   same handlers, authorization and lock, not a separate price implementation.
@@ -1488,7 +1488,7 @@ current price even when it comes from retained transaction history.
 返回 `rangeLabel` 和 `rows`。首行为所列店铺汇总（`shopPk=null`），随后为已授权且别名以
 3 至 8 店店号开头的 TikTok 店铺。别名为空时使用账号名称。`current` 为期间指标，`days` 按日期排列。
 金额为人民币十进制字符串。已确认结算沿用留档成本和汇率，已确认回收的货本为零。
-其余订单优先采用可核实的成本。采购单价先查有效维护价，再查同店同 SPU 已核实的成交价。仍缺价的出单件数以
+其余订单优先采用可核实的成本。采购单价只取有效维护价，历史成交价不再参与定价。仍缺价的出单件数以
 `defaultPurchaseUnitCost`（默认 40 元/件）估算。采购成本按已付款订单计算。总成本另含取消全损货本
 和广告成本，净利与广告保本 ROI 使用该成本口径。
 无解的比率为 null。

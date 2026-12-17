@@ -14,6 +14,7 @@ from sqlalchemy import inspect, text
 RETIRED_JOBS = (
     "miaoshou.common_collect_box",
     "miaoshou.sync_source_cost_to_master",
+    "miaoshou.purchase_price_clean",
 )
 RETIRED_COLUMNS = {
     "source_unit_cost", "source_min_unit_cost", "source_max_unit_cost",
@@ -57,7 +58,7 @@ def test_retired_collection_jobs_absent_from_management_list(api_client, readwri
     assert response.status_code == 200, response.text
     names = {job["job_name"] for job in response.json()["jobs"]}
     assert names.isdisjoint(RETIRED_JOBS)
-    assert len(names) == 18
+    assert len(names) == 17
 
 
 @pytest.mark.parametrize("job_name", RETIRED_JOBS)
@@ -87,7 +88,7 @@ def test_product_queries_do_not_read_listing_prices():
         assert "procurement_products" not in query
         assert all(column not in query for column in RETIRED_COLUMNS)
         assert "manual_product_costs" in query
-        assert "miaoshou.purchase_prices" in query
+        assert "miaoshou.purchase_prices" not in query
 
 
 def test_procurement_model_has_no_listing_price():

@@ -126,11 +126,11 @@ SHA-256 hashes only; the plaintext is shown ONCE on creation via
 ## 5. **CRITICAL: Cost & profit semantics**
 
 Profit calculations consume one effective **purchase price** per SPU.
-Use the shared resolver in ``tts_erp_v2.reporting.purchase_cost``. Existing
-maintained prices retain their effective values; verified historical purchase
-transactions fill products without a maintained entry. Public listing prices
-are references and never purchase prices. Historical storage/provenance names
-are compatibility details, not additional business price fields.
+Use the shared resolver in ``tts_erp_v2.reporting.purchase_cost``. The open
+entry in ``procurement.manual_product_costs`` (``valid_to IS NULL``) is the
+only price source; products without one fall back to the 40 CNY default.
+Retained ``miaoshou.purchase_prices`` rows are history only. Public listing
+prices are references and never purchase prices.
 
 SPUs without a purchase price appear in ``GET /v2/reporting/missing-cost-products``.
 Prices are maintained through ``POST /v2/reporting/purchase-prices`` or the

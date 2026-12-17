@@ -66,7 +66,6 @@ EXPECTED_JOB_INTERVALS = {
     "token.refresh": 21600,
     "miaoshou.collect_box": 1800,
     "miaoshou.move_collect": 1800,
-    "miaoshou.purchase_price_clean": 3600,
     "miaoshou.packages": 1800,
     "spu.image_mirror": 1800,
     "fx.sync": 3600,
@@ -79,8 +78,8 @@ EXPECTED_JOB_INTERVALS = {
 
 
 def test_jobs_registry_has_expected_count() -> None:
-    """The registry contains 6 TikTok jobs and 12 system jobs."""
-    assert len(JOBS) == 18
+    """The registry contains 6 TikTok jobs and 11 system jobs."""
+    assert len(JOBS) == 17
 
 
 def test_legacy_threshold_alert_job_stays_unregistered() -> None:
@@ -115,12 +114,9 @@ def test_jobs_registry_tiktok_jobs_default_to_is_tiktok_true() -> None:
         assert JOBS[name].needs_token_registry is False
 
 
-def test_jobs_registry_includes_miaoshou_purchase_price_clean() -> None:
-    spec = JOBS["miaoshou.purchase_price_clean"]
-    assert spec.module_path == "tts_erp_v2.jobs.miaoshou.purchase_price_clean"
-    assert spec.entrypoint == "sync_purchase_prices"
-    assert spec.interval_seconds == 3600
-    assert spec.is_tiktok is False
+def test_jobs_registry_excludes_retired_purchase_price_clean() -> None:
+    """妙手采购价任务已退役：采购价只来自人工维护成本。"""
+    assert "miaoshou.purchase_price_clean" not in JOBS
 
 
 def test_jobs_registry_includes_miaoshou_packages() -> None:

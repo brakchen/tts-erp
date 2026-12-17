@@ -98,42 +98,21 @@ ALLOW_PROD_DESTRUCTIVE=1 bash scripts/oneoff_migrate_0045_miaoshou_package_schem
 现有 `procurement.procurement_accounts` 行、原始响应与执行历史保留，不新增数据库迁移。
 共享 SDK 店铺接口及 `_common.resolve_miaoshou_context` / `ensure_procurement_account`
 仍保留，其他妙手任务可自行创建或复用许可级采购账号，无需先运行店铺目录任务。
-采购价维护、文件导入、历史成交价解析及盈利计算不受影响。
+采购价维护、文件导入及盈利计算不受影响（采购价只取人工维护成本）。
 
-## 7. 采购价同步
+## 7. 采购价同步（已退役）
 
-2026-11-26 曾停用 `miaoshou.purchase_price_clean`，2026-12-05 按产品决定恢复注册，
-每小时执行，启动补跑和操作员手动触发同时恢复。人工成本仍可通过
+`miaoshou.purchase_price_clean` 已退役：从调度注册、任务实现和测试中移除，
+认证调用触发或重新启用返回 404。采购价唯一来源是
 [采购价维护页面](../../prd/pages/manual-costs.md)和 `POST /v2/reporting/purchase-prices`
-维护，并在成本解析时优先于同步价格。
+写入的 `procurement.manual_product_costs`（`valid_to IS NULL` 为当前有效）。
+`miaoshou.purchase_prices`、`reporting.profit_forecast_purchase_versions` 和
+`miaoshou.purchase_order_raw_records` 仅保留历史数据，不再参与任何定价，
+本次不删除历史数据、不新增数据库迁移。
 
-任务每小时使用现有妙手开放平台应用凭据调用采购记录列表。
-应用需具备「包裹 → 采购记录 → 采购记录列表」权限。凭据由 `token_service` 加载，
-配置入口与妙手包裹同步相同。
-
-- 分页使用 `purchaseOrderStatus=finished`，在一次同步内固定查询截止时间。
-  按 `gmtPurchaseOrderStart` 的日期将全历史递归拆成最多 10 页的小窗口；
-  单日超过该阈值时仍完整翻页。相邻窗口使用不重叠的完整日历日，按响应内容指纹
-  去重，保留同一采购单号下不同的记录。校验每个窗口的 `data.total`（生产接口可能
-  返回十进制字符串）、每页记录数和日期范围，并核对叶窗口总数之和与全范围总数。
-  总数变化时重抓该窗口，仍不稳定就继续拆窗；不能跳过校验或写入不完整的结果。
-  若上游忽略日期筛选，任务直接失败，避免错误价格入库。
-- TLS EOF 和 Broken pipe 使用现有的有限次数退避重试。生产 Sync Worker 的
-  APScheduler 线程池最多并行运行 2 个任务子进程；任务自身仍禁止重叠。
-  2026-11-24 生产只读探针确认 `gmtRangeFrom` 和 `gmtRangeTo` 忽略时分秒，
-  起止日期均按整天包含。请求 11 月 1 日 12:00–13:00 仍返回当天 01:30–13:50
-  的全部 10 条；此前只看全历史、11 月和最近 1 分钟的单页探针不足以识别此行为。
-- 对采购平台为 `1688` 或 `1688妙手` 的记录，要求实付金额、采购行单价和数量均为正，
-  并且单内货源标题唯一、有效关联指向同一个 TikTok SPU。同一货源的多个规格按
-  `Σ(sourceUnitPrice×sourceQuantity)/Σ(sourceQuantity)` 算出 CNY 单位成本。
-- 用 TikTok 订单号和 SPU 在同应用已同步的包裹中确定妙手店铺 ID，再匹配 ERP 店铺。
-  多商品单、跨店、无法匹配、同时间不同价等情况写入 `miaoshou.sync_issues`。
-  如果更新的采购记录无法确认价格，保留该店铺和 SPU 的已有价格。
-- 原始采购记录写入 `miaoshou.purchase_order_raw_records`，结果写入
-  `miaoshou.purchase_prices`。开放平台凭据接管有同等或更新证据的历史价格行，
-  历史采购原文仍保留在原凭据名下。采购价同步独立于人工成本。
-  已匹配店铺和 SPU、币种为 CNY 且单价为正的最新成交价进入成本解析链，
-  人工成本仍优先。
+此前任务每小时用现有妙手开放平台应用凭据调用采购记录列表；应用需具备
+「包裹 → 采购记录 → 采购记录列表」权限，凭据由 `token_service` 加载，
+配置入口与妙手包裹同步相同。停止的原因与下列接口核验记录保存备查。
 
 ### 7.1 开放 API 采购价核验
 
@@ -157,7 +136,7 @@ ALLOW_PROD_DESTRUCTIVE=1 bash scripts/oneoff_migrate_0045_miaoshou_package_schem
   关联包裹的情况，因此不能仅按采购单号去重或以正金额推断成交。
 - 对 857 张历史采购单复核，853 张货源组数与 SPU 数相等，用货源标题在单内分组的结果
   与存档中的 `sourceItemId` 分组一致，其中 97 张含多个 SPU。这个核对覆盖历史样本，
-  官方接口仍缺少货源行到 TikTok 商品行的直接关联键，当前按 §7 的条件产出价格。
+  官方接口仍缺少货源行到 TikTok 商品行的直接关联键。
 
 ## 8. 测试
 

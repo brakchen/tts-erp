@@ -3022,9 +3022,10 @@ def test_spu_roi_manual_cost_source(api_client, readonly_key, db_engine):
     assert item["net_profit"] == cny4_from_usd("26.8925")
 
 
-def test_spu_roi_uses_verified_miaoshou_purchase_price(
+def test_spu_roi_ignores_retained_miaoshou_purchase_price(
     api_client, readonly_key, db_engine
 ):
+    """妙手历史成交价已从业务逻辑剥离：无人工成本时回退 DEFAULT_K1。"""
     spu_id = "TEST_ROI_PURCHASE_COST"
     with Session(db_engine) as sess:
         shop_pk = _seed_shop(sess, "TEST_ROI_PURCHASE_SELLER")
@@ -3069,16 +3070,16 @@ def test_spu_roi_uses_verified_miaoshou_purchase_price(
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
-    assert item["cost_source"] == "PURCHASE_PRICE"
-    assert Decimal(item["unit_cost_used"]) == Decimal("27.25")
+    assert item["cost_source"] == "DEFAULT_K1", item
+    assert Decimal(item["unit_cost_used"]) == K1_CNY
     catalogue = api_client.get(
         "/v2/commerce/channel-products",
         headers={"Authorization": f"Bearer {readonly_key}"},
         params={"shop_pk": shop_pk, "q": spu_id},
     )
     assert catalogue.status_code == 200, catalogue.text
-    assert Decimal(catalogue.json()[0]["purchase_unit_cost"]) == Decimal("27.25")
-    assert Decimal(catalogue.json()[0]["unit_cost"]) == Decimal("27.25")
+    assert catalogue.json()[0]["unit_cost"] is None
+    assert "purchase_unit_cost" not in catalogue.json()[0]
 
 
 def test_spu_roi_unpaid_order_refund_defensive_unattributed(

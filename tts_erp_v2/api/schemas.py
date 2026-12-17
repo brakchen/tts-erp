@@ -62,11 +62,6 @@ class ChannelProductOut(BaseModel):
     unit_cost: Decimal | None = None
     currency: str | None = None
     cost_method: str | None = None
-    purchase_unit_cost: Decimal | None = Field(
-        default=None,
-        deprecated=True,
-        description="Legacy reference; use unit_cost for the effective purchase price.",
-    )
     image_url: str | None = None
     main_image_url: str | None = None
 

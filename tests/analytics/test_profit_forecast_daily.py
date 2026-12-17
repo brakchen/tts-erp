@@ -9,13 +9,11 @@ from hashlib import sha256
 from uuid import UUID
 
 import pytest
-from cryptography.fernet import Fernet
 from sqlalchemy import select
 
 from tests._job_invocation import authorize_test_shop
 from tests.analytics.test_forecast_settlement import _tx
 from tts_erp_v2.analytics.forecast_audit.daily import JOBS, run_daily
-from tts_erp_v2.analytics.forecast_audit.pricing import load_prices
 from tts_erp_v2.analytics.forecast_audit.review import review_run
 from tts_erp_v2.analytics.forecast_audit.serving import NUM, STAGES, STATES
 from tts_erp_v2.analytics.forecast_audit.settlement import sync_outcomes
@@ -28,13 +26,8 @@ from tts_erp_v2.db.models.commerce import (
 )
 from tts_erp_v2.db.models.fx import ExchangeRate, ExchangeRateSnapshot
 from tts_erp_v2.db.models.integration import RawRecord, SyncJob
-from tts_erp_v2.db.models.miaoshou import MiaoshouPurchasePrice
 from tts_erp_v2.db.models.procurement import ManualProductCost
-from tts_erp_v2.db.models.profit_forecast import (
-    ProfitForecastPurchaseVersion,
-    ProfitForecastRun,
-)
-from tts_erp_v2.proxy.token_service import upsert_credentials
+from tts_erp_v2.db.models.profit_forecast import ProfitForecastRun
 
 CUT = datetime(2099, 10, 9, 17, tzinfo=UTC)
 HOUR = timedelta(hours=1)
@@ -547,68 +540,6 @@ def test_weak_coverage_and_new_shop(db_session, setup):
     assert report["totals"]["signed"]["unbilled_full_loss_rate"] == Decimal("0.1")
     assert {o["selected_model"] for o in report["orders"]} == {"status_mid", "v14"}
 
-
-def test_purchase_price_repeats_and_replacements_preserve_close(
-    db_session, setup, monkeypatch
-):
-    monkeypatch.setenv("TTS_ERP_FERNET_KEY", Fernet.generate_key().decode())
-    credential = upsert_credentials(
-        db_session,
-        provider="miaoshou",
-        external_account_id="TEST_PF_PURCHASE_APP",
-        plaintext_access_token="TEST_KEY",
-        plaintext_refresh_token="TEST_REFRESH",
-    )
-    shop, _, _ = setup
-    product = _add(
-        db_session, ChannelProduct(shop_pk=shop.id, spu_id="TEST_PF_PURCHASE")
-    )
-    price = _add(
-        db_session,
-        MiaoshouPurchasePrice(
-            shop_pk=shop.id,
-            spu_id=product.spu_id,
-            credential_id=credential.id,
-            miaoshou_shop_id="TEST_PF",
-            unit_cost=18,
-            source_purchase_order_sn="TEST_SN",
-            source_item_id="TEST_ITEM",
-            source_purchase_at=CUT - 2 * HOUR,
-            synced_at=CUT - HOUR,
-            resolution_status="matched_shop",
-            evidence={},
-        ),
-    )
-
-    def cost(stamp):
-        return load_prices(db_session, [shop.id], stamp).cost(shop.id, product.id)[:2]
-
-    price.synced_at = CUT + HOUR
-    db_session.flush()
-    assert cost(CUT) == (18, "purchase")
-    price.unit_cost = 29
-    price.source_purchase_at = CUT - HOUR
-    price.synced_at = CUT + 2 * HOUR
-    db_session.flush()
-    assert cost(CUT + 2 * HOUR) == (18, "purchase")
-    assert cost(CUT + 3 * HOUR) == (29, "purchase")
-    price.resolution_status = "unmatched_database_shop"
-    price.synced_at = CUT + 4 * HOUR
-    db_session.flush()
-    assert cost(CUT + 5 * HOUR)[1] != "purchase"
-    assert cost(CUT) == (18, "purchase")
-    assert (
-        len(
-            list(
-                db_session.scalars(
-                    select(ProfitForecastPurchaseVersion).where(
-                        ProfitForecastPurchaseVersion.purchase_pk == price.id
-                    )
-                )
-            )
-        )
-        == 3
-    )
 
 
 def test_later_incomplete_finance_blocks_older_success(db_session, setup):
