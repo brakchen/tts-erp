@@ -60,6 +60,94 @@ def _revision(session, table, key, shop, external, payload, observed, *, seed=Fa
     ), last
 
 
+_IDENTITY_AMOUNT_FIELDS = (
+    "settlement_amount",
+    "revenue_amount",
+    "fee_amount",
+    "adjustment_amount",
+    "net_sales_amount",
+    "shipping_cost_amount",
+)
+
+
+def _statement_identity(raw):
+    return {
+        "statement_time": _time(raw.get("statement_time")),
+        "currency": raw.get("currency"),
+        **{field: _amount(raw.get(field)) for field in _IDENTITY_AMOUNT_FIELDS},
+    }
+
+
+def statement_alias(session, shop, raw, tx=None) -> str | None:
+    """Return the stored statement id when upstream lists one settlement twice.
+
+    TikTok can list the same settlement under two statement ids (for example
+    a re-issued paid statement). Same shop, statement time, currency, money
+    split and a compatible payment reference is the same settlement, and its
+    payload belongs to the statement already on file.
+    """
+    try:
+        identity = _statement_identity(raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if (
+        identity["statement_time"] is None
+        or identity["currency"] is None
+        or identity["settlement_amount"] is None
+    ):
+        return None
+    payment = str(raw["payment_id"]) if raw.get("payment_id") else None
+    rows = session.execute(
+        text("""WITH latest AS (
+        SELECT DISTINCT ON (external_statement_id) id,external_statement_id,statement_time,
+               currency,settlement_amount,revenue_amount,fee_amount,adjustment_amount,
+               net_sales_amount,shipping_cost_amount,external_payout_id
+        FROM finance_next.settlement_statements
+        WHERE shop_pk=:shop
+        ORDER BY external_statement_id,revision DESC
+    )
+    SELECT id,external_statement_id,external_payout_id FROM latest
+    WHERE statement_time=:statement_time AND currency=:currency
+      AND settlement_amount IS NOT DISTINCT FROM :settlement_amount
+      AND revenue_amount IS NOT DISTINCT FROM :revenue_amount
+      AND fee_amount IS NOT DISTINCT FROM :fee_amount
+      AND adjustment_amount IS NOT DISTINCT FROM :adjustment_amount
+      AND net_sales_amount IS NOT DISTINCT FROM :net_sales_amount
+      AND shipping_cost_amount IS NOT DISTINCT FROM :shipping_cost_amount
+    ORDER BY external_statement_id"""),
+        {"shop": shop, **identity},
+    ).all()
+    for row in rows:
+        if row.external_payout_id and payment and row.external_payout_id != payment:
+            continue
+        if tx:
+            prior = set(
+                session.execute(
+                    text("""SELECT external_transaction_id
+                    FROM finance_next.settlement_transactions
+                    WHERE statement_version_id=:id"""),
+                    {"id": row.id},
+                ).scalars()
+            )
+            if prior and prior != set(tx):
+                continue
+        return row.external_statement_id
+    return None
+
+
+def canonical_statement_id(session, shop, raw, tx=None) -> str:
+    """Return the statement id this payload is published under."""
+    ext = str(raw.get("id") or raw["statement_id"])
+    known = session.scalar(
+        text("""SELECT 1 FROM finance_next.settlement_statements
+        WHERE shop_pk=:shop AND external_statement_id=:ext LIMIT 1"""),
+        {"shop": shop, "ext": ext},
+    )
+    if known:
+        return ext
+    return statement_alias(session, shop, raw, tx) or ext
+
+
 def payout(session, shop, raw, raw_id, observed, *, seed=False):
     external = str(raw.get("payment_id") or raw["id"])
     data, _ = _revision(
@@ -111,13 +199,21 @@ def statement(
         key = source._parse_transaction(row)["external_transaction_id"]
         if tx.setdefault(key, row) != row:
             raise ValueError("conflicting duplicate transaction")
+    canonical = canonical_statement_id(session, shop, raw, tx)
+    # The digest carries the canonical id only: one settlement may be listed
+    # under a second id, and alternating payloads must not add a revision per
+    # tick. A payload already stored under its own id keeps its old digest.
+    content = {
+        key: value for key, value in raw.items() if key not in ("id", "statement_id")
+    }
+    content["id"] = canonical
     data, last = _revision(
         session,
         "settlement_statements",
         "external_statement_id",
         shop,
-        ext,
-        [raw, tx, raw_ids is None],
+        canonical,
+        [content, tx, raw_ids is None],
         observed,
         seed=raw_ids is not None,
     )
@@ -132,6 +228,10 @@ def statement(
             )
         )
         if prior.difference(tx):
+            if canonical != ext and not tx:
+                # A detail-less duplicate repeats the header only; keep the
+                # stored transactions instead of deferring a broken snapshot.
+                return
             raise ValueError("incomplete statement refresh")
     currency = raw.get("currency")
     period = raw.get("period") or {}
