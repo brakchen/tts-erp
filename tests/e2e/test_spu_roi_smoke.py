@@ -25,11 +25,11 @@ def test_spu_roi_main_table_shape() -> None:
         assert {"spu_pk", "spu_id", "title"} <= set(item), item
 
 
-def test_shift_click_selects_range_and_exports_xlsx(renderer) -> None:
+def open_canned_spu_page(renderer, count: int = 4):
     rows = [{
         "spu_pk": str(index), "spu_id": f"TEST_E2E_{index}", "title": f"TEST E2E 商品 {index}",
         "status": "ACTIVATE", "main_image_url": None, "hasActivity": True, "isFocused": False, "shopPk": "1",
-    } for index in range(1, 5)]
+    } for index in range(1, count + 1)]
 
     def canned_data(route) -> None:
         path = urlsplit(route.request.url).path
@@ -55,10 +55,15 @@ def test_shift_click_selects_range_and_exports_xlsx(renderer) -> None:
     page = renderer.open("/v2/pages/spu-roi?scope=all")
     page.route("**/*", canned_data)
     page.reload(wait_until="domcontentloaded")
-    page.get_by_role("checkbox", name="导出选择 TEST_E2E_1").wait_for()
-    boxes = page.locator("tbody .erp-profit-pick label")
+    page.get_by_role("checkbox", name="导出选择 TEST_E2E_1", exact=True).wait_for()
+    return page
+
+
+def test_shift_click_selects_range_and_exports_xlsx(renderer) -> None:
+    page = open_canned_spu_page(renderer)
+    boxes = page.locator("#rows [role=gridcell].erp-profit-pick label")
     boxes.nth(1).click()
-    page.locator("tbody tr").nth(3).click(modifiers=["Shift"])
+    page.locator("#rows [data-field=spu_id]").filter(has_text="TEST_E2E_4").click(modifiers=["Shift"])
     export = page.get_by_role("button", name="导出已选的 3 个产品 ID")
     export.wait_for()
     for index in (2, 3, 4):
@@ -81,4 +86,22 @@ def test_shift_click_selects_range_and_exports_xlsx(renderer) -> None:
     page.get_by_role("button", name="导出已选的 3 个产品 ID").wait_for()
     boxes.nth(2).click()
     page.get_by_role("button", name="导出已选的 2 个产品 ID").wait_for()
+    renderer.assert_read_only()
+
+
+def test_virtualized_rows_mount_only_visible_items_and_scroll(renderer) -> None:
+    page = open_canned_spu_page(renderer, count=200)
+    assert page.get_by_role("row").count() < 60
+    boxes = page.locator("#rows [role=gridcell].erp-profit-pick label")
+    boxes.nth(1).click()
+    page.locator("#rows .erp-table-content").evaluate("el => el.scrollTop = 10000")
+    target = page.get_by_role("checkbox", name="导出选择 TEST_E2E_100", exact=True)
+    target.wait_for()
+    assert page.get_by_role("row").count() < 60
+    page.locator("#rows [data-field=spu_id]").filter(has_text="TEST_E2E_100").click(modifiers=["Shift"])
+    page.get_by_role("button", name="导出已选的 99 个产品 ID").wait_for()
+    page.locator("#rows .erp-table-content").evaluate("el => el.scrollTop = 0")
+    first = page.get_by_role("checkbox", name="导出选择 TEST_E2E_1", exact=True)
+    first.wait_for()
+    assert not first.is_checked()
     renderer.assert_read_only()

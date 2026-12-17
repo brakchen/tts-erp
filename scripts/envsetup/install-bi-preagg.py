@@ -26,6 +26,9 @@ from pathlib import Path
 UNIT_NAMES = ("tts-erp-bi-preagg.service", "tts-erp-bi-preagg.timer")
 TEMPLATE_DIR = Path(__file__).resolve().parents[1] / "systemd"
 MODULE_RELATIVE = "tts_erp_v2/analytics/bi_preagg.py"
+# bi_preagg 拆成包后（tts_erp_v2/analytics/bi_preagg/__init__.py + __main__.py），
+# 同一路径不再是文件；两种形态都要认，否则生产机 --check/--install 会误报缺模块。
+MODULE_PACKAGE_RELATIVE = "tts_erp_v2/analytics/bi_preagg/__init__.py"
 
 
 class InstallError(ValueError):
@@ -66,7 +69,7 @@ def check_files(repo, env_file, service_user, python=None):
         user = pwd.getpwnam(service_user)
     except KeyError:
         raise InstallError("SERVICE_USER_NOT_FOUND") from None
-    if not (repo / MODULE_RELATIVE).is_file():
+    if not ((repo / MODULE_RELATIVE).is_file() or (repo / MODULE_PACKAGE_RELATIVE).is_file()):
         raise InstallError("PREAGG_MODULE_MISSING")
     if not python.is_file() or not os.access(python, os.X_OK):
         raise InstallError("PYTHON_EXECUTABLE_MISSING")
