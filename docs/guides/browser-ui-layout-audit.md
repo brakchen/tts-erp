@@ -68,7 +68,7 @@ NODE_PATH="${NODE_PATH:?请指定本地探针依赖目录}" \
 探针是 mock 驱动、不进 CI；下面两类回归已改由 live e2e 把守，
 跑法 `bash scripts/test_isolated.sh e2e`：
 
-- **多视口横向溢出**：`tests/e2e/test_ui_render_smoke.py`，`tests/render_support.py::PAGE_SLUGS` 的 11 页在 1440、
+- **多视口横向溢出**：`tests/e2e/test_ui_render_smoke.py`，`tests/render_support.py::PAGE_SLUGS` 的 10 页在 1440、
   广告日明细另在 1280/1366/1536/1920/2560 断言 `scrollWidth` 不超视口；
 - **字体栈一致性**：同文件，断言每页含文字元素的 computed `font-family`
   只能来自 `tokens.css` 的 `--sans/--mono/--serif`。

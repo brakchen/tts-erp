@@ -398,21 +398,6 @@ def alibaba_refunds_page(request: Request) -> HTMLResponse:
   return frontend_pages.render_frontend_page(request, "alibaba-refunds")
 
 
-# ── enum-map 管理页面 ─────────────────────────────────────────────────
-
-
-@router.get("/enum-map", response_class=RedirectResponse)
-def enum_map_page(request: Request) -> RedirectResponse:
-  """Retired editor; destination page permission is enforced by the auth layer."""
-  require_role_at_least(request, "readwrite")
-  root_path = request.scope.get("root_path", "").rstrip("/")
-  return RedirectResponse(
-      f"{root_path}/v2/pages/runtime-configs?configKey=ui.enum_map.v1",
-      status_code=303,
-      headers={"Cache-Control": "private, no-store"},
-  )
-
-
 @router.get("/runtime-configs", response_class=HTMLResponse)
 def runtime_configs_page(request: Request = _DIRECT_RENDER_REQUEST) -> HTMLResponse:
   """Versioned runtime configuration and encrypted secret-reference console."""

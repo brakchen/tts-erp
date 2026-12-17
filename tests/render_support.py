@@ -24,7 +24,6 @@ PAGE_SLUGS = [
     "ad-daily",
     "manual-costs",
     "shops",
-    "enum-map",
     "runtime-configs",
     "sync-jobs",
     "users",

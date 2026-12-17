@@ -434,12 +434,9 @@ The key requires its fixed Schema, rejects duplicate `(enumType, enumValue)` pai
 and treats all text literally, including `secret://` strings. All mutation and
 restore/rollback paths retain these checks. No legacy table fallback or dual writes.
 
-| Enum compatibility endpoint | Role | Contract |
+| Enum mapping endpoint | Role | Contract |
 | --- | --- | --- |
 | `GET /v2/config/enum-map` | readonly | Only the published enum payload projected as `{enumType:{enumValue:labelZh}}`; missing/unpublished/invalid state returns 503. Explicit retirement or valid empty entries returns `{}`. |
-| `GET /v2/config/enum-map/list` | readonly | Retired management endpoint, returns 410 under its existing read authorization. |
-| `PUT /v2/config/enum-map`, `DELETE /v2/config/enum-map/{id}` | readwrite | Retired writers, return 410 after authorization and cookie CSRF checks. No legacy writes or implicit publication. |
-| `GET /v2/pages/enum-map` | readwrite + page:runtime-configs | 303 to `/v2/pages/runtime-configs?configKey=ui.enum_map.v1`, preserving deployment prefix. Old page grants do not imply destination access. |
 
 Versioned JSON configuration with draft/publish/rollback and encrypted
 `secret://` references. Full lifecycle contract:
