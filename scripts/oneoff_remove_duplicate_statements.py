@@ -109,10 +109,13 @@ def _run() -> None:
             FROM finance_next.settlement_statements
             ORDER BY shop_pk, external_statement_id, revision DESC
         ), counted AS (
-            SELECT l.*, count(t.id) AS tx_rows
+            SELECT l.*, x.tx_rows
             FROM latest l
-            LEFT JOIN finance_next.settlement_transactions t ON t.statement_version_id = l.id
-            GROUP BY l.id
+            LEFT JOIN LATERAL (
+                SELECT count(*) AS tx_rows
+                FROM finance_next.settlement_transactions t
+                WHERE t.statement_version_id = l.id
+            ) x ON true
         ), ranked AS (
             SELECT c.id, c.shop_pk, c.external_statement_id, c.statement_time, c.currency,
                    c.settlement_amount, c.revenue_amount, c.fee_amount, c.adjustment_amount,
