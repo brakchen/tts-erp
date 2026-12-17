@@ -69,7 +69,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.fc-scope strong {
+.fc .fc-scope strong {
   display: inline;
   margin: 0;
   font-size: inherit;
