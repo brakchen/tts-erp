@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -24,7 +23,6 @@ from tts_erp_v2.runtime_config.repository import (
     secret_is_referenced_by_active_config,
     upsert_secret,
 )
-
 
 from ._models import RuntimeSecretUpsert
 from ._router import router

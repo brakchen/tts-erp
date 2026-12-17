@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request
@@ -29,9 +28,7 @@ from tts_erp_v2.runtime_config.validation import (
     ConfigValidationError,
 )
 
-
 from ._router import router
-
 
 # ── GET /v2/config/enum-map — 一次性返回全量 ──────────────────────
 

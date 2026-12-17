@@ -42,86 +42,81 @@ severity 阈值解耦：severity 可能用更短阈值判红灯（如广告消�
 
 from __future__ import annotations
 
-
-from ._dashboard import (
-    BaseModel as BaseModel,
-    CONTROL_DISABLED as CONTROL_DISABLED,
-    ChannelAccount as ChannelAccount,
-    DEFAULT_THRESHOLDS as DEFAULT_THRESHOLDS,
-    Depends as Depends,
-    JOBS as JOBS,
-    LatestRunOut as LatestRunOut,
-    NON_PRODUCTION_SHOP_PREFIXES as NON_PRODUCTION_SHOP_PREFIXES,
-    Request as Request,
-    Session as Session,
-    SessionDep as SessionDep,
-    StatusLightThresholds as StatusLightThresholds,
-    SyncJob as SyncJob,
-    SyncJobDefinitionOut as SyncJobDefinitionOut,
-    SyncJobShopOut as SyncJobShopOut,
-    SyncJobStatusOut as SyncJobStatusOut,
-    SyncJobsOut as SyncJobsOut,
-    SyncStatusOut as SyncStatusOut,
-    UTC as UTC,
-    _as_utc as _as_utc,
-    _build_status as _build_status,
-    _latest_sync_jobs as _latest_sync_jobs,
-    _list_tiktok_shops as _list_tiktok_shops,
-    _require_readwrite as _require_readwrite,
-    authorized_shop_clause as authorized_shop_clause,
-    computed_field as computed_field,
-    datetime as datetime,
-    distinct_on as distinct_on,
-    get_job_control_values as get_job_control_values,
-    load_status_light_thresholds as load_status_light_thresholds,
-    require_role_at_least as require_role_at_least,
-    select as select,
-    sync_jobs as sync_jobs,
-    sync_status as sync_status,
-    text as text,
-    timedelta as timedelta,
-)
-from ._freshness import (
-    AdCampaign as AdCampaign,
-    AdDaily as AdDaily,
-    AdSyncRun as AdSyncRun,
-    FreshnessOverviewOut as FreshnessOverviewOut,
-    FreshnessSourceOut as FreshnessSourceOut,
-    HTTPException as HTTPException,
-    Query as Query,
-    ShopFreshnessOut as ShopFreshnessOut,
-    ShopSummaryOut as ShopSummaryOut,
-    SyncCursor as SyncCursor,
-    SyncFreshnessOut as SyncFreshnessOut,
-    _AD_SPEND_STALE_AFTER as _AD_SPEND_STALE_AFTER,
-    _AD_STATUS_STALE_AFTER as _AD_STATUS_STALE_AFTER,
-    _AFTER_SALES_STALE_AFTER as _AFTER_SALES_STALE_AFTER,
-    _JOB_LOOKBACK as _JOB_LOOKBACK,
-    _STALE_THRESHOLD as _STALE_THRESHOLD,
-    _ad_overviews as _ad_overviews,
-    _ad_summary as _ad_summary,
-    _ads_source as _ads_source,
-    _ads_synced_at as _ads_synced_at,
-    _cursor_updated_at as _cursor_updated_at,
-    _failed_after as _failed_after,
-    _freshness_severity as _freshness_severity,
-    _is_stale_48h as _is_stale_48h,
-    _job_synced_at as _job_synced_at,
-    _latest_attributed_job as _latest_attributed_job,
-    _latest_completed_ad_run as _latest_completed_ad_run,
-    _latest_job_run as _latest_job_run,
-    _latest_miaoshou as _latest_miaoshou,
-    _miaoshou_source as _miaoshou_source,
-    _overview_job_source as _overview_job_source,
-    _shop_job_source as _shop_job_source,
-    _source as _source,
-    func as func,
-    require_authorized_shop as require_authorized_shop,
-    sync_freshness as sync_freshness,
-    sync_freshness_overview as sync_freshness_overview,
-)
+from ._dashboard import CONTROL_DISABLED as CONTROL_DISABLED
+from ._dashboard import DEFAULT_THRESHOLDS as DEFAULT_THRESHOLDS
+from ._dashboard import JOBS as JOBS
+from ._dashboard import NON_PRODUCTION_SHOP_PREFIXES as NON_PRODUCTION_SHOP_PREFIXES
+from ._dashboard import UTC as UTC
+from ._dashboard import BaseModel as BaseModel
+from ._dashboard import ChannelAccount as ChannelAccount
+from ._dashboard import Depends as Depends
+from ._dashboard import LatestRunOut as LatestRunOut
+from ._dashboard import Request as Request
+from ._dashboard import Session as Session
+from ._dashboard import SessionDep as SessionDep
+from ._dashboard import StatusLightThresholds as StatusLightThresholds
+from ._dashboard import SyncJob as SyncJob
+from ._dashboard import SyncJobDefinitionOut as SyncJobDefinitionOut
+from ._dashboard import SyncJobShopOut as SyncJobShopOut
+from ._dashboard import SyncJobsOut as SyncJobsOut
+from ._dashboard import SyncJobStatusOut as SyncJobStatusOut
+from ._dashboard import SyncStatusOut as SyncStatusOut
+from ._dashboard import _as_utc as _as_utc
+from ._dashboard import _build_status as _build_status
+from ._dashboard import _latest_sync_jobs as _latest_sync_jobs
+from ._dashboard import _list_tiktok_shops as _list_tiktok_shops
+from ._dashboard import _require_readwrite as _require_readwrite
+from ._dashboard import authorized_shop_clause as authorized_shop_clause
+from ._dashboard import computed_field as computed_field
+from ._dashboard import datetime as datetime
+from ._dashboard import distinct_on as distinct_on
+from ._dashboard import get_job_control_values as get_job_control_values
+from ._dashboard import load_status_light_thresholds as load_status_light_thresholds
+from ._dashboard import require_role_at_least as require_role_at_least
+from ._dashboard import select as select
+from ._dashboard import sync_jobs as sync_jobs
+from ._dashboard import sync_status as sync_status
+from ._dashboard import text as text
+from ._dashboard import timedelta as timedelta
+from ._freshness import _AD_SPEND_STALE_AFTER as _AD_SPEND_STALE_AFTER
+from ._freshness import _AD_STATUS_STALE_AFTER as _AD_STATUS_STALE_AFTER
+from ._freshness import _AFTER_SALES_STALE_AFTER as _AFTER_SALES_STALE_AFTER
+from ._freshness import _JOB_LOOKBACK as _JOB_LOOKBACK
+from ._freshness import _STALE_THRESHOLD as _STALE_THRESHOLD
+from ._freshness import AdCampaign as AdCampaign
+from ._freshness import AdDaily as AdDaily
+from ._freshness import AdSyncRun as AdSyncRun
+from ._freshness import FreshnessOverviewOut as FreshnessOverviewOut
+from ._freshness import FreshnessSourceOut as FreshnessSourceOut
+from ._freshness import HTTPException as HTTPException
+from ._freshness import Query as Query
+from ._freshness import ShopFreshnessOut as ShopFreshnessOut
+from ._freshness import ShopSummaryOut as ShopSummaryOut
+from ._freshness import SyncCursor as SyncCursor
+from ._freshness import SyncFreshnessOut as SyncFreshnessOut
+from ._freshness import _ad_overviews as _ad_overviews
+from ._freshness import _ad_summary as _ad_summary
+from ._freshness import _ads_source as _ads_source
+from ._freshness import _ads_synced_at as _ads_synced_at
+from ._freshness import _cursor_updated_at as _cursor_updated_at
+from ._freshness import _failed_after as _failed_after
+from ._freshness import _freshness_severity as _freshness_severity
+from ._freshness import _is_stale_48h as _is_stale_48h
+from ._freshness import _job_synced_at as _job_synced_at
+from ._freshness import _latest_attributed_job as _latest_attributed_job
+from ._freshness import _latest_completed_ad_run as _latest_completed_ad_run
+from ._freshness import _latest_job_run as _latest_job_run
+from ._freshness import _latest_miaoshou as _latest_miaoshou
+from ._freshness import _miaoshou_source as _miaoshou_source
+from ._freshness import _overview_job_source as _overview_job_source
+from ._freshness import _shop_job_source as _shop_job_source
+from ._freshness import _source as _source
+from ._freshness import func as func
+from ._freshness import require_authorized_shop as require_authorized_shop
+from ._freshness import sync_freshness as sync_freshness
+from ._freshness import sync_freshness_overview as sync_freshness_overview
+from ._router import APIRouter as APIRouter
+from ._router import annotations as annotations
 from ._router import router
-from ._router import APIRouter as APIRouter, annotations as annotations
-
 
 __all__ = ["router"]

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 import json
 import logging
 import sys
@@ -13,22 +12,18 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.api.deps import get_session
-
-
 # ═════════════════════════════════════════════════════════════════════
 # SPU 实际 ROI 看板（D6/D7/D8，2026-09-07）
 # ═════════════════════════════════════════════════════════════════════
-
 from tts_erp_v2.analytics.cockpit import router as cockpit_router  # noqa: F401 — re-export
 from tts_erp_v2.analytics.spu_roi import roi_router  # noqa: F401 — re-export
-
+from tts_erp_v2.api.deps import get_session
 
 from ._leases import _generation, _reject_stale
 from ._models import DumpRequest, _raw_body
 from ._protocol import (
-    MAX_BODY_BYTES,
     _PATH_DUMPS,
+    MAX_BODY_BYTES,
     _audit_and_error,
     _collector_metadata,
     _error_response,
@@ -42,7 +37,6 @@ from ._protocol import (
     scope_grants,
 )
 from ._router import router
-
 
 # ─── Dumps endpoint (v4 protocol only) ───────────────────────────────
 

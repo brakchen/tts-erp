@@ -3,25 +3,19 @@
 
 from __future__ import annotations
 
-
 from datetime import date, datetime
 from typing import Any, Literal
 
 from fastapi import Request
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
-
-
 # ═════════════════════════════════════════════════════════════════════
 # SPU 实际 ROI 看板（D6/D7/D8，2026-09-07）
 # ═════════════════════════════════════════════════════════════════════
-
 from tts_erp_v2.analytics.cockpit import router as cockpit_router  # noqa: F401 — re-export
 from tts_erp_v2.analytics.spu_roi import roi_router  # noqa: F401 — re-export
 
-
 from ._protocol import PROTOCOL_VERSION
-
 
 # ─── Models ───────────────────────────────────────────────────────────
 

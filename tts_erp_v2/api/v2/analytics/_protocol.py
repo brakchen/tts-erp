@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 import logging
 import re
 import sys
@@ -14,15 +13,11 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-
-
 # ═════════════════════════════════════════════════════════════════════
 # SPU 实际 ROI 看板（D6/D7/D8，2026-09-07）
 # ═════════════════════════════════════════════════════════════════════
-
 from tts_erp_v2.analytics.cockpit import router as cockpit_router  # noqa: F401 — re-export
 from tts_erp_v2.analytics.spu_roi import roi_router  # noqa: F401 — re-export
-
 
 # ─── Config ───────────────────────────────────────────────────────────
 

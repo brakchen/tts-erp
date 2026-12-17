@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 import uuid
 from typing import Any
 
@@ -11,17 +10,13 @@ from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.api.deps import get_session
-from tts_erp_v2.plugin.ads import leases
-
-
 # ═════════════════════════════════════════════════════════════════════
 # SPU 实际 ROI 看板（D6/D7/D8，2026-09-07）
 # ═════════════════════════════════════════════════════════════════════
-
 from tts_erp_v2.analytics.cockpit import router as cockpit_router  # noqa: F401 — re-export
 from tts_erp_v2.analytics.spu_roi import roi_router  # noqa: F401 — re-export
-
+from tts_erp_v2.api.deps import get_session
+from tts_erp_v2.plugin.ads import leases
 
 from ._leases import _generation, _lease_scope, _reject_stale, _today_run_error
 from ._models import LeaseRequest, TodayRunCompleteRequest, TodayRunStartRequest

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, Request
@@ -26,7 +25,6 @@ from tts_erp_v2.sync_worker.status_lights import (
     StatusLightThresholds,
     load_status_light_thresholds,
 )
-
 
 from ._router import router
 

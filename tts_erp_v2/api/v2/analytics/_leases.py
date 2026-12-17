@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 import re
 
 from fastapi import Request
@@ -11,19 +10,20 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.plugin.ads import leases
-
-
 # ═════════════════════════════════════════════════════════════════════
 # SPU 实际 ROI 看板（D6/D7/D8，2026-09-07）
 # ═════════════════════════════════════════════════════════════════════
-
 from tts_erp_v2.analytics.cockpit import router as cockpit_router  # noqa: F401 — re-export
 from tts_erp_v2.analytics.spu_roi import roi_router  # noqa: F401 — re-export
-
+from tts_erp_v2.plugin.ads import leases
 
 from ._models import ScopeIn
-from ._protocol import _audit_and_error, _collector_metadata, _key_prefix, _request_id_from_headers
+from ._protocol import (
+    _audit_and_error,
+    _collector_metadata,
+    _key_prefix,
+    _request_id_from_headers,
+)
 
 
 def _today_run_error(

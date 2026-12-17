@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 import json
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -53,7 +52,6 @@ from tts_erp_v2.runtime_config.workflow import (
     check_versions,
     review_candidate,
 )
-
 
 from ._enum_map import _enum_map_unavailable
 from ._models import (

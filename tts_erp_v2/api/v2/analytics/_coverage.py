@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 import logging
 from datetime import date
 
@@ -11,16 +10,12 @@ from fastapi import Depends, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.api.deps import get_session
-
-
 # ═════════════════════════════════════════════════════════════════════
 # SPU 实际 ROI 看板（D6/D7/D8，2026-09-07）
 # ═════════════════════════════════════════════════════════════════════
-
 from tts_erp_v2.analytics.cockpit import router as cockpit_router  # noqa: F401 — re-export
 from tts_erp_v2.analytics.spu_roi import roi_router  # noqa: F401 — re-export
-
+from tts_erp_v2.api.deps import get_session
 
 from ._protocol import (
     _KNOWN_ENDPOINTS,
@@ -34,7 +29,6 @@ from ._protocol import (
     scope_grants,
 )
 from ._router import router
-
 
 # ─── Coverage endpoint (v4) ──────────────────────────────────────────
 

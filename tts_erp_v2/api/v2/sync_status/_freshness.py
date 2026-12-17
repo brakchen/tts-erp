@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, Query
@@ -25,10 +24,8 @@ from tts_erp_v2.sync_worker.status_lights import (
     load_status_light_thresholds,
 )
 
-
 from ._dashboard import SyncJobShopOut, _as_utc, _build_status, _list_tiktok_shops
 from ._router import router
-
 
 # 按店归因的 sync_jobs.extra.shop_id 从本次改动才开始写。只回看近期，
 # 避免历史无 shop_id 的行把「没有归因记录」扫成全表。
