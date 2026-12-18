@@ -6,7 +6,8 @@ import type { PageProps } from '../../shared/contracts';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 import PurchasePrices from './index';
 
-stubVirtualTableSizes();
+// 这两张表加宽后超过默认 1200px 视口，右侧列会被虚拟化裁掉而不挂载。
+stubVirtualTableSizes({ viewportWidth: 1600 });
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'manual-costs', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } } };
 const shop = { id: '9007199254740993', shop_id: 'TEST_shop', account_name: 'TEST 店铺' };
@@ -33,24 +34,30 @@ function stubReads() {
 afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('人工成本表格列最小宽度', () => {
-  it('SPU 采购价工作台的店铺、SPU、标题列不窄于内容所需宽度', async () => {
+  it('SPU 采购价工作台的店铺、SPU、标题、创建时间、更新时间列不窄于内容所需宽度', async () => {
     stubReads();
     render(<><PurchasePrices {...props} /><Toast.Provider /></>);
     const grid = await screen.findByRole('grid', { name: 'SPU 采购价工作台' });
+    expect(grid.className).toContain('min-w-[117rem]');
     expect(width(grid, '店铺')).toBeGreaterThanOrEqual(208);
     expect(width(grid, 'SPU')).toBeGreaterThanOrEqual(192);
     expect(width(grid, '标题')).toBeGreaterThanOrEqual(256);
+    expect(width(grid, '创建时间')).toBeGreaterThanOrEqual(264);
+    expect(width(grid, '更新时间')).toBeGreaterThanOrEqual(264);
   });
 
-  it('最近提交记录的店铺、SPU、标题、备注列不窄于内容所需宽度', async () => {
+  it('最近提交记录的店铺、SPU、标题、备注、生效 / 结束、提交时间列不窄于内容所需宽度', async () => {
     stubReads();
     const user = userEvent.setup();
     render(<><PurchasePrices {...props} /><Toast.Provider /></>);
     await user.click(within(screen.getByLabelText('工作台视图')).getByRole('button', { name: '最近提交' }));
     const grid = await screen.findByRole('grid', { name: '最近提交记录' });
+    expect(grid.className).toContain('min-w-[118rem]');
     expect(width(grid, '店铺')).toBeGreaterThanOrEqual(208);
     expect(width(grid, 'SPU')).toBeGreaterThanOrEqual(192);
     expect(width(grid, '标题')).toBeGreaterThanOrEqual(256);
     expect(width(grid, '备注')).toBeGreaterThanOrEqual(224);
+    expect(width(grid, '生效 / 结束')).toBeGreaterThanOrEqual(264);
+    expect(width(grid, '提交时间')).toBeGreaterThanOrEqual(264);
   });
 });
