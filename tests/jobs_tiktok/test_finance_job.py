@@ -26,14 +26,14 @@ Contract under test (Lane 2 refactor, 2026-08-31)
 from __future__ import annotations
 
 from tests.jobs_tiktok._finance_center import (
+    test_bad_recheck_does_not_block_next,
     test_finance_center_parent_scopes,
     test_finance_center_read_models,
     test_finance_shipping_pair_without_reference,
     test_finance_split_shipping_statements,
     test_next_profit_readers,
-    test_parallel_bad_recheck_does_not_block_next,
-    test_parallel_requires_transaction_list,
     test_parallel_snapshot_replay,
+    test_transactions_require_transaction_list,
 )
 from tests.jobs_tiktok._finance_fixtures import (
     ChannelAccount,
@@ -125,6 +125,7 @@ __all__ = [
     "pytest",
     "run_with_sync_job",
     "select",
+    "test_bad_recheck_does_not_block_next",
     "test_finance_center_parent_scopes",
     "test_finance_center_read_models",
     "test_finance_components_full_breakdown_uppercase_codes",
@@ -150,11 +151,10 @@ __all__ = [
     "test_finance_upstream_failure_on_transactions_raises",
     "test_finance_zero_amount_component_written",
     "test_next_profit_readers",
-    "test_parallel_bad_recheck_does_not_block_next",
-    "test_parallel_requires_transaction_list",
     "test_parallel_snapshot_replay",
     "test_store_raw_dedups_by_hash_when_payload_emptied",
     "test_store_raw_does_not_match_prehash_rows_by_jsonb",
+    "test_transactions_require_transaction_list",
 ]
 
 

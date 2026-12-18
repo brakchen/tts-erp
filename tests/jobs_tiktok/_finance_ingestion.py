@@ -32,12 +32,10 @@ from tts_erp_v2.sync_worker.job_runner import run_with_sync_job
 # ─── Existing happy-path coverage (updated to new endpoints) ───────
 
 
-@pytest.mark.parametrize("parallel", [False, True])
-def test_finance_payouts_statements_transactions_components(db_session, monkeypatch, parallel) -> None:
+def test_finance_payouts_statements_transactions_components(db_session) -> None:
     from scripts.oneoff_seed_finance_next import seed
     from tts_erp_v2.analytics.finance.acceptance import audit
 
-    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1" if parallel else "0")
     account = _make_account(db_session)
     proxy = FakeProxy(
         payouts_pages=[{"code": 0, "data": {"payments": [_payout_payload("PAY1")]}}],
@@ -100,18 +98,10 @@ def test_finance_payouts_statements_transactions_components(db_session, monkeypa
     assert len(components) == 1
     assert components[0].component_code == "FEE"
     assert components[0].amount == pytest.approx(2.50)
-    counts = audit(db_session, (account.id,))["counts"]
-    assert counts["statements"] == int(parallel)
-    if not parallel:
-        assert seed(db_session)["candidate_statements"] == 1
-        assert audit(db_session, (account.id,))["counts"] == counts
-        seed(db_session, apply=True)
-        from tts_erp_v2.analytics.finance.queries import Scope, query
-        assert query(db_session, "statement_check", Scope((account.id,))).one().check_state == "UNVERIFIED"
-    assert seed(db_session, apply=True)["candidate_statements"] == 0
     assert audit(db_session, (account.id,))["counts"] == {
-        "payouts": 1, "statements": 1, "transactions": int(parallel), "components": int(parallel)
+        "payouts": 1, "statements": 1, "transactions": 1, "components": 1
     }
+    assert seed(db_session, apply=True)["candidate_statements"] == 0
 
 
 def test_finance_zero_amount_component_written(db_session) -> None:

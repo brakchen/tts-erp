@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import os
 from datetime import UTC, datetime
 from typing import Any
 
@@ -104,7 +103,7 @@ def _sync_payouts(
                 raw_record_id=raw_row.id,
             )
 
-            if os.getenv("TTS_ERP_FINANCE_PARALLEL") == "1" and not snapshots.capture(
+            if not snapshots.capture(
                 session, account_id, ext_payout_id, snapshots.payout, raw_p, raw_row.id, observed
             ):
                 failed += 1
