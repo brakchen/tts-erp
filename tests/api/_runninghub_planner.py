@@ -78,6 +78,11 @@ def test_offline_486_jobs_81_groups_and_variants(setup):
             parent = row["inputs"]["archivePath"].rsplit("/", 1)[0]
             groups.setdefault(parent, []).append(row["inputs"]["clip"])
         assert len(groups) == 81
+        assert {parent.split("/")[2] for parent in groups} == {
+            "模板A-v1",
+            "模板B-v1",
+            "模板C-v1",
+        }
         assert all(sorted(clips) == list(range(1, 7)) for clips in groups.values())
         with pytest.raises(PlanError, match="COLLISION"):
             build_plan(session, [images[0], images[0]], ids)

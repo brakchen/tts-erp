@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import os
 import secrets
-from collections import Counter
 from decimal import Decimal, InvalidOperation
 from pathlib import PurePath
 
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.commerce.shop_access import authorized_shop_clause
 from tts_erp_v2.db.models.media import DigitalHuman, MediaAsset
 from tts_erp_v2.db.models.runninghub import (
     GenerationAttempt,
@@ -61,33 +59,6 @@ def asset_snapshot(session: Session, asset_id: str, kind: str) -> dict:
     }
 
 
-def image_snapshot(session: Session, image: dict) -> dict:
-    if image.get("source", "media") == "media":
-        return asset_snapshot(session, image["assetId"], "image")
-    row = (
-        session.execute(
-            text(
-                "SELECT i.* FROM procurement.spu_images i JOIN commerce.shops s ON s.id=i.shop_pk "
-                "WHERE i.id=:id AND i.status='ready' AND i.deleted_at IS NULL AND "
-                + authorized_shop_clause("s")
-            ),
-            {"id": int(image["assetId"])},
-        )
-        .mappings()
-        .first()
-    )
-    if row is None:
-        raise PlanError("READY_AUTHORIZED_SPU_IMAGE_REQUIRED")
-    return {
-        "assetId": "spu-" + str(row["id"]),
-        "bucket": os.environ.get("MINIO_BUCKET", "tts-erp-spu-images"),
-        "objectKey": row["object_key"],
-        "filename": row["filename"],
-        "sizeBytes": row["size_bytes"],
-        "contentType": row["content_type"],
-    }
-
-
 def build_plan(
     session: Session,
     images: list[dict],
@@ -122,14 +93,11 @@ def build_plan(
         > max_batch_jobs()
     ):
         raise PlanError("BATCH_SIZE_EXCEEDED")
-    names = Counter(
-        (template.human_id, template.name) for template, _, _ in templates.values()
-    )
     rows: list[dict] = []
     paths: set[str] = set()
     identities: set[str] = set()
     for image in images:
-        source = image_snapshot(session, image)
+        source = asset_snapshot(session, image["assetId"], "image")
         if not image["style"].strip() or not image["skuId"].strip():
             raise PlanError("STYLE_AND_SKU_REQUIRED")
         for template_id in template_ids:
@@ -149,10 +117,11 @@ def build_plan(
                     "templateId": template.id,
                     "templateName": template.name,
                     "templateVersion": version,
+                    # The archive path is always versioned (`A-v1`) so the same
+                    # template name never collides across versions.
+                    "archiveTemplateName": f"{template.name}-v{version}",
                     "clip": index,
                 }
-                if names[template.human_id, template.name] > 1:
-                    inputs["archiveTemplateName"] = f"{template.name}-v{version}"
                 identity = digest(
                     {
                         k: inputs[k]
