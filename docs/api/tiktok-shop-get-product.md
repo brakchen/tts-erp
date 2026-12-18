@@ -46,9 +46,9 @@ Upstream contract reference: `tts-partner-api-docs/Get Product.md`
 | App Secret | `integration.tiktok_app_credentials.app_secret_ciphertext` | Fernet-decrypted in memory for HMAC-SHA256 signing |
 | `TTS_ERP_FERNET_KEY` | `.env` | Decrypts token and App Secret ciphertext |
 
-Legacy rows with `integration.credentials.service_id IS NULL` may use
-`TIKTOK_SERVICE_ID/TIKTOK_APP_KEY/TIKTOK_APP_SECRET` only as one exact
-single-app fallback until reauthorization. Missing or unresolved credentials →
+Rows without a valid `integration.credentials.service_id` or a shop-owned
+`integration.tiktok_app_credentials` pair fail closed (no environment-variable
+fallback). Missing or unresolved credentials →
 500 with `detail: "signing/config error: ..."`.
 
 ---

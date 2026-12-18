@@ -25,8 +25,8 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.proxy.tts_shop.products_api import get_product
 
-# Load .env AFTER imports so env reads (only at function call time inside
-# tiktok_auth._resolve_app_credentials) see the populated os.environ.
+# Load .env AFTER imports so env reads (DB URL, Fernet key) see the
+# populated os.environ.
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 
