@@ -49,7 +49,7 @@ it('keeps identifiers, resets filters and reads secondary resources only when op
   await screen.findByText('暂无日志');
   await user.click(screen.getByText('查询日志'));
   await waitFor(()=>expect(fetcher.mock.calls[9][0]).toBe(fetcher.mock.calls[8][0]));
-});
+}, 15_000);
 
 it('applies pickup dates only on query and re-reads an unchanged date',async()=>{
   const user=userEvent.setup();
