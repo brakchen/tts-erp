@@ -95,7 +95,6 @@ def fake_store() -> MagicMock:
         ),
         datetime.now(UTC) + timedelta(minutes=15),
     )
-    store.public_url_or_none.return_value = None
     store.stat.return_value = {
         "size": 1024,
         "content_type": "image/jpeg",

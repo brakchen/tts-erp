@@ -151,7 +151,7 @@ _STMT_COUNT_MANUAL_COSTS = text(SQL_COUNT_MANUAL_COSTS)
 
 # --- mirror URL resolution (2026-09-05 page-rework lane) -----------------
 # The mirror job stores only ``mirror_object_key`` on products_spu; the
-# read endpoints resolve it to a presigned / public URL on demand so
+# read endpoints resolve it to a presigned URL on demand so
 # MinIO access config can evolve without a backfill. Rows with no mirror
 # yet (job not run / failed / no main image) return image_url=None and
 # the frontend shows the default missing-image icon instead.
@@ -172,9 +172,6 @@ def _resolve_mirror_url(mirror_object_key: str | None) -> str | None:
             # Unknown errors and upload configuration failures still propagate.
             return None
     client = _minio_client_singleton
-    public_url = client.public_url_or_none(mirror_object_key)
-    if public_url is not None:
-        return public_url
     url, _expires_at = client.presign_get(mirror_object_key)
     return url
 
