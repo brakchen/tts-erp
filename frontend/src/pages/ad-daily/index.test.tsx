@@ -213,6 +213,14 @@ it('recovers an obsolete offset using server total, never client totals', async 
   expect(within(pager).getByText('61 行')).toBeVisible();
   expect(within(pager).getByText('第 2 页 · 共 2 页')).toBeVisible();
 });
+it('omits product titles while keeping product IDs visible', async () => {
+  const productTitle = 'TEST_不应展示的商品标题';
+  api({ ...payload, items: [{ ...row, product_title: productTitle }] });
+  await mount();
+  const table = await screen.findByRole('grid', { name: '广告日明细' });
+  expect(await within(table).findByText('TEST_PRODUCT')).toBeVisible();
+  expect(within(table).queryByText(productTitle)).toBeNull();
+});
 it('keeps a failed copy selectable and reports explicit failure', async () => {
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn().mockRejectedValue(new Error('TEST no clipboard')) } });
   api(); await mount(); await screen.findByText('TEST_CAMPAIGN');
