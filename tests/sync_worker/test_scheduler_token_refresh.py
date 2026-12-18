@@ -41,14 +41,6 @@ def session_factory() -> sessionmaker:
     return sessionmaker(bind=engine)
 
 
-@pytest.fixture()
-def env_setup(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Provide TIKTOK_APP_KEY / TIKTOK_APP_SECRET so build_proxy_call doesn't raise."""
-    monkeypatch.setenv("TIKTOK_SERVICE_ID", "TEST_SCHEDULER_SERVICE")
-    monkeypatch.setenv("TIKTOK_APP_KEY", "test_app_key_xyz")
-    monkeypatch.setenv("TIKTOK_APP_SECRET", "test_app_secret_xyz")
-
-
 def _seed_credentials(
     session_factory: sessionmaker,
     *,
@@ -91,7 +83,6 @@ def _cleanup(session_factory: sessionmaker, *, external_id: str) -> None:
 def test_run_token_refresh_writes_succeeded_sync_job(
     session_factory: sessionmaker,
     monkeypatch: pytest.MonkeyPatch,
-    env_setup: None,
 ) -> None:
     """A clean tick leaves a sync_jobs row with status='succeeded'.
 
@@ -189,7 +180,6 @@ def test_run_token_refresh_writes_succeeded_sync_job(
 def test_run_token_refresh_writes_failed_sync_job_on_exception(
     session_factory: sessionmaker,
     monkeypatch: pytest.MonkeyPatch,
-    env_setup: None,
 ) -> None:
     """If sync_token_refresh itself raises, the scheduler still writes
     a 'failed' sync_jobs row in a fresh transaction so operators can
@@ -277,7 +267,6 @@ def test_run_token_refresh_writes_failed_sync_job_on_exception(
 def test_run_token_refresh_wires_real_tiktok_refresher(
     session_factory: sessionmaker,
     monkeypatch: pytest.MonkeyPatch,
-    env_setup: None,
 ) -> None:
     """The scheduler calls build_token_registry (the new TikTok refresher
     factory), not the old no-op stub. Verifies the registry injection

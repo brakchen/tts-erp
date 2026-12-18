@@ -4,6 +4,7 @@ import { Button, Checkbox, Input, Label, ListBox, Modal, Select, Table, Tooltip,
 import { displayShopName } from '../../shared/shop-name';
 import OffsetPagination from '../../shared/OffsetPagination';
 import PageIntro from '../../shared/PageIntro';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import type { PageProps } from '../../shared/contracts';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import { commandFailure } from '../../shared/api/command-errors';
@@ -20,15 +21,26 @@ const limit = 50;
 const shopPath = '/v2/commerce/channel-accounts?platform=tiktok&limit=500';
 const statuses = { ACTIVATE: '在售', DELETED: '下架', SELLER_DEACTIVATED: '停售' };
 const catalogueColumns = [
-  { id: 'shop', label: '店铺' },
-  { id: 'spu_id', label: 'SPU' },
-  { id: 'title', label: '标题' },
+  { id: 'shop', label: '店铺', minWidth: 208 },
+  { id: 'spu_id', label: 'SPU', minWidth: 192 },
+  { id: 'title', label: '标题', minWidth: 256 },
   { id: 'status', label: '状态', sortable: true },
   { id: 'unit_cost', label: '采购价', sortable: true },
-  { id: 'created_at', label: '创建时间', sortable: true },
-  { id: 'updated_at', label: '更新时间', sortable: true },
+  { id: 'created_at', label: '创建时间', sortable: true, minWidth: 264 },
+  { id: 'updated_at', label: '更新时间', sortable: true, minWidth: 264 },
   { id: 'image', label: '图片' },
   { id: 'action', label: '操作' },
+] as const;
+const historyColumns = [
+  { label: '店铺', minWidth: 208 },
+  { label: 'SPU', minWidth: 192 },
+  { label: '标题', minWidth: 256 },
+  { label: '变更前' },
+  { label: '变更后' },
+  { label: '备注', minWidth: 224 },
+  { label: '生效 / 结束', minWidth: 264 },
+  { label: '提交时间', minWidth: 264 },
+  { label: '操作' },
 ] as const;
 function statusLabel(status: string | null) { return status && Object.hasOwn(statuses, status) ? statuses[status as keyof typeof statuses] : status ?? '—'; }
 function errorMessage(error: unknown): string {
@@ -194,13 +206,12 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
       </div>
     </div>
     <ReadToast loading={shopsLoading || currentList.loading} title="正在读取成本数据…" /><ReadToast title="列表不可用" error={currentList.error} blocked={cooldown || pending} retry={() => setRefresh((value) => value + 1)} retryLabel="重试列表" />
-    {currentList.products && <Table variant="secondary" className="erp-table">
-      <Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="SPU 表格滚动区域">
-        <Table.Content aria-label="SPU 采购价工作台" className="min-w-[96rem] erp-table-content"
-          sortDescriptor={view === 'all' ? { column: sort, direction: order === 'asc' ? 'ascending' : 'descending' } : undefined}
-          onSortChange={(descriptor) => { const column = String(descriptor.column); const direction = descriptor.direction === 'descending' ? 'desc' : 'asc'; changeScope(() => { setSort(column); setOrder(direction); }); }}>
+    {currentList.products && <VirtualizedTable variant="secondary" className="erp-table" aria-label="SPU 采购价工作台" contentClassName="min-w-[117rem] erp-table-content"
+      scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': 'SPU 表格滚动区域', tabIndex: 0 }}
+      sortDescriptor={view === 'all' ? { column: sort, direction: order === 'asc' ? 'ascending' : 'descending' } : undefined}
+      onSortChange={(descriptor) => { const column = String(descriptor.column); const direction = descriptor.direction === 'descending' ? 'desc' : 'asc'; changeScope(() => { setSort(column); setOrder(direction); }); }}>
           <Table.Header className="erp-table-head">{catalogueColumns.map((column) => (
-            <Table.Column className="erp-table-column" key={column.id} id={column.id} isRowHeader={column.id === 'shop'} allowsSorting={view === 'all' && 'sortable' in column}>
+            <Table.Column className="erp-table-column" key={column.id} id={column.id} minWidth={'minWidth' in column ? column.minWidth : undefined} isRowHeader={column.id === 'shop'} allowsSorting={view === 'all' && 'sortable' in column}>
               {({ sortDirection }) => view === 'all' && 'sortable' in column
                 ? <Table.SortableColumnHeader className="justify-start gap-1" sortDirection={sortDirection}>{column.label}</Table.SortableColumnHeader>
                 : column.label}
@@ -217,8 +228,8 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
         <Table.Cell className="erp-table-cell" focusMode="child">{product.image_url && !brokenImages[product.id] ? <Button className="erp-table-action" variant="ghost" aria-label={`放大图片 SPU ${product.spu_id}`} onPress={() => setImage(product.image_url!)}><img src={product.image_url} alt={`${product.title ?? product.spu_id} 主图`} width={64} height={64} loading="lazy" className="h-16 w-16 object-contain" onError={() => setBrokenImages((previous) => ({ ...previous, [product.id]: true }))} /></Button> : <span>暂无图片</span>}{product.missing_photo !== undefined && <p>{product.missing_photo ? '缺少主图' : '已有主图'}</p>}</Table.Cell>
         <Table.Cell className="erp-table-cell" focusMode="child"><Button className="erp-table-action" variant="secondary" size="sm" isDisabled={commandBlocked} onPress={() => setEditor({ target: { ...product }, fields: initialFields(product), errors: {} })}>编辑详情</Button></Table.Cell>
       </Table.Row>
-    )}</Table.Body></Table.Content></Table.ScrollContainer></Table>}
-    {currentList.history && <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="历史表格滚动区域"><Table.Content aria-label="最近提交记录" className="min-w-[90rem] erp-table-content"><Table.Header className="erp-table-head">{['店铺', 'SPU', '标题', '变更前', '变更后', '备注', '生效 / 结束', '提交时间', '操作'].map((label, i) => <Table.Column className="erp-table-column" key={label} isRowHeader={i === 0}>{label}</Table.Column>)}</Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无提交记录</div>}>{currentList.history.map((row) => <Table.Row className="erp-table-row" key={row.id} id={row.id}><Table.Cell className="erp-table-cell"><p className="w-44 whitespace-normal break-words">{shopName(row.shop_pk)}</p></Table.Cell><Table.Cell className="erp-table-cell"><p className="w-40 break-all">{row.spu_id}</p></Table.Cell><Table.Cell className="erp-table-cell"><p className="w-56 whitespace-normal break-words">{row.title ?? '—'}</p></Table.Cell><Table.Cell className="erp-table-cell">{row.prev_unit_cost ?? '—'} {row.prev_currency ?? '—'}</Table.Cell><Table.Cell className="erp-table-cell">{row.unit_cost} {row.currency}</Table.Cell><Table.Cell className="erp-table-cell"><p className="w-48 whitespace-normal break-words">{row.note ?? '—'}</p></Table.Cell><Table.Cell className="erp-table-cell"><p>{row.valid_from ?? '—'}</p><p>{row.valid_to ?? '当前有效'}</p></Table.Cell><Table.Cell className="erp-table-cell">{row.created_at ?? '—'}</Table.Cell><Table.Cell className="erp-table-cell" focusMode="child"><Button className="erp-table-action" variant="secondary" size="sm" isDisabled={pending || cooldown} onPress={() => changeScope(() => { setView('all'); setShopId(row.shop_pk); setQuery(row.spu_id); setSearchInput(row.spu_id); })}>查看当前商品</Button></Table.Cell></Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table>}
+    )}</Table.Body></VirtualizedTable>}
+    {currentList.history && <VirtualizedTable variant="secondary" className="erp-table" aria-label="最近提交记录" contentClassName="min-w-[118rem] erp-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '历史表格滚动区域', tabIndex: 0 }}><Table.Header className="erp-table-head">{historyColumns.map((column, i) => <Table.Column className="erp-table-column" key={column.label} minWidth={'minWidth' in column ? column.minWidth : undefined} isRowHeader={i === 0}>{column.label}</Table.Column>)}</Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无提交记录</div>}>{currentList.history.map((row) => <Table.Row className="erp-table-row" key={row.id} id={row.id}><Table.Cell className="erp-table-cell"><p className="w-44 whitespace-normal break-words">{shopName(row.shop_pk)}</p></Table.Cell><Table.Cell className="erp-table-cell"><p className="w-40 break-all">{row.spu_id}</p></Table.Cell><Table.Cell className="erp-table-cell"><p className="w-56 whitespace-normal break-words">{row.title ?? '—'}</p></Table.Cell><Table.Cell className="erp-table-cell">{row.prev_unit_cost ?? '—'} {row.prev_currency ?? '—'}</Table.Cell><Table.Cell className="erp-table-cell">{row.unit_cost} {row.currency}</Table.Cell><Table.Cell className="erp-table-cell"><p className="w-48 whitespace-normal break-words">{row.note ?? '—'}</p></Table.Cell><Table.Cell className="erp-table-cell"><p>{row.valid_from ?? '—'}</p><p>{row.valid_to ?? '当前有效'}</p></Table.Cell><Table.Cell className="erp-table-cell">{row.created_at ?? '—'}</Table.Cell><Table.Cell className="erp-table-cell" focusMode="child"><Button className="erp-table-action" variant="secondary" size="sm" isDisabled={pending || cooldown} onPress={() => changeScope(() => { setView('all'); setShopId(row.shop_pk); setQuery(row.spu_id); setSearchInput(row.spu_id); })}>查看当前商品</Button></Table.Cell></Table.Row>)}</Table.Body></VirtualizedTable>}
     <OffsetPagination label="采购工作台分页" offset={offset} pageSize={limit} total={currentList.total} hasNext={!currentList.error && !nextPageExhausted}
       disabled={pending || cooldown || currentList.loading} onPage={setOffset} />
     <Modal.Backdrop isOpen={editor !== undefined} isDismissable={!pending} onOpenChange={(open) => { if (!open) closeEditor(); }}>

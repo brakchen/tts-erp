@@ -110,8 +110,9 @@ gmv（含取消单行金额）÷ vnd_per_cny；`roi_real` = (Σnet_revenue − �
 
 1. 窗口内每个 (店, 天) 都有行；
 2. 全部 `calculation_version == SPU_CALCULATION_VERSION`（`"bi-spu-preagg-v1"`）；
-3. 每店最近 31 天内 `max(calculated_at)` 不早于 30 分钟前；
-4. `TTS_ERP_BI_PREAGG_READ=0` 时返回 `None`。
+3. 每店最近 31 天内 `max(calculated_at)` 不早于 30 分钟前。
+
+原 `TTS_ERP_BI_PREAGG_READ=0` 开关已于 2026-12-18 移除。
 
 任一不满足 → **整窗回退** `read_overview`（不做混合）。响应新增
 `totals_source`（`preagg` / `engine`）便于线上判断。
@@ -190,7 +191,7 @@ GROUP BY spu_pk
   ——作业写三张表；落库值 == 引擎当日值（逐字段）；零填充；旧版本日修复；失败输出。
 - 带库：`tests/analytics/test_cockpit_preagg_read.py`
   ——预聚合可用时 totals / top_spus 与引擎现算逐字段一致；缺行 / 版本不符 / 快照过旧 /
-  开关关闭时整窗回退且与现状一致；跨店对拍（全店预聚合 totals = 各店单独走引擎之和，
+  预聚合不可用时整窗回退且与现状一致；跨店对拍（全店预聚合 totals = 各店单独走引擎之和，
   ≠ 引擎全店 UTC 口径）；无界请求遇到无归属日的已付款订单时回退引擎、有界请求不受影响；
   `totals_source=preagg` 时日界标签是 `all-shops-shop-local`。
 
@@ -203,10 +204,10 @@ GROUP BY spu_pk
    python -m tts_erp_v2.analytics.bi_preagg --days 3660
    ```
 
-3. 回填前读侧自动回退：表不存在 / 覆盖不全 / 版本不符 / 快照过旧 / 开关关闭，任一命中
+3. 回填前读侧自动回退：表不存在 / 覆盖不全 / 版本不符 / 快照过旧，任一命中
    都整窗回退 `read_overview`，结果正确、速度不变。
 4. 回填后核对 `totals_source`：`preagg` 表示已切到预聚合，`engine` 表示仍回退。
-5. 回滚：`TTS_ERP_BI_PREAGG_READ=0` 强制走纯现算路径，指标表保留。
+5. 回滚：回退到旧代码版本（原 `TTS_ERP_BI_PREAGG_READ` 开关已于 2026-12-18 移除），指标表保留。
 6. **版本升级后**：必须人工跑一次全历史回填（同第 2 步的命令）。作业的旧版本日修复
    每轮只修 64 个（店 × 天）且不补中间空洞，靠它自愈整表要跑很久，期间无界视图会
    一直回退引擎。

@@ -59,11 +59,11 @@ def test_business_history_matches_live_and_skips_historical_valuation(
         assert response.status_code == 200, response.text
         return response.json()
 
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
-    live = panel()
+    with monkeypatch.context() as guard:
+        guard.setattr(business_history, "load", lambda *args, **kwargs: ({}, None))
+        live = panel()
     assert live["history_at"] is None
     business_history.refresh(sessionmaker(bind=db_engine))
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "1")
 
     def unexpected_read(*args, **kwargs):
         pytest.fail("covered historical days should not read orders again")
@@ -88,5 +88,4 @@ def test_business_history_matches_live_and_skips_historical_valuation(
     headers = {"X-API-Key": readonly_key}
     unbounded = api_client.get("/v2/bi/business", headers=headers).json()
     assert unbounded["history_at"] is None
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
     assert unbounded["comparison"] == api_client.get("/v2/bi/business", headers=headers).json()["comparison"]

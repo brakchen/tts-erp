@@ -4,6 +4,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Toast, toastQueue } from '@heroui/react';
 import ShopComparison from './ShopComparison';
 import type { Period, Values } from './comparison';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); });
 
@@ -101,7 +105,7 @@ it('renders a read-only table without selection, deltas or extra requests', asyn
   vi.stubGlobal('fetch', fetchMock);
   renderComparison();
   await screen.findByRole('rowheader', { name: '全部店铺' });
-  const table = screen.getByRole('table');
+  const table = screen.getByRole('grid', { name: '店铺各项指标的本期值' });
   // 纯展示：表头和单元格都不是按钮，也不渲染较上期差额。
   expect(within(table).queryAllByRole('button')).toHaveLength(0);
   expect(table.querySelectorAll('small')).toHaveLength(0);
@@ -114,9 +118,9 @@ it('renders a read-only table without selection, deltas or extra requests', asyn
   const definitions = screen.getByText('查看指标口径').closest('details')!;
   expect(definitions).toHaveTextContent(/订单创建日.*已结算实际利润.*未结算订单的 V15 盘中预测.*昨日 V15 客观预测.*广告费/);
   expect(definitions).toHaveTextContent(/采购成本 \+ 取消全损货本 \+ 广告成本/);
-  expect(within(allRow).getAllByRole('cell').at(-1)).toHaveTextContent('—');
+  expect(within(allRow).getAllByRole('gridcell').at(-1)).toHaveTextContent('—');
   const modelShop = within(table).getByRole('row', { name: /5店-TEST/ });
-  expect(within(modelShop).getAllByRole('cell').at(-1)).toHaveTextContent('127.25');
+  expect(within(modelShop).getAllByRole('gridcell').at(-1)).toHaveTextContent('127.25');
   const shopRow = within(table).getByRole('row', { name: /3店-TEST/ });
   expect(within(shopRow).getAllByText('—')).toHaveLength(4);
   // 缺失提示按店铺逐行列出；估算采购成本的提示行已移除。
@@ -139,7 +143,7 @@ it('keeps forecast coverage in a compact hover icon instead of expanding table r
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ rows }))));
   renderComparison();
   const user = userEvent.setup();
-  const table = await screen.findByRole('table');
+  const table = await screen.findByRole('grid', { name: '店铺各项指标的本期值' });
   const partial = within(table).getByRole('row', { name: /5店-TEST/ });
   expect(within(partial).getByText('127.25')).toBeVisible();
   // 覆盖文案默认不铺在单元格里。
@@ -186,4 +190,19 @@ it('keeps only the total row and the selected shop row when a shop filter is set
   // 提示也只覆盖可见店铺。
   expect(screen.getByText(/3店-TEST：本期有 1 条明细/)).toBeVisible();
   expect(screen.queryByText(/5店-TEST/)).toBeNull();
+});
+
+it('renders only the rows inside the viewport when the comparison matrix is long', async () => {
+  const many = { ...matrix, rows: Array.from({ length: 60 }, (_, index) => ({
+    ...base, name: `TEST_店_${index}`, shopPk: 100 + index,
+  })) };
+  vi.stubGlobal('fetch', vi.fn(async (_url: string) => new Response(JSON.stringify(many))));
+  renderComparison();
+  const grid = await screen.findByRole('grid', { name: '店铺各项指标的本期值' });
+  expect(grid).toHaveAttribute('aria-rowcount', '61');
+  const renderedRows = within(grid).getAllByRole('row');
+  expect(renderedRows.length).toBeGreaterThan(1);
+  expect(renderedRows.length).toBeLessThan(60);
+  expect(await within(grid).findByRole('rowheader', { name: 'TEST_店_0' })).toBeVisible();
+  expect(within(grid).queryByRole('rowheader', { name: 'TEST_店_59' })).toBeNull();
 });

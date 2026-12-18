@@ -21,7 +21,6 @@ Security notes:
 
 from __future__ import annotations
 
-import html as _html
 import logging
 import re
 import sys
@@ -34,9 +33,8 @@ from pydantic import BaseModel, Field
 from tts_erp_v2.accounts import service
 from tts_erp_v2.accounts.passwords import PasswordPolicyError
 from tts_erp_v2.api.v2 import frontend_pages
-from tts_erp_v2.api.v2.browser_security import new_nonce, nonce_tags, security_headers
 from tts_erp_v2.middleware import session_auth
-from tts_erp_v2.middleware.access_log import _key_prefix
+from tts_erp_v2.middleware.access_log import key_prefix
 
 router = APIRouter(prefix="/v2/auth", tags=["auth"])
 
@@ -139,11 +137,7 @@ def login_page(request: Request) -> Response:
         return RedirectResponse(url=next_url, status_code=status.HTTP_302_FOUND)
     except Exception:  # noqa: BLE001 — public page stays renderable
       login_logger.warning("result=login_page_store_unavailable")
-  if "login" in frontend_pages.MIGRATED_PAGE_IDS:
-    return frontend_pages.render_frontend_page(request, "login", login_next_path=next_url)
-  nonce = new_nonce()
-  content = nonce_tags(_LOGIN_HTML.replace("__NEXT__", _html.escape(next_url)), nonce)
-  return HTMLResponse(content, headers=security_headers(prefix, nonce))
+  return frontend_pages.render_frontend_page(request, "login", login_next_path=next_url)
 
 
 @router.post("/login")
@@ -154,7 +148,7 @@ def login(body: LoginBody, request: Request) -> Response:
   if retry_after is not None:
     login_logger.info(
       "result=throttled user=%s retry_after=%d",
-      _key_prefix(username),
+      key_prefix(username),
       retry_after,
     )
     return JSONResponse(
@@ -172,7 +166,7 @@ def login(body: LoginBody, request: Request) -> Response:
       user = service.authenticate(db, username, body.password)
       if user is None:
         # 统一错误文案（防用户枚举）；用户名前缀仅供运维日志排查。
-        login_logger.info("result=invalid user=%s", _key_prefix(username))
+        login_logger.info("result=invalid user=%s", key_prefix(username))
         return JSONResponse(
           status_code=status.HTTP_401_UNAUTHORIZED,
           content={"detail": "用户名或密码错误"},
@@ -189,7 +183,7 @@ def login(body: LoginBody, request: Request) -> Response:
   except Exception as exc:  # noqa: BLE001 — auth store unreachable → fail closed
     login_logger.warning(
       "result=store_unavailable user=%s error=%s",
-      _key_prefix(username),
+      key_prefix(username),
       type(exc).__name__,
     )
     return JSONResponse(
@@ -198,7 +192,7 @@ def login(body: LoginBody, request: Request) -> Response:
     )
 
   login_logger.info(
-    "result=ok user=%s uid=%d", _key_prefix(username), user.id
+    "result=ok user=%s uid=%d", key_prefix(username), user.id
   )
   resp = JSONResponse(
     content={
@@ -312,238 +306,3 @@ def change_password(body: ChangePasswordBody, request: Request) -> Response:
     )
   login_logger.info("result=pw_changed uid=%d", credential.user_id)
   return JSONResponse(content={"ok": True})
-
-
-_LOGIN_HTML = """<!doctype html>
-<html lang="zh-Hans">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>登录 · tts-erp</title>
-  <link rel="stylesheet" href="../../static/vendor/bootstrap.min.css">
-  <link rel="stylesheet" href="../../static/css/tokens.css">
-  <link rel="stylesheet" href="../../static/css/common.css">
-  <style>
-    html, body {
-      background: var(--paper);
-      color: var(--ink);
-      font-family: var(--sans);
-      font-size: 14px;
-      line-height: 1.4;
-      margin: 0;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    /* ---------- LOGIN CARD ---------- */
-    .login-card {
-      background: var(--paper);
-      border: 1px solid var(--rule);
-      padding: 32px 36px;
-      width: 380px;
-      max-width: 90vw;
-    }
-    .login-header {
-      margin-bottom: 24px;
-      padding-bottom: 20px;
-      border-bottom: 1px solid var(--rule-soft);
-    }
-    .login-eyebrow {
-      font-family: var(--mono);
-      font-size: 11px;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      color: var(--muted);
-      margin-bottom: 4px;
-    }
-    .login-title {
-      font-family: var(--serif);
-      font-weight: 600;
-      font-size: 22px;
-      margin: 0;
-      letter-spacing: -0.01em;
-    }
-    .login-hint {
-      font-size: 13px;
-      color: var(--muted);
-      margin: 8px 0 0;
-    }
-
-    /* ---------- FORM ---------- */
-    .form-group {
-      margin-bottom: 16px;
-    }
-    .form-label {
-      display: block;
-      font-family: var(--mono);
-      font-size: 11px;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--muted);
-      margin-bottom: 6px;
-    }
-    .form-input {
-      width: 100%;
-      font-family: var(--mono);
-      font-size: 14px;
-      padding: 10px 12px;
-      border: 1px solid var(--rule);
-      background: var(--paper-deep);
-      color: var(--ink);
-      border-radius: 0;
-    }
-    .form-input:focus {
-      outline: 0;
-      border-color: var(--accent);
-      box-shadow: 0 0 0 1px var(--accent);
-    }
-    .form-input::placeholder {
-      color: var(--rule);
-    }
-
-    /* ---------- BUTTON ---------- */
-    .btn-login {
-      width: 100%;
-      font-family: var(--mono);
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.14em;
-      text-transform: uppercase;
-      padding: 12px 16px;
-      background: var(--ink);
-      color: var(--paper);
-      border: 0;
-      cursor: pointer;
-      border-radius: 0;
-      transition: background 120ms ease;
-    }
-    .btn-login:hover {
-      background: var(--accent);
-    }
-    .btn-login:disabled {
-      background: var(--rule);
-      color: var(--paper);
-      cursor: wait;
-    }
-    .btn-login:focus-visible {
-      outline: 2px solid var(--accent);
-      outline-offset: 2px;
-    }
-
-    /* ---------- ERROR ---------- */
-    .form-error {
-      font-size: 13px;
-      color: var(--danger);
-      margin: 12px 0 0;
-      min-height: 1.5em;
-    }
-
-    /* ---------- FOOTER ---------- */
-    .login-footer {
-      margin-top: 24px;
-      padding-top: 16px;
-      border-top: 1px solid var(--rule-soft);
-      font-family: var(--mono);
-      font-size: 11px;
-      color: var(--muted);
-      text-align: center;
-    }
-  </style>
-</head>
-<body>
-  <div class="login-card">
-    <div class="login-header">
-      <div class="login-eyebrow">TikTok Shop · Operations</div>
-      <h1 class="login-title">运营控制台</h1>
-      <p class="login-hint">使用账号登录以访问系统</p>
-    </div>
-
-    <form id="login-form">
-      <div class="form-group">
-        <label class="form-label" for="username">用户名</label>
-        <input type="text" id="username" class="form-input" placeholder="输入用户名" autocomplete="username" required>
-      </div>
-      <div class="form-group">
-        <label class="form-label" for="password">密码</label>
-        <input type="password" id="password" class="form-input" placeholder="输入密码" autocomplete="current-password" required>
-      </div>
-      <input type="hidden" id="next" value="__NEXT__">
-      <button type="submit" class="btn-login" id="btn-login">登录</button>
-      <p class="form-error" id="err"></p>
-    </form>
-
-    <div class="login-footer">
-      <span>tts-erp v2.0</span>
-    </div>
-  </div>
-
-  <script>
-    // API base: works on :9877 (no prefix) and behind the NAT /tts prefix.
-    const base = location.pathname.slice(0, location.pathname.indexOf("/v2/auth/login")) || "";
-    const API = base + "/v2";
-
-    // If already logged in, redirect to dashboard (or the ?next target).
-    (async () => {
-      try {
-        const r = await fetch(API + "/auth/me", { headers: { "X-Requested-With": "tts-erp" } });
-        if (r.ok) {
-          const data = await r.json();
-          if (data.authenticated) {
-            const next = document.getElementById("next").value || (base + "/v2/pages/dashboard");
-            location.replace(next);
-            return;
-          }
-        }
-      } catch (_) { /* network error — stay on login page */ }
-    })();
-
-    document.getElementById("login-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const username = document.getElementById("username").value.trim();
-      const password = document.getElementById("password").value;
-      const next = document.getElementById("next").value || "/v2/pages/dashboard";
-      const err = document.getElementById("err");
-      const btn = document.getElementById("btn-login");
-
-      err.textContent = "";
-      btn.disabled = true;
-      btn.textContent = "登录中…";
-
-      try {
-        const r = await fetch(API + "/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Requested-With": "tts-erp" },
-          body: JSON.stringify({ username: username, password: password, next: next }),
-        });
-        if (r.ok) {
-          location.href = next;
-          return;
-        }
-        if (r.status === 401) {
-          err.textContent = "用户名或密码错误";
-          return;
-        }
-        if (r.status === 429) {
-          err.textContent = "尝试次数过多，请稍后再试";
-          return;
-        }
-        if (r.status === 503) {
-          err.textContent = "服务未配置，请联系管理员";
-          return;
-        }
-        const t = await r.text();
-        err.textContent = "HTTP " + r.status + ": " + t;
-      } catch (ex) {
-        err.textContent = "网络错误: " + ex.message;
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "登录";
-      }
-    });
-  </script>
-</body>
-</html>
-"""

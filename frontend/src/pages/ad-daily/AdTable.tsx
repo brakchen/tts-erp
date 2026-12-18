@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Table } from '@heroui/react';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { useOperationToast } from '../../shared/operation-toast';
 import { CampaignStatusBadge, CampaignStatusTime, campaignStatusNote } from '../../shared/CampaignStatus';
 import { formatReportingTimestamp, REPORTING_TIME_LABEL } from '../../shared/reporting-time';
 import type { AdRow } from './contracts';
 import { displayDecimal, sorts, type Query, type Sort } from './query';
 export const columnLabels = ['日期', '店铺', '计划', '商品', '消耗 USD', '归因订单', '归因 GMV USD', '源 ROI', '最近更新'];
+// 虚拟化表格按 1fr 均分列宽，不换行的时间戳与状态徽标需要最小宽度，否则内容会溢出到相邻单元格。
+const columnMinWidths: Partial<Record<Sort, number>> = { updated_at: 160 };
 export function displayRoi(value: string | null) { return value === null ? '—' : `${displayDecimal(value)}×`; }
 function AdTime({ value }: { value: string | null }) {
   const displayTime = formatReportingTimestamp(value);
@@ -46,18 +49,18 @@ export default function AdTable({ items, query, disabled, onSort }: { items: AdR
   }
   return <div className="space-y-3">
     <p className="text-sm" role="note">{campaignStatusNote}</p>
-    <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="广告明细表格滚动区域" tabIndex={0}>
-      <Table.Content aria-label="广告日明细" className="w-full min-w-[1520px] text-sm erp-table-content"
-        sortDescriptor={{ column: query.sort, direction: query.order === 'asc' ? 'ascending' : 'descending' }}
-        onSortChange={(descriptor) => { if (!disabled) onSort(descriptor.column as Sort); }}>
-        <Table.Header className="erp-table-head">{sorts.map((key, index) => <Table.Column key={key} id={key} isRowHeader={index === 0} className="p-3 text-left whitespace-nowrap erp-table-column" allowsSorting={!disabled}>
+    <VirtualizedTable variant="secondary" className="erp-table" aria-label="广告日明细" contentClassName="w-full min-w-[1620px] text-sm erp-table-content"
+      scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '广告明细表格滚动区域', tabIndex: 0 }}
+      sortDescriptor={{ column: query.sort, direction: query.order === 'asc' ? 'ascending' : 'descending' }}
+      onSortChange={(descriptor) => { if (!disabled) onSort(descriptor.column as Sort); }}>
+        <Table.Header className="erp-table-head">{sorts.map((key, index) => <Table.Column key={key} id={key} isRowHeader={index === 0} minWidth={columnMinWidths[key]} className="p-3 text-left whitespace-nowrap erp-table-column" allowsSorting={!disabled}>
           {({ sortDirection }) => <Table.SortableColumnHeader className="erp-table-action justify-start gap-1" sortDirection={sortDirection}>{columnLabels[index]}</Table.SortableColumnHeader>}
-        </Table.Column>)}<Table.Column id="campaignStatus" className="erp-table-column">当前计划状态</Table.Column><Table.Column id="statusSyncedAt" className="erp-table-column">状态最后同步</Table.Column><Table.Column id="detail" className="erp-table-column">详情</Table.Column></Table.Header>
+        </Table.Column>)}<Table.Column id="campaignStatus" minWidth={152} className="erp-table-column">当前计划状态</Table.Column><Table.Column id="statusSyncedAt" minWidth={160} className="erp-table-column">状态最后同步</Table.Column><Table.Column id="detail" className="erp-table-column">详情</Table.Column></Table.Header>
         <Table.Body className="erp-table-body">{items.map((item) => <Table.Row key={item.id} id={String(item.id)} className="border-b align-top erp-table-row">
           <Table.Cell className="p-3 whitespace-nowrap erp-table-cell">{item.day ?? '—'}</Table.Cell>
           <Table.Cell className="p-3 erp-table-cell"><strong>{item.shop_name ?? item.seller_id}</strong><div className="break-all">shop {item.seller_id}</div><div className="break-all">adv {item.advertiser_id}</div></Table.Cell>
           <Table.Cell className="p-3 erp-table-cell" focusMode="child"><CopyId value={item.campaign_id} kind="计划" /></Table.Cell>
-          <Table.Cell className="p-3 erp-table-cell" focusMode="child"><strong>{item.product_title}</strong><CopyId value={item.product_id} kind="商品" /></Table.Cell>
+          <Table.Cell className="p-3 erp-table-cell" focusMode="child"><CopyId value={item.product_id} kind="商品" /></Table.Cell>
           <Table.Cell className="p-3 text-right whitespace-nowrap erp-table-cell erp-table-number">{displayDecimal(item.mixed_real_cost)}</Table.Cell>
           <Table.Cell className="p-3 text-right erp-table-cell erp-table-number">{displayDecimal(item.onsite_roi2_shopping_sku)}</Table.Cell>
           <Table.Cell className="p-3 text-right whitespace-nowrap erp-table-cell erp-table-number">{displayDecimal(item.onsite_roi2_shopping_value)}</Table.Cell>
@@ -67,8 +70,7 @@ export default function AdTable({ items, query, disabled, onSort }: { items: AdR
           <Table.Cell className="p-3 erp-table-cell"><CampaignStatusTime status={item.campaignStatus} /></Table.Cell>
           <Table.Cell className="p-3 erp-table-cell" focusMode="child"><Button className="erp-table-action" ref={(element) => { if (element) triggers.current.set(String(item.id), element); else triggers.current.delete(String(item.id)); }} size="sm" variant="secondary" aria-expanded={expanded.has(String(item.id))} aria-controls={`ad-detail-${item.id}`} aria-label={`更多详情 ${item.campaign_id}`} onPress={() => expanded.has(String(item.id)) ? close(String(item.id)) : toggle(String(item.id))}>{expanded.has(String(item.id)) ? '收起' : '更多'}</Button></Table.Cell>
         </Table.Row>)}</Table.Body>
-      </Table.Content>
-    </Table.ScrollContainer></Table>
+    </VirtualizedTable>
     {/* React Aria rows retain a fixed cell collection; expanded records remain
         adjacent to their table instead of introducing an unsupported colSpan. */}
     {items.filter((item) => expanded.has(String(item.id))).map((item) => <AdDetails key={item.id} item={item} close={() => close(String(item.id))} />)}

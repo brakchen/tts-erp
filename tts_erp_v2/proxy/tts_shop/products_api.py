@@ -29,7 +29,6 @@ Conventions
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from typing import Any, Protocol, cast
 
@@ -137,11 +136,10 @@ def _build_default_client(session: Session, shop_id: str) -> TiktokShopClient:
         session,
         shop_id=shop_id,
     )
-    api_host = os.environ.get("TIKTOK_API_HOST", "").strip() or DEFAULT_API_HOST
     return TiktokShopClient(
         app_key=app_credentials.app_key,
         app_secret=app_credentials.app_secret,
-        api_host=api_host,
+        api_host=DEFAULT_API_HOST,
     )
 
 
@@ -230,7 +228,7 @@ def get_product(
         UpstreamBusinessError: upstream ``code`` != 0.
         UpstreamHttpError / TransientProxyError / RateLimitedError /
         AuthenticationError: HTTP transport / auth failures.
-        SigningError: ``TIKTOK_APP_KEY`` / ``TIKTOK_APP_SECRET`` missing.
+        SigningError: the shop's App Key / App Secret configuration is missing.
     """
     if return_under_review_version and return_draft_version:
         raise ValueError(

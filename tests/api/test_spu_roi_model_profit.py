@@ -123,11 +123,10 @@ def test_today_intraday_shared_by_all_three_pages(db_session, roi, cockpit_read)
         assert page["totals"]["projected_net_profit"] == "26.0000"
         book._quality(page["totals"], covered=1)
     dashboard = cockpit_read(
-        "cockpit",
+        "business",
         shop_pk=store[0],
         start_date=today,
         end_date=today,
-        profit_basis="shop_comparison",
     )
     assert dashboard["sources"] == regular["meta"]["sources"]
     assert Decimal(dashboard["series"][0]["forecast_profit"]) == 26
@@ -232,7 +231,7 @@ def test_model_allocates_once_and_matches_shop_and_all_shop_profit(
     _forecast_parts(tomorrow["totals"], 47, 40, 7)
 
 
-def test_all_history_ends_at_an_explicit_vietnam_cutoff(db_session, roi):
+def test_all_history_includes_vietnam_today_and_ends_at_explicit_cutoff(db_session, roi):
     a, b = (book._store(db_session, n) for n in (3, 4))
     run = _run(db_session, [a[0], b[0]], count=2)
     book._predict(db_session, run, book._order(db_session, a, book.BEFORE), 25)
@@ -241,14 +240,14 @@ def test_all_history_ends_at_an_explicit_vietnam_cutoff(db_session, roi):
     book._order(db_session, a, book.CUT)
     book._ad(db_session, b, 11, 1)
     book._ad(db_session, a, 12, 2)
-    # 2026-12-18 固定 V2 契约（#14）：through_yesterday 已拒绝，历史截止日只能显式传 w_end。
+    # 2026-12-18 固定 V2 契约（#14）：through_yesterday 已移除，历史截止日只能显式传 w_end。
     history = roi(scope="all", day=None, w_end="2026-12-11")
     assert history["meta"]["window"]["end"] == "2026-12-11"
     _profit(history["totals"], "13.0000", "profit")
     _forecast_parts(history["totals"], 100, 80, 7)
     book._quality(history["totals"], covered=2)
     assert history["totals"]["current_net_profit"] == "51.4000"
-    # Without opt-in, and with explicit dates, the Dec 12 order and spend remain.
+    # Unbounded and one-sided windows all keep the Dec 12 order and spend.
     for params in (
         {},
         {"w_start": DAY},
@@ -604,21 +603,21 @@ def test_focused_history_matches_standard_and_explicit_vietnam_cutoff(db_session
         "day": None,
         "profit_basis": "model_projection",
     }
-    history = roi(**params, w_end="2026-12-11")
+    explicit = roi(**params, w_end="2026-12-11")
     standard = roi(shop_pk=store[0], day=None, w_end="2026-12-11")
-    assert history["meta"]["window"] == standard["meta"]["window"]
-    assert history["meta"]["window"]["start"] is None
-    assert history["meta"]["window"]["end"] == "2026-12-11"
+    assert explicit["meta"]["window"] == standard["meta"]["window"]
+    assert explicit["meta"]["window"]["start"] is None
+    assert explicit["meta"]["window"]["end"] == "2026-12-11"
     for focused, regular in (
-        (history["totals"], standard["totals"]),
-        (history["items"][0], standard["items"][0]),
+        (explicit["totals"], standard["totals"]),
+        (explicit["items"][0], standard["items"][0]),
     ):
         assert focused["spend"] == "7.0000"
         assert focused["net_profit"] == regular["current_net_profit"]
         assert focused["projected_net_profit"] == regular["net_profit"] == "18.0000"
         book._quality(focused, covered=1)
 
-    # Explicit dates, including one-sided ranges, define the window.
+    # Explicit dates define the window; one-sided ranges keep the current day in view.
     for bounds in (
         {"w_start": DAY},
         {"w_end": "2026-12-12"},

@@ -87,7 +87,7 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 
 未指定 `stage` 的调用继续读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
 
-标准页在同一路径并发发送 `stage=forecast` 与 `stage=current`，均要求 `profit_basis=model`、同一 `batch`（16–64 字符的新随机查询标识）和相同店铺、日期、历史样本参数。仅支持单店或全部店铺，不与 `q`、`through_yesterday=true`、重点关注或旧 table 视图组合。forecast 拥有只读事务，current 等待同一批次完成当前经营计算。预览不可用时前端仍可使用完整计算结果。
+标准页在同一路径并发发送 `stage=forecast` 与 `stage=current`，均要求 `profit_basis=model`、同一 `batch`（16–64 字符的新随机查询标识）和相同店铺、日期、历史样本参数。仅支持单店或全部店铺，不与 `q`、重点关注或旧 table 视图组合。forecast 拥有只读事务，current 等待同一批次完成当前经营计算。预览不可用时前端仍可使用完整计算结果。
 
 - `meta.forecast_pending=true` 时，`current_net_profit` 已就绪，预测金额为空，按预测利润排序时暂不出行。最终响应整页替换预览，禁止将当前净利润当作模型值。分阶段模式仅返回展示列、必要标识和行级质量，商品预测净利润取 `items[].net_profit`。
 - `stage=rows` 复用批次，支持切换商品 ID、上下架、投广、排序与分页。汇总仍覆盖授权范围。批次按用户、授权店铺与日期隔离，每次重读校验授权，完成后最多保留 60 秒、每进程 16 批。失效时 rows 自动重算。点击查询（包括应用新商品 ID）换新标识，保证显式刷新读取最新数据。跨进程不共享缓存，多进程部署需要同批次粘性路由才能保证预览和复用。
@@ -106,7 +106,7 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | 全部店铺 | `scope=all&focus=include` | `page:spu-roi` | 全部已授权 TikTok 店铺的经营数据，返回关注总数和星标 |
 | 全部店铺关注 | `scope=all&focus=only` | `page:spu-roi` | 按各店当前关注名单汇总，保留无活动商品，使用完整 overview |
 
-`spu_ids` 只用于单店全店，不得同时传 `q`。未知版本、冲突参数以及 `view=table`、`through_yesterday=true` 返回 422；`profit_basis=model_projection` 仅用于 `scope=focused`，其他范围返回 422。完整示例见[请求与响应](../design/spu-profitability-technical-design.md)。
+`spu_ids` 只用于单店全店，不得同时传 `q`。未知版本、冲突参数以及 `view=table` 返回 422；`profit_basis=model_projection` 仅用于 `scope=focused`，其他范围返回 422；`through_yesterday` 参数已于 2026-12-18 移除。完整示例见[请求与响应](../design/spu-profitability-technical-design.md)。
 
 响应含 `items`、`total`、`totals` 与 `meta`。`meta.reportScope` 含 `version`、`kind`、`shopPk`（单店为字符串）、`focusedCount`、`baseCount`、`idleCount`、`emptyFocus`。跨店不传 `shop_pk`，范围的 `shopPk` 为 null。`focus` 仅用于 V2 跨店查询。传入后返回数字 `focusedCount`、布尔值 `items[].isFocused` 和所属店铺内部主键字符串 `items[].shopPk`。`include` 返回 `kind=all`，`only` 返回 `kind=focused` 且不支持 `stage`。省略 `focus` 时保留原跨店响应，关注数和星标为 null。明细另含 `hasActivity`。空关注清单返回 `items=[]`、`total=0`、`totals={}` 和 `emptyFocus=true`，无需估值。非空报表汇总另含 `returnRefundOrderCount` 与 `returnRefundRate`。
 
@@ -434,12 +434,9 @@ The key requires its fixed Schema, rejects duplicate `(enumType, enumValue)` pai
 and treats all text literally, including `secret://` strings. All mutation and
 restore/rollback paths retain these checks. No legacy table fallback or dual writes.
 
-| Enum compatibility endpoint | Role | Contract |
+| Enum mapping endpoint | Role | Contract |
 | --- | --- | --- |
 | `GET /v2/config/enum-map` | readonly | Only the published enum payload projected as `{enumType:{enumValue:labelZh}}`; missing/unpublished/invalid state returns 503. Explicit retirement or valid empty entries returns `{}`. |
-| `GET /v2/config/enum-map/list` | readonly | Retired management endpoint, returns 410 under its existing read authorization. |
-| `PUT /v2/config/enum-map`, `DELETE /v2/config/enum-map/{id}` | readwrite | Retired writers, return 410 after authorization and cookie CSRF checks. No legacy writes or implicit publication. |
-| `GET /v2/pages/enum-map` | readwrite + page:runtime-configs | 303 to `/v2/pages/runtime-configs?configKey=ui.enum_map.v1`, preserving deployment prefix. Old page grants do not imply destination access. |
 
 Versioned JSON configuration with draft/publish/rollback and encrypted
 `secret://` references. Full lifecycle contract:
@@ -768,7 +765,7 @@ Query parameters（类型与必填以生成物为准；下表只补充生成物�
 `endpoint` 白名单（同 `/dumps`）：
 
 - `/oec_ads/shopping/v1/oec/stat/post_product_list` → `productAnalyses`
-- `/oec_ads/shopping/v1/oec/stat/post_session_list` → `sessionAnalyses`
+- `/oec_ads/shopping/v1/oec/stat/post_session_list` → `sessionAnalyses`（未启用，不在服务端白名单内）
 - `/oec_ads/shopping/v1/oec/stat/campaign_opt_log_list` → `campaignChangeLogs`
 
 响应示例（`kind=daily`）：
@@ -807,12 +804,11 @@ Query parameters（类型与必填以生成物为准；下表只补充生成物�
 | `dump.kind` | 必填标识 | 写入目标 |
 | --- | --- | --- |
 | `daily` | `campaignId`, `day`, `rows` | 商品指标写 `plugin.ad_daily`，同事务归档原始响应 |
-| `today` | `snapshotId`, `campaignId`, `day`, `rows`, `chunkIndex/chunkCount` | 当天滚动观察写 `plugin.ad_daily`；大计划分片先写 `plugin.ad_sync_snapshot_parts`，收齐组装后生效，同事务归档原始响应。旧版显式 `source='tiktok-shop-data-sync'` 无 `snapshotId` 时仅归档 raw log |
+| `today` | `snapshotId`, `campaignId`, `day`, `rows`, `chunkIndex/chunkCount` | 当天滚动观察写 `plugin.ad_daily`；大计划分片先写 `plugin.ad_sync_snapshot_parts`，收齐组装后生效，同事务归档原始响应。缺 `snapshotId` 返回 400 `SCHEMA_INVALID` |
 | `campaignSnapshot` | `snapshotId`, `page`, `pageCount`, `rows` | 当前计划状态写 `plugin.ad_campaigns`，同事务归档；无单一 `campaignId/day` |
 
 所有分支携带 `endpoint`, `method`, `request`, `response`, 带时区的 `createdAt`，
-顶层携带 `scope: {sellerId,advertiserId}`，可带 `requestId`。旧 `capturedAt` 只作
-兼容别名，新插件使用 `createdAt`。`daily/today` 的计划操作日志 endpoint 仍由
+顶层携带 `scope: {sellerId,advertiserId}`，可带 `requestId`。`daily/today` 的计划操作日志 endpoint 仍由
 现有日志解析器处理，不向商品费用表写入伪造行。历史费用按自然键 upsert，支持
 延迟归因校准；当前计划状态有独立的采集时间单调保护，不依赖费用 coverage。
 
@@ -1480,9 +1476,9 @@ and retained `miaoshou.purchase_prices` history never become purchase prices.
 两者同时存在时覆盖 `period`，所有店铺使用同一组绝对日期。
 `period=today|yesterday|week|month|all`（默认 `week`）按越南自然日切分。`week` 和 `month` 分别取含今天的 7 日和 30 日，`today` 取当天已有数据。
 「今天」对应 `start_date`、`end_date` 均为越南当天。独立对比接口仍供兼容调用，页面的对比表直接取 `business.comparison`。
-经营概览 `business` 与兼容聚合 `cockpit?profit_basis=shop_comparison` 均 返回 `sources` 和 `forecast_quality`，SPU ROI 两个视图的非空模型查询在 `meta.sources` 返回同一来源信息。字段包括 `basis`（intraday、daily、previous_intraday、missing）、`cutoff`、`stale`，含今天时另有 `ads`（latest、oldest、missing、stale，后两项是店数）。
+经营概览 `business` 返回 `sources` 和 `forecast_quality`，SPU ROI 两个视图的非空模型查询在 `meta.sources` 返回同一来源信息。字段包括 `basis`（intraday、daily、previous_intraday、missing）、`cutoff`、`stale`，含今天时另有 `ads`（latest、oldest、missing、stale，后两项是店数）。
 
-兼容接口查询全部时间时，`shop-comparison?period=all` 与无起止日期的 `cockpit` 均包含越南当天。旧客户端显式传 `through_yesterday=true` 时仍可截到昨日，显式日期优先。
+兼容接口查询全部时间时，`shop-comparison?period=all` 与无起止日期的 `cockpit` 均包含越南当天。原 `through_yesterday=true` 兼容参数已于 2026-12-18 移除，显式日期仍优先。
 本期截止日不早于越南当天时，`rangeLabel` 追加「本期含今日截至当前」。
 接口只计算本期窗口，不返回上期指标、上期计数或上期差额。
 返回 `rangeLabel` 和 `rows`。首行为所列店铺汇总（`shopPk=null`），随后为已授权且别名以
@@ -1518,7 +1514,7 @@ and retained `miaoshou.purchase_prices` history never become purchase prices.
 `total_count` 等于已核算或正式预测的 `covered_count`、补估的 `estimated_count` 及未计入的 `missing_count` 之和。
 `coverage_rate` 是 `covered_count / total_count` 的十进制字符串，无订单时为 null。汇总重新按笔数计算覆盖率。
 
-兼容接口 `GET /v2/bi/cockpit` 允许单边日期。显式传 `profit_basis=shop_comparison` 时返回 `series[].forecast_profit`（四位小数的人民币字符串或 null）。经营日统一按越南时间，全部店铺的预测取对比名单，单店只计所选店铺。不传该参数时保留旧聚合响应。当前概览请求和日期规则见[经营驾驶舱概览](#经营驾驶舱概览)。
+兼容接口 `GET /v2/bi/cockpit` 允许单边日期，返回 `totals`、`previous`、`shops`、`top_spus` 与日序列。原 `profit_basis=shop_comparison` 与 `through_yesterday` 兼容参数已于 2026-12-18 移除，`series[].forecast_profit` 不再由此接口返回；预测净利与来源信息见[经营驾驶舱概览](#经营驾驶舱概览)的 `business`。
 
 ### 管理页批次摘要
 

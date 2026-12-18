@@ -212,8 +212,6 @@ def test_real_cookie_roles_page_access_scope_and_revocation_use_same_clone(prefi
                         page = bound_request(probe, client, "GET", prefix + "/v2/pages/" + page_id)
                         expected = 403 if account.role_code == "viewer" and page_id != "intercept-stats" else 200
                         assert page.status_code == expected
-                    retired = bound_request(probe, client, "GET", prefix + "/v2/pages/enum-map")
-                    assert retired.status_code == (403 if account.role_code == "viewer" else 303)
                     # Without this cookie the readonly key cannot access the
                     # admin role catalog. Admin cookie wins over that Bearer.
                     headers = {"Authorization": "Bearer " + probe.readonly_key}

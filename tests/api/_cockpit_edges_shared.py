@@ -33,11 +33,6 @@ book = ledger.book
 source = ledger.source
 
 
-@pytest.fixture(params=[None, "shop_comparison"], ids=["default-basis", "page-basis"])
-def profit_basis(request: pytest.FixtureRequest) -> str | None:
-    return request.param
-
-
 @pytest.fixture
 def fx_ids(db_engine: Engine, book: dict[str, int]) -> Iterator[list[int]]:
     owned: list[int] = []
@@ -55,15 +50,13 @@ def _job(db_engine: Engine, *, now: datetime = ledger.NOW) -> None:
     assert not result.skipped
 
 
-def _response(api_client, key: str, book: dict[str, int], basis: str | None, **params):
+def _response(api_client, key: str, book: dict[str, int], **params):
     query = {
         "shop_pk": book["shop_pk"],
         "start_date": DAY.isoformat(),
         "end_date": DAY.isoformat(),
         **params,
     }
-    if basis is not None:
-        query["profit_basis"] = basis
     return api_client.get(
         "/v2/bi/cockpit",
         headers={"X-API-Key": key},
@@ -71,14 +64,10 @@ def _response(api_client, key: str, book: dict[str, int], basis: str | None, **p
     )
 
 
-def _read(
-    api_client, key: str, book: dict[str, int], basis: str | None, **params
-) -> dict[str, Any]:
-    response = _response(api_client, key, book, basis, **params)
+def _read(api_client, key: str, book: dict[str, int], **params) -> dict[str, Any]:
+    response = _response(api_client, key, book, **params)
     assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["profit_basis"] == basis
-    return body
+    return response.json()
 
 
 def _fx(db_engine: Engine, owned: list[int], rates: dict[str, str]) -> None:
@@ -117,23 +106,7 @@ def _seed_two_days(db_engine: Engine, book: dict[str, int]) -> None:
         session.commit()
 
 
-def _unavailable_forecast(basis: str | None, orders: int) -> dict[str, Any]:
-    if basis != "shop_comparison":
-        return {}
-    return {
-        "forecast_profit": None,
-        "forecast_quality": {
-            "total_count": orders,
-            "covered_count": 0,
-            "estimated_count": 0,
-            "missing_count": orders,
-            "coverage_rate": "0" if orders else None,
-        },
-    }
-
-
 def _assert_two_days(body: dict[str, Any]) -> None:
-    missing = _unavailable_forecast(body["profit_basis"], 1)
     assert body["totals"] == {
         "gmv": "1500.0000",
         "sales": "1500.0000",
@@ -152,7 +125,6 @@ def _assert_two_days(body: dict[str, Any]) -> None:
             "order_count": 1,
             "ad_spend": "100.0000",
             "net_profit": "620.0000",
-            **missing,
             "roi_real": "8.0000",
             "roi_breakeven": "1.1111",
             "ad_system_actual_roi": "5.0000",
@@ -164,7 +136,6 @@ def _assert_two_days(body: dict[str, Any]) -> None:
             "order_count": 1,
             "ad_spend": "200.0000",
             "net_profit": "120.0000",
-            **missing,
             "roi_real": "2.0000",
             "roi_breakeven": "1.2500",
             "ad_system_actual_roi": "5.0000",

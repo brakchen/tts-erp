@@ -88,7 +88,6 @@ class _Config:
     secure: bool
     region: str
     presign_expiry: timedelta
-    public_base_url: str | None
     # When set, presigned URLs returned to the browser swap the SDK's
     # ``endpoint`` host for this public scheme+host[:port][/path] prefix
     # — so the browser can reach MinIO via an NGINX ingress instead of
@@ -172,7 +171,6 @@ def _read_config() -> _Config:
         raise MinioConfigError(
             "MINIO_PRESIGN_EXPIRY_SECONDS must be between 1 and 604800."
         )
-    base = os.environ.get("MINIO_PUBLIC_BASE_URL", "").strip()
     public_host = os.environ.get("MINIO_PUBLIC_HOST", "").strip() or None
     presign_endpoint = os.environ.get("MINIO_PRESIGN_ENDPOINT", "").strip() or None
     if presign_endpoint and public_host is None:
@@ -203,7 +201,6 @@ def _read_config() -> _Config:
         secure=required["MINIO_SECURE"] == "true",
         region=required["MINIO_REGION"],
         presign_expiry=timedelta(seconds=expiry_seconds),
-        public_base_url=base or None,
         public_host=public_host,
         presign_endpoint=presign_endpoint,
     )
@@ -223,7 +220,6 @@ class MinioClient:
     - :meth:`stat`
     - :meth:`remove`
     - :meth:`get_bytes`
-    - :meth:`public_url_or_none`
     """
 
     def __init__(
@@ -444,22 +440,6 @@ class MinioClient:
         finally:
             response.close()
             response.release_conn()
-
-    # -- public CDN URL --------------------------------------------------
-
-    def public_url_or_none(self, object_key: str) -> str | None:
-        """Return the public CDN URL if a base is configured, else None.
-
-        When ``MINIO_PUBLIC_BASE_URL`` is set (e.g. a CDN in front of
-        the bucket) we hand callers a plain URL — no presigning
-        needed and no expiry. When unset, callers must use
-        :meth:`presign_get` and pass the expiry back to the client.
-        """
-        if not self._config.public_base_url:
-            return None
-        base = self._config.public_base_url.rstrip("/")
-        key = object_key.lstrip("/")
-        return f"{base}/{key}"
 
 
 # --- helpers ---------------------------------------------------------------

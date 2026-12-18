@@ -1,9 +1,13 @@
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Toast, toastQueue } from '@heroui/react';
 import Page from './index';
 import { decodeDetail, decodeList } from './decode';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const now='2026-12-15T12:00:00+08:00';
 const row={accountId:'TEST_A',refundId:'900719925474099312',orderId:'TEST_P',productTitle:'<script>TEST</script>',sellerName:null,itemCount:1,kindCount:1,sameOrderCount:2,titleType:null,capturedAt:now,pickup:null};
@@ -105,4 +109,16 @@ it('respects a retry fence and reports clipboard failure',async()=>{
   expect(fetcher).toHaveBeenCalledTimes(2);
   await user.click(screen.getByLabelText('复制采购单号 '+row.orderId));
   expect(await screen.findByText(/复制失败/)).toBeVisible();
+});
+
+it('只挂载可视窗口内的退款行并暴露总行数',async()=>{
+  const records=Array.from({length:40},(_,index)=>({...row,refundId:`TEST_REFUND_${index}`,productTitle:`TEST_PRODUCT_${index}`}));
+  const many={...data,records,total:records.length,orderTotal:records.length};
+  vi.stubGlobal('fetch',vi.fn(async()=>json(many)));
+  mount();
+  const grid=await screen.findByRole('grid',{name:'1688 退款'});
+  expect(grid).toHaveAttribute('aria-rowcount','41');
+  expect(within(grid).getAllByRole('row').length).toBeLessThan(records.length);
+  expect(within(grid).getByText('TEST_PRODUCT_0')).toBeVisible();
+  expect(within(grid).queryByText('TEST_PRODUCT_39')).toBeNull();
 });

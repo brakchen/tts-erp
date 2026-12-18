@@ -11,7 +11,6 @@ Covers (per docs/archive/procurement-ui-redesign.md §5):
 - ``MinioClient.presign_put`` / ``presign_get`` shape + content-type
 - ``MinioClient.stat`` raises ``ObjectNotFound`` on missing
 - ``MinioClient.remove`` swallows ``ObjectNotFound``
-- ``MinioClient.public_url_or_none`` returns None unless base set
 - ``slugify_filename`` + ``build_object_key`` helpers
 """
 
@@ -46,7 +45,6 @@ def _env(**overrides):
         "MINIO_SECURE": "false",
         "MINIO_REGION": "us-east-1",
         "MINIO_PRESIGN_EXPIRY_SECONDS": "900",
-        "MINIO_PUBLIC_BASE_URL": "",
         "MINIO_PUBLIC_HOST": "",
         "MINIO_PRESIGN_ENDPOINT": "",
     }
@@ -382,25 +380,6 @@ def test_remove_propagates_other_errors(monkeypatch):
         client = MinioClient.from_env()
         with pytest.raises(S3Error):
             client.remove("k")
-
-
-# --- public_url_or_none ---------------------------------------------------
-
-
-def test_public_url_or_none_returns_none_when_unset(monkeypatch):
-    for k, v in _env(MINIO_PUBLIC_BASE_URL="").items():
-        monkeypatch.setenv(k, v)
-    client = MinioClient.from_env()
-    assert client.public_url_or_none("shops/1/x.jpg") is None
-
-
-def test_public_url_or_none_returns_url_when_set(monkeypatch):
-    base = "https://cdn.example.com/tts-erp-spu-images"
-    for k, v in _env(MINIO_PUBLIC_BASE_URL=base).items():
-        monkeypatch.setenv(k, v)
-    client = MinioClient.from_env()
-    url = client.public_url_or_none("shops/1/x.jpg")
-    assert url == base + "/shops/1/x.jpg"
 
 
 # --- slugify_filename -----------------------------------------------------

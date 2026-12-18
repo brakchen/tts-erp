@@ -264,7 +264,7 @@ dump.kind: today
 
 规则：
 
-- `snapshotId` 在 `today` 分支必填，标识一轮采集；同一轮多个计划可以共用一个 ID，状态键仍包含计划。旧版显式 `source='tiktok-shop-data-sync'` 且无 `snapshotId` 的 `today` 请求保留原兼容行为，只归档 raw log，不写 `ad_daily`。`daily` 优先使用显式 `snapshotId`，其次使用有效 `requestId`；两者都缺失时，以“状态键 + observed_at + payload_hash”生成确定性 legacy ID。
+- `snapshotId` 在 `today` 分支必填，标识一轮采集；同一轮多个计划可以共用一个 ID，状态键仍包含计划，缺失返回 400 `SCHEMA_INVALID`。`daily` 优先使用显式 `snapshotId`，其次使用有效 `requestId`；两者都缺失时，以“状态键 + observed_at + payload_hash”生成确定性 legacy ID。
 - `day` 为单日期，请求体 `start_time/end_time` 必须都等于 `day`，防止把区间聚合写成单日。
 - `createdAt` 是实际源观察时间，写入时映射为 `observed_at`；重试保持 `snapshotId/createdAt/requestId` 和正文不变。
 - `campaignId` 是计划归属的权威字段，商品行提供 `product_id` 和指标。

@@ -4,6 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import RequestRecords from './index';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const bootstrap = { rootPath: '/tts', pageId: 'intercept-stats', navigation: [], releaseId: 'TEST' };
 const requestId = '9007199254740993123456789?part=TEST';
@@ -18,6 +22,17 @@ function Harness() {
 afterEach(() => { toastQueue.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('request records in the monitoring page', () => {
+  it('虚拟化只渲染可视窗口内的请求行', async () => {
+    const many = Array.from({ length: 100 }, (_, index) => ({ ...row, request_id: `TEST_request_${index}`, endpoint_host: `TEST_HOST_${index}` }));
+    vi.stubGlobal('fetch', vi.fn(async () => list(many, 100)));
+    render(<Harness />);
+
+    const grid = await screen.findByRole('grid', { name: '拦截记录' });
+    expect(await within(grid).findByText('TEST_HOST_0')).toBeVisible();
+    expect(grid).toHaveAttribute('aria-rowcount', '101');
+    expect(within(grid).getAllByRole('row').length).toBeLessThan(100);
+    expect(within(grid).queryByText('TEST_HOST_99')).toBeNull();
+  });
   it('loads metadata, pages and reads safe detail by the exact string ID, restoring focus on Escape', async () => {
     const fetcher = vi.fn(async (url: string) => url.includes('/requests?') ? list() : json({ request: { ...row, request_body: false, response_body: { literal: '<img src=x onerror=alert(1)>' } } }));
     vi.stubGlobal('fetch', fetcher); const user = userEvent.setup(); render(<Harness />);

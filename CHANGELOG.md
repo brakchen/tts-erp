@@ -1,5 +1,23 @@
 # tts-erp CHANGELOG
 
+## 2026-12-18 — 人工成本与用户页的原始 ISO 时间戳列不再折行
+
+- 人工成本「SPU 采购价工作台」的创建 / 更新时间、「最近提交记录」的生效 / 结束与提交时间，用户页「用户列表」的最后登录、「用户会话」的创建 / 到期 / 最后活跃 / 吊销时间，全部加 `minWidth: 264`（真实浏览器实测：带微秒的 ISO 时间戳单行需要 259px）。时间戳仍按后端返回值原样展示，不改格式。
+- 网格最小宽同步加宽，避免把其它列挤窄：人工成本两张表 `105rem → 117rem / 118rem`，用户会话表 `72rem → 118rem`；用户列表保持 `74rem`，桌面端不新增横向滚动。
+- 可见变化：用户会话表在桌面端全程横向滚动（1888px）；窄屏下用户列表的「状态」「活跃会话数」两列为 96px，内容与表头仍放得下。已知：用户会话的「会话 ID」在窄屏仍会折行（单行需 190px，列宽 152px），本次未改。
+- 测试：`frontend/src/test/virtual-table-size-stub.ts` 增加可选 `viewportWidth`（同时放宽 jsdom 窗口），否则比默认 1200px 视口更宽的表不会挂载右侧列；两个列宽测试文件改用 1600px 视口并补网格最小宽断言。
+## 2026-12-18 — 除 SPU ROI 外全部表格改为 React Aria 虚拟化
+
+- 新增共享组件 `frontend/src/shared/table/VirtualizedTable.tsx`：基于 `react-aria-components@1.22.1`（新增显式依赖）的 `Virtualizer` + `TableLayout`，只负责虚拟化滚动容器、sticky 表头和行高实测；页面继续拥有 `Table.Header / Column / Body / Row / Cell`、列定义、数据与业务交互。18 个页面与共享的同步新鲜度表格全部改用该组件，SPU ROI（`frontend/src/pages/spu-profitability/`）按要求不动。
+- 表格 DOM 不再是 `<table>/<thead>/<tbody>/<tr>/<td>`，改为 div + `role="grid" / row / rowheader / gridcell / columnheader`；只有可视窗口内的行在 DOM 里，`aria-rowcount` 给出总行数。页面 CSS 与 `tests/e2e/` 的选择器同步改为 role 选择器。
+- 可见变化：
+  - 列宽改由表格布局计算，原先的百分比列宽失效：shops、runtime-configs 等表改为等宽列。
+  - 窄屏「行转卡片」布局删除（after-sales、runtime-configs、alibaba-refunds），窄屏改为表格内横向滚动。
+  - 首列横向 sticky 固定取消（bi-cockpit 店铺对比与预测、finance、sync-freshness）：虚拟化后每列由虚拟化器绝对定位，无法等价实现首列固定，只保留底色、换行与 title 提示。
+  - 列最小宽度让部分表在窄屏与桌面端比原先更宽，改为表格内横向滚动而不是挤压内容。
+  - 已知：原始 ISO 时间戳列（如人工成本的创建 / 更新时间、用户会话的四个时间列）在桌面端会折成两行；加宽这些列会把用户会话表推到约 1600px，本次未改。
+- 列最小宽度：虚拟化表格按 `1fr` 均分列宽，不换行的表头、按钮、数字与徽标会被压到溢出；按真实浏览器实测（390 / 1440）给列加 `minWidth`、给网格加最小宽度，覆盖广告日明细、售后三张表、bi-cockpit 预测与店铺对比、拦截记录 / 统计 / 配置、定时任务、人工成本、用户与角色、运行配置、批次记录与设备绑定，并新增 10 个列宽测试文件。
+- 测试：新增按需尺寸桩 `frontend/src/test/virtual-table-size-stub.ts`（只给 `VirtualizedTable` 子树装 `clientWidth/clientHeight/scrollWidth/scrollHeight`，由需要断言虚拟化窗口的测试文件自己调用；`frontend/src/test/setup.ts` 与 master 保持一致，全局桩会让自带虚拟化器的 SPU 表格走进打桩分支）；共享组件与各页面测试补充「只渲染窗口内行 + `aria-rowcount`」断言。规范见 `docs/guides/frontend-development.md` §2.3。
 ## 2026-12-14 — 增加「今天」快捷日期，补齐 T+0 商品状态和源 ROI
 
 - SPU ROI、重点关注 SPU 和经营驾驶舱的「经营概览」均可一键查看越南当天的数据。SPU ROI 默认今天，驾驶舱最近 7 日、重点关注全部历史及各滚动范围均含今天。驾驶舱的单日 ROI 趋势用标记显示有效数据点。

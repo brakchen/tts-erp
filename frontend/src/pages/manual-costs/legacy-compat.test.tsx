@@ -5,6 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import type { Product } from './contracts';
 import ManualCosts from './index';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+// 加宽后的表超过默认 1200px 视口：放宽到 1600px，保证最右侧的操作列也挂载。
+stubVirtualTableSizes({ viewportWidth: 1600 });
 
 // Active React counterparts to the retained template contracts in
 // tests/api/test_manual_costs_page_v2.py. No legacy DOM hooks are required here.
@@ -55,7 +60,7 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     expect(views.getByRole('button', { name: '全部 SPU' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText(/共 180143985094820 页/)).toBeVisible();
     await user.click(views.getByRole('button', { name: '最近提交' }));
-    const history = (await screen.findByText('TEST 变更记录')).closest('tr')!;
+    const history = (await screen.findByText('TEST 变更记录')).closest<HTMLElement>('[role="row"]')!;
     expect(within(history).getByText('123456789012345.1234 CNY')).toBeVisible();
     expect(within(history).getByText('0.0000 VND')).toBeVisible();
     expect(screen.getByText(/共 180143985094820 页/)).toBeVisible();
@@ -75,7 +80,7 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     const user = userEvent.setup(); render(<ManualCosts bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: false, admin: false } }} />);
     await screen.findByText(`TEST 店铺 ${shop.id}`);
     await chooseOption(user, '店铺', `${other.account_name} · ${other.shop_id} · #${other.id}`);
-    const row = (await screen.findByText(`TEST 店铺 ${other.id}`)).closest('tr')!;
+    const row = (await screen.findByText(`TEST 店铺 ${other.id}`)).closest<HTMLElement>('[role="row"]')!;
     expect(catalogueQuery(fetcher).get('shop_pk')).toBe(other.id);
     expect(within(row).getByRole('button', { name: '编辑详情' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '搜索' })).toBeEnabled();
@@ -107,15 +112,26 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     const filters = () => within(screen.getByLabelText('工作台筛选'));
     const pagination = () => within(screen.getByLabelText('采购工作台分页'));
     const catalogue = () => within(screen.getByLabelText('SPU 表格滚动区域'));
+    // Only rows inside the virtualized viewport are mounted; aria-rowcount plus
+    // the rendered window still prove every server row arrived unchanged.
+    const expectCatalogueRows = (count: number) => {
+      const grid = catalogue().getByRole('grid', { name: 'SPU 采购价工作台' });
+      expect(grid).toHaveAttribute('aria-rowcount', String(count + 1));
+      const rows = within(grid).getAllByRole('row').filter((row) => within(row).queryAllByRole('columnheader').length === 0);
+      expect(rows.length).toBeGreaterThan(0);
+      if (count > 20) expect(rows.length).toBeLessThan(count);
+      else expect(rows.length).toBe(count);
+      for (const row of rows) expect(within(row).getByText('在售')).toBeVisible();
+    };
     await screen.findByText('TEST server 0 row 0');
-    expect(catalogue().getAllByText('在售')).toHaveLength(rowCount);
+    expectCatalogueRows(rowCount);
     expect(catalogueQuery(fetcher).get('sort')).toBe('status');
     expect(catalogueQuery(fetcher).get('order')).toBe('asc');
     expect(catalogueQuery(fetcher).get('limit')).toBe('50');
     await waitFor(() => expect(pagination().getByRole('button', { name: '下一页' })).toBeEnabled());
     await user.click(pagination().getByRole('button', { name: '下一页' }));
     await screen.findByText('TEST server 50 row 0');
-    expect(catalogue().getAllByText('在售')).toHaveLength(rowCount);
+    expectCatalogueRows(rowCount);
     expect(catalogueQuery(fetcher).get('offset')).toBe('50');
     if (key === 'q') {
       fireEvent.change(filters().getByRole('textbox', { name: label }), { target: { value } });
@@ -137,14 +153,14 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     expect(query.has('shop_pk')).toBe(false);
     // The server deliberately returns ACTIVATE rows even for DELETED/search scopes.
     // Rendering them unchanged protects server authority, not client-side re-filtering.
-    expect(catalogue().getAllByText('在售')).toHaveLength(rowCount);
+    expectCatalogueRows(rowCount);
     expect(screen.getByText(/共 180143985094820 页/)).toBeVisible();
     const clearsFilter = key === 'status' || key === 'has_orders' || key === 'missing_purchase_cost';
     if (clearsFilter) {
       if (key === 'status') await chooseOption(user, label, '全部');
       else await user.click(filters().getByRole('checkbox', { name: label }));
       await waitFor(() => expect(catalogueQuery(fetcher).has(key)).toBe(false));
-      expect(catalogue().getAllByText('在售')).toHaveLength(rowCount);
+      expectCatalogueRows(rowCount);
     }
     expect(catalogueReads().map(([url]) => new URL(url, 'https://test.invalid').searchParams.get('offset')))
       .toEqual(clearsFilter || key === 'order' ? ['0', '50', '0', '0'] : ['0', '50', '0']);
@@ -169,7 +185,7 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     expect(document.body.textContent).not.toContain('PK ');
     expect(document.body.textContent).not.toContain('SKU');
     for (const [index, value] of ['999999999999999.9999', '-0.0100', '', '0.0000'].entries()) {
-      const row = screen.getByText(`TEST 商品 ${index}`).closest('tr')!;
+      const row = screen.getByText(`TEST 商品 ${index}`).closest<HTMLElement>('[role="row"]')!;
       expect(readRowCost(row)).toBe(value);
       expect(within(row).getByText(rows[index].spu_id)).toBeVisible();
       expect(within(row).getByText(rows[index].source_created_at!)).toBeVisible();
@@ -189,7 +205,7 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     expect(screen.queryByText('货源挂牌：123456789012345.1234')).not.toBeInTheDocument();
     if (view === 'unregistered') await user.click(screen.getByRole('checkbox', { name: '仅看缺采购价' }));
     else await user.click(screen.getByRole('button', { name: '缺采购价候选' }));
-    await waitFor(() => expect(readRowCost(screen.getByText('TEST 商品 0').closest('tr')!)).toBe(''));
+    await waitFor(() => expect(readRowCost(screen.getByText('TEST 商品 0').closest<HTMLElement>('[role="row"]')!)).toBe(''));
     expect(screen.queryByText('货源挂牌：123456789012345.1234')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '提交本页已编辑行' })).toBeNull();
     expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
@@ -206,9 +222,9 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
     // https://react-aria.adobe.com/Table#keyboard-navigation
     screen.getByRole('region', { name: 'SPU 表格滚动区域' }).focus();
     await user.tab();
-    const row = thumbnail.closest('tr')!;
+    const row = thumbnail.closest<HTMLElement>('[role="row"]')!;
     const imageCell = thumbnail.closest('[role="gridcell"]')!;
-    expect(row).toHaveFocus();
+    expect(row.contains(document.activeElement)).toBe(true);
     for (let column = 0; column < row.children.length && !imageCell.contains(document.activeElement); column += 1) {
       await user.keyboard('{ArrowRight}');
     }

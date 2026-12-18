@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 from collections.abc import Callable
 
 from sqlalchemy.orm import Session
@@ -176,7 +175,7 @@ def build_proxy_call(
     Each call snapshots the OAuth token and its matching shop-owned App in
     one short read transaction. HTTP/retries run after that transaction ends.
     """
-    api_host = os.environ.get("TIKTOK_API_HOST", "").strip() or DEFAULT_API_HOST
+    api_host = DEFAULT_API_HOST
 
     def proxy_call(method: str, path: str, *, body: dict | None = None) -> dict:
         with session.begin():

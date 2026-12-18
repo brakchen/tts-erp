@@ -99,7 +99,6 @@ def list_spu_roi(
     focus: Literal["include", "only"] | None = None,
     response_view: Literal["overview", "table"] = Query(default="overview", alias="view"),
     profit_basis: Literal["model", "model_projection"] | None = None,
-    through_yesterday: bool = False,
     stage: Literal["current", "forecast", "rows"] | None = None,
     batch: str | None = Query(None, min_length=16, max_length=64),
 ) -> Any:
@@ -109,7 +108,7 @@ def list_spu_roi(
     for key in request.query_params:
         if len(set(request.query_params.getlist(key))) > 1:
             raise HTTPException(422, f"conflicting {key}")
-    if profit_basis not in ("model", "model_projection") or response_view != "overview" or through_yesterday:
+    if profit_basis not in ("model", "model_projection") or response_view != "overview":
         raise HTTPException(422, "SPU ROI requires profit_basis and view=overview")
     if shop_pk is None and scope != "all":
         raise HTTPException(422, "SPU ROI requires shop_pk or scope=all")
@@ -167,7 +166,7 @@ def list_spu_roi(
     try:
         if stage:
             if (not batch or profit_basis != "model" or focused
-                    or (shop_pk is None and scope != "all") or q or through_yesterday):
+                    or (shop_pk is None and scope != "all") or q):
                 raise HTTPException(422, "Invalid staged SPU report")
             result, current_profit = read_report(
                 sess, principal=(request.scope.get("user_id"), request.scope.get("api_key_hash")),
@@ -187,7 +186,6 @@ def list_spu_roi(
                 ad_delivery=ad_delivery,
                 model_profit=profit_basis == "model",
                 model_projection=projection_only,
-                through_yesterday=through_yesterday,
             )
     except FxRateUnavailable:
         return _fx_error(request)

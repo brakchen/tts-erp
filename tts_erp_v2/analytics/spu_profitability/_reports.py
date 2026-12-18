@@ -99,7 +99,7 @@ def read_report(
     delivery,
     lookback,
 ):
-    from . import _read_overview_in_snapshot, consistent_read_snapshot, history_end
+    from . import _read_overview_in_snapshot, consistent_read_snapshot
     from ._model_profit import _SHOPS
 
     key = (
@@ -142,7 +142,6 @@ def read_report(
                 report.shops = tuple(
                     session.execute(_SHOPS, {"shop_pk": scope.shop_pk})
                 )
-                end = history_end(now, scope.start_date, scope.end_date, legacy=False)
                 report.final = _read_overview_in_snapshot(
                     session,
                     calculated_at=now,
@@ -151,7 +150,6 @@ def read_report(
                         spu_ids=None,
                         selection=None,
                         include_without_activity=False,
-                        end_date=end,
                     ),
                     view=view,
                     projection_lookback_days=lookback,

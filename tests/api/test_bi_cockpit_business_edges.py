@@ -1,4 +1,4 @@
-"""Adversarial ledgers for scope, fallback, FX and the page's live profit basis.
+"""Adversarial ledgers for scope, fallback and FX.
 
 All amounts are independently worked literals. Corrupting owned test snapshots
 is intentional: a fallback must discard their amounts, not just change a label.
@@ -46,7 +46,6 @@ from tests.api._cockpit_edges_shared import (
     _read,
     _response,
     _seed_two_days,
-    _unavailable_forecast,
     annotations,
     bi_preagg,
     book,
@@ -54,7 +53,6 @@ from tests.api._cockpit_edges_shared import (
     datetime,
     fx_ids,
     ledger,
-    profit_basis,
     pytest,
     pytestmark,
     source,
@@ -78,7 +76,6 @@ __all__ = [
     "_response",
     "_seed_estimate",
     "_seed_two_days",
-    "_unavailable_forecast",
     "annotations",
     "bi_preagg",
     "book",
@@ -87,7 +84,6 @@ __all__ = [
     "datetime",
     "fx_ids",
     "ledger",
-    "profit_basis",
     "pytest",
     "pytestmark",
     "read_daily_profit_and_roi_in_snapshot",

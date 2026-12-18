@@ -29,6 +29,28 @@
 | `docs/archive/**`（13 个） | 历史归档，只读参考 |
 | `CHANGELOG.md`、`docs/api/external-api.md`、`docs/plugins/monitor/01-api-captures.md`、`docs/reference/tiktok-seller-center-api-catalog.md`、`docs/api/dumps-data-contract.md` | 文档，不属于代码重构 |
 
+### 例外：`tests/e2e/test_device_agent_real_e2e.py`（A 方案：只拆外围）
+
+该文件 2292 行，其中 `test_real_device_agent_remote_control` 是单个 1596 行的真机验收函数：
+按步骤顺序串起整条真实链路（ADB、scrcpy、证书、ASGI 服务、WebCodecs 探针、数据库断言），
+局部变量与步骤断言互相交织；把它挪进子模块等于重写流程，超出「只移动代码、不改逻辑」的边界。
+
+因此本文件按 A 方案处理：
+
+- 门面 `tests/e2e/test_device_agent_real_e2e.py` 只保留该测试函数、必要的 import 与从子模块重导出的全部原名字，
+  拆分后仍为 1678 行（>800 行）；
+- 其余顶层语句全部搬到同目录 sibling 子模块：`_harness.py`（设备 / ADB / HTTP / 证书基建，341 行）与
+  `_ui_flows.py`（浏览器与 ADB 页面流程 helper，357 行），均在 800 行内；
+- 无损校验（语句恰好移动一次 + 门面名字完整）通过；该函数源码逐字未动。
+
+理由：CI 不采集 `tests/e2e`（`scripts/_run_selected_tests.py` 带 `--ignore=tests/e2e`，`scripts/_test_selection.py`
+对 `tests/e2e/` 路径直接要求独立环境验证），本文件没有任何自动化覆盖，唯一可依赖的保证是 AST 等价校验，
+保留单体函数能把风险降到最低。
+
+后续可选路径（不在本次范围）：该函数体量来自「一条真实链路、从头跑到尾」，要压到 800 行以内需要按步骤拆成
+`_step_*.py`；前提是先在具备真机、ADB、WSL 前端产物的环境里跑过一次真实用例，确认每一步的输入输出可提取，
+再配合 `scripts/test_isolated.sh e2e` 的收集与执行结果回归。
+
 ## 3. 设计原则
 
 用 `improve-codebase-architecture` / `codebase-design` 的词汇：
@@ -77,7 +99,7 @@
 
 ## 7. 验收标准
 
-- 范围内每个文件拆分后都不超过 800 行。
+- 范围内每个文件拆分后都不超过 800 行（唯一例外：`tests/e2e/test_device_agent_real_e2e.py`，见 §2「例外：A 方案」一节——1596 行单体真机验收函数原样保留，只拆外围）。
 - 无损校验（语句恰好移动一次 + 门面名字完整）通过。
 - PR CI 全绿；合并后 master CI 与生产部署成功。
 - 不引入新的门禁违规（白名单是存量登记，不新增条目）。

@@ -19,6 +19,7 @@ from tests.analytics._cockpit_preagg_shared import (
     SELLER,
     _assert_facts_match,
     _authorized_shop_pks,
+    _engine_only,
     _expected_roi,
     _freeze,
     _payload,
@@ -72,7 +73,7 @@ def test_preagg_serves_facts_and_matches_the_engine_path(
     assert served["range"]["timezone_source"] == "vietnam"
     assert served["previous"] is not None
 
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
+    _engine_only(monkeypatch)
     engine_payload = _payload(
         db_engine, shop_pk=env["shop_pk"], start_date=DAY_A, end_date=DAY_B
     )
@@ -101,7 +102,7 @@ def test_all_shops_preagg_and_engine_share_the_vietnam_day(
     assert Decimal(served_gmv["2026-10-06"]) > 0
     assert Decimal(served_gmv["2026-10-05"]) == 0
 
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
+    _engine_only(monkeypatch)
     engine_payload = _payload(
         db_engine, shop_pk=None, start_date=DAY_A, end_date=DAY_B
     )
@@ -156,24 +157,6 @@ def test_stale_snapshot_falls_back_to_the_engine(
     assert stale["data_source"] == "engine"
 
 
-def test_kill_switch_forces_the_engine_path(
-    db_engine: Engine, env: dict, monkeypatch
-) -> None:
-    with Session(db_engine) as session:
-        _seed_order_at(
-            session, shop_pk=env["shop_pk"], spu_pk=env["spu_pk"], key="a", at=MORNING_AT
-        )
-        session.commit()
-
-    _freeze(monkeypatch, FROZEN_NOW)
-    assert _run_job(db_engine).skipped is False
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
-    served = _payload(
-        db_engine, shop_pk=env["shop_pk"], start_date=DAY_A, end_date=DAY_B
-    )
-    assert served["data_source"] == "engine"
-
-
 def test_zero_filled_rows_do_not_widen_the_open_window_or_list_idle_shops(
     db_engine: Engine, env: dict, monkeypatch
 ) -> None:
@@ -202,7 +185,7 @@ def test_zero_filled_rows_do_not_widen_the_open_window_or_list_idle_shops(
     # 没有业务的授权店铺不进 shops。
     assert [shop["shop_pk"] for shop in served["shops"]] == [env["shop_pk"]]
 
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
+    _engine_only(monkeypatch)
     engine_payload = _payload(db_engine, shop_pk=None, start_date=None, end_date=None)
     assert engine_payload["range"]["start"] == "2026-10-05"
     assert engine_payload["range"]["end"] == "2026-10-06"
@@ -335,8 +318,8 @@ def test_totals_and_top_spus_match_the_engine_path(
     )
     assert served["totals_source"] == "preagg"
 
-    # 引擎现算路径：关掉预聚合开关（整窗回退，不混合）。
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
+    # 引擎现算路径：预聚合不可用（整窗回退，不混合）。
+    _engine_only(monkeypatch)
     engine = _payload(
         db_engine, shop_pk=env["shop_pk"], start_date=DAY_A, end_date=DAY_B
     )

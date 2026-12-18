@@ -40,8 +40,6 @@ class MediaObjectStore(Protocol):
 
     def ensure_bucket(self) -> None: ...
 
-    def public_url_or_none(self, object_key: str) -> str | None: ...
-
     @property
     def default_expiry(self) -> timedelta: ...
 
@@ -76,9 +74,6 @@ class MinioMediaStore:
 
     def ensure_bucket(self) -> None:
         self._client.ensure_bucket()
-
-    def public_url_or_none(self, object_key: str) -> str | None:
-        return self._client.public_url_or_none(object_key)
 
     @property
     def default_expiry(self) -> timedelta:

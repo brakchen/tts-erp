@@ -52,14 +52,14 @@ def test_optional_image_without_storage_config(module: ModuleType, monkeypatch: 
 
 
 @pytest.mark.parametrize("module", [commerce, reporting])
-def test_configured_optional_image_keeps_the_public_url(module: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_configured_optional_image_returns_presigned_url(module: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     client = SimpleNamespace(
-        public_url_or_none=lambda _key: "https://test.invalid/TEST_image.jpg"
+        presign_get=lambda _key: ("https://test.invalid/TEST_image.jpg?sig=1", None)
     )
     monkeypatch.setattr(module, "_minio_client_singleton", client)
     assert (
         module._resolve_mirror_url("TEST_existing_mirror.jpg")
-        == "https://test.invalid/TEST_image.jpg"
+        == "https://test.invalid/TEST_image.jpg?sig=1"
     )
 
 

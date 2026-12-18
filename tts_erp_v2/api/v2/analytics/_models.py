@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Any, Literal
 
 from fastapi import Request
-from pydantic import AliasChoices, BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 # ═════════════════════════════════════════════════════════════════════
 # SPU 实际 ROI 看板（D6/D7/D8，2026-09-07）
@@ -42,11 +42,7 @@ class DumpBodyIn(BaseModel):
     rows: list[dict[str, Any]] | None = None
     request: dict[str, Any]
     response: dict[str, Any]
-    # 统一命名 createdAt（2026-09-10 用户拍板）。capturedAt 仅作旧插件兼容别名，
-    # 插件 wire 字段 / 文档 / 测试一律用 createdAt。
-    createdAt: datetime = Field(
-        validation_alias=AliasChoices("createdAt", "capturedAt"),
-    )
+    createdAt: datetime
     source: str = Field(default="tiktok-shop-data-sync", min_length=1, max_length=64)
     schemaVersion: int = Field(default=1, ge=1)
 

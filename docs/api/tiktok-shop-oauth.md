@@ -19,7 +19,7 @@
 - 权限：`readwrite` 或以上；readonly 返回 403。
 - `shop_pk` 必填且大于零；未传或非法值返回 422，目标店铺不存在返回 404。
 - 店铺必须已经选择 `service_id`，并在 `integration.tiktok_app_credentials` 中配置本店 App。
-  缺少 Service 或 App 返回 422；全局环境变量和其他店铺的配置不能补足它。
+  缺少 Service 或 App 返回 422；其他店铺的配置不能补足它。
 - `format=json` 返回 JSON；省略时使用共享 HeroUI 结果页展示授权链接及到期时间。
 - `redirect_to` 只是展示提示，不决定回调目标。
 
@@ -99,14 +99,17 @@ Redirect URL 应使用部署实际公网前缀；当前配置示例为
 `https://chen.daqiangplatform.com/tts/v2/oauth/tiktok/callback`。由运维在 Partner Center 核对登记值，路径前缀以 `TTS_ERP_EXTERNAL_PREFIX` 为准。
 部署由 deploy 流水线自动发布；生产迁移由 `prod_deploy.sh` 在正向部署且 `alembic/versions` 有变化时自动执行（重启服务前 `alembic upgrade head`，失败即中止不重启；回滚部署不迁移、不做 downgrade）。本文不描述手动迁移入口。
 
+TikTok 上游域名固定为代码常量，不支持环境变量覆盖：授权链接
+`https://services.tiktokshop.com/open/authorize`、token 刷新/交换
+`https://auth.tiktok-shops.com`、Open API（Get Authorized Shops 等）
+`https://open-api.tiktokglobalshop.com`。
+
 | 变量 | 作用 |
 | --- | --- |
-| `TIKTOK_AUTHORIZE_HOST` | 授权域名；默认 `https://services.tiktokshop.com` |
-| `TIKTOK_AUTH_HOST` | token 域名；默认 `https://auth.tiktok-shops.com` |
-| `TIKTOK_API_HOST` | Get Authorized Shops 的 API 域名 |
 | `TIKTOK_REDIRECT_URI` | 展示提示；Partner Center 配置才决定重定向目标 |
 
-`TIKTOK_SERVICE_ID` / `TIKTOK_APP_KEY` / `TIKTOK_APP_SECRET` 不再是逐店授权的配置来源。
+运行时不再读取 `TIKTOK_SERVICE_ID` / `TIKTOK_APP_KEY` / `TIKTOK_APP_SECRET`：Service ID 来自店铺配置，
+App Key / App Secret 只来自 `integration.tiktok_app_credentials`（经 `token_service` 解析）。
 
 ## 页面与验证
 

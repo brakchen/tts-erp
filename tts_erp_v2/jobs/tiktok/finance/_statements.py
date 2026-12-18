@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
@@ -337,7 +336,6 @@ def _apply_statements(
     for raw_s, prior_id in statements:
         statements_total += 1
         external_id = str(raw_s.get("id") or raw_s.get("statement_id") or "<unknown>")
-        parallel = os.getenv("TTS_ERP_FINANCE_PARALLEL") == "1"
         observed = datetime.now(UTC)
         payment_id = raw_s.get("payment_id")
         with session.begin():
@@ -363,8 +361,6 @@ def _apply_statements(
                             },
                         )
                     )
-                    if not parallel:
-                        continue
             else:
                 session.add(
                     SyncIssue(
@@ -435,13 +431,12 @@ def _apply_statements(
             if not raw_txns or not expected_ids.issubset(seen_ids):
                 failed += 1
                 continue
-        if parallel:
-            raw_txns = list(raw_txns)
-            with session.begin():
-                if not snapshots.capture(
-                    session, account_id, external_id, snapshots.statement, raw_s, raw_txns, observed
-                ):
-                    failed += 1
+        raw_txns = list(raw_txns)
+        with session.begin():
+            if not snapshots.capture(
+                session, account_id, external_id, snapshots.statement, raw_s, raw_txns, observed
+            ):
+                failed += 1
         if stmt_id is None:
             continue
         child_failures = _persist_statement_transactions(

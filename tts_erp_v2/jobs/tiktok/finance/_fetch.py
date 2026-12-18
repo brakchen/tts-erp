@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import os
-
 from ._constants import (
     _SORT_FIELDS,
     _TXN_SORT_FIELD,
@@ -64,7 +62,7 @@ def _walk_pages(
                 f"{endpoint} non-zero code={code} message={resp.get('message')!r}"
             )
         data = resp.get("data") or {}
-        if items_key == "statement_transactions" and os.getenv("TTS_ERP_FINANCE_PARALLEL") == "1":
+        if items_key == "statement_transactions":
             if not isinstance(data, dict) or not isinstance(data.get(items_key), list):
                 raise InvalidTransactionPage("Missing or invalid finance transaction list")
             if any(not isinstance(item, dict) for item in data[items_key]):

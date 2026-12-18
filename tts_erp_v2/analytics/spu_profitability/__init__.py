@@ -19,7 +19,6 @@ behind this seam.  HTTP adapters must not reach into private implementation file
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
 from datetime import datetime, tzinfo
 from decimal import Decimal
 from typing import Any
@@ -32,10 +31,7 @@ from tts_erp_v2.analytics.spu_profitability import (
     _shop_daily,
     _window_query,
 )
-from tts_erp_v2.analytics.spu_profitability._calendar import (
-    REPORTING_TIMEZONE,
-    history_end,
-)
+from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import (
     ScopeOverallRatios,
     SpuDailySums,
@@ -272,7 +268,6 @@ def read_overview(
     ad_delivery: str = "all",
     model_profit: bool = False,
     model_projection: bool = False,
-    through_yesterday: bool = False,
 ) -> ProfitabilityOverview | EmptyFocusedOverview:
     """Read one overview. model_projection changes only the profit forecast.
 
@@ -281,10 +276,6 @@ def read_overview(
     """
 
     with consistent_read_snapshot(session) as calculated_at:
-        if model_profit or model_projection:
-            scope = replace(scope, end_date=history_end(
-                calculated_at, scope.start_date, scope.end_date, legacy=through_yesterday
-            ))
         return _read_overview_in_snapshot(
             session,
             scope=scope,

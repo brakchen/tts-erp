@@ -28,13 +28,13 @@
 
 - [经营历史](../../tts_erp_v2/analytics/business_history.py)保存到 `analytics.bi_business_history`，覆盖至越南昨日。`business.history_at` 表示实际使用的历史快照时间。今天仍实时计算。店铺覆盖、批次、汇率和预测依据不符，快照不是越南当天生成或超过 15 分钟时，回退实时。全部历史查询还要处理无日期的已支付或取消订单。
 - [日级 ROI](../../tts_erp_v2/analytics/cockpit.py)按当前窗口检查 `analytics.bi_shop_daily`。汇总不可用或日期范围内的广告记录更新晚于汇总时，回退日级引擎。`data_source` 返回 `preagg` 或 `engine`。
-- `TTS_ERP_BI_PREAGG_READ=0` 可关闭预聚合读取。核对时间差时先查数据来源和任务状态，再按[运行手册](../ops/tts-erp.md)处理。
+- 预聚合读取固定开启（原 `TTS_ERP_BI_PREAGG_READ` 开关已于 2026-12-18 移除）；表不可用、缺行、版本不符或快照过期时自动回退现算。核对时间差时先查数据来源和任务状态，再按[运行手册](../ops/tts-erp.md)处理。
 
 ## 兼容接口
 
 | 接口 | 保留的调用方式 |
 | --- | --- |
-| `GET /v2/bi/cockpit` | 允许只传开始或结束日期，不传两端为全部历史。保留 `totals`、`previous`、`shops`、`top_spus` 和日序列。两端都给出时才计算前一等长窗口。`profit_basis=shop_comparison` 启用预测和来源信息。 |
+| `GET /v2/bi/cockpit` | 允许只传开始或结束日期，不传两端为全部历史。保留 `totals`、`previous`、`shops`、`top_spus` 和日序列。两端都给出时才计算前一等长窗口。原 `profit_basis=shop_comparison` 与 `through_yesterday` 兼容参数已于 2026-12-18 移除；预测净利与来源信息由 `GET /v2/bi/business` 提供。 |
 | `GET /v2/bi/shop-comparison` | 支持 `period` 或一对日期。响应含逐店 `days`。现行 `business.comparison` 省略逐店日数组。见[独立对比契约](../api/external-api.md#经营驾驶舱店铺对比)。 |
 
 旧版窗口汇总、Top SPU、上一周期和预聚合实现见[原设计](../archive/2026-12-15/design/bi-cockpit.md)。重现经营概览请使用本页开头的两个请求。

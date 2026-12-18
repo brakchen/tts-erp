@@ -1,5 +1,6 @@
 import { Button, Table } from '@heroui/react';
 import { openDatePicker } from '../../shared/date-input';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { useState } from 'react';
 import { Pagination } from './Facts';
 import type { DailyOverview, DeviceRun, InventoryItem, Page, ShopRow } from './contracts';
@@ -97,8 +98,7 @@ export function Inventory(props: Props) {
     {result.error && <p role="alert">清单读取失败，数据可能过期。</p>}
     {data && <>
       <p className="text-sm text-muted">{data.startState === 'started' ? '已启动' : '未启动'} · 已知应发 {data.knownExpected} 条 · 未清点 {data.unscanned} 店 · 最近刷新 {data.updatedAt}</p>
-      <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll">
-        <Table.Content aria-label="店铺清单进度" className="erp-table-content min-w-[60rem]"><Table.Header className="erp-table-head">
+      <VirtualizedTable variant="secondary" className="erp-table" aria-label="店铺清单进度" contentClassName="erp-table-content min-w-[60rem]"><Table.Header className="erp-table-head">
           {['店铺', '状态', '商品 / 应发', '已确认', '待核对', '未发', '进度', '在线 / 参与', '收尾', '详情'].map((title, i) =>
             <Table.Column className="erp-table-column" key={title} isRowHeader={i === 0}>{title}</Table.Column>)}
         </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <p>没有符合条件的可见店铺。</p>}>
@@ -114,8 +114,8 @@ export function Inventory(props: Props) {
             <Table.Cell className="erp-table-cell">{s.closeout.done} / {s.closeout.total}{s.closeout.failed > 0 && ' · 失败 ' + s.closeout.failed}</Table.Cell>
             <Table.Cell className="erp-table-cell">{data.batchId && data.mode === 'inventory_v2' && <Button size="sm" variant="secondary" onPress={() => setSelected(selected === s.shopPk ? undefined : s.shopPk)}>{selected === s.shopPk ? '收起' : '查看清单'}</Button>}</Table.Cell>
           </Table.Row>)}
-        </Table.Body></Table.Content>
-      </Table.ScrollContainer></Table>
+        </Table.Body>
+      </VirtualizedTable>
       {shop && data.batchId && <Files {...props} key={data.batchId + selected} shop={shop} path={base + '/' + data.batchId + '/shops/' + selected} />}
     </>}
   </section>;

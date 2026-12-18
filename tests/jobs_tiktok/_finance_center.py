@@ -266,8 +266,7 @@ def test_finance_center_parent_scopes(db_session):
     assert stale.value.status_code == 409
 
 
-def test_parallel_requires_transaction_list(monkeypatch):
-    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
+def test_transactions_require_transaction_list():
     pages = iter([{"code": 0, "data": {"statement_transactions": [{"id": "TEST_TX"}],
                                       "next_page_token": "more"}},
                   {"code": 0, "data": {}}])
@@ -279,8 +278,7 @@ def test_parallel_requires_transaction_list(monkeypatch):
         ))
 
 
-def test_parallel_bad_recheck_does_not_block_next(db_session, monkeypatch):
-    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
+def test_bad_recheck_does_not_block_next(db_session) -> None:
     shop = _make_account(db_session).id
     headers = [_statement_payload(f"TEST_SCAN_{i}") for i in range(2)]
     ids = [finance_job._save_statement_header(

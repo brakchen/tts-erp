@@ -31,7 +31,6 @@ from ._metrics import _as_decimal, _money
 from ._shop_preagg import (
     _PREAGG_FRESHNESS,
     _PREAGG_SCHEMA_CACHE_TTL_SECONDS,
-    _preagg_read_enabled,
     _recent_report_start,
 )
 
@@ -41,7 +40,7 @@ _TOP_SPU_LIMIT = 10
 # ── SPU 日级预聚合读路径（analytics.bi_spu_daily / analytics.bi_scope_daily） ──
 #
 # 写入方同样是 tts_erp_v2.analytics.bi_preagg。totals 与 top_spus 在预聚合可用
-# 时读这两张表，不再跑利润引擎的窗口现算；覆盖 / 版本 / 新鲜度 / 开关任一不满足
+# 时读这两张表，不再跑利润引擎的窗口现算；覆盖 / 版本 / 新鲜度任一不满足
 # 就整窗回退引擎，不做「部分预聚合 + 部分现算」的混合。
 #
 # 集合语义（与窗口路径逐字对齐）：
@@ -184,8 +183,6 @@ _spu_preagg_schema_cache: tuple[float, bool] | None = None
 def _spu_preagg_table_ready(session: Session) -> bool:
     """Both new tables must exist before the reader may use them."""
     global _spu_preagg_schema_cache
-    if not _preagg_read_enabled():
-        return False
     cached = _spu_preagg_schema_cache
     now = time.monotonic()
     if cached is not None and now - cached[0] < _PREAGG_SCHEMA_CACHE_TTL_SECONDS:

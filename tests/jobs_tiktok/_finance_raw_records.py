@@ -39,7 +39,9 @@ def test_finance_raw_records_deduped_and_hashed(db_session) -> None:
 
     account = _make_account(db_session)
     pay_payload = _payout_payload_202309("PAY_R1", amount="123456")
-    stmt_payload = _statement_payload("STM_R1", payment_id="PAY_R1")
+    # finance_next snapshot transactions carry the statement's currency (FK
+    # (statement_version_id, currency)); the 202309 transaction helper is VND.
+    stmt_payload = {**_statement_payload("STM_R1", payment_id="PAY_R1"), "currency": "VND"}
 
     def _proxy() -> FakeProxy:
         return FakeProxy(
@@ -81,6 +83,7 @@ def test_finance_raw_records_deduped_and_hashed(db_session) -> None:
             db_session.execute(
                 select(RawRecord).where(
                     RawRecord.endpoint.like(endpoint_like),
+                    RawRecord.endpoint.not_like("finance_next/%"),
                     RawRecord.external_id == ext,
                 )
             ).scalars()
@@ -113,6 +116,17 @@ def test_finance_raw_records_deduped_and_hashed(db_session) -> None:
     ).scalar_one()
     assert payout.amount == pytest.approx(123_456)
     assert payout.raw_record_id == payout_rows[0].id
+    # Always-on dual write keeps its own deduped raw rows under finance_next/.
+    for like in ("finance_next/%/statements", "finance_next/%statement_transactions%"):
+        rows = list(
+            db_session.execute(
+                select(RawRecord).where(
+                    RawRecord.endpoint.like(like),
+                    RawRecord.external_id.in_(("STM_R1", "TXN_R1")),
+                )
+            ).scalars()
+        )
+        assert len(rows) == 1
 
 
 def test_store_raw_dedups_by_hash_when_payload_emptied(db_session) -> None:

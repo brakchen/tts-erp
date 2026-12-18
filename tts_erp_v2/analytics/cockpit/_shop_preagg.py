@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import os
 import time
 from collections import defaultdict
 from dataclasses import dataclass
@@ -107,16 +106,6 @@ ORDER BY report_day, shop_pk
 """
 
 
-def _preagg_read_enabled() -> bool:
-    """Kill switch: ``TTS_ERP_BI_PREAGG_READ=0`` forces the engine-only path."""
-    return os.environ.get("TTS_ERP_BI_PREAGG_READ", "1").strip().lower() not in {
-        "0",
-        "false",
-        "no",
-        "off",
-    }
-
-
 # 目录查询的进程内缓存：表结构只随迁移变化（部署流水线重启前跑 alembic upgrade
 # head），每个请求都发一遍目录查询没有必要。缓存 60 秒，稳态请求零额外 SQL。
 # 只缓存「就绪」这一种结果：不就绪时不缓存，所以迁移补上列之后下一个请求立刻
@@ -134,8 +123,6 @@ def _preagg_table_ready(session: Session) -> bool:
     UndefinedColumn 把接口打成 500。
     """
     global _preagg_schema_cache
-    if not _preagg_read_enabled():
-        return False
     cached = _preagg_schema_cache
     now = time.monotonic()
     if cached is not None and now - cached[0] < _PREAGG_SCHEMA_CACHE_TTL_SECONDS:

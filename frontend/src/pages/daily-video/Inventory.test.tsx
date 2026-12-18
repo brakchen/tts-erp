@@ -1,6 +1,10 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Inventory } from './Inventory';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const view = { businessDate: '2026-12-15', batchId: null, startState: 'not_started', mode: 'inventory_v2',
   knownExpected: 0, unscanned: 1, updatedAt: '2026-12-15T12:00:00+08:00', shops: [] };
@@ -80,4 +84,19 @@ it('shows phone evidence without a video ID', async () => {
   expect(screen.getByText('urn:tts-daily:evidence:sha256:TEST')).toBeVisible();
   expect(screen.getByText(/凭据与原运行不符/)).toBeVisible();
   expect(screen.getByText(/请勿重发/)).toBeVisible();
+});
+
+it('虚拟化店铺清单进度，只渲染窗口内的店铺行', async () => {
+  const shops = Array.from({ length: 60 }, (_, index) => ({ shopPk: index + 100, shopName: `TEST_shop_${index}`,
+    workState: 'ready', scanState: 'ready', hasException: false, primaryReason: null,
+    spuCount: 1, expected: 1, confirmed: 1, pendingVerification: 0, unsent: 0, progress: { percent: 100 },
+    devices: { bound: 1, enabled: 1, online: 1, participating: 1, withWork: 1 },
+    closeout: { done: 1, total: 1, failed: 0 } }));
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ...view, shops }))));
+  render(<Inventory root="/tts" auto={false} visible revision={0} />);
+  const grid = await screen.findByRole('grid', { name: '店铺清单进度' });
+  expect(grid).toHaveAttribute('aria-rowcount', '61');
+  expect(within(grid).getAllByRole('row').length).toBeLessThan(60);
+  expect(await within(grid).findByText('TEST_shop_0')).toBeVisible();
+  expect(within(grid).queryByText('TEST_shop_59')).toBeNull();
 });

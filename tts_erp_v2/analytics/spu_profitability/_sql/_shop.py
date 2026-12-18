@@ -8,7 +8,7 @@ from sqlalchemy import text
 from tts_erp_v2.analytics._shop_sales_lines import with_resolved_shop_lines
 from tts_erp_v2.analytics.finance.source import RATE_TABLE
 
-from ._projection import (
+from ._profit_projection import (
     _DAILY_LOSS_SELECT,
     _SQL_ROI_PROJECTION,
     _SQL_ROI_PROJECTION_BODY,

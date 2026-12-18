@@ -34,7 +34,6 @@ from __future__ import annotations
 import http.client
 import json
 import logging
-import os
 import urllib.parse
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -56,78 +55,20 @@ from tts_erp_v2.proxy.tts_shop.signing import sign_request
 
 log = logging.getLogger("tts_erp_v2.proxy.tiktok_auth")
 
-# Default refresh endpoint host. Overridable for tests.
+# Default refresh endpoint host. Fixed upstream domain (no env override).
 DEFAULT_TIKTOK_AUTH_HOST = "https://auth.tiktok-shops.com"
 REFRESH_PATH = "/api/v2/token/refresh"
 
 # Grant (auth_code → tokens) endpoint — same host as refresh.
 AUTH_CODE_EXCHANGE_PATH = "/api/v2/token/get"  # grant endpoint (S105-safe name: bandit treats any "*TOKEN*" lvalue as a credential)
 
-# Seller authorization link host, per market. ROW is the default
-# (production shop is VN); US-market apps override via
-# TIKTOK_AUTHORIZE_HOST (see Authorization overview.md "Authorization
-# domains by market").
+# Seller authorization link host. ROW is the fixed default (production shop
+# is VN); see Authorization overview.md "Authorization domains by market".
 DEFAULT_TIKTOK_AUTHORIZE_HOST = "https://services.tiktokshop.com"
 AUTHORIZE_PATH = "/open/authorize"
 
 # Cap on the upstream response body we keep for diagnostics.
 _BODY_PREVIEW_CHARS = 300
-
-def _resolve_app_credentials() -> tuple[str, str, str]:
-    """Read the legacy environment App pair and token host.
-
-    Runtime shop operations pass a :class:`TikTokAppCredentials` resolved by
-    service_id.  This adapter remains for direct low-level callers and the
-    legacy environment-backed service_id during rollout.
-
-    Returns ``(app_key, app_secret, auth_host)``. Raises
-    :class:`SigningError` if either of the secret-bearing vars is
-    missing — we never fall back to empty strings (which would produce
-    bogus ``98001004 invalid params`` upstream).
-    """
-    app_key = os.environ.get("TIKTOK_APP_KEY", "").strip()
-    app_secret = os.environ.get("TIKTOK_APP_SECRET", "").strip()
-    auth_host = (
-        os.environ.get("TIKTOK_AUTH_HOST", "").strip() or DEFAULT_TIKTOK_AUTH_HOST
-    )
-    if not app_key or not app_secret:
-        raise SigningError(
-            "TIKTOK_APP_KEY and TIKTOK_APP_SECRET are not configured in the "
-            "sync-worker environment (set them in /home/schan/tts-erp/.env; "
-            "the systemd unit's EnvironmentFile= forwards them at start)."
-        )
-    return app_key, app_secret, auth_host
-
-
-def resolve_service_id(service_id: str | None = None) -> str:
-    """Return an explicit service_id or the legacy environment default."""
-    resolved = (service_id or os.environ.get("TIKTOK_SERVICE_ID", "")).strip()
-    if not resolved:
-        raise SigningError(
-            "service_id not provided and TIKTOK_SERVICE_ID is not configured"
-        )
-    return resolved
-
-
-def _resolve_service_credentials() -> tuple[str, str]:
-    """Read TIKTOK_SERVICE_ID / TIKTOK_AUTHORIZE_HOST.
-
-    Returns ``(service_id, authorize_host)``. Raises
-    :class:`SigningError` when the service id is missing — it is the
-    OAuth client id shown on the Partner Center **App & Service** page
-    (``service_id``, distinct from ``app_key``).
-    """
-    service_id = resolve_service_id()
-    authorize_host = (
-        os.environ.get("TIKTOK_AUTHORIZE_HOST", "").strip()
-        or DEFAULT_TIKTOK_AUTHORIZE_HOST
-    )
-    if not service_id:
-        raise SigningError(
-            "TIKTOK_SERVICE_ID is not configured (set it in .env; it is the "
-            "service_id shown on the Partner Center App & Service page)."
-        )
-    return service_id, authorize_host
 
 
 def _validate_scheme(url: str) -> tuple[str, str]:
@@ -150,15 +91,20 @@ def _validate_scheme(url: str) -> tuple[str, str]:
 
 
 def _http_app_pair(
-    app_credentials: TikTokAppCredentials | None,
+    app_credentials: TikTokAppCredentials,
 ) -> tuple[str, str, str]:
-    """Return ``(app_key, app_secret, auth_host)`` for one HTTP operation."""
-    if app_credentials is None:
-        return _resolve_app_credentials()
-    auth_host = (
-        os.environ.get("TIKTOK_AUTH_HOST", "").strip() or DEFAULT_TIKTOK_AUTH_HOST
-    )
-    return app_credentials.app_key, app_credentials.app_secret, auth_host
+    """Return ``(app_key, app_secret, auth_host)`` for one HTTP operation.
+
+    The App pair belongs to the shop's configured App; there is no process
+    environment fallback. Empty credentials fail closed before any HTTP call.
+    """
+    app_key = app_credentials.app_key.strip()
+    app_secret = app_credentials.app_secret.strip()
+    if not app_key or not app_secret:
+        raise SigningError(
+            "This shop's App Key and App Secret are required for TikTok token calls"
+        )
+    return app_key, app_secret, DEFAULT_TIKTOK_AUTH_HOST
 
 
 def resolve_tiktok_app_credentials_for_shop(
@@ -201,7 +147,7 @@ def resolve_tiktok_app_credentials_for_view(
 def refresh_tiktok_token(
     *,
     refresh_token: str,
-    app_credentials: TikTokAppCredentials | None = None,
+    app_credentials: TikTokAppCredentials,
 ) -> dict[str, Any]:
     """Exchange a TikTok refresh_token for a fresh access_token.
 
@@ -210,6 +156,8 @@ def refresh_tiktok_token(
             The caller (typically the registry built by
             :func:`build_token_registry`) looks this up from the
             encrypted :class:`integration.credentials` row.
+        app_credentials: the shop's configured App pair that issued the
+            current token (required; no environment fallback).
 
     Returns:
         Dict with at minimum ``access_token``; usually also
@@ -217,7 +165,7 @@ def refresh_tiktok_token(
         ``expires_at`` (UTC datetime derived from ``expires_in``).
 
     Raises:
-        SigningError: missing app_key/app_secret or non-http(s) URL.
+        SigningError: missing App Key/App Secret or non-http(s) URL.
         UpstreamHttpError: HTTP 4xx/5xx, or ``code != 0`` in the body.
     """
     app_key, app_secret, auth_host = _http_app_pair(app_credentials)
@@ -338,7 +286,7 @@ def _expires_at_from_expiry(data: dict[str, Any]) -> datetime | None:
 def exchange_auth_code(
     *,
     auth_code: str,
-    app_credentials: TikTokAppCredentials | None = None,
+    app_credentials: TikTokAppCredentials,
 ) -> dict[str, Any]:
     """Exchange a callback ``auth_code`` for an access-token envelope.
 
@@ -357,8 +305,12 @@ def exchange_auth_code(
       (``seller_base_region``, else ``shop_region``)
     * ``seller_type`` / ``user_type`` / ``granted_scopes``
 
+    Args:
+        auth_code: the single-use callback code.
+        app_credentials: the shop's configured App pair exchanging the code.
+
     Raises:
-        SigningError: missing app_key/app_secret or non-http(s) URL.
+        SigningError: missing App Key/App Secret or non-http(s) URL.
         UpstreamHttpError: HTTP 4xx/5xx, or ``code != 0`` in the body,
         or a code-0 response with no ``access_token``.
     """
@@ -467,7 +419,7 @@ def exchange_auth_code(
 def build_authorize_url(
     *,
     state: str,
-    service_id: str | None = None,
+    service_id: str,
 ) -> str:
     """Build the seller authorization link for ``state``.
 
@@ -477,23 +429,16 @@ def build_authorize_url(
 
     Args:
         state: CSRF state token.
-        service_id: TikTok Partner Center service_id. 优先使用此值；
-            为 None 时 fallback 到环境变量 ``TIKTOK_SERVICE_ID``。
+        service_id: TikTok Partner Center service_id（必传）。
 
     Raises:
-        SigningError: service_id 缺失（参数和环境变量都没有），或
-            authorize host 非 http(s)。
+        SigningError: service_id 为空，或 authorize host 非 http(s)。
     """
-    authorize_host = (
-        os.environ.get("TIKTOK_AUTHORIZE_HOST", "").strip()
-        or DEFAULT_TIKTOK_AUTHORIZE_HOST
-    )
-    resolved_service_id = resolve_service_id(service_id)
+    authorize_host = DEFAULT_TIKTOK_AUTHORIZE_HOST
+    resolved_service_id = (service_id or "").strip()
     if not resolved_service_id:
         raise SigningError(
-            "service_id not provided and TIKTOK_SERVICE_ID env var is not "
-            "configured (set it in .env or pass service_id to "
-            "build_authorize_url)."
+            "service_id is required to build the TikTok authorization link"
         )
 
     parsed = urllib.parse.urlparse(authorize_host)
@@ -508,20 +453,15 @@ def build_authorize_url(
 
 
 # Default data-API host (authorized-shops listing lives on the open API,
-# NOT the auth host). Overridable via TIKTOK_API_HOST (same env the
-# tts_shop client reads).
+# NOT the auth host). Fixed upstream domain (no env override).
 DEFAULT_TIKTOK_API_HOST = "https://open-api.tiktokglobalshop.com"
 AUTHORIZED_SHOPS_PATH = "/authorization/202309/shops"
-
-
-def _resolve_api_host() -> str:
-    return os.environ.get("TIKTOK_API_HOST", "").strip() or DEFAULT_TIKTOK_API_HOST
 
 
 def fetch_authorized_shops(
     *,
     access_token: str,
-    app_credentials: TikTokAppCredentials | None = None,
+    app_credentials: TikTokAppCredentials,
 ) -> list[dict[str, Any]]:
     """List the shops the just-authorized user granted to this app.
 
@@ -546,11 +486,11 @@ def fetch_authorized_shops(
     carried as ``_raw_keys`` so any drift is visible in one run.
 
     Raises:
-        SigningError: missing app_key/app_secret or non-http(s) URL.
+        SigningError: missing App Key/App Secret or non-http(s) URL.
         UpstreamHttpError: HTTP 4xx/5xx, or ``code != 0`` in the body.
     """
     app_key, app_secret, _auth_host = _http_app_pair(app_credentials)
-    api_host = _resolve_api_host()
+    api_host = DEFAULT_TIKTOK_API_HOST
 
     parsed = urllib.parse.urlparse(api_host)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:

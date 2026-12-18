@@ -19,8 +19,8 @@ from tts_erp_v2.middleware.access_log import (
     _client_ip,
     _header,
     _is_enabled,
-    _key_prefix,
     _truncate_ua,
+    key_prefix,
 )
 
 pytestmark = [pytest.mark.domain_middleware, pytest.mark.layer_integration]
@@ -95,8 +95,8 @@ def test_key_prefix_is_twelve_hex_chars_of_sha256():
     correlate a specific key across many requests; the same prefix
     in the login event log pairs the attempt with subsequent
     successes or other failures."""
-    assert _key_prefix("ttserp_rw_anything") == _key_prefix("ttserp_rw_anything")
-    out = _key_prefix("ttserp_rw_anything")
+    assert key_prefix("ttserp_rw_anything") == key_prefix("ttserp_rw_anything")
+    out = key_prefix("ttserp_rw_anything")
     assert len(out) == 12
     assert re.fullmatch(r"[0-9a-f]{12}", out)
 
@@ -104,7 +104,7 @@ def test_key_prefix_is_twelve_hex_chars_of_sha256():
 def test_key_prefix_distinguishes_keys():
     """Different plaintext keys must produce different prefixes —
     otherwise the log is useless for telling attempts apart."""
-    assert _key_prefix("ttserp_rw_alpha") != _key_prefix("ttserp_rw_beta")
+    assert key_prefix("ttserp_rw_alpha") != key_prefix("ttserp_rw_beta")
 
 
 # ─── end-to-end: one middleware call writes one structured line

@@ -195,8 +195,7 @@ def _check_both(
     for shop, amounts in expected.items():
         row = rows[shop]
         dashboard = read(
-            "cockpit",
-            profit_basis="shop_comparison",
+            "business",
             **({"shop_pk": shop} if shop is not None else {}),
         )
         assert dashboard["range"]["timezone"] == "Asia/Ho_Chi_Minh"
@@ -227,8 +226,12 @@ def _check_both(
         else:
             assert Decimal(row["current"]["forecast"]) == sum(amounts)
         if reconciled:
+            daily_total = sum(
+                (Decimal(point["net_profit"]) for point in dashboard["series"]),
+                Decimal(0),
+            )
             assert (
-                Decimal(dashboard["totals"]["net_profit"])
+                daily_total
                 == Decimal(row["current"]["profit"])
                 == Decimal(row["current"]["forecast"])
             )

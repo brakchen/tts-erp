@@ -16,6 +16,7 @@ from tests.analytics._cockpit_preagg_shared import (
     IDLE_SELLER,
     SELLER,
     _authorized_shop_pks,
+    _engine_only,
     _freeze,
     _payload,
     _run_job,
@@ -251,8 +252,8 @@ def test_all_shops_preagg_totals_equal_the_sum_of_per_shop_engine_totals(
     preagg = _payload(db_engine, shop_pk=None, start_date=DAY_A, end_date=DAY_B)
     assert preagg["totals_source"] == "preagg"
 
-    # 引擎现算路径：关掉预聚合开关（整窗回退，不混合）。
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "0")
+    # 引擎现算路径：预聚合不可用（整窗回退，不混合）。
+    _engine_only(monkeypatch)
     per_shop = [
         _payload(db_engine, shop_pk=shop_pk, start_date=DAY_A, end_date=DAY_B)
         for shop_pk in _authorized_shop_pks(env)

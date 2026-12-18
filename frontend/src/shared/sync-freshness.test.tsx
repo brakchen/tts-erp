@@ -1,6 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SyncFreshness } from './sync-freshness';
+import { stubVirtualTableSizes } from '../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 function json(data: unknown, status = 200, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(data), { status, headers });
@@ -127,4 +131,23 @@ it.each([['ad_daily', '广告消耗'], ['ad_status', '广告状态']])('shows sh
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
   expect(trigger).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('virtualizes the shop list and unmounts rows outside the viewport', async () => {
+  const shops = Array.from({ length: 60 }, (_, index) => ({
+    shop_id: `TEST_${index}`, name: `TEST 店 ${index}`, synced_at: overview.server_time, severity: 'ok',
+  }));
+  stubFetch({ ...overview, sources: [{ ...overview.sources[0], key: 'ad_daily', label: '广告消耗', severity: 'ok',
+    shop_summary: { healthy: 60, badge: '60 店正常', threshold_minutes: 90, shops },
+  }] });
+  render(<SyncFreshness root="/tts" />);
+  const trigger = await screen.findByRole('button', { name: /广告消耗/ });
+  fireEvent.mouseEnter(trigger);
+  const grid = await screen.findByRole('grid', { name: '广告消耗店铺同步情况' });
+  expect(grid).toHaveAttribute('aria-rowcount', '61');
+  const renderedRows = within(grid).getAllByRole('row');
+  expect(renderedRows.length).toBeGreaterThan(1);
+  expect(renderedRows.length).toBeLessThan(60);
+  expect(within(grid).getByRole('rowheader', { name: 'TEST 店 0' })).toBeVisible();
+  expect(within(grid).queryByRole('rowheader', { name: 'TEST 店 59' })).toBeNull();
 });

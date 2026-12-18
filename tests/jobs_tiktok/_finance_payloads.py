@@ -419,13 +419,12 @@ def test_finance_reissued_statement_keeps_details_from_second_id(db_session) -> 
     ) == 0
 
 
-def test_finance_job_stores_reissued_statement_once(db_session, monkeypatch) -> None:
+def test_finance_job_stores_reissued_statement_once(db_session) -> None:
     """The job writes one statement (both schemas) for two upstream ids."""
     from sqlalchemy import text
 
     from tts_erp_v2.analytics.finance.queries import Scope, query
 
-    monkeypatch.setenv("TTS_ERP_FINANCE_PARALLEL", "1")
     account = _make_account(db_session)
     bill = {
         **_statement_payload("TEST_STMT_FIRST", payment_id="PAY_R1"),

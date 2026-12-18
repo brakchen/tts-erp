@@ -27,7 +27,6 @@ def pair(db_session):
     "profit_basis=model",
     "shop_pk=1",
     "scope=all",
-    "profit_basis=model&shop_pk=1&through_yesterday=true",
     "profit_basis=model&shop_pk=1&shop_pk=2",
     "profit_basis=model_projection&shop_pk=1",
     "profit_basis=model&shop_pk=1&view=table",

@@ -140,7 +140,7 @@ def _build_routes(app: FastAPI) -> None:
     # 改路径需扩展同步发版，故保留 analytics 命名。
     # 实际数据 2026-09-11 起全部写入 plugin schema（plugin.ad_* 等），
     # 存储层已迁到 tts_erp_v2/plugin/ads/repository.py；
-    # 路由 handler 仍在 tts_erp_v2/api/v2/analytics.py（仅文件名层面残留）。
+    # 路由 handler 仍在 tts_erp_v2/api/v2/analytics/（包目录，仅命名层面残留）。
     # Auth + rate-limit 继承父 app 中间件栈；handler 读
     # `request.scope["api_key_hash"]` / `request.scope["api_key_scopes"]`。
     app.include_router(analytics.router)
@@ -162,7 +162,7 @@ def _build_routes(app: FastAPI) -> None:
     app.include_router(config_router.router)
     # SPU 实际 ROI 看板主表(GET /v2/analytics/spu-roi, readonly)——
     # 读 plugin.ad_* 表；URL 保持 /v2/analytics/ 前缀与 sync 端点同域。
-    # 模块 tts_erp_v2/analytics/spu_roi.py 名称同理为历史残留。
+    # 模块 tts_erp_v2/analytics/spu_roi/ 名称同理为历史残留。
     app.include_router(analytics.roi_router)
     # 经营驾驶舱聚合读模型（GET /v2/bi/cockpit, readonly）——
     # 窗口汇总/Top SPU 复用 spu_profitability 引擎，日趋势读 commerce + plugin.ad_daily。
@@ -171,7 +171,7 @@ def _build_routes(app: FastAPI) -> None:
     # dashboard「数据同步状态」卡片数据源，只读 integration.sync_jobs。
     app.include_router(sync_status.router)
 
-    # Operator-console static assets (vendor/bootstrap.min.css / js/console.js)
+    # Operator-console static assets (vendor/bootstrap.min.css / js/console.js / js/console-render.js)
     # are public. Business data remains protected at API endpoints; public assets
     # keep an expired browser session from degrading every page into CSS/JS 401s.
     app.mount(

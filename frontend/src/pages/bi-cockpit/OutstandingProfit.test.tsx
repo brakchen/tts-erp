@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decodeOutstandingProfit, type ForecastMetrics, type ForecastRun } from './contracts';
 import { reportingDate } from '../../shared/reporting-time';
 import OutstandingProfit from './OutstandingProfit';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const shop = { id: 7, shop_id: 'TEST_7', account_name: 'TEST_甲店', shop_alias: null, platform: 'tiktok', region: 'VN' };
 const official: ForecastRun = {
@@ -46,7 +50,7 @@ function page() {
   render(<><OutstandingProfit rootPath="/tts" shops={[shop]} initialShopPk={null} /><Toast.Provider /></>);
 }
 function shopRow(table: RegExp) {
-  return within(within(screen.getByRole('table', { name: table })).getByRole('row', { name: /TEST_甲店/ }));
+  return within(within(screen.getByRole('grid', { name: table })).getByRole('row', { name: /TEST_甲店/ }));
 }
 
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -139,13 +143,13 @@ describe('未结清利润', () => {
     const fetchMock = vi.fn(async (_url: string) => Response.json(response()));
     vi.stubGlobal('fetch', fetchMock);
     page();
-    await screen.findByRole('table', { name: '各店预计最终利润' });
+    await screen.findByRole('grid', { name: '各店预计最终利润' });
     expect(fetchMock.mock.calls[0][0]).toBe('/tts/v2/bi/outstanding-profit');
     expect(screen.getByLabelText('越南收盘日期')).toHaveValue('2026-12-11');
     expect(screen.getByText(/生成于/)).toHaveTextContent(
       '生成于 2026/12/12 01:10 · 成本截至 2026/12/11 23:55 · 结算核对截至 2026/12/23 07:00 · 越南时间（UTC+7）',
     );
-    const totals = within(screen.getByRole('table', { name: '各店预计最终利润' })).getByRole('row', { name: /总计/ });
+    const totals = within(screen.getByRole('grid', { name: '各店预计最终利润' })).getByRole('row', { name: /总计/ });
     expect(totals).toHaveTextContent('¥128.85');
     for (const value of ['¥128.85', '¥103.20', '¥100.02', '25.00%', '¥28.85']) {
       expect(shopRow(/各店预计/).getByText(value)).toBeVisible();
@@ -186,14 +190,14 @@ describe('未结清利润', () => {
       matchedStressMinusActualCny: null,
     })));
     page();
-    const review = within(await screen.findByRole('table', { name: '整批结算复盘' }));
+    const review = within(await screen.findByRole('grid', { name: '整批结算复盘' }));
     expect(screen.getByText(/可选择更早的收盘日期/)).toBeVisible();
     for (const name of ['待出账', '有账待核', '缺少记录']) {
       expect(review.getByRole('columnheader', { name })).toBeVisible();
     }
     expect(shopRow(/整批结算/).getByText('0.00%')).toBeVisible();
     expect(review.queryByText('—')).toBeNull();
-    expect(screen.queryByRole('table', { name: /仅核对/ })).toBeNull();
+    expect(screen.queryByRole('grid', { name: /仅核对/ })).toBeNull();
   });
 
   it('includes fully confirmed shops in the partial batch breakdown', async () => {
@@ -207,7 +211,7 @@ describe('未结清利润', () => {
     ];
     vi.stubGlobal('fetch', async () => Response.json(data));
     page();
-    const table = await screen.findByRole('table', { name: /仅核对/ });
+    const table = await screen.findByRole('grid', { name: /仅核对/ });
     expect(shopRow(/整批结算/).getByText('¥37.12')).toBeVisible();
     expect(shopRow(/仅核对/).getByText('¥37.12')).toBeVisible();
     expect(within(table).queryByText('TEST_乙店')).toBeNull();
@@ -232,7 +236,7 @@ describe('未结清利润', () => {
     await userEvent.click(screen.getByRole('button', { name: '查询' }));
     expect(await screen.findByText(/2026-12-10.*暂无正式预测/)).toBeVisible();
     expect(fetchMock.mock.calls[2][0]).toBe('/tts/v2/bi/outstanding-profit?as_of_date=2026-12-10&shop_pk=7');
-    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByRole('grid')).toBeNull();
   });
 
   it('shows actuals and all three forecast deltas after complete confirmation', async () => {
@@ -242,12 +246,12 @@ describe('未结清利润', () => {
       expectedMinusActualCny: '16.75', stressMinusActualCny: '-8.90', v14MinusActualCny: '-12.08',
     })));
     page();
-    await screen.findByRole('table', { name: '整批结算复盘' });
+    await screen.findByRole('grid', { name: '整批结算复盘' });
     const full = shopRow(/整批结算/);
     for (const text of ['全部确认', '100.00%', '¥112.10', '+¥16.75', '-¥8.90', '-¥12.08']) {
       expect(full.getByText(text)).toBeVisible();
     }
-    expect(screen.queryByRole('table', { name: /仅核对/ })).toBeNull();
+    expect(screen.queryByRole('grid', { name: /仅核对/ })).toBeNull();
   });
 
   it('distinguishes a covered empty shop and null rates from a missing run', async () => {
@@ -255,7 +259,7 @@ describe('未结清利润', () => {
       [key, typeof value === 'number' ? 0 : key.endsWith('Rate') || key.startsWith('matched') || value === null ? null : '0.00']));
     vi.stubGlobal('fetch', async () => Response.json(response(zero as ForecastMetrics)));
     page();
-    await screen.findByRole('table', { name: '整批结算复盘' });
+    await screen.findByRole('grid', { name: '整批结算复盘' });
     expect(shopRow(/整批结算/).getByText('无未结清订单')).toBeVisible();
     expect(shopRow(/各店预计/).getAllByText('¥0.00').length).toBeGreaterThan(0);
     expect(shopRow(/各店预计/).getByText('—')).toBeVisible();
@@ -281,7 +285,7 @@ describe('未结清利润', () => {
     expect(await screen.findByText(/2026-12-10.*暂无正式预测/)).toBeVisible();
     expect(fetchMock.mock.calls[0][1].signal?.aborted).toBe(true);
     await act(async () => { resolve(Response.json(response())); });
-    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByRole('grid')).toBeNull();
   });
 
   it('respects a retry delay and leaves a manual action for transient errors', async () => {
@@ -296,5 +300,21 @@ describe('未结清利润', () => {
     expect(screen.getByRole('button', { name: '今日动态预测' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: '今日动态预测' }));
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('virtualizes the forecast tables and unmounts rows outside the viewport', async () => {
+    const data = response();
+    data.rows = Array.from({ length: 60 }, (_, index) => ({
+      ...partial, shopPk: 100 + index, shopName: `TEST_店_${index}`,
+    }));
+    vi.stubGlobal('fetch', async () => Response.json(data));
+    page();
+    const grid = await screen.findByRole('grid', { name: '各店预计最终利润' });
+    expect(grid).toHaveAttribute('aria-rowcount', '62');
+    const renderedRows = within(grid).getAllByRole('row');
+    expect(renderedRows.length).toBeGreaterThan(1);
+    expect(renderedRows.length).toBeLessThan(61);
+    expect(await within(grid).findByRole('rowheader', { name: 'TEST_店_0' })).toBeVisible();
+    expect(within(grid).queryByRole('rowheader', { name: 'TEST_店_59' })).toBeNull();
   });
 });

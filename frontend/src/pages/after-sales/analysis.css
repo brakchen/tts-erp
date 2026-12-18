@@ -64,21 +64,32 @@
   border-radius: 10px;
   margin: 14px 0;
 }
-.asv table {
+.asv [role="grid"] {
   width: 100%;
-  white-space: nowrap;
+  /* 虚拟化表格按 1fr 均分列宽：给网格最小宽度，窄屏改为横向滚动，而不是把列挤到 75px。 */
+  min-width: 1160px;
   font-variant-numeric: tabular-nums;
 }
-.asv :is(th, td) {
+.asv :is([role="columnheader"], [role="rowheader"], [role="gridcell"]) {
   padding: 10px;
   text-align: left;
   border-bottom: 1px solid #e6ede9;
 }
-.asv th {
+.asv [role="columnheader"] {
   background: #eff5f2;
   font-size: 13px;
+  white-space: nowrap;
 }
-.asv td i {
+/* 单元格允许换行：内容再长也不会压到相邻单元格；按钮文字随之换行并撑高。 */
+.asv :is([role="rowheader"], [role="gridcell"]) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.asv :is([role="rowheader"], [role="gridcell"]) button {
+  height: auto;
+  white-space: normal;
+}
+.asv [role="gridcell"] i {
   display: inline-block;
   background: #34997a;
   width: 3px;
@@ -114,41 +125,11 @@
   max-width: 100%;
 }
 
-.asv table.responsive tr:hover {
+/* 虚拟化表格的行由虚拟化器绝对定位，原移动端把表格行改造成卡片（行转 block、td::before 读 data-heading）的规则与之冲突，已移除。 */
+.asv .responsive [role="row"]:hover {
   background: #f5faf8;
 }
 @container (max-width:700px) {
-  .asv .responsive,
-  .asv .responsive tbody,
-  .asv .responsive tr {
-    display: block;
-    width: 100%;
-  }
-  .asv .responsive thead {
-    display: none;
-  }
-  .asv .responsive tr {
-    border: 1px solid #d7e2df;
-    border-radius: 12px;
-    margin-bottom: 10px;
-  }
-  .asv .responsive td {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .asv .responsive td::before {
-    content: attr(data-heading);
-    color: #567069;
-    margin-right: auto;
-  }
-  .asv .responsive td:first-child {
-    background: #eff6f2;
-    font-weight: 600;
-  }
   .asv .bar label {
     max-width: 100%;
   }
@@ -165,23 +146,6 @@
 }
 .asv .scroll {
   max-width: 100%;
-}
-
-@container (max-width:700px) {
-  .asv .responsive :is(tr, td, tbody) {
-    height: auto !important;
-    min-height: 0;
-    position: static !important;
-    width: 100% !important;
-    max-width: 100%;
-    transform: none;
-  }
-  .asv .responsive td {
-    min-height: 42px;
-  }
-  .asv .responsive td button {
-    scroll-margin-block: 100px;
-  }
 }
 
 .cohort-coverage { margin-block: .75rem; font-size: .875rem; line-height: 1.65; overflow-wrap: anywhere; }

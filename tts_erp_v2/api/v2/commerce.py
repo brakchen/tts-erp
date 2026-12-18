@@ -47,7 +47,7 @@ router = APIRouter(prefix="/v2/commerce", tags=["commerce"])
 # --- mirror URL resolution (2026-09-06 all-SPU tab) -----------------------
 # Same lazy-singleton pattern as reporting.list_missing_cost_products: the
 # mirror job stores only mirror_object_key on products_spu; read endpoints
-# resolve it to a presigned / public URL on demand. Rows without a mirror
+# resolve it to a presigned URL on demand. Rows without a mirror
 # yet return image_url=None (frontend shows the fallback icon).
 _minio_client_singleton: MinioClient | None = None
 
@@ -66,9 +66,6 @@ def _resolve_mirror_url(mirror_object_key: str | None) -> str | None:
             # Uploads keep their strict configuration contract.
             return None
     client = _minio_client_singleton
-    public_url = client.public_url_or_none(mirror_object_key)
-    if public_url is not None:
-        return public_url
     url, _expires_at = client.presign_get(mirror_object_key)
     return url
 

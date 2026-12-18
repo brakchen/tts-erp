@@ -10,9 +10,6 @@ describe('page module mapping (not activation or authorization)', () => {
     const module = await pageLoader('shops')();
     expect(typeof module.default).toBe('function');
   });
-  it('retires the independent enum module after moving it into runtime configs', () => {
-    expect(() => pageLoader('enum-map')).toThrow('当前页面未提供前端模块');
-  });
   it.each(['ad-daily', 'sync-jobs', 'users', 'runtime-configs', 'manual-costs', 'login', 'bi-cockpit', 'finance'])('loads the reviewed %s content through the existing loader', async (id) => {
     const module = await pageLoader(id)();
     expect(typeof module.default).toBe('function');

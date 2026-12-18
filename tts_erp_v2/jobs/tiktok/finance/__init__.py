@@ -102,7 +102,6 @@ from ._constants import Callable as Callable
 from ._constants import InvalidTransactionPage as InvalidTransactionPage
 from ._constants import annotations as annotations
 from ._fetch import _walk_pages as _walk_pages
-from ._fetch import os as os
 from ._parse import UTC as UTC
 from ._parse import Any as Any
 from ._parse import Decimal as Decimal

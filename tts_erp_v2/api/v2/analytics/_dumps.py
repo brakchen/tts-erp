@@ -233,13 +233,7 @@ def post_dumps(
     if dump_kind == "campaignSnapshot":
         return _post_campaign_snapshot(payload, sess, request_id, key_prefix)
 
-    legacy_today = (
-        dump_kind == "today"
-        and not payload.dump.snapshotId
-        and payload.dump.source == "tiktok-shop-data-sync"
-        and "source" in payload.dump.model_fields_set
-    )
-    if dump_kind == "today" and not payload.dump.snapshotId and not legacy_today:
+    if dump_kind == "today" and not payload.dump.snapshotId:
         return _audit_and_error(
             request_id=request_id,
             status=400,
@@ -358,7 +352,7 @@ def post_dumps(
         }
         common_kwargs["day"] = payload.dump.day
         snapshot_result = None
-        if product_level and not legacy_today:
+        if product_level:
             snapshot_result = ingest_ad_snapshot(
                 **common_kwargs,
                 kind=dump_kind,
@@ -371,8 +365,6 @@ def post_dumps(
                 chunk_count=payload.dump.chunkCount or 1,
             )
             inserted = snapshot_result.inserted
-        elif legacy_today:
-            inserted = repo_fn(**common_kwargs, archive_only=True)
         else:
             inserted = repo_fn(**common_kwargs)
     except InvalidAdSnapshot as exc:

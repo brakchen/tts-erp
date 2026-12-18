@@ -6,8 +6,8 @@
    ``_SIDEBAR_CSS`` / ``_SIDEBAR_TOGGLE_JS``（``docs/design/reuse-evaluation-2026-10.md``
    已决定原样保留，测试也直接断言这些常量）。
 2. ``tts_erp_v2/templates/pages/*.html``（12 个旧 Jinja 页面模板）
-3. ``tts_erp_v2/static/js/*.js``（12 个旧页面脚本；``console.js`` **不删**
-   —— 它是 ``app.py`` 上的 public static 资源，不是页面资产，
+3. ``tts_erp_v2/static/js/*.js``（12 个旧页面脚本；``console.js`` 与 ``console-render.js`` **不删**
+   —— 它们是 ``app.py`` 上的 public static 资源，不是页面资产，
    ``tests/api/test_middleware.py`` 仍断言它可达）
 
 用法：python scripts/oneoff_p6_retire_legacy_assets.py [--check]
@@ -24,8 +24,8 @@ PAGES_PY = ROOT / "tts_erp_v2" / "api" / "v2" / "pages.py"
 TEMPLATES_DIR = ROOT / "tts_erp_v2" / "templates" / "pages"
 JS_DIR = ROOT / "tts_erp_v2" / "static" / "js"
 
-# console.js 本轮保留：public static 资源，不是页面资产
-KEEP_JS = {"console.js"}
+# console.js / console-render.js 本轮保留：public static 资源，不是页面资产
+KEEP_JS = {"console.js", "console-render.js"}
 
 RETIRED_HTML = (
     "dashboard.html", "enum-map.html", "intercept-configs.html",
@@ -44,7 +44,7 @@ RETIRED_JS = (
 # pages.py 里要删除的片段（精确文本，逐条断言唯一存在）
 PAGE_PY_BLOCKS = (
     (
-        '_TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates"\n'
+        ('_TEMPLATES_DIR = Path(__file__).resolve().parents[2] / "templates"\n'
         "class _TrustedHtml(str):\n"
         '  """HTML generated only from fixed templates and escaped labels."""\n'
         "  def __html__(self) -> str:\n"
@@ -74,7 +74,7 @@ PAGE_PY_BLOCKS = (
         '  html = _templates_env.get_template(f"pages/{template}").render(\n'
         "    current_page=current_page, **context\n"
         "  )\n"
-        "  return HTMLResponse(html)\n",
+        "  return HTMLResponse(html)\n"),
         None,
     ),
 )
@@ -115,7 +115,7 @@ def main() -> int:
         else:
             targets.append(path)
 
-    print(f"pages.py：将删除 _render_page / _templates_env 基础设施")
+    print("pages.py：将删除 _render_page / _templates_env 基础设施")
     print(f"待删文件 {len(targets)} 个：")
     for path in targets:
         print(f"  - {path.relative_to(ROOT)}")

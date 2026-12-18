@@ -2,6 +2,7 @@ import { Button, Table } from "@heroui/react";
 import type { CohortPage, Metric } from "./contracts";
 import type { Detail } from "./workspaceShared";
 import { metrics, signal, pct, delta } from "./workspaceShared";
+import { VirtualizedTable } from "../../shared/table/VirtualizedTable";
 
 export function CohortPanel({
   b,
@@ -76,9 +77,7 @@ export function CohortPanel({
         拍错尺码 {b.summary.current.wrong} 单，太大或太小{" "}
         {b.summary.current.fit} 单。排除撤回、取消及观察窗外申请。
       </p>
-      <Table variant="secondary">
-        <Table.ScrollContainer className="scroll">
-          <Table.Content aria-label="签收批次" className="responsive">
+      <VirtualizedTable variant="secondary" aria-label="签收批次" contentClassName="responsive" scrollContainerProps={{ className: "scroll" }}>
             <Table.Header>
               {[
                 "店铺 / SPU",
@@ -93,6 +92,7 @@ export function CohortPanel({
               ].map((t) => (
                 <Table.Column
                   isRowHeader={String(t) === "店铺 / SPU"}
+                  minWidth={String(t) === "店铺 / SPU" ? 192 : undefined}
                   key={t}
                 >
                   {t}
@@ -189,9 +189,7 @@ export function CohortPanel({
                 );
               })}
             </Table.Body>
-          </Table.Content>
-        </Table.ScrollContainer>
-      </Table>
+      </VirtualizedTable>
     </>
   );
 }

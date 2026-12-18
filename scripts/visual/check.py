@@ -113,7 +113,8 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
             state="attached"
         )
     else:
-        page.locator("tbody tr").filter(has_text="TEST_PRODUCT").first.wait_for()
+        # 数据行可能还没挂载：先等任意一种行出现，再判断表格是否虚拟化。
+        page.locator("[role=row], tbody tr").filter(has_text="TEST_PRODUCT").first.wait_for()
         targets = page.locator(".erp-table-scroll").first
     page.evaluate("document.fonts.ready.then(()=>true)")
     page.evaluate(
@@ -249,9 +250,21 @@ def check_lines(path: Path, index: int):
         assert count >= 30, f"{path}: missing series #{hex_color} ({count} pixels)"
 
 
+def scroll_to_end(target, holder) -> None:
+    """Scroll whichever layer scrolls sideways: the grid itself or its container."""
+    target.evaluate(
+        """(table, holder)=>{
+        const scrollable=(node)=>node && node.scrollWidth > node.clientWidth + 1;
+        const scroller=scrollable(holder) ? holder : table;
+        scroller.scrollLeft=scroller.scrollWidth;
+    }""",
+        holder.element_handle(),
+    )
+
+
 def check_table(target, slug: str, out: Path):
     spu = slug == "spu-roi" and target.evaluate("el=>el.matches('.tabulator')")
-    virtual = slug == "spu-roi" and target.locator(".erp-table-content[style*='max-height']").count() > 0
+    virtual = target.locator(".erp-table-content[style*='max-height']").count() > 0
     holder = target.locator(".tabulator-tableholder") if spu else target.locator(".erp-table-content") if virtual else target
     product = target.locator('[data-field="spu_id"]').first
     sticky = slug == "spu-roi" and not spu
@@ -259,7 +272,7 @@ def check_table(target, slug: str, out: Path):
         initial = product.bounding_box()["x"]
     for end in (False, True):
         if end:
-            holder.evaluate("el=>el.scrollLeft=el.scrollWidth")
+            scroll_to_end(target, holder)
             target.page.evaluate(
                 "()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))"
             )
@@ -272,15 +285,17 @@ def check_table(target, slug: str, out: Path):
             """(table,[spu,virtual,end])=>{
             const rects=s=>Array.from(table.querySelectorAll(s),el=>el.getBoundingClientRect()).filter(r=>r.width>0);
             const heads=rects(spu?'.tabulator-col[tabulator-field]':virtual?'[role=columnheader]':'thead th');
-            const cells=rects(spu?'.tabulator-row:first-child .tabulator-cell':virtual?'[role=row][aria-rowindex="2"] [role=gridcell]':'tbody tr:first-child > *');
+            const cells=rects(spu?'.tabulator-row:first-child .tabulator-cell':virtual?'[role=row][aria-rowindex="2"] :is([role=gridcell],[role=rowheader])':'tbody tr:first-child > *');
             if(virtual){
-                for(const element of table.querySelectorAll('[role=row][aria-rowindex="2"] [role=gridcell]')){
-                    const cell=element.getBoundingClientRect();
-                    if(cell.width<=0) continue;
-                    const head=Array.from(table.querySelectorAll('[role=columnheader]')).find(el=>el.dataset.field===element.dataset.field);
-                    if(head && head.getBoundingClientRect().width>0){
-                        const a=head.getBoundingClientRect(),b=cell;
-                        if(Math.abs(a.left-b.left)>2 || Math.abs(a.right-b.right)>2) return [element.dataset.field,a.left,b.left,a.right,b.right];
+                const byField=new Map(Array.from(table.querySelectorAll('[role=columnheader]')).filter(el=>el.dataset.field).map(el=>[el.dataset.field,el.getBoundingClientRect()]));
+                const headElements=Array.from(table.querySelectorAll('[role=columnheader]')).filter(el=>el.getBoundingClientRect().width>0);
+                const cellElements=Array.from(table.querySelectorAll('[role=row][aria-rowindex="2"] :is([role=gridcell],[role=rowheader])')).filter(el=>el.getBoundingClientRect().width>0);
+                const positional=headElements.length===cellElements.length;
+                for(const [index,element] of cellElements.entries()){
+                    const b=element.getBoundingClientRect();
+                    const a=element.dataset.field ? byField.get(element.dataset.field) : (positional ? headElements[index].getBoundingClientRect() : undefined);
+                    if(a && a.width>0){
+                        if(Math.abs(a.left-b.left)>2 || Math.abs(a.right-b.right)>2) return [element.dataset.field ?? index,a.left,b.left,a.right,b.right];
                     }
                 }
                 const last=cells.at(-1);
@@ -324,6 +339,10 @@ def compare(out: Path, base: Path):
             failures.append((path.name, before.size, after.size, changed))
     if failures and out.name.startswith("spu-roi-") and ((base / "legacy.txt").exists() or (out / "legacy.txt").exists()):
         print("Review SPU renderer migration diffs", failures)
+    elif failures and out.name.startswith("ad-daily-") and (base / "legacy.txt").exists() and (out / "legacy.txt").exists():
+        # 基线是原生表格、候选是虚拟化表格：像素差异来自迁移本身。合并后基线同样虚拟化，
+        # 候选目录不再写 legacy.txt，像素比对恢复严格。
+        print("Review ad-daily virtualization diffs", failures)
     else:
         assert not failures, failures
 
@@ -370,6 +389,18 @@ def main():
                     if (
                         args.root.resolve() == ROOT
                         and slug == "spu-roi"
+                        and page.locator(".erp-table-content[style*='max-height']").count()
+                    ):
+                        (out / "legacy.txt").write_text("TableLayout virtualization", encoding="utf8")
+                    if (
+                        args.root.resolve() != ROOT
+                        and slug == "ad-daily"
+                        and not page.locator(".erp-table-content[style*='max-height']").count()
+                    ):
+                        (out / "legacy.txt").write_text("native table", encoding="utf8")
+                    if (
+                        args.root.resolve() == ROOT
+                        and slug == "ad-daily"
                         and page.locator(".erp-table-content[style*='max-height']").count()
                     ):
                         (out / "legacy.txt").write_text("TableLayout virtualization", encoding="utf8")

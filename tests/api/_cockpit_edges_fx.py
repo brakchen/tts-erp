@@ -17,7 +17,6 @@ from tests.api._cockpit_edges_shared import (
     _job,
     _read,
     _response,
-    _unavailable_forecast,
 )
 from tests.api.test_spu_roi_fee_rate import _seed_estimate
 
@@ -28,7 +27,6 @@ def test_fx_change_preserves_stored_daily_components_and_revalues_window_totals(
     db_engine,
     book,
     source,
-    profit_basis,
     fx_ids,
 ) -> None:
     with Session(db_engine) as session:
@@ -38,7 +36,7 @@ def test_fx_change_preserves_stored_daily_components_and_revalues_window_totals(
     if source == "preagg":
         _job(db_engine)
     _fx(db_engine, fx_ids, {"USD": "1", "VND": "10000", "CNY": "20"})
-    body = _read(api_client, readonly_key, book, profit_basis)
+    body = _read(api_client, readonly_key, book)
     assert (body["data_source"], body["totals_source"]) == (source, source)
     assert body["totals"] == {
         "gmv": "2000.0000",
@@ -58,10 +56,7 @@ def test_fx_change_preserves_stored_daily_components_and_revalues_window_totals(
             "gmv": "2000.0000",
             "order_count": 1,
             "ad_spend": "200.0000",
-            "net_profit": "620.0000"
-            if stored and profit_basis is None
-            else "1320.0000",
-            **_unavailable_forecast(profit_basis, 1),
+            "net_profit": "620.0000" if stored else "1320.0000",
             "roi_real": "8.0000",
             "roi_breakeven": "1.1111" if stored else "1.0526",
             "ad_system_actual_roi": "5.0000",
@@ -76,7 +71,6 @@ def test_ad_campaigns_endpoints_have_exact_spend_and_profit(
     db_engine,
     book,
     source,
-    profit_basis,
 ) -> None:
     with Session(db_engine) as session:
         ledger._order(session, book)
@@ -105,7 +99,7 @@ def test_ad_campaigns_endpoints_have_exact_spend_and_profit(
         session.commit()
     if source == "preagg":
         _job(db_engine)
-    body = _read(api_client, readonly_key, book, profit_basis)
+    body = _read(api_client, readonly_key, book)
     assert body["totals"] == {
         "gmv": "1000.0000",
         "sales": "1000.0000",
@@ -137,14 +131,12 @@ def test_vn_and_gb_on_dst_transition_share_vietnam_midnight_in_all_source_combin
     readonly_key,
     db_engine,
     book,
-    profit_basis,
     monkeypatch,
     data_source,
     totals_source,
 ) -> None:
     # GB changes clocks on Oct 25; report dates remain Vietnam's UTC+7 dates.
     monkeypatch.setattr(ledger, "NOW", datetime(2026, 10, 26, 12, tzinfo=UTC))
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "1")
     with Session(db_engine) as session:
         other = seeds._seed_shop(session, "TEST_COCKPIT_BOOK_GB", region="GB")
         other_spu = seeds._seed_spu(session, other, "TEST_COCKPIT_BOOK_GB_SPU")
@@ -199,7 +191,6 @@ def test_vn_and_gb_on_dst_transition_share_vietnam_midnight_in_all_source_combin
         api_client,
         readonly_key,
         book,
-        profit_basis,
         shop_pk=None,
         start_date="2026-10-25",
         end_date="2026-10-25",
@@ -225,8 +216,6 @@ def test_vn_and_gb_on_dst_transition_share_vietnam_midnight_in_all_source_combin
             "order_count": 2,
             "ad_spend": "400.0000",
             "net_profit": "680.0000",
-            # Neither alias is in the all-shop comparison scope.
-            **_unavailable_forecast(profit_basis, 0),
             "roi_real": "3.0000",
             "roi_breakeven": "1.1111",
             "ad_system_actual_roi": "5.0000",
@@ -276,16 +265,14 @@ def test_bad_latest_fx_snapshot_returns_explicit_503_even_with_valid_cached_metr
     book,
     fx_ids,
     rates,
-    monkeypatch,
 ) -> None:
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "1")
     with Session(db_engine) as session:
         ledger._order(session, book)
         ledger._ad(session)
         session.commit()
     _job(db_engine)
     _fx(db_engine, fx_ids, rates)
-    response = _response(api_client, readonly_key, book, "shop_comparison")
+    response = _response(api_client, readonly_key, book)
     assert response.status_code == 503
     body = response.json()
     assert body["code"] == "FX_RATE_UNAVAILABLE"
@@ -314,7 +301,7 @@ def test_no_usd_snapshot_returns_the_fx_error_instead_of_zero_totals(
             .all()
         )
     try:
-        response = _response(api_client, readonly_key, book, "shop_comparison")
+        response = _response(api_client, readonly_key, book)
         assert response.status_code == 503
         body = response.json()
         assert body["code"] == "FX_RATE_UNAVAILABLE"
