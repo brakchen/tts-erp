@@ -325,27 +325,6 @@ RULES: tuple[RoutePageRule, ...] = (
     ),
     RoutePageRule(
         READ_METHODS,
-        "/v2/config/enum-map/list",
-        (),
-        (),
-        "豁免：enum-map 列表无页面调用（方案 §4.3 C）",
-    ),
-    RoutePageRule(
-        WRITE_METHODS,
-        "/v2/config/enum-map",
-        (),
-        (),
-        "豁免：enum-map 写入无页面调用（方案 §4.3 C）",
-    ),
-    RoutePageRule(
-        WRITE_METHODS,
-        "/v2/config/enum-map/",
-        (),
-        (),
-        "豁免：enum-map 删除无页面调用（方案 §4.3 C）",
-    ),
-    RoutePageRule(
-        READ_METHODS,
         "/v2/config/runtime/snapshot",
         (),
         (),

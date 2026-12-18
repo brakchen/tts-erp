@@ -26,7 +26,6 @@ from tts_erp_v2.db.models.commerce import (
     SalesOrderLine,
 )
 from tts_erp_v2.db.models.config import (
-    EnumMap,
     RuntimeConfigItem,
     RuntimeConfigRevision,
     RuntimeConfigSecret,
@@ -139,7 +138,6 @@ __all__ = [
     "Credentials",
     "DigitalHuman",
     "DigitalHumanAsset",
-    "EnumMap",
     "ExchangeRate",
     "ExchangeRateSnapshot",
     "FocusedSpu",

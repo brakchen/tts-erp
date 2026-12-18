@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 251 |
-| 操作（method × path） | 277 |
+| 路径 | 248 |
+| 操作（method × path） | 273 |
 | 模型（components.schemas） | 160 |
 | 未进入 OpenAPI 的路由 | 10 |
 
-角色分布：公开 7 / readonly 119 / readwrite 140 / admin 11
+角色分布：公开 7 / readonly 115 / readwrite 140 / admin 11
 
 ## 端点
 
@@ -1474,65 +1474,7 @@ Return bounded SPU labels for the ROI Bootstrap multi-select.
 说明：
 
 ```text
-Project only the active published runtime key; never read legacy rows.
-```
-
-### `PUT /v2/config/enum-map` — Upsert Enum Map
-
-- 角色：`readonly`
-- 标签：config
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-
-说明：
-
-```text
-Freeze legacy writes after the normal role and cookie-CSRF checks.
-```
-
-### `GET /v2/config/enum-map/list` — List Enum Map
-
-- 角色：`readonly`
-- 标签：config
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → array<object> |
-
-说明：
-
-```text
-Retained route for authenticated legacy clients; no legacy-table access.
-```
-
-### `DELETE /v2/config/enum-map/{id}` — Delete Enum Map
-
-- 角色：`readonly`
-- 标签：config
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| id | path | 是 | integer | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-说明：
-
-```text
-Retired command; it never deletes or accesses legacy rows.
+Project only the active published runtime key.
 ```
 
 ### `GET /v2/config/runtime/items` — List Runtime Config Items
@@ -4487,23 +4429,6 @@ tiktok.after_sales 同步任务每 15 分钟更新）。
 
 ```text
 Digital human (persona) console: manage personas and their assets.
-```
-
-### `GET /v2/pages/enum-map` — Enum Map Page
-
-- 角色：`readonly`
-- 标签：pages
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 307 | Successful Response | — |
-
-说明：
-
-```text
-Retired editor; destination page permission is enforced by the auth layer.
 ```
 
 ### `GET /v2/pages/finance` — Finance Page
