@@ -120,8 +120,8 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 `(shop_pk, service_id)` 唯一；`revision` 标识本店 App 配置版本，OAuth state
 绑定目标店铺、Service ID 和该版本，拒绝过期配置的回调。
 
-### config —— 运行配置（4 表）
-`enum_map`（历史映射与导入来源，线上枚举读取 `ui.enum_map.v1` 已发布版本）、`runtime_config_items / runtime_config_revisions / runtime_config_secrets`
+### config —— 运行配置（3 表）
+`runtime_config_items / runtime_config_revisions / runtime_config_secrets`（旧表 `enum_map` 已于 `0134_drop_enum_map` 迁移删除，线上枚举读取 `ui.enum_map.v1` 已发布版本）
 （运行配置下发，见 [`docs/ops/runtime-config-management.md`](../ops/runtime-config-management.md)）。
 
 ### security —— 访问控制（7 表）

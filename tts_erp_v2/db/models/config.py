@@ -1,6 +1,6 @@
 """config schema — 运行配置项、不可变发布版本与加密 secret 引用。
 
-历史表 config.enum_map 仅由数据库保有备份数据，运行时不再读取，
+历史表 config.enum_map 已备份并在迁移 0134_drop_enum_map 中删除，运行时不再读取，
 因此这里不再映射对应 ORM 模型。
 """
 

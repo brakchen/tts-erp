@@ -25,3 +25,4 @@
 0090_retire_source_prices  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
 0109_retire_ad_today  # 历史已合入(门禁上线前),授权见对应 PR 与 CHANGELOG
 0126_retire_buy_refunds  # 2026-12-15 用户明确授权下线采购助手旧退款台账及数据库表，删除旧权限和绑定；已备份
+0134_drop_enum_map  # 2026-12-19 用户明确授权（兼容清理 #12）；删除前已备份 39 行数据
