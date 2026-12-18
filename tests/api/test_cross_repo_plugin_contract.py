@@ -225,27 +225,19 @@ def test_plugin_dump_writes_business_rows_and_is_visible_next_round(
     }
 
 
-def test_analytics_today_product_dump_only_archives(
+def test_analytics_today_dump_without_snapshot_is_rejected(
     api_client, readwrite_key, db_engine
 ):
-    """kind=today 已退役（2026-12-12）：不写结构化表，rows 归档进 ad_raw_log。"""
+    """旧插件形态的 today（显式 source、无 snapshotId）不再归档，直接 400。"""
     payload = _load_fixture("analytics-today-product-dump.json")
+    assert "snapshotId" not in payload["dump"]
     response = _post_dumps(api_client, readwrite_key, ANALYTICS_DUMPS, payload)
-    assert response.status_code == 200, response.text
-    data = response.json()["data"]
-    assert data["kind"] == "today"
-    assert data["inserted"] == 0
+    assert response.status_code == 400, response.text
+    error = response.json()
+    assert error["code"] == "SCHEMA_INVALID"
+    assert error["message"] == "dump.snapshotId is required for kind=today"
     assert _count(db_engine, "SELECT count(*) FROM plugin.ad_daily WHERE seller_id = :s") == 0
-    assert _count(db_engine, "SELECT count(*) FROM plugin.ad_raw_log WHERE seller_id = :s") == 1
-    with db_engine.connect() as conn:
-        archived = conn.execute(
-            text(
-                "SELECT response_body FROM plugin.ad_raw_log "
-                "WHERE seller_id = :s AND kind = 'today'"
-            ),
-            {"s": SELLER},
-        ).scalar_one()
-    assert archived["body"]["data"]["table"] == payload["dump"]["rows"]
+    assert _count(db_engine, "SELECT count(*) FROM plugin.ad_raw_log WHERE seller_id = :s") == 0
 
 
 def test_analytics_campaign_opt_dump_archives_without_product_rows(

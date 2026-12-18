@@ -537,7 +537,7 @@ POST /oec_ads/shopping/v1/oec/stat/campaign_opt_log_list
 [服务端路由](../../tts_erp_v2/api/v2/analytics.py)。
 
 - `daily` 与 `today` 都写 `plugin.ad_daily`，按 `(seller, advertiser, endpoint, campaign, product, day)` 自然键保存 `observed_at` 最新的观察；`monthly` 只写 `plugin.ad_raw_log`。
-- `today` 必须携带 `snapshotId`；旧版显式 `source='tiktok-shop-data-sync'` 且无 `snapshotId` 的请求仅归档 raw log，保持升级前兼容行为。单计划完整 rows 超过单请求上限时使用 `chunkIndex/chunkCount` 分片；分片先持久化到 `plugin.ad_sync_snapshot_parts`，收齐并组装成功后才推进计划快照。未组装分片返回 `storage='plugin.ad_sync_snapshot_parts'`、`assembled=false`；完整快照返回 `storage='plugin.ad_daily'`、`assembled=true`。不同 `snapshotId` 的过期观察若仅归档 raw，则返回 `storage='plugin.ad_raw_log'`、`assembled=false`、`applied=false`，不区分单片或多片；该回执只允许按 raw-only ack，旧轮次随即终止并由插件以新 `snapshotId` 重新采集。相同快照的合法重放仍返回完整快照回执，不能与过期观察混淆。
+- `today` 必须携带 `snapshotId`，缺失返回 400 `SCHEMA_INVALID`；旧版显式 `source='tiktok-shop-data-sync'` 且无 `snapshotId` 仅归档 raw log 的兼容分支已移除。单计划完整 rows 超过单请求上限时使用 `chunkIndex/chunkCount` 分片；分片先持久化到 `plugin.ad_sync_snapshot_parts`，收齐并组装成功后才推进计划快照。未组装分片返回 `storage='plugin.ad_sync_snapshot_parts'`、`assembled=false`；完整快照返回 `storage='plugin.ad_daily'`、`assembled=true`。不同 `snapshotId` 的过期观察若仅归档 raw，则返回 `storage='plugin.ad_raw_log'`、`assembled=false`、`applied=false`，不区分单片或多片；该回执只允许按 raw-only ack，旧轮次随即终止并由插件以新 `snapshotId` 重新采集。相同快照的合法重放仍返回完整快照回执，不能与过期观察混淆。
 - 相同快照重放不推进数据新鲜度；相同 `snapshotId` 不同完整内容返回 `422 / SNAPSHOT_CONFLICT`。完整空快照推进计划状态但不删除已有日累计事实。scope/day 的业务新鲜度以 completed 轮次的最大 `observed_at` 为准，零选中计划也可完成轮次。
 - 从 `ads-data-sync` 0.1.267 起，`today` 的 `post_product_list` 请求也采集商品状态和源 ROI。`plugin.ad_daily` 将商品状态保存在 `metrics_extra.product_status`，将平台返回的源 ROI 写入数值列 `onsite_mixed_real_roi2_shopping`。两者沿用现有 v4 格式，旧插件缺少这两个字段时仍可上报。
 
