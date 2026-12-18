@@ -70,6 +70,9 @@
   否则列被压窄后文字在词中间折行、行高暴涨或表头溢出。
 - **行高**：`estimatedRowHeight` 只是初始估值，实际行高由虚拟化器实测，单元格内换行、图片、
   进度条等高内容不会截断。
+- **空表**：`TableLayout` 在 0 行时把行体高度取为视口高度，而空网格自身高度来自内容，两者会把
+  高度算成 0，表头和空态都被裁掉；`tables.css` 对含空态行（`[role="rowheader"][aria-colspan]`）的
+  虚拟化网格设 `min-height: 168px`，空态直接用 `renderEmptyState` 即可，页面不需要自己补高度。
 - **测试**：React Aria 在测试环境会检测 `HTMLElement.prototype` 上的
   `clientWidth/clientHeight/scrollWidth/scrollHeight` 是否被 mock；未 mock 时按 Infinity 渲染全部行，
   虚拟化断言会失效。尺寸桩是按需安装的 `frontend/src/test/virtual-table-size-stub.ts`，由需要断言

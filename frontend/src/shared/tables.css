@@ -5,6 +5,10 @@
 .erp-table-scroll { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
 .erp-table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .erp-table-content { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; color: var(--ink); }
+/* React Aria 的 TableLayout 在 0 行时把行体高度取为视口高度，而空网格自身高度又来自内容，
+ * 两者互为因果把高度算成 0，绝对定位的表头与空态都被裁掉。给含空态行（rowheader + aria-colspan）
+ * 的虚拟化网格一个最小高度，表头和「暂无…」空态才可见；168px = 表头 48px + 空态 120px。 */
+[data-erp-virtual-table] .erp-table-content:has([role="rowheader"][aria-colspan]) { min-height: 168px; }
 .erp-table-head { background: var(--table-heading); }
 .erp-table-column { min-height: 48px; padding: 13px 18px; background: var(--table-heading); color: var(--ink-soft); border-bottom: 1px solid var(--rule); border-radius: 0; font-size: 12px; font-weight: 600; line-height: 1.6; text-align: start; white-space: nowrap; }
 .erp-table-row { background: var(--surface); }

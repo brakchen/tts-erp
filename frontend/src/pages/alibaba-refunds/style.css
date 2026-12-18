@@ -5,7 +5,8 @@
 .ar-panel .erp-select, .ar-panel input[type=search] { width: min(100%,18rem); }
 .ar-panel label { display:flex; align-items:center; gap:.5rem; }
 .ar-panel .erp-table-scroll { max-width:100%; overflow:auto; }
-.ar-panel .erp-table-cell { white-space:normal; overflow-wrap:anywhere; min-width:6rem; }
+/* 虚拟化后单元格宽度由列宽决定；给单元格本身加 min-width 会把它撑宽并叠到相邻列。 */
+.ar-panel .erp-table-cell { white-space:normal; overflow-wrap:anywhere; }
 /* 虚拟化表格按列宽绝对定位单元格，业务块自带的最小宽度会把内容顶出本列。 */
 .ar-panel .erp-table-cell .ar-product, .ar-panel .erp-table-cell .ar-id { min-width:0; }
 .ar-product,.ar-id { display:flex; align-items:center; gap:.5rem; }

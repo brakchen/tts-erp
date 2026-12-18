@@ -123,6 +123,10 @@ function openDay(key: TrendKey, day: string, go: Go) {
   else go('statements', {}, range);
 }
 
+// 每日趋势等价表：表头是「指标（口径）」九个字，实测 390px 视口需要 142px、桌面端需要 144px；金额列再留出余量与四位小数长金额的空间。
+const trendDayMinWidth = 108;
+const trendAmountMinWidth = 160;
+const trendTableMinWidth = trendDayMinWidth + trendAmountMinWidth * TREND_SERIES.length + 16;
 export function DailyTrend({ records, all, go }: {
   records: F.Trend[];
   all: boolean;
@@ -170,12 +174,13 @@ export function DailyTrend({ records, all, go }: {
           id={tableId}
           aria-label="每日趋势数据"
           contentClassName="erp-table-content"
+          style={{ minWidth: trendTableMinWidth }}
           scrollContainerProps={{ className: 'erp-table-scroll fc-scroll', role: 'region', 'aria-label': '每日趋势表格滚动区域', tabIndex: 0 }}
         >
           <Table.Header className="erp-table-head">
-            <Table.Column className="erp-table-column fc-first-col" isRowHeader>日期</Table.Column>
+            <Table.Column className="erp-table-column fc-first-col" isRowHeader minWidth={trendDayMinWidth}>日期</Table.Column>
             {TREND_SERIES.map((item) => (
-              <Table.Column key={item.key} className="erp-table-column">
+              <Table.Column key={item.key} className="erp-table-column" minWidth={trendAmountMinWidth}>
                 {trendName(item)}
               </Table.Column>
             ))}
