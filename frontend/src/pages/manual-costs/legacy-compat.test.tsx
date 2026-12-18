@@ -8,7 +8,8 @@ import ManualCosts from './index';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
-stubVirtualTableSizes();
+// 加宽后的表超过默认 1200px 视口：放宽到 1600px，保证最右侧的操作列也挂载。
+stubVirtualTableSizes({ viewportWidth: 1600 });
 
 // Active React counterparts to the retained template contracts in
 // tests/api/test_manual_costs_page_v2.py. No legacy DOM hooks are required here.

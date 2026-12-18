@@ -1,5 +1,11 @@
 # tts-erp CHANGELOG
 
+## 2026-12-18 — 人工成本与用户页的原始 ISO 时间戳列不再折行
+
+- 人工成本「SPU 采购价工作台」的创建 / 更新时间、「最近提交记录」的生效 / 结束与提交时间，用户页「用户列表」的最后登录、「用户会话」的创建 / 到期 / 最后活跃 / 吊销时间，全部加 `minWidth: 264`（真实浏览器实测：带微秒的 ISO 时间戳单行需要 259px）。时间戳仍按后端返回值原样展示，不改格式。
+- 网格最小宽同步加宽，避免把其它列挤窄：人工成本两张表 `105rem → 117rem / 118rem`，用户会话表 `72rem → 118rem`；用户列表保持 `74rem`，桌面端不新增横向滚动。
+- 可见变化：用户会话表在桌面端全程横向滚动（1888px）；窄屏下用户列表的「状态」「活跃会话数」两列为 96px，内容与表头仍放得下。已知：用户会话的「会话 ID」在窄屏仍会折行（单行需 190px，列宽 152px），本次未改。
+- 测试：`frontend/src/test/virtual-table-size-stub.ts` 增加可选 `viewportWidth`（同时放宽 jsdom 窗口），否则比默认 1200px 视口更宽的表不会挂载右侧列；两个列宽测试文件改用 1600px 视口并补网格最小宽断言。
 ## 2026-12-18 — 除 SPU ROI 外全部表格改为 React Aria 虚拟化
 
 - 新增共享组件 `frontend/src/shared/table/VirtualizedTable.tsx`：基于 `react-aria-components@1.22.1`（新增显式依赖）的 `Virtualizer` + `TableLayout`，只负责虚拟化滚动容器、sticky 表头和行高实测；页面继续拥有 `Table.Header / Column / Body / Row / Cell`、列定义、数据与业务交互。18 个页面与共享的同步新鲜度表格全部改用该组件，SPU ROI（`frontend/src/pages/spu-profitability/`）按要求不动。

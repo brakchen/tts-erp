@@ -17,12 +17,37 @@ const VIRTUAL_VIEWPORT_WIDTH = 1200;
 const VIRTUAL_VIEWPORT_HEIGHT = 600;
 const VIRTUAL_ROW_HEIGHT = 64;
 
-export function stubVirtualTableSizes(): void {
+export interface VirtualTableSizeOptions {
+  /** Viewport width in px; defaults to 1200. */
+  viewportWidth?: number;
+  /** Viewport height in px; defaults to 600. */
+  viewportHeight?: number;
+  /** Row height in px reported through scrollHeight; defaults to 64. */
+  rowHeight?: number;
+}
+
+/**
+ * React Aria crops the virtualizer's visible rect to the smaller of the scroll
+ * view and the window viewport, so a table wider than the viewport never mounts
+ * its right-hand columns and a width assertion on them cannot find them. Passing
+ * `viewportWidth` therefore widens the jsdom window as well; without it the
+ * columns stay cropped at the default viewport.
+ */
+export function stubVirtualTableSizes(options: VirtualTableSizeOptions = {}): void {
+  const width = options.viewportWidth ?? VIRTUAL_VIEWPORT_WIDTH;
+  const height = options.viewportHeight ?? VIRTUAL_VIEWPORT_HEIGHT;
+  const rowHeight = options.rowHeight ?? VIRTUAL_ROW_HEIGHT;
+  if (options.viewportWidth !== undefined) {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width });
+  }
+  if (options.viewportHeight !== undefined) {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, writable: true, value: height });
+  }
   for (const [name, value] of [
-    ['clientWidth', VIRTUAL_VIEWPORT_WIDTH],
-    ['clientHeight', VIRTUAL_VIEWPORT_HEIGHT],
-    ['scrollWidth', VIRTUAL_VIEWPORT_WIDTH],
-    ['scrollHeight', VIRTUAL_ROW_HEIGHT],
+    ['clientWidth', width],
+    ['clientHeight', height],
+    ['scrollWidth', width],
+    ['scrollHeight', rowHeight],
   ] as const) {
     const fallback = Object.getOwnPropertyDescriptor(Element.prototype, name)?.get;
     Object.defineProperty(HTMLElement.prototype, name, {

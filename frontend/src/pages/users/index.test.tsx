@@ -7,7 +7,8 @@ import type { PageProps } from '../../shared/contracts';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
-stubVirtualTableSizes();
+// 加宽后的表超过默认 1200px 视口：放宽到 1600px，保证最右侧的操作列也挂载。
+stubVirtualTableSizes({ viewportWidth: 1600 });
 
 // jsdom has no Web Animations API; HeroUI's public tabs use it for transitions.
 const originalAnimations = Object.getOwnPropertyDescriptor(Element.prototype, 'getAnimations');

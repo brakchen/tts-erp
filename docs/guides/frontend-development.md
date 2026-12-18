@@ -68,7 +68,9 @@
   进度条等高内容不会截断。
 - **测试**：React Aria 在测试环境会检测 `HTMLElement.prototype` 上的
   `clientWidth/clientHeight/scrollWidth/scrollHeight` 是否被 mock；未 mock 时按 Infinity 渲染全部行，
-  虚拟化断言会失效。尺寸桩集中在 `frontend/src/test/setup.ts`。组件测试见
+  虚拟化断言会失效。尺寸桩是按需安装的 `frontend/src/test/virtual-table-size-stub.ts`，由需要断言
+  虚拟化窗口的测试文件自己调用；`frontend/src/test/setup.ts` 不装全局桩，否则自带虚拟化器的 SPU 表格
+  会走进打桩分支。断言比默认 1200px 视口更宽的表时传 `viewportWidth`，否则右侧列不会挂载。组件测试见
   `frontend/src/shared/table/VirtualizedTable.test.tsx`。
 
 ## 3. 样式与缺失能力
