@@ -137,7 +137,7 @@ ERP 已退役 Monitor 健康告警。历史 `plugin.monitor_health.v1` 配置已
 
 ### 一次性导入（已完成）
 
-`config.enum_map` 到 `ui.enum_map.v1` 的一次性导入脚本已在迁入完成后移除；旧表 `config.enum_map` 仅由数据库保留备份数据，运行时代码不再读取、写入或删除它。配置错误优先带入历史内容并重新发布；不能把旧程序回退当成配置数据回滚，更不能静默覆盖新发布事实。
+`config.enum_map` 到 `ui.enum_map.v1` 的一次性导入脚本已在迁入完成后移除；旧表 `config.enum_map` 已备份并在迁移 `0134_drop_enum_map` 中删除，运行时代码不再读取、写入或删除它。配置错误优先带入历史内容并重新发布；不能把旧程序回退当成配置数据回滚，更不能静默覆盖新发布事实。
 
 ## 飞书通知渠道 `notification.feishu.v1`
 
