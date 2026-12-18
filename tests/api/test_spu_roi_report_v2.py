@@ -26,7 +26,6 @@ def pair(db_session):
     "report_version=2&profit_basis=model&scope=all&focus=only&stage=rows&batch=1234567890123456",
     "report_version=2&profit_basis=model",
     "report_version=2&shop_pk=1",
-    "report_version=2&profit_basis=model&shop_pk=1&through_yesterday=true",
     "report_version=2&profit_basis=model&shop_pk=1&shop_pk=2",
     "report_version=2&profit_basis=model_projection&shop_pk=1&scope=focused",
 ])

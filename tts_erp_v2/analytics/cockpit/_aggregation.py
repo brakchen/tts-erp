@@ -7,7 +7,7 @@ import sys
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import HTTPException, Request
 from sqlalchemy import text
@@ -23,7 +23,6 @@ from tts_erp_v2.analytics.forecast_audit import freshness
 from tts_erp_v2.analytics.spu_profitability import (
     REPORTING_TIMEZONE,
     ProfitScope,
-    ReportingTimezoneUnavailable,
     RowView,
     SortDirection,
     SortField,
@@ -47,7 +46,7 @@ from ._metrics import (
     _Window,
     _window_facts,
 )
-from ._shop_preagg import _preagg_facts, _preagg_read_enabled, _preagg_table_ready
+from ._shop_preagg import _preagg_facts, _preagg_table_ready
 from ._source_rows import (
     _AD_DAILY_ENDPOINT,
     _ad_rows,
@@ -88,7 +87,6 @@ def _cockpit_payload(
     shop_pk: int | None,
     start_date: date | None,
     end_date: date | None,
-    profit_basis: Literal["shop_comparison"] | None = None,
 ) -> Any:
     if start_date is not None and end_date is not None and start_date > end_date:
         raise HTTPException(status_code=422, detail="start_date must be <= end_date")
@@ -225,44 +223,9 @@ def _cockpit_payload(
         profit_by_day = {item.day: item.net_profit_cny for item in daily.net_profit}
         roi_by_day = {item.day: item for item in daily.roi}
 
-    aligned_days: dict[date | None, shop_comparison.Facts] | None = None
-    forecast_days: dict[date, shop_comparison.Facts] = defaultdict(shop_comparison.Facts)
-    forecast_scope = False
-    if profit_basis == "shop_comparison":
-        aligned_days = defaultdict(shop_comparison.Facts)
-        aligned_start = previous_window.start if previous_window else start_date
-        for shop in shop_meta:
-            include_forecast = shop_pk is not None or shop_comparison.comparison_number(shop) is not None
-            forecast_scope |= include_forecast
-            try:
-                shop_zone = reporting_timezone(session, shop_pk=int(shop["shop_pk"]))
-            except ReportingTimezoneUnavailable:
-                if shop_pk is not None:
-                    raise
-                shop_zone = zone
-            for day, fact in shop_comparison.read_shop_days(
-                session, shop, start=aligned_start, end=end_date, zone=shop_zone,
-                now=calculated_at, rates=(usd_cny, vnd_per_cny),
-                include_forecast=include_forecast, forecast_start=start_date,
-            ).items():
-                aligned_days[day].add(fact)
-                if include_forecast and day is not None:
-                    forecast_days[day].add(fact)
-        financials = shop_comparison.window_totals(aligned_days, start_date, end_date)
-        totals_payload.update(
-            net_revenue=_money(financials.revenue if financials.has_revenue_inputs else None),
-            net_profit=_money(financials.net_profit),
-            ad_spend=_money(financials.ads),
-        )
-        profit_by_day = {
-            day: fact.net_profit
-            for day, fact in aligned_days.items()
-            if day is not None and (start_date is None or day >= start_date)
-        }
-
     effective_start: date | None
     effective_end: date | None
-    if preagg is not None and aligned_days is None:
+    if preagg is not None:
         effective_start = preagg.start
         effective_end = preagg.end
     else:
@@ -300,11 +263,6 @@ def _cockpit_payload(
             previous_start = previous_window.start
             previous_end = previous_window.end
 
-    if aligned_days is not None and previous_facts is not None:
-        previous_facts["ad_spend"] = _money(
-            shop_comparison.window_totals(aligned_days, previous_start, previous_end).ads
-        )
-
     days = 0
     series: list[dict[str, Any]] = []
     if (
@@ -325,15 +283,6 @@ def _cockpit_payload(
             usd_cny=usd_cny,
             vnd_per_cny=vnd_per_cny,
         )
-        if aligned_days is not None:
-            for row in series:
-                day = date.fromisoformat(row["date"])
-                fact = aligned_days.get(day)
-                row["ad_spend"] = _money(fact.ads if fact else Decimal(0))
-                row["forecast_profit"] = _money(
-                    forecast_days[day].forecast_profit if forecast_scope else None
-                )
-                row["forecast_quality"] = forecast_days[day].forecast.quality()
 
     # Preaggregated and live profitability share the Vietnam calendar.
     totals_source = "preagg" if spu_preagg is not None else "engine"
@@ -349,18 +298,7 @@ def _cockpit_payload(
         else shop_meta
     )
 
-    status = {}
-    if profit_basis == "shop_comparison":
-        from .forecast_audit.freshness import source_status
-
-        status = {
-            "sources": source_status(session, shop_pk, calculated_at, start_date, end_date),
-            "forecast_quality": shop_comparison.window_totals(
-                forecast_days, start_date, end_date
-            ).forecast.quality(),
-        }
     return {
-        **status,
         "range": {
             "start": effective_start.isoformat() if effective_start else None,
             "end": effective_end.isoformat() if effective_end else None,
@@ -397,7 +335,6 @@ def _cockpit_payload(
         "data_source": "preagg" if preagg is not None else "engine",
         # totals / top_spus 的来源标记：预聚合可用时是 preagg，否则是引擎现算。
         "totals_source": totals_source,
-        "profit_basis": profit_basis,
         "snapshot": (
             {
                 "calculated_at": preagg.calculated_at.isoformat(),
@@ -432,10 +369,10 @@ def _business(session, shops, shop_pk, start, end, now, rates):
     cached, stamp = {}, None
     # Comparison includes cancellations as well as paid orders. Undated
     # losses belong in all-time totals but cannot occupy a calendar bucket.
-    if _preagg_read_enabled() and (start or not session.scalar(
+    if start or not session.scalar(
         text(_SPU_PREAGG_UNDATED_ORDERS_SQL),
         {"shop_pks": pks, "paid_statuses": [*PAID_SALES_ORDER_STATUSES, "CANCELLED"]},
-    )):
+    ):
         cached, stamp = history.load(session, pks, now, rates, start, end)
     periods = []
     daily = defaultdict(sc.Facts)

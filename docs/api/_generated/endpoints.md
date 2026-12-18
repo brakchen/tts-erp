@@ -777,7 +777,6 @@ Submit queued shop or system runs to the worker and keep legacy dispatch otherwi
 | focus | query | 否 | string enum[include, only] nullable | — |
 | view | query | 否 | string enum[overview, table] | default='overview' |
 | profit_basis | query | 否 | string enum[model, model_projection] nullable | — |
-| through_yesterday | query | 否 | boolean | default=False |
 | stage | query | 否 | string enum[current, forecast, rows] nullable | — |
 | batch | query | 否 | string nullable | minLength=16, maxLength=64 |
 
@@ -1049,8 +1048,6 @@ Shop comparison and operating trend from shared daily facts.
 | shop_pk | query | 否 | integer nullable | min=1 |
 | start_date | query | 否 | string(date) nullable | — |
 | end_date | query | 否 | string(date) nullable | — |
-| profit_basis | query | 否 | string const='shop_comparison' nullable | — |
-| through_yesterday | query | 否 | boolean | default=False |
 
 响应：
 
@@ -1129,7 +1126,6 @@ Four daily ROI ratios for the selected window.
 | period | query | 否 | string enum[today, yesterday, week, month, all] | default='week' |
 | start_date | query | 否 | string(date) nullable | — |
 | end_date | query | 否 | string(date) nullable | — |
-| through_yesterday | query | 否 | boolean | default=False |
 
 响应：
 

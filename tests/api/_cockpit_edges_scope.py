@@ -34,13 +34,12 @@ def test_multiday_roi_uses_window_components_not_daily_average(
     db_engine,
     book,
     source,
-    profit_basis,
 ) -> None:
     _seed_two_days(db_engine, book)
     if source == "preagg":
         _job(db_engine)
     body = _read(
-        api_client, readonly_key, book, profit_basis, end_date=NEXT.isoformat()
+        api_client, readonly_key, book, end_date=NEXT.isoformat()
     )
     assert (body["data_source"], body["totals_source"]) == (source, source)
     _assert_two_days(body)
@@ -52,7 +51,6 @@ def test_revoked_shop_with_same_product_id_cannot_pollute_any_response_section(
     db_engine,
     book,
     source,
-    profit_basis,
 ) -> None:
     with Session(db_engine) as session:
         ledger._order(session, book)
@@ -85,7 +83,7 @@ def test_revoked_shop_with_same_product_id_cannot_pollute_any_response_section(
             {"pk": blocked},
         )
     for scope in (book["shop_pk"], None):
-        body = _read(api_client, readonly_key, book, profit_basis, shop_pk=scope)
+        body = _read(api_client, readonly_key, book, shop_pk=scope)
         assert (body["data_source"], body["totals_source"]) == (source, source)
         assert body["scope"]["shop_count"] == 1
         assert body["totals"] == {
@@ -108,7 +106,7 @@ def test_revoked_shop_with_same_product_id_cannot_pollute_any_response_section(
         assert [
             (r["gmv"], r["net_profit"], r["order_count"]) for r in body["series"]
         ] == [("1000.0000", "620.0000", 1)]
-    denied = _response(api_client, readonly_key, book, profit_basis, shop_pk=blocked)
+    denied = _response(api_client, readonly_key, book, shop_pk=blocked)
     assert denied.status_code == 404
     assert denied.json()["detail"] == "shop not found or not authorized"
 
@@ -131,11 +129,8 @@ def test_bad_preagg_discards_poisoned_amounts_for_the_whole_window(
     readonly_key,
     db_engine,
     book,
-    profit_basis,
-    monkeypatch,
     fault,
 ) -> None:
-    monkeypatch.setenv("TTS_ERP_BI_PREAGG_READ", "1")
     _seed_two_days(db_engine, book)
     _job(db_engine)
     table = {"shop": "bi_shop_daily", "scope": "bi_scope_daily", "spu": "bi_spu_daily"}[
@@ -176,7 +171,7 @@ def test_bad_preagg_discards_poisoned_amounts_for_the_whole_window(
                 {"pk": book["shop_pk"]},
             )
     body = _read(
-        api_client, readonly_key, book, profit_basis, end_date=NEXT.isoformat()
+        api_client, readonly_key, book, end_date=NEXT.isoformat()
     )
     expected = (
         ("engine", "preagg") if fault.startswith("shop-") else ("preagg", "engine")
@@ -229,7 +224,6 @@ def test_open_windows_have_exact_financials_without_inventing_previous_periods(
     db_engine,
     book,
     source,
-    profit_basis,
     mode,
     bounds,
     gmv,
@@ -243,7 +237,7 @@ def test_open_windows_have_exact_financials_without_inventing_previous_periods(
     _seed_two_days(db_engine, book)
     if source == "preagg":
         _job(db_engine)
-    body = _read(api_client, readonly_key, book, profit_basis, **bounds)
+    body = _read(api_client, readonly_key, book, **bounds)
     assert (body["data_source"], body["totals_source"]) == (source, source)
     assert body["totals"] == {
         "gmv": gmv,
@@ -270,7 +264,6 @@ def test_undated_paid_order_survives_unbounded_totals_without_an_invented_trend_
     db_engine,
     book,
     source,
-    profit_basis,
 ) -> None:
     _seed_two_days(db_engine, book)
     if source == "preagg":
@@ -285,7 +278,7 @@ def test_undated_paid_order_survives_unbounded_totals_without_an_invented_trend_
         )
         session.commit()
     body = _read(
-        api_client, readonly_key, book, profit_basis, start_date=None, end_date=None
+        api_client, readonly_key, book, start_date=None, end_date=None
     )
     assert body["data_source"] == source
     assert body["totals_source"] == "engine"
@@ -316,12 +309,11 @@ def test_empty_unbounded_scope_has_no_invented_range_or_previous_period(
     db_engine,
     book,
     source,
-    profit_basis,
 ) -> None:
     if source == "preagg":
         _job(db_engine)
     body = _read(
-        api_client, readonly_key, book, profit_basis, start_date=None, end_date=None
+        api_client, readonly_key, book, start_date=None, end_date=None
     )
     assert body["range"]["start"] is None
     assert body["range"]["end"] is None
@@ -387,7 +379,6 @@ def test_only_undated_orders_keep_totals_and_have_an_empty_trend(
     db_engine,
     book,
     source,
-    profit_basis,
 ) -> None:
     with Session(db_engine) as session:
         pk = ledger._order(session, book, key="ONLY_UNDATED", price="100000")
@@ -401,7 +392,7 @@ def test_only_undated_orders_keep_totals_and_have_an_empty_trend(
     if source == "preagg":
         _job(db_engine)
     body = _read(
-        api_client, readonly_key, book, profit_basis, start_date=None, end_date=None
+        api_client, readonly_key, book, start_date=None, end_date=None
     )
     assert body["totals_source"] == "engine"
     assert body["totals"] == {

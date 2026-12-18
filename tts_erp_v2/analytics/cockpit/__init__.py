@@ -24,16 +24,14 @@ No new calculation is introduced: GMV is ``quantity * unit_price`` on paid
 orders, ad spend is ``mixed_real_cost`` of the product-level ad endpoint, and
 net profit / ROI stay owned by the profitability engine. The pre-aggregated
 rows carry the engine's own daily net profit; this module only re-aggregates
-them and converts native amounts with the response FX snapshot. The dashboard
-can opt into live revenue, ad spend and net profit from the shop comparison
-reader. The other statistics retain their established source.
+them and converts native amounts with the response FX snapshot.
 """
 
 
 from __future__ import annotations
 
 import logging
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -43,7 +41,6 @@ from tts_erp_v2.analytics.spu_profitability import (
     FxRateUnavailable,
     consistent_read_snapshot,
 )
-from tts_erp_v2.analytics.spu_profitability._calendar import history_end
 from tts_erp_v2.api.deps import get_session
 
 from ._aggregation import Request as Request
@@ -102,7 +99,6 @@ from ._shop_preagg import _preagg_covers as _preagg_covers
 from ._shop_preagg import _preagg_effective_window as _preagg_effective_window
 from ._shop_preagg import _preagg_facts as _preagg_facts
 from ._shop_preagg import _preagg_order_rows as _preagg_order_rows
-from ._shop_preagg import _preagg_read_enabled as _preagg_read_enabled
 from ._shop_preagg import _preagg_rows as _preagg_rows
 from ._shop_preagg import _preagg_schema_cache as _preagg_schema_cache
 from ._shop_preagg import _preagg_shops_fresh as _preagg_shops_fresh
@@ -110,7 +106,6 @@ from ._shop_preagg import _preagg_table_ready as _preagg_table_ready
 from ._shop_preagg import _PreaggFacts as _PreaggFacts
 from ._shop_preagg import _recent_report_start as _recent_report_start
 from ._shop_preagg import bi_preagg as bi_preagg
-from ._shop_preagg import os as os
 from ._shop_preagg import time as time
 from ._source_rows import _AD_DAILY_ENDPOINT as _AD_DAILY_ENDPOINT
 from ._source_rows import _AD_SQL as _AD_SQL
@@ -207,7 +202,6 @@ def get_shop_comparison(
     period: shop_comparison.Period = "week",
     start_date: Annotated[date | None, Query()] = None,
     end_date: Annotated[date | None, Query()] = None,
-    through_yesterday: bool = False,
 ) -> Any:
     """Preset windows, or one explicitly chosen range.
 
@@ -223,7 +217,6 @@ def get_shop_comparison(
         raise HTTPException(status_code=422, detail="start_date must be <= end_date")
     try:
         with consistent_read_snapshot(session) as calculated_at:
-            end_date = history_end(calculated_at, start_date, end_date, legacy=through_yesterday and period == "all")
             shops = _shop_rows(session, shop_pk=None,
                                authorized=f"s.platform = 'tiktok' AND {authorized_shop_clause('s')}")
             return shop_comparison.read_matrix(
@@ -247,20 +240,16 @@ def get_cockpit(
     shop_pk: Annotated[int | None, Query(ge=1)] = None,
     start_date: Annotated[date | None, Query()] = None,
     end_date: Annotated[date | None, Query()] = None,
-    profit_basis: Literal["shop_comparison"] | None = None,
-    through_yesterday: bool = False,
 ) -> Any:
     """One cockpit payload: window totals, daily series, shop split, top SPUs."""
     try:
         with consistent_read_snapshot(session) as calculated_at:
-            end_date = history_end(calculated_at, start_date, end_date, legacy=through_yesterday)
             return _cockpit_payload(
                 session,
                 calculated_at=calculated_at,
                 shop_pk=shop_pk,
                 start_date=start_date,
                 end_date=end_date,
-                profit_basis=profit_basis,
             )
     except FxRateUnavailable:
         return _fx_error(request)

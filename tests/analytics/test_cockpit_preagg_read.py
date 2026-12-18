@@ -5,7 +5,7 @@
   利润引擎现算；
 * 单店口径下预聚合值与现算路径逐字段一致；
 * 单店和全店的现算及预聚合均按越南日界，``timezone_source`` 为 ``vietnam``；
-* 窗口覆盖不全、快照过旧、开关关闭时整窗回退现算，不做混合；
+* 窗口覆盖不全、快照过旧、预聚合不可用时整窗回退现算，不做混合；
 * 零填充行不会把没有业务的店铺带进 shops，也不会把「不传日期」的有效区间撑大。
 """
 
@@ -31,6 +31,7 @@ from tests.analytics._cockpit_preagg_shared import (
     _authorized_shop_pks,
     _cleanup,
     _delete_fx,
+    _engine_only,
     _ensure_preagg_migration,
     _expected_roi,
     _freeze,
@@ -59,7 +60,6 @@ from tests.analytics._cockpit_preagg_shop import (
     _seed_single_order,
     test_all_shops_preagg_and_engine_share_the_vietnam_day,
     test_all_shops_roi_sums_the_components_across_shops,
-    test_kill_switch_forces_the_engine_path,
     test_preagg_recent_days_advance_at_vietnam_midnight,
     test_preagg_series_roi_and_net_profit_come_from_the_same_metric_rows,
     test_preagg_serves_facts_and_matches_the_engine_path,
@@ -99,6 +99,7 @@ __all__ = [
     "_authorized_shop_pks",
     "_cleanup",
     "_delete_fx",
+    "_engine_only",
     "_ensure_preagg_migration",
     "_expected_roi",
     "_freeze",
@@ -127,7 +128,6 @@ __all__ = [
     "test_all_shops_preagg_totals_equal_the_sum_of_per_shop_engine_totals",
     "test_all_shops_roi_sums_the_components_across_shops",
     "test_bounded_window_keeps_the_preagg_path_with_an_undated_paid_order",
-    "test_kill_switch_forces_the_engine_path",
     "test_preagg_recent_days_advance_at_vietnam_midnight",
     "test_preagg_series_roi_and_net_profit_come_from_the_same_metric_rows",
     "test_preagg_serves_facts_and_matches_the_engine_path",

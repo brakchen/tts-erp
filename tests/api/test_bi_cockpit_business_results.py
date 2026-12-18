@@ -37,10 +37,8 @@ ROI_FIELDS = (
 
 
 @pytest.fixture(params=["engine", "preagg"])
-def source(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
-    monkeypatch.setenv(
-        "TTS_ERP_BI_PREAGG_READ", "1" if request.param == "preagg" else "0"
-    )
+def source(request: pytest.FixtureRequest) -> str:
+    """`engine` leaves the pre-aggregation tables empty, so the reader falls back."""
     return request.param
 
 

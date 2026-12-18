@@ -87,7 +87,7 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 
 未指定 `stage` 的调用继续读取完整 overview，单店用 `GET /v2/analytics/spu-roi?shop_pk=...&profit_basis=model`，全部店铺用 `scope=all` 并省略 `shop_pk`。响应含 `items`、`total`、`totals`、预测与覆盖统计及 `meta`。
 
-标准页在同一路径并发发送 `stage=forecast` 与 `stage=current`，均要求 `profit_basis=model`、同一 `batch`（16–64 字符的新随机查询标识）和相同店铺、日期、历史样本参数。仅支持单店或全部店铺，不与 `q`、`through_yesterday=true`、重点关注或旧 table 视图组合。forecast 拥有只读事务，current 等待同一批次完成当前经营计算。预览不可用时前端仍可使用完整计算结果。
+标准页在同一路径并发发送 `stage=forecast` 与 `stage=current`，均要求 `profit_basis=model`、同一 `batch`（16–64 字符的新随机查询标识）和相同店铺、日期、历史样本参数。仅支持单店或全部店铺，不与 `q`、重点关注或旧 table 视图组合。forecast 拥有只读事务，current 等待同一批次完成当前经营计算。预览不可用时前端仍可使用完整计算结果。
 
 - `meta.forecast_pending=true` 时，`current_net_profit` 已就绪，预测金额为空，按预测利润排序时暂不出行。最终响应整页替换预览，禁止将当前净利润当作模型值。分阶段模式仅返回展示列、必要标识和行级质量，商品预测净利润取 `items[].net_profit`。
 - `stage=rows` 复用批次，支持切换商品 ID、上下架、投广、排序与分页。汇总仍覆盖授权范围。批次按用户、授权店铺与日期隔离，每次重读校验授权，完成后最多保留 60 秒、每进程 16 批。失效时 rows 自动重算。点击查询（包括应用新商品 ID）换新标识，保证显式刷新读取最新数据。跨进程不共享缓存，多进程部署需要同批次粘性路由才能保证预览和复用。
@@ -106,7 +106,7 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | 全部店铺 | `scope=all&focus=include` | `page:spu-roi` | 全部已授权 TikTok 店铺的经营数据，返回关注总数和星标 |
 | 全部店铺关注 | `scope=all&focus=only` | `page:spu-roi` | 按各店当前关注名单汇总，保留无活动商品，使用完整 overview |
 
-`spu_ids` 只用于单店全店，不得同时传 `q`。未知版本、冲突参数及 V2 中的 `view=table`、`profit_basis=model_projection` 或 `through_yesterday=true` 返回 422。完整示例见[请求与响应](../design/spu-profitability-technical-design.md)。
+`spu_ids` 只用于单店全店，不得同时传 `q`。未知版本、冲突参数及 V2 中的 `view=table` 或 `profit_basis=model_projection` 返回 422。完整示例见[请求与响应](../design/spu-profitability-technical-design.md)。
 
 响应含 `items`、`total`、`totals` 与 `meta`。`meta.reportScope` 含 `version`、`kind`、`shopPk`（单店为字符串）、`focusedCount`、`baseCount`、`idleCount`、`emptyFocus`。跨店不传 `shop_pk`，范围的 `shopPk` 为 null。`focus` 仅用于 V2 跨店查询。传入后返回数字 `focusedCount`、布尔值 `items[].isFocused` 和所属店铺内部主键字符串 `items[].shopPk`。`include` 返回 `kind=all`，`only` 返回 `kind=focused` 且不支持 `stage`。省略 `focus` 时保留原跨店响应，关注数和星标为 null。明细另含 `hasActivity`。空关注清单返回 `items=[]`、`total=0`、`totals={}` 和 `emptyFocus=true`，无需估值。非空报表汇总另含 `returnRefundOrderCount` 与 `returnRefundRate`。
 
@@ -1476,9 +1476,9 @@ and retained `miaoshou.purchase_prices` history never become purchase prices.
 两者同时存在时覆盖 `period`，所有店铺使用同一组绝对日期。
 `period=today|yesterday|week|month|all`（默认 `week`）按越南自然日切分。`week` 和 `month` 分别取含今天的 7 日和 30 日，`today` 取当天已有数据。
 「今天」对应 `start_date`、`end_date` 均为越南当天。独立对比接口仍供兼容调用，页面的对比表直接取 `business.comparison`。
-经营概览 `business` 与兼容聚合 `cockpit?profit_basis=shop_comparison` 均 返回 `sources` 和 `forecast_quality`，SPU ROI 两个视图的非空模型查询在 `meta.sources` 返回同一来源信息。字段包括 `basis`（intraday、daily、previous_intraday、missing）、`cutoff`、`stale`，含今天时另有 `ads`（latest、oldest、missing、stale，后两项是店数）。
+经营概览 `business` 返回 `sources` 和 `forecast_quality`，SPU ROI 两个视图的非空模型查询在 `meta.sources` 返回同一来源信息。字段包括 `basis`（intraday、daily、previous_intraday、missing）、`cutoff`、`stale`，含今天时另有 `ads`（latest、oldest、missing、stale，后两项是店数）。
 
-兼容接口查询全部时间时，`shop-comparison?period=all` 与无起止日期的 `cockpit` 均包含越南当天。旧客户端显式传 `through_yesterday=true` 时仍可截到昨日，显式日期优先。
+兼容接口查询全部时间时，`shop-comparison?period=all` 与无起止日期的 `cockpit` 均包含越南当天。原 `through_yesterday=true` 兼容参数已于 2026-12-18 移除，显式日期仍优先。
 本期截止日不早于越南当天时，`rangeLabel` 追加「本期含今日截至当前」。
 接口只计算本期窗口，不返回上期指标、上期计数或上期差额。
 返回 `rangeLabel` 和 `rows`。首行为所列店铺汇总（`shopPk=null`），随后为已授权且别名以
@@ -1514,7 +1514,7 @@ and retained `miaoshou.purchase_prices` history never become purchase prices.
 `total_count` 等于已核算或正式预测的 `covered_count`、补估的 `estimated_count` 及未计入的 `missing_count` 之和。
 `coverage_rate` 是 `covered_count / total_count` 的十进制字符串，无订单时为 null。汇总重新按笔数计算覆盖率。
 
-兼容接口 `GET /v2/bi/cockpit` 允许单边日期。显式传 `profit_basis=shop_comparison` 时返回 `series[].forecast_profit`（四位小数的人民币字符串或 null）。经营日统一按越南时间，全部店铺的预测取对比名单，单店只计所选店铺。不传该参数时保留旧聚合响应。当前概览请求和日期规则见[经营驾驶舱概览](#经营驾驶舱概览)。
+兼容接口 `GET /v2/bi/cockpit` 允许单边日期，返回 `totals`、`previous`、`shops`、`top_spus` 与日序列。原 `profit_basis=shop_comparison` 与 `through_yesterday` 兼容参数已于 2026-12-18 移除，`series[].forecast_profit` 不再由此接口返回；预测净利与来源信息见[经营驾驶舱概览](#经营驾驶舱概览)的 `business`。
 
 ### 管理页批次摘要
 
