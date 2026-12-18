@@ -13,7 +13,6 @@ behaviour lives in ``frontend/src/pages/*/`` and the browser suites.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
@@ -22,58 +21,8 @@ from tests.api.test_frontend_pages import _bootstrap
 from tts_erp_v2.accounts.pages import (
     PAGE_BY_ID,
 )
-from tts_erp_v2.api.v2.pages import (
-    _SIDEBAR_CSS,
-    _SIDEBAR_TOGGLE_JS,
-    _sidebar_html,
-)
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
-
-
-def test_sidebar_markup_connects_shared_styles_and_accessible_controls():
-    """Sidebar markup must activate its CSS and expose truthful control state."""
-    body = _sidebar_html("dashboard")
-
-    assert re.search(r'<nav class="[^"]*\bsidebar\b[^"]*"[^>]+id="sidebar"', body)
-    assert 'aria-label="主导航"' in body
-    assert 'aria-controls="sidebar"' in body
-    assert 'aria-expanded="false"' in body
-    assert 'aria-current="page"' in body
-
-
-def test_sidebar_groups_match_operator_workflow():
-    """Sidebar grouping follows the operator-facing information architecture."""
-    body = _sidebar_html("spu-roi")
-
-    assert body.index("总览</h2>") < body.index("控制台")
-    assert body.index("控制台") < body.index("经营分析</h2>")
-    assert "重点关注 SPU" not in body
-    assert body.index("经营分析</h2>") < body.index("SPU 管理")
-    assert body.index("SPU 管理") < body.index("广告日明细")
-    assert body.index("基础设置</h2>") < body.index("采购工作台")
-
-
-def test_sidebar_marks_ad_daily_entry_active():
-    body = _sidebar_html("ad-daily")
-
-    assert 'href="../../v2/pages/ad-daily"' in body
-    assert 'title="广告日明细" aria-current="page"' in body
-    assert body.index("采购工作台") < body.index("店铺注册")
-    assert body.index("店铺注册") < body.index("运行配置")
-    assert "枚举映射" not in body
-    assert body.index("运行配置") < body.index("定时任务")
-    assert body.index("数据工具</h2>") < body.index("拦截监控")
-
-
-def test_sidebar_script_synchronizes_persisted_and_responsive_state():
-    """Restored collapse state and breakpoint changes use the same state setters."""
-    assert "function setCollapsed(collapsed, persist)" in _SIDEBAR_TOGGLE_JS
-    assert "setCollapsed(readCollapsed(), false);" in _SIDEBAR_TOGGLE_JS
-    assert "function setMobileOpen(open, restoreFocus)" in _SIDEBAR_TOGGLE_JS
-    assert "setMobileOpen(false, false);" in _SIDEBAR_TOGGLE_JS
-    assert "sb.toggleAttribute('inert', hidden);" in _SIDEBAR_TOGGLE_JS
-    assert "desktopQuery.addEventListener('change'" in _SIDEBAR_TOGGLE_JS
 
 
 @pytest.mark.parametrize("page_id,profile,entry", [
@@ -129,7 +78,6 @@ def test_workspace_navigation_has_one_stylesheet_owner():
     assert '.erp-nav-link[aria-current="page"]' in shared
     assert '.erp-sidebar {' not in workspace
     assert '.erp-nav-link' not in workspace
-    assert '#sidebar .nav-link' not in _SIDEBAR_CSS
 
 
 def test_dashboard_links_to_runtime_config_console(api_client, readonly_key):
