@@ -144,9 +144,9 @@ function ShopIndicator({ source, summary }: { source: FreshnessSource; summary: 
                 estimatedRowHeight={36}
               >
                 <Table.Header>
-                  <Table.Column isRowHeader>店铺</Table.Column>
-                  <Table.Column>最近同步时间</Table.Column>
-                  <Table.Column className="erp-sync-col-status">状态</Table.Column>
+                  <Table.Column isRowHeader minWidth={120}>店铺</Table.Column>
+                  <Table.Column minWidth={120}>最近同步时间</Table.Column>
+                  <Table.Column className="erp-sync-col-status" minWidth={64}>状态</Table.Column>
                 </Table.Header>
                 <Table.Body>{summary.shops.map(shop => {
                   const time = formatSyncTime(shop.syncedAt);

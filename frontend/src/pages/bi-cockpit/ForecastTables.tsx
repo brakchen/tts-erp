@@ -169,7 +169,7 @@ export default function ForecastTables({ snapshot }: { snapshot: OutstandingProf
     : totals.outstandingOrderCount ? '本批订单已全部确认。' + direction : '本批没有未结清订单，无需复盘。';
   return <>
     <ForecastSummary totals={totals} />
-    <ForecastTable title="各店预计最终利润" columns={forecast} rows={rows} contentMinWidth="min-w-[1120px]"
+    <ForecastTable title="各店预计最终利润" columns={forecast} rows={rows} contentMinWidth="min-w-[69rem]"
       note="客观利润包含未出账和账单处理中两部分。保守利润不保证下限。悬停或点击虚线表头查看说明。" />
     <div className="grid min-w-0 gap-2">
       <ForecastTable title="整批结算复盘" columns={reconciliation} rows={rows} note={reviewNote} contentMinWidth="min-w-[1024px]" />

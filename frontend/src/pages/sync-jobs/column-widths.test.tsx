@@ -5,7 +5,7 @@ import type { PageProps } from '../../shared/contracts';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 import Page from './index';
 
-stubVirtualTableSizes();
+stubVirtualTableSizes({ viewportWidth: 1600 });
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'sync-jobs', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } } };
 const stamp = '2026-10-24T13:00:00Z';
@@ -31,7 +31,10 @@ describe('定时任务列最小宽度', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(data)));
     render(<><Page bootstrap={props.bootstrap} /><Toast.Provider /></>);
     const grid = await screen.findByRole('grid', { name: '定时任务' });
-    expect(width(grid, '任务')).toBeGreaterThanOrEqual(240);
-    expect(width(grid, '立即执行')).toBeGreaterThanOrEqual(288);
+    expect(width(grid, '任务')).toBeGreaterThanOrEqual(248);
+    expect(width(grid, '周期')).toBeGreaterThanOrEqual(100);
+    expect(width(grid, '状态')).toBeGreaterThanOrEqual(272);
+    expect(width(grid, '上次运行')).toBeGreaterThanOrEqual(220);
+    expect(width(grid, '立即执行')).toBeGreaterThanOrEqual(296);
   });
 });

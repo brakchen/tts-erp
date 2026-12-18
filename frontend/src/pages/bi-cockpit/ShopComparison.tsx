@@ -138,7 +138,7 @@ export function ComparisonTable({ data, shopPk, loading, failed, rowCount = 4 }:
           variant="secondary"
           className="erp-table"
           aria-label="店铺各项指标的本期值"
-          contentClassName="w-full min-w-[1120px] whitespace-nowrap text-center text-sm tabular-nums"
+          contentClassName="w-full min-w-[69rem] whitespace-nowrap text-center text-sm tabular-nums"
           scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '店铺经营对比表格滚动区域', tabIndex: 0 }}
         >
           <Table.Header className="bg-default/40 text-center">

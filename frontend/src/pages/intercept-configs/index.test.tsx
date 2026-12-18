@@ -8,7 +8,7 @@ import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
-// 列最小宽度合计 1920px（网格 min-w-[120rem]）：把虚拟视口与 jsdom window 放宽到同一宽度，保证 11 列都挂载。
+// 列最小宽度合计 1788px，网格 min-w-[120rem]（1920px）：把虚拟视口与 jsdom window 放宽到 1920px，保证 11 列都挂载。
 Object.defineProperty(window, 'innerWidth', { configurable: true, value: 2400 });
 for (const name of ['clientWidth', 'scrollWidth'] as const) {
   Object.defineProperty(HTMLElement.prototype, name, {

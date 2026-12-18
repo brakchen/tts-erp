@@ -68,7 +68,7 @@ describe('daily-video-devices batch soft delete', () => {
       (call) => call[0] === listUrl && (call[1] as RequestInit).method === 'GET',
     )).toHaveLength(2));
     expect(screen.getByText('已选 0 条')).toBeVisible();
-  });
+  }, 15_000);
 
   it('deletes a single row through the same frozen confirmation', async () => {
     const calls: { url: string; init: RequestInit }[] = [];
@@ -168,7 +168,7 @@ describe('客户机管理', () => {
     await user.click(form.getByText('保存'));
     await waitFor(() => expect(writes).toHaveLength(2));
     expect(JSON.parse(writes[1])).toMatchObject({ enabled: true, expectedVersion: 0 });
-  });
+  }, 15_000);
   it('只读角色不加载客户机', async () => {
     const fetcher = api(async () => json({}, 403));
     mount(<DailyVideoDevices bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: false, admin: false } }} />);

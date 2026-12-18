@@ -9,15 +9,15 @@ export function UsersTable({ rows, filtered, canManage, blocked, onAction }: {
   rows: User[]; filtered: boolean; canManage: boolean; blocked: boolean;
   onAction: (action: UserAction, user: User) => void;
 }) {
-  return <VirtualizedTable variant="secondary" className="erp-table" aria-label="用户列表" contentClassName="min-w-[74rem] erp-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '用户表格', tabIndex: 0 }}>
+  return <VirtualizedTable variant="secondary" className="erp-table" aria-label="用户列表" contentClassName="min-w-[91rem] erp-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '用户表格', tabIndex: 0 }}>
         <Table.Header className="erp-table-head">
-          <Table.Column className="erp-table-column" isRowHeader minWidth={168}>用户名</Table.Column>
-          <Table.Column className="erp-table-column" minWidth={184}>显示名</Table.Column>
-          <Table.Column className="erp-table-column">状态</Table.Column>
-          <Table.Column className="erp-table-column" minWidth={168}>角色</Table.Column>
+          <Table.Column className="erp-table-column" isRowHeader minWidth={184}>用户名</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={200}>显示名</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={72}>状态</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={184}>角色</Table.Column>
           <Table.Column className="erp-table-column" minWidth={264}>最后登录</Table.Column>
-          <Table.Column className="erp-table-column">活跃会话数</Table.Column>
-          <Table.Column className="erp-table-column" minWidth={208}>操作</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={100}>活跃会话数</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={440}>操作</Table.Column>
         </Table.Header>
         <Table.Body className="erp-table-body" renderEmptyState={() => filtered ? '无匹配用户' : '暂无用户'}>
           {rows.map((user) => {
@@ -52,14 +52,14 @@ export function RolesTable({ catalog, canManage, blocked, onAction }: {
 }) {
   return <VirtualizedTable variant="secondary" className="erp-table" aria-label="角色列表" contentClassName="min-w-[75rem] erp-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '角色表格', tabIndex: 0 }}>
         <Table.Header className="erp-table-head">
-          <Table.Column className="erp-table-column" isRowHeader>角色代码</Table.Column>
-          <Table.Column className="erp-table-column">角色名称</Table.Column>
-          <Table.Column className="erp-table-column" minWidth={192}>描述</Table.Column>
-          <Table.Column className="erp-table-column">API 档位</Table.Column>
-          <Table.Column className="erp-table-column">类型</Table.Column>
-          <Table.Column className="erp-table-column" minWidth={256}>权限点</Table.Column>
-          <Table.Column className="erp-table-column">用户数</Table.Column>
-          <Table.Column className="erp-table-column" minWidth={208}>操作</Table.Column>
+          <Table.Column className="erp-table-column" isRowHeader minWidth={100}>角色代码</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={108}>角色名称</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={200}>描述</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={100}>API 档位</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={68}>类型</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={264}>权限点</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={76}>用户数</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={220}>操作</Table.Column>
         </Table.Header>
         <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{'暂无角色'}</div>}>
           {catalog.roles.map((role) => <Table.Row className="erp-table-row" id={role.code} key={role.code}>
@@ -87,15 +87,15 @@ export function SessionsTable({ rows, blocked, canManage, onRevoke }: {
 }) {
   return <VirtualizedTable variant="secondary" className="erp-table" aria-label="用户会话" contentClassName="min-w-[118rem] erp-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '会话表格', tabIndex: 0 }}>
         <Table.Header className="erp-table-head">
-          <Table.Column className="erp-table-column" isRowHeader>会话 ID</Table.Column>
-          <Table.Column className="erp-table-column" minWidth={264}>创建时间</Table.Column>
-          <Table.Column className="erp-table-column" minWidth={264}>到期时间</Table.Column>
-          <Table.Column className="erp-table-column">IP</Table.Column>
-          <Table.Column className="erp-table-column" minWidth={224}>User-Agent</Table.Column>
-          <Table.Column className="erp-table-column" minWidth={264}>最后活跃</Table.Column>
-          <Table.Column className="erp-table-column" minWidth={264}>吊销时间</Table.Column>
-          <Table.Column className="erp-table-column">状态</Table.Column>
-          <Table.Column className="erp-table-column">操作</Table.Column>
+          <Table.Column className="erp-table-column" isRowHeader minWidth={84}>会话 ID</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={280}>创建时间</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={280}>到期时间</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={140}>IP</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={232}>User-Agent</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={280}>最后活跃</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={280}>吊销时间</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={84}>状态</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={124}>操作</Table.Column>
         </Table.Header>
         <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{'该用户暂无会话'}</div>}>
           {rows.map((session) => <Table.Row className="erp-table-row" id={session.id} key={session.id}>

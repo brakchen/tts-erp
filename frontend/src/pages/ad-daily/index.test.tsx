@@ -8,7 +8,7 @@ import AdDaily from './index';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
-stubVirtualTableSizes();
+stubVirtualTableSizes({ viewportWidth: 2200 });
 const row = { id: 7, seller_id: '900719925474099312345', shop_pk: null, shop_name: null, advertiser_id: 'TEST_ADV', campaign_id: 'TEST_CAMPAIGN', product_id: 'TEST_PRODUCT', product_title: null, endpoint: '/TEST/a?x=1&y=2', day: '2026-09-03', mixed_real_cost: '9999999999999999.9999', onsite_roi2_shopping_sku: 0, onsite_roi2_shopping_value: '0.0000', onsite_mixed_real_roi2_shopping: null, metrics_extra: { clicks: 0 }, created_at: '2026-09-03T00:00:00+00:00', updated_at: '2026-09-03T00:00:00+00:00' };
 const payload = { items: [row], total: 1, limit: 50, offset: 0, summary: { row_count: 1, spend: row.mixed_real_cost, attributed_orders: 0, attributed_gmv: '0.0000', weighted_roi: null, currency: 'USD' } };
 const options = { sellers: [{ seller_id: row.seller_id, shop_name: null, row_count: 1 }], advertisers: [{ seller_id: row.seller_id, advertiser_id: row.advertiser_id, row_count: 1 }], endpoints: [{ endpoint: row.endpoint, row_count: 1 }], min_day: row.day, max_day: row.day };
@@ -325,7 +325,12 @@ it('给不换行的时间戳列与状态列留出最小宽度', async () => {
   await mount();
   const table = await screen.findByRole('grid', { name: '广告日明细' });
   await within(table).findByText('上次：已暂停');
-  expect(columnWidth(table, '最近更新')).toBeGreaterThanOrEqual(160);
-  expect(columnWidth(table, '状态最后同步')).toBeGreaterThanOrEqual(160);
-  expect(columnWidth(table, '当前计划状态')).toBeGreaterThanOrEqual(152);
+  expect(columnWidth(table, '日期')).toBeGreaterThanOrEqual(120);
+  expect(columnWidth(table, '店铺')).toBeGreaterThanOrEqual(236);
+  expect(columnWidth(table, '计划')).toBeGreaterThanOrEqual(228);
+  expect(columnWidth(table, '商品')).toBeGreaterThanOrEqual(252);
+  expect(columnWidth(table, '最近更新')).toBeGreaterThanOrEqual(180);
+  expect(columnWidth(table, '状态最后同步')).toBeGreaterThanOrEqual(180);
+  expect(columnWidth(table, '当前计划状态')).toBeGreaterThanOrEqual(156);
+  expect(columnWidth(table, '详情')).toBeGreaterThanOrEqual(88);
 });

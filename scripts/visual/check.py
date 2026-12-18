@@ -114,7 +114,8 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
         )
     else:
         # 数据行可能还没挂载：先等任意一种行出现，再判断表格是否虚拟化。
-        page.locator("[role=row], tbody tr").filter(has_text="TEST_PRODUCT").first.wait_for()
+        # 窄屏下更宽的列可能把商品列推到虚拟化窗口之外，用左侧店铺列里的 TEST_ADV 判断行已挂载。
+        page.locator("[role=row], tbody tr").filter(has_text="TEST_ADV").first.wait_for()
         targets = page.locator(".erp-table-scroll").first
     page.evaluate("document.fonts.ready.then(()=>true)")
     page.evaluate(

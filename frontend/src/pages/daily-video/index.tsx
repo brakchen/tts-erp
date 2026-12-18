@@ -127,8 +127,8 @@ function DailyVideoContent({ bootstrap }: PageProps) {
       </div>
       <ReadError name="批次列表" error={batches.error} /><ReadToast loading={batches.loading && !batches.background} title="正在读取每日批次…" />
       {batches.data && <><p className="text-sm text-muted">最近核对：{batches.checkedAt ?? '—'}。统计来自完整计划，独立于下方视频明细的分页。</p>
-        <VirtualizedTable variant="secondary" className="erp-table" aria-label="每日视频批次" contentClassName="min-w-[72rem] erp-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '每日批次表格滚动区域', tabIndex: 0 }}><Table.Header className="erp-table-head">
-          {['业务日期 / 店铺', '当前状态', '计划 / 已提交', '平台确认', '提交待确认 / 结果未知', '音乐异常 / 待确认', '设备收尾', '操作'].map((label, i) => <Table.Column className="erp-table-column" key={label} isRowHeader={i === 0}>{label}</Table.Column>)}
+        <VirtualizedTable variant="secondary" className="erp-table" aria-label="每日视频批次" contentClassName="min-w-[67rem] erp-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '每日批次表格滚动区域', tabIndex: 0 }}><Table.Header className="erp-table-head">
+          {['业务日期 / 店铺', '当前状态', '计划 / 已提交', '平台确认', '提交待确认 / 结果未知', '音乐异常 / 待确认', '设备收尾', '操作'].map((label, i) => <Table.Column className="erp-table-column" key={label} isRowHeader={i === 0} minWidth={[204, 92, 116, 92, 164, 140, 112, 132][i]}>{label}</Table.Column>)}
         </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">当前筛选下没有批次。</div>}>{batches.data.items.map((batch) => <Table.Row className="erp-table-row" key={batch.batchId} id={batch.batchId}>
           <Table.Cell className="erp-table-cell"><p>{batch.businessDate}</p><p>{batch.storeLabels.join('、')}</p></Table.Cell>
           <Table.Cell className="erp-table-cell"><p>{batch.statusLabel}</p><p className="text-sm text-muted">{batch.stageLabel}</p></Table.Cell>
@@ -159,7 +159,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
         <section aria-label="视频明细" className="space-y-3"><h3 className="text-lg font-semibold">视频明细</h3><ReadError name="视频明细" error={videos.error} />
           <ReadToast loading={videos.loading && !videos.background} title="正在读取视频明细…" />
           {videos.data && <><VirtualizedTable variant="secondary" className="erp-table" aria-label="批次视频明细" maxHeight="min(50vh, 420px)" contentClassName="min-w-[68rem] erp-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '视频明细滚动区域', tabIndex: 0 }}><Table.Header className="erp-table-head">
-            {['视频 / 商品', '设备 / 账号', '执行进展', '提交', '平台确认', '音乐', '待处理原因 / 最近证据'].map((label, i) => <Table.Column className="erp-table-column" key={label} isRowHeader={i === 0}>{label}</Table.Column>)}
+            {['视频 / 商品', '设备 / 账号', '执行进展', '提交', '平台确认', '音乐', '待处理原因 / 最近证据'].map((label, i) => <Table.Column className="erp-table-column" key={label} isRowHeader={i === 0} minWidth={[244, 140, 120, 96, 96, 96, 200][i]}>{label}</Table.Column>)}
           </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">此批次暂无视频明细。</div>}>{videos.data.items.map((video) => <Table.Row className="erp-table-row" key={video.videoId} id={video.videoId}>
             <Table.Cell className="erp-table-cell"><p className="max-w-52 break-all">{video.filename}</p><p>{video.productId}</p></Table.Cell><Table.Cell className="erp-table-cell"><p>{video.deviceLabel}</p></Table.Cell>
             <Table.Cell className="erp-table-cell">{video.stageLabel}</Table.Cell><Table.Cell className="erp-table-cell">{video.submissionStatusLabel}</Table.Cell><Table.Cell className="erp-table-cell">{video.platformStatusLabel}</Table.Cell><Table.Cell className="erp-table-cell">{video.musicStatusLabel}</Table.Cell><Table.Cell className="erp-table-cell"><p>{video.reasonLabel ?? '—'}</p><p>{video.lastEvidenceAt ?? '—'}</p></Table.Cell>

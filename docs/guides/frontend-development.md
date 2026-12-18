@@ -64,6 +64,10 @@
   `aria-rowcount` 给出总行数。页面 CSS 不能再依赖 `table/th/td/tbody` 选择器或 `:last-child`。
 - **滚动**：表格自身是纵向滚动容器（默认 `maxHeight: 70vh`、`overflow: auto`），外层
   `Table.ScrollContainer` 负责横向滚动；宽表继续用 `contentClassName="min-w-[Xrem]"`。
+- **列宽**：`TableLayout` 默认按 `1fr` 均分且每列默认 `minWidth` 只有 75px，不会按内容自适应。
+  长 ID、时间戳、金额、徽标和操作按钮必须给对应 `Table.Column` 设置 `minWidth`（以真实浏览器
+  实测内容宽度为准），并让网格 `contentClassName` 的 `min-w-[...]` 不小于各列 `minWidth` 之和；
+  否则列被压窄后文字在词中间折行、行高暴涨或表头溢出。
 - **行高**：`estimatedRowHeight` 只是初始估值，实际行高由虚拟化器实测，单元格内换行、图片、
   进度条等高内容不会截断。
 - **测试**：React Aria 在测试环境会检测 `HTMLElement.prototype` 上的

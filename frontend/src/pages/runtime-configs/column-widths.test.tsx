@@ -7,10 +7,10 @@ import SecretPanel from './SecretPanel';
 import type { Item, Revision, Secret } from './contracts';
 
 stubVirtualTableSizes();
-// 运行配置表格自身没有宽度下限；把本文件网格视口压到 360px，让列 minWidth 真正成为约束。
+// 运行配置表格的列最小宽度合计大于可用宽度：把本文件网格视口压到 700px，让列 minWidth 真正成为约束，同时保证右侧操作列仍在挂载窗口内。
 Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
   configurable: true,
-  get(this: HTMLElement) { return this.closest('[data-erp-virtual-table]') ? 360 : 0; },
+  get(this: HTMLElement) { return this.closest('[data-erp-virtual-table]') ? 700 : 0; },
 });
 
 const items: Item[] = [{ configKey: 'TEST_config', displayName: 'TEST 配置', publishedVersion: 1, hasDraft: false, updatedAt: '2026-12-18T02:00:00+00:00', publishedAt: null, retiredAt: null }];

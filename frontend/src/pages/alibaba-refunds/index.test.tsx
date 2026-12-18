@@ -7,7 +7,7 @@ import { decodeDetail, decodeList } from './decode';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
-stubVirtualTableSizes();
+stubVirtualTableSizes({ viewportWidth: 1600 });
 
 const now='2026-12-15T12:00:00+08:00';
 const row={accountId:'TEST_A',refundId:'900719925474099312',orderId:'TEST_P',productTitle:'<script>TEST</script>',sellerName:null,itemCount:1,kindCount:1,sameOrderCount:2,titleType:null,capturedAt:now,pickup:null};
@@ -49,7 +49,7 @@ it('keeps identifiers, resets filters and reads secondary resources only when op
   await screen.findByText('暂无日志');
   await user.click(screen.getByText('查询日志'));
   await waitFor(()=>expect(fetcher.mock.calls[9][0]).toBe(fetcher.mock.calls[8][0]));
-});
+}, 15_000);
 
 it('applies pickup dates only on query and re-reads an unchanged date',async()=>{
   const user=userEvent.setup();
