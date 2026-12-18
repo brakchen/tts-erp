@@ -128,7 +128,9 @@ def test_price_stats_unverifiable_currency_returns_503(api_client, readonly_key,
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"shop_pk": shop_pk, "w_start": DAY, "w_end": DAY},
+        params={
+            "shop_pk": shop_pk, "w_start": DAY, "w_end": DAY, "profit_basis": "model"
+        },
     )
     assert response.status_code == 503, response.text
     payload = response.json()

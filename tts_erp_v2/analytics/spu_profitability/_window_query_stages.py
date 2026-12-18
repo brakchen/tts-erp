@@ -95,7 +95,7 @@ def _resolve_window_preflight(
     tiktok_only: bool,
     wide_totals: bool,
     only_spu_pk: int | None,
-    report_v2: bool,
+    model_projection: bool,
     calculated_at: datetime,
 ) -> tuple:
     # 逐店使用未过期实测费率，无可用快照时回退全局基线。
@@ -103,14 +103,16 @@ def _resolve_window_preflight(
         calculated_at.astimezone(REPORTING_TIMEZONE).date()
         - timedelta(days=MAX_ESTIMATE_AGE_DAYS)
     )
-    focus_mode = report_v2 and isinstance(selection, FocusedSelection)
-    catalog_q = q if shop_pk is None and not report_v2 else None
+    # 2026-12-18 固定 V2 契约（#14）：报告查询一律走 V2 语义，不再有 report_v2 开关。
+    # model_projection 保留旧关注页的整店预测语义（仅替换预计净利润），
+    # 因此不进入关注大盘（focus_mode）分支。
+    focus_mode = isinstance(selection, FocusedSelection) and not model_projection
     preflight_queries = {
         "fee_table": ReadQuery(_SQL_SHOP_FEE_TABLE_EXISTS, {}),
         "catalog": selected_spu_query(
             selection=selection,
             shop_pk=shop_pk,
-            catalog_search=catalog_q,
+            catalog_search=None,
             active_only=active_only,
             delisted_only=delisted_only,
             platform="tiktok" if tiktok_only else None,
@@ -126,7 +128,7 @@ def _resolve_window_preflight(
     }
     # An unfiltered focused detail query already reads the complete membership.
     reuse_focus = focus_mode and not active_only and not delisted_only
-    if report_v2 and not reuse_focus:
+    if not reuse_focus:
         preflight_queries["focus_catalog"] = selected_spu_query(
             selection=FocusedSelection(), shop_pk=shop_pk, catalog_search=None,
             active_only=False, delisted_only=False, platform="tiktok",

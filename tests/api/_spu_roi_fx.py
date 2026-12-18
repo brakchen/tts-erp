@@ -22,7 +22,7 @@ def _fx_meta_of_empty_query(api_client, readonly_key) -> dict:
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_NO_MATCH_XYZ"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_NO_MATCH_XYZ"},
     )
     assert r.status_code == 200, r.text
     return r.json()["meta"]["fx"]
@@ -78,7 +78,7 @@ def test_spu_roi_fails_closed_when_no_fx_snapshot(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_NO_MATCH_XYZ"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_NO_MATCH_XYZ"},
     )
     assert response.status_code == 503
     body = response.json()
@@ -125,7 +125,7 @@ def test_spu_roi_rejects_malformed_fx_snapshot_as_unavailable(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_NO_MATCH_XYZ"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_NO_MATCH_XYZ"},
     )
     assert response.status_code == 503
     assert response.json()["code"] == "FX_RATE_UNAVAILABLE"

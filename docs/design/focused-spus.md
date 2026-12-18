@@ -2,7 +2,7 @@
 
 统一入口和完整交互见 [SPU 管理](../../prd/pages/spu-roi.md)，金额口径见[计算契约](../business/spu-profitability.md)，兼容参数见[接口文档](../api/external-api.md)。
 
-- 侧栏使用 SPU 管理 一个入口。持有 `page:spu-roi` 或 `page:focused-spus` 即可查看关注视图。全店和无版本的报表需要 `page:spu-roi`。名单修改另需 readwrite、有效的店铺授权及会话写入所需的 CSRF 头。
+- 侧栏使用 SPU 管理 一个入口。持有 `page:spu-roi` 或 `page:focused-spus` 即可查看关注视图。全店报表需要 `page:spu-roi`；仅有 `page:focused-spus` 的会话读取关注报表须带 `report_version=2&scope=focused`。名单修改另需 readwrite、有效的店铺授权及会话写入所需的 CSRF 头。
 - 首屏一次 overview，响应自带名单数和星标。管理关注按需分页读名单。经营范围切换保留日期，丢弃旧请求结果。个人偏好按部署前缀和用户标识隔离。
 - 沿用 `reporting.focused_spus` 的唯一键和软移除。增删通过 `RETURNING` 记录真实变化，撤销先锁行并校验 `updated_at` 和方向。
 - 发布和回退均使用匹配的前后端。本次合并入口未新增迁移，保留授权、关注清单和已确认的编辑。回退时需验证仅有关注权限的角色无法读取整店数据。

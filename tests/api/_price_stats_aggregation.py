@@ -496,10 +496,10 @@ def test_price_stats_coverage_isolation_is_per_spu(api_client, readonly_key, db_
     assert totals_coverage["unknownGiftQuantity"] == 0
 
 
-def test_price_stats_empty_scope_keeps_items_empty_and_shop_wide_totals(
+def test_price_stats_empty_focus_returns_empty_focused_report(
     api_client, readonly_key, db_engine
 ):
-    """空选择（focused 无成员）→ 明细为空，totals 仍是整店口径。"""
+    """空选择（focused 无成员）→ 空关注报告（V2 固定契约），不回退整店。"""
     with Session(db_engine) as sess:
         shop = _seed_shop(sess, "TEST_PRICE_SHOP_EMPTY")
         spu = _seed_spu(sess, shop, "TEST_PRICE_SPU_EMPTY")
@@ -518,14 +518,19 @@ def test_price_stats_empty_scope_keeps_items_empty_and_shop_wide_totals(
         api_client, readonly_key, shop_pk=shop_pk, scope="focused", w_start=DAY, w_end=DAY
     )
     whole = _get(api_client, readonly_key, shop_pk=shop_pk, w_start=DAY, w_end=DAY)
-    # 明细是空选择，不回退到整店。
+    # 空关注清单返回空报告，不回退到整店。
     assert body["items"] == []
     assert body["total"] == 0
-    # totals 不受目录过滤影响：与整店读取逐字段一致。
-    assert body["totals"]["priceStats"] == whole["totals"]["priceStats"]
-    assert body["totals"]["priceCoverage"] == whole["totals"]["priceCoverage"]
-    assert body["meta"]["priceSort"] is None
-    assert body["meta"]["priceCurrency"] == "CNY"
+    assert body["totals"] == {}
+    assert body["meta"]["reportScope"] == {
+        "version": 2, "kind": "focused", "shopPk": str(shop_pk), "baseCount": 0,
+        "focusedCount": 0, "idleCount": 0, "emptyFocus": True,
+    }
+    # 整店读取仍返回价格统计口径。
+    assert whole["total"] == 1
+    assert "priceStats" in whole["totals"]
+    assert whole["meta"]["priceSort"] is None
+    assert whole["meta"]["priceCurrency"] == "CNY"
 
 
 def test_price_stats_no_samples_for_missing_observation(

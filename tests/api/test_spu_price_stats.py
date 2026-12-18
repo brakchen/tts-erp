@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from tests.api._price_stats_aggregation import (
     test_price_stats_coverage_isolation_is_per_spu,
-    test_price_stats_empty_scope_keeps_items_empty_and_shop_wide_totals,
+    test_price_stats_empty_focus_returns_empty_focused_report,
     test_price_stats_exclude_unpaid_on_hold_cancelled_gift_and_unknown,
     test_price_stats_no_samples_for_missing_observation,
     test_price_stats_odd_even_median_zero_and_missing,
@@ -183,7 +183,7 @@ __all__ = [
     "test_newest_canonical_observation_wins_over_older_valid_price",
     "test_price_sort_identifiers_nulls_last_and_meta",
     "test_price_stats_coverage_isolation_is_per_spu",
-    "test_price_stats_empty_scope_keeps_items_empty_and_shop_wide_totals",
+    "test_price_stats_empty_focus_returns_empty_focused_report",
     "test_price_stats_exclude_unpaid_on_hold_cancelled_gift_and_unknown",
     "test_price_stats_fields_omitted_when_observation_table_missing",
     "test_price_stats_follow_operating_window_by_order_time",

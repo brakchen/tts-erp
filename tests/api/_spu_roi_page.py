@@ -282,7 +282,9 @@ def test_spu_roi_zero_net_settlement_with_refund_stays_settled(
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     r = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"q": "TEST_SPU_ZERO_NET_SETTLE"}
+        "/v2/analytics/spu-roi",
+        headers=h,
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_SPU_ZERO_NET_SETTLE"},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -491,10 +493,13 @@ def test_spu_roi_page_sortable_headers_within_endpoint_whitelist(
             response = api_client.get(
                 "/v2/analytics/spu-roi",
                 headers=h,
-                params={"q": Q, "sort": field, "order": order, **(
-                    {"report_version": 2, "profit_basis": "model", "scope": "all"}
-                    if field == "current_net_profit" else {}
-                )},
+                params={
+                    "scope": "all",
+                    "profit_basis": "model",
+                    "q": Q,
+                    "sort": field,
+                    "order": order,
+                },
             )
             assert response.status_code == 200, (
                 f"sort={field}&order={order} 应 200,得 {response.status_code}"

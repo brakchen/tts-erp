@@ -213,6 +213,9 @@ def test_profitability_focused_selection_matches_exact_scope(db_engine) -> None:
 
 
 def test_profitability_empty_focused_selection_never_falls_back(db_engine) -> None:
+    """2026-12-18 固定 V2 契约（#14）：空关注清单返回 EmptyFocusedOverview。"""
+    from tts_erp_v2.analytics.spu_profitability._types import EmptyFocusedOverview
+
     with Session(db_engine) as seed_session:
         spu_pk = _seed(seed_session, _seed_scenario_a)
         shop_pk = int(
@@ -229,11 +232,10 @@ def test_profitability_empty_focused_selection_never_falls_back(db_engine) -> No
             view=RowView(),
         )
 
-    assert result.items == ()
-    assert result.total == 0
-    # 明细不回退到全部 SPU;totals 是店铺级大盘口径(宽集合不受 selection 收窄),
-    # 店里唯一那个有活动的 SPU 仍然计入 totals。
-    assert result.totals.row_count == 1
+    # 空关注清单不生成商品行，也不回退到整店关注外的大盘。
+    assert isinstance(result, EmptyFocusedOverview)
+    assert result.shop_pk == shop_pk
+    assert result.start_date is None and result.end_date is None
 
 
 def test_spu_roi_focused_scope_validation(api_client, readonly_key) -> None:
@@ -241,7 +243,7 @@ def test_spu_roi_focused_scope_validation(api_client, readonly_key) -> None:
     missing_shop = api_client.get(
         "/v2/analytics/spu-roi",
         headers=headers,
-        params={"scope": "focused"},
+        params={"scope": "focused", "profit_basis": "model"},
     )
     assert missing_shop.status_code == 422
     conflict = api_client.get(
@@ -249,6 +251,7 @@ def test_spu_roi_focused_scope_validation(api_client, readonly_key) -> None:
         headers=headers,
         params={
             "scope": "focused",
+            "profit_basis": "model",
             "shop_pk": 1,
             "spu_ids": "TEST_ROI_SPU_A",
         },
@@ -257,7 +260,7 @@ def test_spu_roi_focused_scope_validation(api_client, readonly_key) -> None:
     unknown = api_client.get(
         "/v2/analytics/spu-roi",
         headers=headers,
-        params={"scope": "unknown", "shop_pk": 1},
+        params={"scope": "unknown", "shop_pk": 1, "profit_basis": "model"},
     )
     assert unknown.status_code == 422
 

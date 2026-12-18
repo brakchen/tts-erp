@@ -435,10 +435,11 @@ def _commit(sess: Session) -> None:
 
 
 def _get(client, key: str, **params: Any) -> dict:
+    # 2026-12-18 固定 V2 契约（#14）：所有 spu-roi 请求都需显式 profit_basis。
     response = client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {key}"},
-        params=params,
+        params={"profit_basis": "model", **params},
     )
     assert response.status_code == 200, response.text
     return response.json()

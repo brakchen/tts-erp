@@ -20,23 +20,29 @@ def pair(db_session):
 
 
 @pytest.mark.parametrize("query", [
+    # report_version 只剩 Literal["2"] 校验：非法版本仍是 422，缺省不再回退旧契约。
     "report_version=3&shop_pk=1",
-    "scope=all&focus=only&profit_basis=model",
-    "report_version=2&profit_basis=model&shop_pk=1&focus=only",
-    "report_version=2&profit_basis=model&scope=all&focus=only&stage=rows&batch=1234567890123456",
-    "report_version=2&profit_basis=model",
-    "report_version=2&shop_pk=1",
-    "report_version=2&profit_basis=model&shop_pk=1&shop_pk=2",
-    "report_version=2&profit_basis=model_projection&shop_pk=1&scope=focused",
+    "profit_basis=model&shop_pk=1&focus=only",
+    "profit_basis=model&scope=all&focus=only&stage=rows&batch=1234567890123456",
+    "profit_basis=model",
+    "shop_pk=1",
+    "scope=all",
+    "profit_basis=model&shop_pk=1&shop_pk=2",
+    "profit_basis=model_projection&shop_pk=1",
+    "profit_basis=model&shop_pk=1&view=table",
+    "profit_basis=model&scope=all&spu_ids=1",
+    "profit_basis=model&scope=focused",
 ])
 def test_invalid_report(api_client, readonly_key, query):
     response = api_client.get(model.URL + "?" + query, headers={"X-API-Key": readonly_key})
     assert response.status_code == 422
 
 
-def test_legacy(pair, roi):
+def test_missing_report_version_uses_fixed_v2_report(pair, roi):
+    # 2026-12-18 固定 V2 契约（#14）：不带 report_version 也走新版报告结构。
     result = roi(shop_pk=pair[0][0], scope="focused")
-    assert "reportScope" not in result["meta"]
+    assert result["meta"]["reportScope"]["version"] == 2
+    assert result["meta"]["reportScope"]["kind"] == "focused"
     assert result["total"] == 3
 
 

@@ -98,21 +98,18 @@ def read_report(
     delisted,
     delivery,
     lookback,
-    report_v2,
 ):
     from . import _read_overview_in_snapshot, consistent_read_snapshot
     from ._model_profit import _SHOPS
 
     key = (
         principal,
-        report_v2,
         batch,
         scope.shop_pk,
         scope.start_date,
         scope.end_date,
         datetime.now(REPORTING_TIMEZONE).date(),
         lookback,
-    report_v2,
     )
     # The forecast HTTP request owns the session. A preview never starts a
     # second calculation, including when routed to another process.
@@ -158,7 +155,6 @@ def read_report(
                     projection_lookback_days=lookback,
                     tiktok_only=True,
                     model_profit=True,
-                    report_v2=report_v2,
                     publish_current=report.publish,
                 )
         finally:

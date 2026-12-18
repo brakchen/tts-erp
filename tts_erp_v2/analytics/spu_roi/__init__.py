@@ -37,14 +37,12 @@ from ._payloads import Mapping as Mapping
 from ._payloads import PriceCoverage as PriceCoverage
 from ._payloads import PriceMetric as PriceMetric
 from ._payloads import PriceStatsOverview as PriceStatsOverview
-from ._payloads import ProfitabilityListing as ProfitabilityListing
 from ._payloads import ProfitScope as ProfitScope
 from ._payloads import SpuPriceStats as SpuPriceStats
 from ._payloads import _estimate_payload as _estimate_payload
 from ._payloads import _fmt as _fmt
 from ._payloads import _fmt_rate as _fmt_rate
 from ._payloads import _iso_utc as _iso_utc
-from ._payloads import _listing_payload as _listing_payload
 from ._payloads import _meta_payload as _meta_payload
 from ._payloads import _overview_payload as _overview_payload
 from ._payloads import _price_coverage_payload as _price_coverage_payload
@@ -84,7 +82,6 @@ from ._route import get_session as get_session
 from ._route import is_price_sort_field as is_price_sort_field
 from ._route import list_spu_roi as list_spu_roi
 from ._route import parse_spu_ids as parse_spu_ids
-from ._route import read_listing as read_listing
 from ._route import read_overview as read_overview
 from ._route import read_report as read_report
 from ._route import request_id as request_id

@@ -171,7 +171,6 @@ def _query_spu_roi(
     resolve_shop_lines: bool = False,
     ad_delivery: str = "all",
     model_profit: bool = False,
-    report_v2: bool = False,
     model_projection: bool = False,
     publish_current=None,
 ) -> ProfitabilityOverview | EmptyFocusedOverview:
@@ -180,7 +179,7 @@ def _query_spu_roi(
             sess, q=q, shop_pk=shop_pk, selection=selection,
             active_only=active_only, delisted_only=delisted_only,
             tiktok_only=tiktok_only, wide_totals=wide_totals,
-            only_spu_pk=only_spu_pk, report_v2=report_v2,
+            only_spu_pk=only_spu_pk, model_projection=model_projection,
             calculated_at=calculated_at,
         )
     )
@@ -265,7 +264,7 @@ def _query_spu_roi(
         wide_rows = [row for row in wide_rows if row["spu_pk"] in active_pks]
     # 搜索只改变明细行，不改变大盘 totals。
     listing_rows = detail_rows
-    if q and (report_v2 or shop_pk is not None):
+    if q:
         needle = q.casefold()
         listing_rows = [
             row
@@ -311,7 +310,8 @@ def _query_spu_roi(
         "net_revenue": sum((r["net_revenue"] for r in wide_rows), Decimal(0)),
         "cogs_total": sum((r["cogs_total"] for r in wide_rows), Decimal(0)),
     }
-    if focus_mode and model_spend != money_total["spend"]:
+    # model_spend 只在请求模型利润时计算，未请求时不做这项对账。
+    if focus_mode and model_profit and model_spend != money_total["spend"]:
         raise ValueError("focus advertising spend does not reconcile")
     spu_pks_in_scope = sorted(wide_pks)
     scope_queries = {
@@ -472,9 +472,9 @@ def _query_spu_roi(
     unattributed = next(iter(scope_facts.get("unattributed", [])), None)
 
     warnings: list[str] = []
-    if any(row["cost_source"] == "DEFAULT_K1" for row in (wide_rows if report_v2 else detail_rows)):
+    if any(row["cost_source"] == "DEFAULT_K1" for row in wide_rows):
         warnings.append("default_unit_cost_used")
-    if any(row["settled_order_count"] < row["order_count"] for row in (wide_rows if report_v2 else detail_rows)):
+    if any(row["settled_order_count"] < row["order_count"] for row in wide_rows):
         warnings.append("unsettled_orders_estimated")
     # 2026-12-13 统计投影下线（逻辑保留待恢复）：投影相关 warning 不再产出。
     # if any(
@@ -482,7 +482,7 @@ def _query_spu_roi(
     #     for row in detail_rows
     # ):
     #     warnings.append("projection_insufficient_sample")
-    # if any(row["unsettled_order_count"] > 0 for row in (wide_rows if report_v2 else detail_rows)):
+    # if any(row["unsettled_order_count"] > 0 for row in wide_rows):
     #     warnings.append("projection_uses_completed_order_full_loss_rate")
     warnings.append("ad_system_other_necessary_costs_not_modeled")
 
@@ -554,16 +554,14 @@ def _query_spu_roi(
         # projection=projection_basis,
     )
 
-    info = None
-    if report_v2:
-        returns = int(refund_scope_row["return_refund_order_count"]) if refund_scope_row else 0
-        info = ReportInfo(
-            kind="focused" if focus_mode else "shop" if shop_pk else "all",
-            shop_by_spu={int(cat["spu_pk"]): int(cat["shop_pk"]) for cat in cats} if shop_pk is None else {},
-            focused_pks=focused_pks, active_pks=frozenset(active_pks),
-            base_count=len(wide_rows), return_refund_count=returns,
-            return_refund_rate=_formula_v10.order_rate(returns, dashboard_orders.total_orders),
-        )
+    returns = int(refund_scope_row["return_refund_order_count"]) if refund_scope_row else 0
+    info = ReportInfo(
+        kind="focused" if focus_mode else "shop" if shop_pk else "all",
+        shop_by_spu={int(cat["spu_pk"]): int(cat["shop_pk"]) for cat in cats} if shop_pk is None else {},
+        focused_pks=focused_pks, active_pks=frozenset(active_pks),
+        base_count=len(wide_rows), return_refund_count=returns,
+        return_refund_rate=_formula_v10.order_rate(returns, dashboard_orders.total_orders),
+    )
     if publish_current is not None:
         from tts_erp_v2.analytics.forecast_audit.freshness import source_status
 

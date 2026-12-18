@@ -97,7 +97,7 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 
 ### SPU ROI 报表 V2
 
-页面使用 `GET /v2/analytics/spu-roi?report_version=2&view=overview&profit_basis=model`，另选下表一组参数。版本号属于报表契约，仅凭路径前缀 `/v2` 无法启用新版。下表权限针对站点会话，另须满足店铺授权。
+接口固定 V2 契约：`GET /v2/analytics/spu-roi?view=overview&profit_basis=model`，另选下表一组参数。`report_version=2` 仍可传入并为旧客户端保留，省略与传 2 等价，其他版本值返回 422。下表权限针对站点会话，另须满足店铺授权。
 
 | 范围 | 追加参数 | 页面权限 | `totals` 统计对象 |
 | --- | --- | --- | --- |
@@ -106,13 +106,13 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | 全部店铺 | `scope=all&focus=include` | `page:spu-roi` | 全部已授权 TikTok 店铺的经营数据，返回关注总数和星标 |
 | 全部店铺关注 | `scope=all&focus=only` | `page:spu-roi` | 按各店当前关注名单汇总，保留无活动商品，使用完整 overview |
 
-`spu_ids` 只用于单店全店，不得同时传 `q`。未知版本、冲突参数及 V2 中的 `view=table` 或 `profit_basis=model_projection` 返回 422。完整示例见[请求与响应](../design/spu-profitability-technical-design.md)。
+`spu_ids` 只用于单店全店，不得同时传 `q`。未知版本、冲突参数以及 `view=table` 返回 422；`profit_basis=model_projection` 仅用于 `scope=focused`，其他范围返回 422；`through_yesterday` 参数已于 2026-12-18 移除。完整示例见[请求与响应](../design/spu-profitability-technical-design.md)。
 
 响应含 `items`、`total`、`totals` 与 `meta`。`meta.reportScope` 含 `version`、`kind`、`shopPk`（单店为字符串）、`focusedCount`、`baseCount`、`idleCount`、`emptyFocus`。跨店不传 `shop_pk`，范围的 `shopPk` 为 null。`focus` 仅用于 V2 跨店查询。传入后返回数字 `focusedCount`、布尔值 `items[].isFocused` 和所属店铺内部主键字符串 `items[].shopPk`。`include` 返回 `kind=all`，`only` 返回 `kind=focused` 且不支持 `stage`。省略 `focus` 时保留原跨店响应，关注数和星标为 null。明细另含 `hasActivity`。空关注清单返回 `items=[]`、`total=0`、`totals={}` 和 `emptyFocus=true`，无需估值。非空报表汇总另含 `returnRefundOrderCount` 与 `returnRefundRate`。
 
 `current_net_profit` 是当前净利润。传 `profit_basis=model` 时，明细与汇总的 `net_profit` 和 `projected_net_profit` 是同一份[模型预测净利润](../business/spu-profitability.md#标准页的-v15-预测净利润)，以人民币四位小数字符串返回。用 `forecast_quality` 核对覆盖，有订单但全部缺估值时金额为 null，`profit_status=unavailable`。V2 当前利润排序用 `sort=current_net_profit`，预测排序用 `sort=net_profit`，均先排序再分页。30/90 天历史样本影响风险指标，不改变 V15 预计收支。
 
-**兼容调用。** 省略 `report_version` 时保留旧契约，站点会话必须有 `page:spu-roi`。例如 `shop_pk=7&profit_basis=model` 可读整店预测。旧 `scope=focused&shop_pk=7&profit_basis=model_projection` 保留整店预测汇总，不能用于复现新版关注大盘。精简 `view=table` 与模型参数互斥。
+**版本参数。** `report_version` 已不切换契约：省略或传 `2` 都按 V2 返回，其他值 422。旧无版本兼容分支（旧 `page:spu-roi` 兼容契约、`view=table` 精简列表、无版本 `model_projection` 整店汇总）已于 2026-12-18 下线。仅有 `page:focused-spus` 的会话仍须显式传 `report_version=2&scope=focused` 才能通过访问规则。
 
 SPU 盈利时间口径：`GET /v2/analytics/spu-roi` 的 `w_start` / `w_end` 以及共享盈利引擎的日级事实与预测固定使用越南时间（UTC+7），不受店铺 region 或跨店查询影响。非空概览响应在 `meta.window.timezone` 声明 `Asia/Ho_Chi_Minh`（旧统计投影已下线，V15 估值覆盖另查 `forecast_quality`）。日期边界转换为 UTC 半开区间，计算时间戳仍返回带时区的瞬时值。
 

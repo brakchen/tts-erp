@@ -210,7 +210,8 @@ def test_purchase_cost_totals_include_all_full_loss_once(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"shop_pk": shop_pk, "w_start": "2026-09-01", "w_end": "2026-09-30"},
+        params={"shop_pk": shop_pk, "profit_basis": "model",
+                "w_start": "2026-09-01", "w_end": "2026-09-30"},
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -223,7 +224,7 @@ def test_purchase_cost_totals_include_all_full_loss_once(
         assert values["strict_full_loss_cost"] == "200.0000"
         assert abs(
             Decimal(values["net_revenue"]) - Decimal(values["cogs_total"])
-            - Decimal(values["spend"]) - Decimal(values["net_profit"])
+            - Decimal(values["spend"]) - Decimal(values["current_net_profit"])
         ) <= _Q4
 
 
@@ -237,7 +238,7 @@ def test_paid_cancelled_returned_order_is_strict_full_loss_sample(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
@@ -266,7 +267,7 @@ def test_projection_excludes_unpaid_cancelled_returned_order_from_strict_sample(
         baseline = api_client.get(
             "/v2/analytics/spu-roi",
             headers={"Authorization": f"Bearer {readonly_key}"},
-            params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+            params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
         ).json()["items"][0]
         order_pk = _seed_order_line(
             sess,
@@ -302,7 +303,7 @@ def test_projection_excludes_unpaid_cancelled_returned_order_from_strict_sample(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
@@ -327,7 +328,7 @@ def test_overseas_terminal_cod_cancelled_order_is_strict_full_loss(
         baseline = api_client.get(
             "/v2/analytics/spu-roi",
             headers={"Authorization": f"Bearer {readonly_key}"},
-            params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+            params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
         ).json()["items"][0]
         order_pk = _seed_order_line(
             sess,
@@ -363,7 +364,7 @@ def test_overseas_terminal_cod_cancelled_order_is_strict_full_loss(
     item = api_client.get(
         "/v2/analytics/spu-roi",
         headers=headers,
-        params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
     ).json()["items"][0]
     assert item["strict_full_loss_order_count"] == baseline["strict_full_loss_order_count"] + 1
     assert item["strict_full_loss_cancelled_qty"] == baseline["strict_full_loss_cancelled_qty"] + 1
@@ -389,7 +390,7 @@ def test_paid_non_cancelled_returned_order_is_completed_full_loss_not_risk(
         baseline = api_client.get(
             "/v2/analytics/spu-roi",
             headers={"Authorization": f"Bearer {readonly_key}"},
-            params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+            params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
         ).json()["items"][0]
         order_pk = _seed_order_line(
             sess,
@@ -425,7 +426,7 @@ def test_paid_non_cancelled_returned_order_is_completed_full_loss_not_risk(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]

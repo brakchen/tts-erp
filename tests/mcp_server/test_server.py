@@ -135,6 +135,7 @@ async def test_tools_map_to_expected_v2_endpoints_and_params():
         "scope": "all",
         "w_start": "2026-12-01",
         "w_end": "2026-12-15",
+        "report_version": "2",
         "profit_basis": "model",
         "limit": "20",
         "offset": "0",

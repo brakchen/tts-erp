@@ -63,7 +63,7 @@ def build_tools(client: ErpClient) -> list[Callable[..., Any]]:
         spu_ids: str | None = None,
         sort: str | None = None,
         order: str | None = None,
-        profit_basis: str | None = None,
+        profit_basis: str = "model",
         listed_only: bool | None = None,
         delisted_only: bool | None = None,
         ad_delivery: str | None = None,
@@ -74,9 +74,10 @@ def build_tools(client: ErpClient) -> list[Callable[..., Any]]:
         """查询 SPU 盈利/ROI 看板（GET /v2/analytics/spu-roi）。
 
         单店传 shop_pk；全部店铺传 scope="all" 且不要传 shop_pk。
-        profit_basis="model" 时返回 V15 模型预测净利润（人民币四位小数字符串）。
+        固定发送 report_version="2"；profit_basis 默认 "model"，返回 V15 模型预测净利润
+        （人民币四位小数字符串）；"model_projection" 仅用于 scope="focused"。
         w_start/w_end: 日期窗口 YYYY-MM-DD。q: SPU 搜索。spu_ids: 逗号分隔内部 spu_pk。
-        view="overview"（默认）或 "table"（精简表，不能与 profit_basis 同用）。
+        view 只接受 "overview"（默认）；through_yesterday 参数已于 2026-12-18 移除。
         金额均为字符串，请勿转浮点再自行计算财务口径。
         """
         return await _get(
@@ -91,6 +92,7 @@ def build_tools(client: ErpClient) -> list[Callable[..., Any]]:
                 "spu_ids": spu_ids,
                 "sort": sort,
                 "order": order,
+                "report_version": "2",
                 "profit_basis": profit_basis,
                 "listed_only": listed_only,
                 "delisted_only": delisted_only,

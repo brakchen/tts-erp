@@ -60,7 +60,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
         sess.commit()
 
     h = {"Authorization": f"Bearer {readonly_key}"}
-    r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"q": Q})
+    r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"scope": "all", "profit_basis": "model", "q": Q})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["total"] == 2, body["items"]
@@ -68,9 +68,11 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
     assert row_sum_orders == 2  # X、Y 行各计 1
     # 参照读：整店一次、全授权范围一次，用来锁定「目录过滤不收窄 totals」。
     whole_shop = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"shop_pk": shop_pk}
+        "/v2/analytics/spu-roi", headers=h, params={"shop_pk": shop_pk, "profit_basis": "model"}
     ).json()
-    whole_scope = api_client.get("/v2/analytics/spu-roi", headers=h).json()
+    whole_scope = api_client.get(
+        "/v2/analytics/spu-roi", headers=h, params={"scope": "all", "profit_basis": "model"}
+    ).json()
     t = body["totals"]
     assert t["row_count"] == whole_scope["totals"]["row_count"]
     assert t["order_count"] == 1, "跨 SPU 订单在 totals 应全局去重"
@@ -103,7 +105,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
     filtered = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"shop_pk": shop_pk, "q": "TEST_ROI_SPU_X"},
+        params={"shop_pk": shop_pk, "profit_basis": "model", "q": "TEST_ROI_SPU_X"},
     ).json()
     assert filtered["total"] == 1
     assert filtered["items"][0]["spu_id"] == "TEST_ROI_SPU_X"
@@ -117,6 +119,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
         headers=h,
         params={
             "shop_pk": shop_pk,
+            "profit_basis": "model",
             "spu_ids": " TEST_ROI_SPU_X，TEST_ROI_SPU_Y,TEST_ROI_SPU_X ",
         },
     )
@@ -134,7 +137,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
     only_x = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"shop_pk": shop_pk, "spu_ids": "TEST_ROI_SPU_X"},
+        params={"shop_pk": shop_pk, "profit_basis": "model", "spu_ids": "TEST_ROI_SPU_X"},
     )
     assert only_x.status_code == 200, only_x.text
     only_x_body = only_x.json()
@@ -193,6 +196,7 @@ def test_spu_roi_totals_cross_spu_dedup_and_gmv_split(
         headers=h,
         params={
             "shop_pk": shop_pk,
+            "profit_basis": "model",
             "spu_ids": "TEST_ROI_SPU_X,TEST_ROI_SPU_Y",
         },
     ).json()
@@ -264,7 +268,9 @@ def test_spu_roi_refund_order_count_attributed_to_own_line(
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     r = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"q": "TEST_ROI_SPU_RY"}
+        "/v2/analytics/spu-roi",
+        headers=h,
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_RY"},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -354,7 +360,9 @@ def test_spu_roi_totals_order_status_scope_cod_shop(
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     r = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"q": "TEST_ROI_SPU_COD"}
+        "/v2/analytics/spu-roi",
+        headers=h,
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_COD"},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -372,7 +380,7 @@ def test_spu_roi_totals_order_status_scope_cod_shop(
         - Decimal(5) * K1_CNY
         - Decimal(10) * USD_CNY
     )
-    assert item["net_profit"] == m4(expected_net_profit)
+    assert item["current_net_profit"] == m4(expected_net_profit)
     # 行内新列(2026-09-06 列集):销售=GMV全单(50+10 取消原额)、取消单量、取消率、退货率(单量)
     assert item["gmv_sales"] == cny4_from_usd("60"), "行内销售 = 有效销售 + 取消原额"
     assert item["cancelled_order_count"] == 1
@@ -403,7 +411,7 @@ def test_spu_roi_manual_cost_source(api_client, readonly_key, db_engine):
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_MANUAL"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_MANUAL"},
     )
     body = r.json()
     assert body["total"] == 1
@@ -414,7 +422,7 @@ def test_spu_roi_manual_cost_source(api_client, readonly_key, db_engine):
     # 部分退款无严格全损证据。
     assert item["strict_full_loss_cost"] == "0.0000"
     # v10 net_profit（当前采购价 25 CNY 成本 + 未结算折算）
-    assert item["net_profit"] == cny4_from_usd("26.8925")
+    assert item["current_net_profit"] == cny4_from_usd("26.8925")
 
 
 def test_spu_roi_ignores_retained_miaoshou_purchase_price(
@@ -461,7 +469,7 @@ def test_spu_roi_ignores_retained_miaoshou_purchase_price(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": spu_id},
+        params={"scope": "all", "profit_basis": "model", "q": spu_id},
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
@@ -487,7 +495,7 @@ def test_spu_roi_unpaid_order_refund_defensive_unattributed(
     无此退款),只在 meta.unattributed_refund_lines 显式 +1,不静默丢。
     """
     h = {"Authorization": f"Bearer {readonly_key}"}
-    params = {"q": "TEST_ROI_SPU_AB"}
+    params = {"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_AB"}
     # 造数据前的基线 meta(未归属计数是全局口径,delta 断言不受其它残留行影响)
     r0 = api_client.get("/v2/analytics/spu-roi", headers=h, params=params)
     assert r0.status_code == 200, r0.text
@@ -521,7 +529,7 @@ def test_spu_roi_unpaid_order_refund_defensive_unattributed(
     # 行内金额视同无此退款:v7 net_profit = 100×(1−0.308)×1.0 − 5×5.9096 − 0
     # = 69.2 − 29.5480 = 39.6520
     assert item["platform_fee"] == cny4_from_usd("30.8000")
-    assert item["net_profit"] == cny4_from_usd("39.6520")
+    assert item["current_net_profit"] == cny4_from_usd("39.6520")
 
     # 防御性进未归属:meta 计数 +1(不静默)
     assert body["meta"]["unattributed_refund_lines"] == base + 1, body["meta"]

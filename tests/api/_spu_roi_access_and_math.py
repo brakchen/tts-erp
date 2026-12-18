@@ -41,7 +41,7 @@ def test_spu_roi_rejects_invalid_projection_lookback(api_client, readonly_key):
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"projection_lookback_days": 60},
+        params={"scope": "all", "profit_basis": "model", "projection_lookback_days": 60},
     )
     assert response.status_code == 422, response.text
 
@@ -50,13 +50,13 @@ def test_spu_roi_readonly_and_admin_ok(api_client, readonly_key, admin_key):
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": Q, "limit": 1},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "limit": 1},
     )
     assert r.status_code == 200, r.text
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {admin_key}"},
-        params={"q": Q, "limit": 1},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "limit": 1},
     )
     assert r.status_code == 200, r.text
 
@@ -85,7 +85,7 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_A"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_A"},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -128,7 +128,9 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     assert item["has_unsettled_orders"] is True
     assert item["uses_default_unit_cost"] is True
     assert item["refund_rate_alert"] is True
-    assert item["profit_status"] == "profit"
+    # 2026-12-18 固定 V2 契约（#14）：net_profit 已是 V15 模型净利润，本场景订单
+    # 无结算流水与预测估值 → 模型不可用；公式当前利润由 current_net_profit 承载。
+    assert item["profit_status"] == "unavailable"
     assert item["roi_status"] == "non_negative"
     assert item["net_revenue"] == cny4_from_usd("55.3600")
     assert item["settled_sales"] == "0.0000"
@@ -169,7 +171,8 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     # 严格全损成本为零，净利润计算不变。
     assert item["strict_full_loss_cost"] == "0.0000"
     assert item["platform_fee"] == cny4_from_usd("30.8000")
-    assert item["net_profit"] == m4(scenario_a_net_profit_cny())
+    assert item["current_net_profit"] == m4(scenario_a_net_profit_cny())
+    assert item["net_profit"] is None
     assert item["roi_real"] == "5.54"
     assert item["roi_breakeven"] == "2.14"
     assert item["cpa"] == cny4_from_usd("2")
@@ -211,9 +214,10 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     presentation = body["meta"]["presentation"]
     assert presentation["rubric_label"] == f"盈利 {RUBRIC_VERSION}"
     assert presentation["refund_rate_alert_threshold"] == "0.3000"
-    assert "fee_rate_used" in presentation["pnl_hints"]["unsettled"]
+    # 2026-12-18 固定 V2 契约（#14）：model 口径的未结算提示改为 V15 预测说明。
+    assert "V15" in presentation["pnl_hints"]["unsettled"]
     assert "0.308" not in presentation["pnl_hints"]["unsettled"]
-    assert body["totals"]["profit_status"] in {"loss", "profit", "break_even"}
+    assert body["totals"]["profit_status"] == "unavailable"
     assert body["totals"]["roi_status"] in {"negative", "non_negative", "unavailable"}
     assert body["meta"]["currency"]["display"] == "CNY"
     assert Decimal(body["meta"]["fx"]["usd_cny"]) == USD_CNY
@@ -241,7 +245,7 @@ def test_spu_roi_math_single_spu_default_k1(api_client, readonly_key, db_engine)
     assert body["totals"]["total_orders"] == 2
     assert body["totals"]["refund_net_amount"] == cny4_from_usd("20")
     assert body["totals"]["net_revenue"] == m4(scenario_a_net_revenue_cny())
-    assert body["totals"]["net_profit"] == m4(scenario_a_net_profit_cny())
+    assert body["totals"]["current_net_profit"] == m4(scenario_a_net_profit_cny())
     assert body["totals"]["ad_system_actual_roi"] == "5.00"
     assert body["totals"]["ad_system_breakeven_roi"] == "1.94"
     assert body["totals"]["ad_system_max_ad_spend"] == m4(
@@ -262,7 +266,7 @@ def test_spu_roi_projects_undelivered_loss_from_terminal_delivery_outcomes(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_TERMINAL_DELIVERY_RISK"},
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
@@ -325,8 +329,9 @@ def test_spu_roi_projects_undelivered_loss_from_terminal_delivery_outcomes(
     # expected_projected_profit = (
     #     Decimal(100_000) * vnd_cny + expected_unsettled_net - Decimal(240)
     # )
-    # assert item["projected_net_profit"] == m4(expected_projected_profit)
-    assert item["projected_net_profit"] is None
+    # 2026-12-18 固定 V2 契约（#14）：model 口径下 projected_net_profit 与 net_profit 同为 V15 模型预测。
+    assert item["projected_net_profit"] is not None
+    assert item["projected_net_profit"] == item["net_profit"]
 
 
 def test_spu_roi_projects_unsettled_orders_from_independent_samples(
@@ -338,7 +343,7 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_PROJECTION"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_PROJECTION"},
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -470,7 +475,7 @@ def test_spu_roi_projects_unsettled_orders_from_independent_samples(
     # 2026-12-13 统计投影下线（逻辑保留待恢复）：meta.projection 已替换为 offline 说明。
     assert body["meta"]["projection"] == {
         "status": "offline",
-        "note": "统计投影已下线，逻辑保留待恢复",
+        "note": "历史样本用于估计全损等风险。调整回看天数不会改变 V15 预计最终收支。",
     }
     # assert body["meta"]["projection"]["date_attribution"] == (
     #     "COALESCE(order_time, paid_at)"
@@ -571,7 +576,7 @@ def test_spu_roi_excludes_delivered_unsettled_orders_from_full_loss_exposure(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_PROJECTION"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_PROJECTION"},
     )
     assert response.status_code == 200, response.text
     item = response.json()["items"][0]
@@ -606,7 +611,7 @@ def test_spu_roi_excludes_delivered_unsettled_orders_from_full_loss_exposure(
     # assert "已送达" in response.json()["meta"]["projection"]["full_loss_target"]
     assert response.json()["meta"]["projection"] == {
         "status": "offline",
-        "note": "统计投影已下线，逻辑保留待恢复",
+        "note": "历史样本用于估计全损等风险。调整回看天数不会改变 V15 预计最终收支。",
     }
 
 
@@ -644,7 +649,7 @@ def test_spu_roi_projection_with_no_unsettled_orders_matches_current_result(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_PROJECTION"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_PROJECTION"},
     )
     assert response.status_code == 200, response.text
     body = response.json()

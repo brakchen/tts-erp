@@ -48,7 +48,7 @@ def test_spu_roi_exact_selection_keeps_idle_rows(
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": Q},
+        params={"scope": "all", "profit_basis": "model", "q": Q},
     )
     body = r.json()
     assert body["total"] == 1
@@ -59,6 +59,7 @@ def test_spu_roi_exact_selection_keeps_idle_rows(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
         params={"shop_pk": shop_pk,
+                "profit_basis": "model",
                 "spu_ids": "TEST_ROI_SPU_A,TEST_ROI_SPU_INACTIVE"},
     )
     body2 = r2.json()
@@ -88,7 +89,7 @@ def test_spu_roi_retired_include_all_cannot_expand_activity_scope(
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     # 默认:所有状态且有活动的行
-    r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"q": Q})
+    r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"scope": "all", "profit_basis": "model", "q": Q})
     body = r.json()
     assert body["total"] == 2
     by_id = {i["spu_id"] for i in body["items"]}
@@ -98,7 +99,7 @@ def test_spu_roi_retired_include_all_cannot_expand_activity_scope(
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "include_all": "true"},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "include_all": "true"},
     )
     body2 = r2.json()
     assert body2["total"] == 2
@@ -139,7 +140,7 @@ def test_spu_roi_default_includes_deactivated_spu_with_sales(
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     default = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"shop_pk": shop_pk}
+        "/v2/analytics/spu-roi", headers=h, params={"shop_pk": shop_pk, "profit_basis": "model"}
     )
     assert default.status_code == 200, default.text
     body = default.json()
@@ -154,7 +155,7 @@ def test_spu_roi_default_includes_deactivated_spu_with_sales(
     every = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"shop_pk": shop_pk, "include_all": "true"},
+        params={"shop_pk": shop_pk, "profit_basis": "model", "include_all": "true"},
     )
     assert every.status_code == 200, every.text
     every_body = every.json()
@@ -177,7 +178,7 @@ def test_spu_roi_listed_only_filters_active_rows(
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "listed_only": "true"},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "listed_only": "true"},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -187,7 +188,7 @@ def test_spu_roi_listed_only_filters_active_rows(
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "listed_only": "true", "include_all": "true"},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "listed_only": "true", "include_all": "true"},
     )
     assert r2.status_code == 200, r2.text
     body2 = r2.json()
@@ -238,6 +239,7 @@ def test_spu_roi_status_filters_catalog_and_preserves_totals(
     params = {
         "shop_pk": shop_pk, "listed_only": str(listing == "listed").lower(),
         "delisted_only": str(listing == "delisted").lower(),
+        "profit_basis": "model",
     }
     if selection == "exact":
         params["spu_ids"] = ",".join(f"TEST_ROI_DELISTED_{suffix}" for suffix in sorted(selected))
@@ -260,8 +262,13 @@ def test_spu_roi_status_filters_catalog_and_preserves_totals(
         expected.discard("IDLE")
     # 宽集合 = 同店铺、授权范围内的全部 SPU(不受目录过滤与活动范围裁剪):
     # 所有状态都计入 row_count，仅 IDLE 没有已付款单。状态筛选不收窄它。
-    wide_row_count = len(statuses)
-    wide_total_orders = len(statuses) - 1
+    # 2026-12-18 固定 V2 契约（#14）：关注大盘只汇总关注清单本身。
+    if selection == "focused":
+        wide_row_count = len(selected)
+        wide_total_orders = len(selected) - 1  # IDLE 在关注清单内但没有已付款单
+    else:
+        wide_row_count = len(statuses)
+        wide_total_orders = len(statuses) - 1
     assert {item["spu_id"] for item in body["items"]} == {
         f"TEST_ROI_DELISTED_{suffix}" for suffix in expected
     }
@@ -281,7 +288,7 @@ def test_spu_roi_rejects_conflicting_listing_filters(api_client, readonly_key):
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"listed_only": "true", "delisted_only": "true"},
+        params={"scope": "all", "profit_basis": "model", "listed_only": "true", "delisted_only": "true"},
     )
     assert response.status_code == 422
     assert "cannot be combined" in response.json()["detail"]
@@ -303,7 +310,7 @@ def test_spu_roi_window_params_clip_sales_and_refunds_by_order_time(
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": "TEST_ROI_SPU_WIN", "shop_pk": win_shop_pk},
+        params={"q": "TEST_ROI_SPU_WIN", "shop_pk": win_shop_pk, "profit_basis": "model"},
     )
     body = r.json()
     assert body["total"] == 1
@@ -328,6 +335,8 @@ def test_spu_roi_window_params_clip_sales_and_refunds_by_order_time(
         headers=h,
         params={
             "q": "TEST_ROI_SPU_WIN",
+            "shop_pk": win_shop_pk,
+            "profit_basis": "model",
             "w_start": "2026-09-01",
             "w_end": "2026-09-30",
         },
@@ -356,7 +365,12 @@ def test_spu_roi_window_params_clip_sales_and_refunds_by_order_time(
     r3 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": "TEST_ROI_SPU_WIN", **order_day},
+        params={
+            "scope": "all",
+            "profit_basis": "model",
+            "q": "TEST_ROI_SPU_WIN",
+            **order_day,
+        },
     )
     item3 = r3.json()["items"][0]
     assert item3["refund_order_count"] == 1
@@ -370,6 +384,8 @@ def test_spu_roi_window_params_clip_sales_and_refunds_by_order_time(
         headers=h,
         params={
             "q": "TEST_ROI_SPU_WIN",
+            "shop_pk": win_shop_pk,
+            "profit_basis": "model",
             "w_start": "2026-09-10",
             "w_end": "2026-09-10",
         },
@@ -453,7 +469,8 @@ def test_spu_roi_date_window_always_uses_vietnam_midnights(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
         params={
-            **({"shop_pk": shop_pk} if single_shop else {}),
+            **({"shop_pk": shop_pk} if single_shop else {"scope": "all"}),
+            "profit_basis": "model",
             "q": "TEST_ROI_SPU_LOCAL_DAY",
             "w_start": local_day.isoformat(),
             "w_end": local_day.isoformat(),
@@ -480,6 +497,7 @@ def test_spu_roi_date_window_accepts_a_shop_without_a_region_timezone(
         headers={"Authorization": f"Bearer {readonly_key}"},
         params={
             "shop_pk": shop_pk,
+            "profit_basis": "model",
             "w_start": "2026-09-01",
             "w_end": "2026-09-01",
         },
@@ -554,7 +572,9 @@ def test_spu_roi_date_window_clips_ad(api_client, readonly_key, db_engine):
     h = {"Authorization": f"Bearer {readonly_key}"}
     # 不限窗口:ad spend=25+15=40 (两条都在),sales=40,2 单
     r_all = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"q": "TEST_ROI_SPU_WAD"}
+        "/v2/analytics/spu-roi",
+        headers=h,
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_WAD"},
     )
     item_all = r_all.json()["items"][0]
     assert item_all["ad_count"] == 2
@@ -568,6 +588,7 @@ def test_spu_roi_date_window_clips_ad(api_client, readonly_key, db_engine):
         params={
             "q": "TEST_ROI_SPU_WAD",
             "shop_pk": shop_pk,
+            "profit_basis": "model",
             "w_start": "2026-09-01",
             "w_end": "2026-09-30",
         },
@@ -616,7 +637,7 @@ def test_spu_roi_ad_window_single_side_only(api_client, readonly_key, db_engine)
             )
         sess.commit()
     h = {"Authorization": f"Bearer {readonly_key}"}
-    base = {"q": "TEST_ROI_SPU_WADSS"}
+    base = {"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_WADSS"}
 
     # 仅 w_start=09-01：无上界束缚，09-10/09-25/10-05 留下
     r_ws = api_client.get(

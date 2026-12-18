@@ -16,7 +16,6 @@ from tts_erp_v2.analytics.spu_profitability import (
     PriceCoverage,
     PriceMetric,
     PriceStatsOverview,
-    ProfitabilityListing,
     ProfitScope,
     SpuPriceStats,
 )
@@ -595,7 +594,7 @@ def _overview_payload(
             payload["current_net_profit"] = _fmt(result.preview_profit[row.spu_pk], _MONEY_Q)
         if result.forecast_by_spu is not None:
             payload.update(_profit_comparison_payload(
-                result.forecast_by_spu[row.spu_pk], projection_only=projection_only or (compact and not result.report_info)
+                result.forecast_by_spu[row.spu_pk], projection_only=projection_only
             ))
         if price_stats is not None:
             stats = price_stats.by_spu.get(row.spu_pk)
@@ -632,26 +631,4 @@ def _overview_payload(
         "total": result.total,
         "totals": totals,
         "meta": meta,
-    }
-
-
-def _listing_payload(result: ProfitabilityListing) -> dict[str, Any]:
-    items = []
-    for row in result.items:
-        # roi_real is needed for the existing default sort, not rendered.
-        item = {key: _wire_value(key, value) for key, value in row.items() if key != "roi_real"}
-        stats = result.price_stats.by_spu.get(int(row["spu_pk"])) if result.price_stats else None
-        if stats is not None:
-            item["priceStats"] = {
-                name: {"mean": _fmt(metric.mean_cny, _MONEY_Q),
-                       "median": _fmt(metric.median_cny, _MONEY_Q),
-                       **({"estimated": metric.estimated} if name == "purchase" else {})}
-                for name, metric in (("purchase", stats.purchase),
-                                     ("originalSale", stats.original_sale), ("paid", stats.paid))
-            }
-        items.append(item)
-    return {
-        "items": items, "total": result.total,
-        "meta": {"fx": {"as_of_at": _iso_utc(result.fx.as_of)},
-                 "presentation": {"default_cost_alert_message": _DEFAULT_COST_ALERT_MESSAGE}},
     }

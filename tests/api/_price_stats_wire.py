@@ -246,7 +246,7 @@ def test_price_sort_identifiers_nulls_last_and_meta(api_client, readonly_key, db
 def test_price_stats_match_focused_and_exact_spu_scope(
     api_client, readonly_key, db_engine
 ):
-    """同一 scope kernel：scope=focused、spu_ids 与整店读取的 priceStats 逐字段一致。"""
+    """同一 scope kernel：focused 只覆盖关注清单，spu_ids 与整店 totals 一致，行级 priceStats 同口径。"""
     with Session(db_engine) as sess:
         shop = _seed_shop(sess, "TEST_PRICE_SHOP_SCOPE")
         spu_a = _seed_spu(sess, shop, "TEST_PRICE_SPU_SCOPE_A")
@@ -302,8 +302,9 @@ def test_price_stats_match_focused_and_exact_spu_scope(
     whole_a = _items(whole)["TEST_PRICE_SPU_SCOPE_A"]
     assert focused["items"][0]["priceStats"] == whole_a["priceStats"]
     assert exact["items"][0]["priceStats"] == whole_a["priceStats"]
-    assert focused["totals"]["priceStats"] == exact["totals"]["priceStats"]
-    # 大盘 totals 不受目录过滤影响：focused / spu_ids 的 totals 与整店一致。
-    assert focused["totals"]["priceStats"] == whole["totals"]["priceStats"]
-    assert focused["totals"]["priceStats"]["paid"]["eligibleQuantity"] == 10
+    # V2 关注范围：focused 的 totals 只覆盖关注清单（A 的 1 件）。
+    assert focused["meta"]["reportScope"]["kind"] == "focused"
+    assert focused["totals"]["priceStats"]["paid"]["eligibleQuantity"] == 1
+    # spu_ids 目录过滤只改明细，整店大盘 totals 与整店读取一致（A 1 件 + B 9 件）。
+    assert exact["totals"]["priceStats"] == whole["totals"]["priceStats"]
     assert whole["totals"]["priceStats"]["paid"]["eligibleQuantity"] == 10

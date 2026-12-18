@@ -153,7 +153,7 @@ def _seed_estimate(
 def _get(api_client, key: str, **params) -> dict:
     resp = api_client.get(
         "/v2/analytics/spu-roi",
-        params={"scope": "focused", **params},
+        params={"scope": "focused", "profit_basis": "model", **params},
         headers={"X-API-Key": key},
     )
     assert resp.status_code == 200, resp.text

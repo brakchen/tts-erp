@@ -51,7 +51,7 @@ def test_spu_roi_totals_roi_real_native_reconciliation(
         _seed(sess, _seed_spu_c)  # spend 10
 
     h = {"Authorization": f"Bearer {readonly_key}"}
-    r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"q": Q})
+    r = api_client.get("/v2/analytics/spu-roi", headers=h, params={"scope": "all", "profit_basis": "model", "q": Q})
     body = r.json()
     assert body["total"] == 3
 
@@ -84,7 +84,7 @@ def test_spu_roi_totals_roi_real_single_row_matches_item(
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_A"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_A"},
     )
     body2 = r2.json()
     assert body2["total"] == 1
@@ -105,7 +105,7 @@ def test_spu_roi_single_spu_row_metrics_align_with_dashboard_totals(
     response = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_A"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_A"},
     )
     body = response.json()
     assert response.status_code == 200
@@ -148,7 +148,7 @@ def test_spu_roi_default_sort_roi_asc_pagination_and_totals(
 
     h = {"Authorization": f"Bearer {readonly_key}"}
     r = api_client.get(
-        "/v2/analytics/spu-roi", headers=h, params={"q": Q, "sort": "roi_real"}
+        "/v2/analytics/spu-roi", headers=h, params={"scope": "all", "profit_basis": "model", "q": Q, "sort": "roi_real"}
     )
     body = r.json()
     assert body["total"] == 3
@@ -191,7 +191,9 @@ def test_spu_roi_default_sort_roi_asc_pagination_and_totals(
         "refund_net_amount": sum(
             (Decimal(i["refund_net_amount"]) for i in items), Decimal(0)
         ),
-        "net_profit": sum((Decimal(i["net_profit"]) for i in items), Decimal(0)),
+        "current_net_profit": sum(
+            (Decimal(i["current_net_profit"]) for i in items), Decimal(0)
+        ),
         "cogs_total": sum((Decimal(i["cogs_total"]) for i in items), Decimal(0)),
         "net_revenue": sum((Decimal(i["net_revenue"]) for i in items), Decimal(0)),
     }
@@ -203,7 +205,7 @@ def test_spu_roi_default_sort_roi_asc_pagination_and_totals(
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "sort": "roi_real", "limit": 2, "offset": 0},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "sort": "roi_real", "limit": 2, "offset": 0},
     )
     b2 = r2.json()
     assert [i["spu_id"] for i in b2["items"]] == expected_order[:2]
@@ -213,7 +215,7 @@ def test_spu_roi_default_sort_roi_asc_pagination_and_totals(
     r3 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "sort": "roi_real", "limit": 2, "offset": 2},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "sort": "roi_real", "limit": 2, "offset": 2},
     )
     b3 = r3.json()
     assert [i["spu_id"] for i in b3["items"]] == expected_order[2:]
@@ -233,7 +235,7 @@ def test_spu_roi_sort_order_desc_and_search(api_client, readonly_key, db_engine)
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": "TEST_ROI_SPU_C"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_C"},
     )
     body = r.json()
     assert body["total"] == 1
@@ -243,10 +245,16 @@ def test_spu_roi_sort_order_desc_and_search(api_client, readonly_key, db_engine)
     r2 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "sort": "net_profit", "order": "desc"},
+        params={
+            "scope": "all",
+            "profit_basis": "model",
+            "q": Q,
+            "sort": "current_net_profit",
+            "order": "desc",
+        },
     )
     body2 = r2.json()
-    profits = [Decimal(i["net_profit"]) for i in body2["items"]]
+    profits = [Decimal(i["current_net_profit"]) for i in body2["items"]]
     assert profits == sorted(profits, reverse=True)
     # A 17.0390(新基线 30.8%)… 排序断言见下(以实际为准)
     assert body2["items"][0]["spu_id"] == "TEST_ROI_SPU_A"
@@ -255,7 +263,7 @@ def test_spu_roi_sort_order_desc_and_search(api_client, readonly_key, db_engine)
     r3 = api_client.get(
         "/v2/analytics/spu-roi",
         headers=h,
-        params={"q": Q, "sort": "spend", "order": "desc"},
+        params={"scope": "all", "profit_basis": "model", "q": Q, "sort": "spend", "order": "desc"},
     )
     b3 = r3.json()
     assert [i["spu_id"] for i in b3["items"]] == [
@@ -274,13 +282,17 @@ def test_spu_roi_rejects_bad_params(api_client, readonly_key, db_engine):
     # 未知 sort → 422;limit 超上限 → 422
     assert (
         api_client.get(
-            "/v2/analytics/spu-roi", headers=h, params={"sort": "bogus"}
+            "/v2/analytics/spu-roi",
+            headers=h,
+            params={"scope": "all", "profit_basis": "model", "sort": "bogus"},
         ).status_code
         == 422
     )
     assert (
         api_client.get(
-            "/v2/analytics/spu-roi", headers=h, params={"limit": 99999}
+            "/v2/analytics/spu-roi",
+            headers=h,
+            params={"scope": "all", "profit_basis": "model", "limit": 99999},
         ).status_code
         == 422
     )
@@ -288,7 +300,7 @@ def test_spu_roi_rejects_bad_params(api_client, readonly_key, db_engine):
     for value in ("abc", "NaN", "Infinity", "1e9999999"):
         response = api_client.get(
             "/v2/analytics/spu-roi", headers=h,
-            params={"shop_pk": shop_pk, "fee_rate": value},
+            params={"shop_pk": shop_pk, "profit_basis": "model", "fee_rate": value},
         )
         assert response.status_code == 200, response.text
         assert response.json()["meta"]["fee"]["override"] is None
@@ -298,11 +310,12 @@ def test_spu_roi_rejects_bad_params(api_client, readonly_key, db_engine):
     assert {"fee_rate", "include_all"}.isdisjoint(p["name"] for p in parameters)
     # 精确 SPU scope 必须有有效值、有界，且不能和展示层 q 混用。
     bad_spu_params = [
-        {"spu_ids": ",，，"},
-        {"spu_ids": "TEST_ROI_SPU_A"},  # 精确 scope 必须绑定内部 shop_pk
-        {"spu_ids": "X" * 129},
-        {"spu_ids": ",".join(f"TEST_{index}" for index in range(101))},
-        {"q": "TEST", "spu_ids": "TEST_ROI_SPU_A"},
+        {"profit_basis": "model", "shop_pk": shop_pk, "spu_ids": ",，，"},
+        {"profit_basis": "model", "spu_ids": "TEST_ROI_SPU_A"},  # 精确 scope 必须绑定内部 shop_pk
+        {"profit_basis": "model", "shop_pk": shop_pk, "spu_ids": "X" * 129},
+        {"profit_basis": "model", "shop_pk": shop_pk,
+         "spu_ids": ",".join(f"TEST_{index}" for index in range(101))},
+        {"profit_basis": "model", "shop_pk": shop_pk, "q": "TEST", "spu_ids": "TEST_ROI_SPU_A"},
     ]
     for params in bad_spu_params:
         response = api_client.get(
@@ -325,7 +338,7 @@ def test_spu_roi_empty_result_and_meta(api_client, readonly_key):
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_NO_MATCH_XYZ"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_NO_MATCH_XYZ"},
     )
     assert r.status_code == 200, r.text
     body = r.json()
@@ -404,8 +417,8 @@ def test_spu_roi_empty_result_and_meta(api_client, readonly_key):
         "projected_terminal_full_loss_qty": None,
         "projected_full_loss_cost": None,
         "projected_unsettled_net": None,
-        "projected_net_revenue": None,
-        "projected_net_profit": None,
+        "projected_net_revenue": "0.0000",
+        "projected_net_profit": "0.0000",
         "projected_roi_real": None,
         "projected_roi_breakeven": None,
         "projected_nc_prime": None,
@@ -416,6 +429,19 @@ def test_spu_roi_empty_result_and_meta(api_client, readonly_key):
         "projected_ad_system_breakeven_roi": None,
         "profit_status": "break_even",
         "roi_status": "unavailable",
+        # V2 model 口径追加的对比字段（无订单/无广告时全部为 0）。
+        "current_net_profit": "0.0000",
+        "projected_cogs_total": "0.0000",
+        "forecast_ad_spend": "0.0000",
+        "forecast_quality": {
+            "total_count": 0,
+            "covered_count": 0,
+            "estimated_count": 0,
+            "missing_count": 0,
+            "coverage_rate": None,
+        },
+        "returnRefundOrderCount": 0,
+        "returnRefundRate": None,
     }
     meta = body["meta"]
     assert meta["fx"]["usd_vnd"] == "26330.0000"
@@ -462,7 +488,7 @@ def test_spu_roi_retired_fee_rate_uses_baseline(api_client, readonly_key, db_eng
     r = api_client.get(
         "/v2/analytics/spu-roi",
         headers={"Authorization": f"Bearer {readonly_key}"},
-        params={"q": "TEST_ROI_SPU_A", "fee_rate": "0.20"},
+        params={"scope": "all", "profit_basis": "model", "q": "TEST_ROI_SPU_A", "fee_rate": "0.20"},
     )
     body = r.json()
     assert body["total"] == 1
@@ -478,4 +504,4 @@ def test_spu_roi_retired_fee_rate_uses_baseline(api_client, readonly_key, db_eng
         - Decimal(5) * K1_CNY
         - Decimal(10) * USD_CNY
     )
-    assert item["net_profit"] == m4(expected_net_profit)
+    assert item["current_net_profit"] == m4(expected_net_profit)

@@ -333,7 +333,7 @@ def _rows_for_query(name: str, query: Any) -> list[dict[str, Any]]:
         ]
     if name == "refunds":
         if query.statement is _sql._SQL_ROI_REFUND_SCOPE:
-            return [{"refund_order_count": 0}]
+            return [{"refund_order_count": 0, "return_refund_order_count": 0}]
         return []
     return []
 

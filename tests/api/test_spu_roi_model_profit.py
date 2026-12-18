@@ -29,10 +29,9 @@ DAY = "2026-12-10"
 
 @pytest.fixture
 def roi(cockpit_read, api_client, readonly_key, db_session):
-    def get(*, day: str | None = DAY, model: bool = True, **params):
+    def get(*, day: str | None = DAY, **params):
         db_session.flush()
-        if model:
-            params.setdefault("profit_basis", "model")
+        params.setdefault("profit_basis", "model")
         dates = {"w_start": day, "w_end": day} if day else {}
         response = api_client.get(
             URL,
@@ -232,7 +231,7 @@ def test_model_allocates_once_and_matches_shop_and_all_shop_profit(
     _forecast_parts(tomorrow["totals"], 47, 40, 7)
 
 
-def test_all_history_includes_vietnam_today_for_model_and_legacy_reads(db_session, roi):
+def test_all_history_includes_vietnam_today_and_ends_at_explicit_cutoff(db_session, roi):
     a, b = (book._store(db_session, n) for n in (3, 4))
     run = _run(db_session, [a[0], b[0]], count=2)
     book._predict(db_session, run, book._order(db_session, a, book.BEFORE), 25)
@@ -241,6 +240,13 @@ def test_all_history_includes_vietnam_today_for_model_and_legacy_reads(db_sessio
     book._order(db_session, a, book.CUT)
     book._ad(db_session, b, 11, 1)
     book._ad(db_session, a, 12, 2)
+    # 2026-12-18 固定 V2 契约（#14）：through_yesterday 已移除，历史截止日只能显式传 w_end。
+    history = roi(scope="all", day=None, w_end="2026-12-11")
+    assert history["meta"]["window"]["end"] == "2026-12-11"
+    _profit(history["totals"], "13.0000", "profit")
+    _forecast_parts(history["totals"], 100, 80, 7)
+    book._quality(history["totals"], covered=2)
+    assert history["totals"]["current_net_profit"] == "51.4000"
     # Unbounded and one-sided windows all keep the Dec 12 order and spend.
     for params in (
         {},
@@ -252,8 +258,6 @@ def test_all_history_includes_vietnam_today_for_model_and_legacy_reads(db_sessio
         _profit(result["totals"], "-1.0000", "loss")
         book._quality(result["totals"], covered=2, missing=1)
         assert result["totals"]["current_net_profit"] == "66.6000"
-    legacy = roi(scope="all", day=None, model=False)
-    assert legacy["totals"]["net_profit"] == "66.6000"
 
 
 def test_recovered_goods_and_v14_probability_reduce_only_projected_cost(
@@ -343,18 +347,6 @@ def test_one_unpriced_spu_leaves_other_profit_visible_across_pages(db_session, r
     book._quality(items[a[1]], covered=1)
     book._quality(items[b[1]], missing=1)
     book._quality(body["totals"], covered=1, missing=1)
-    # Legacy fee estimate and default per-unit cost still apply without opt-in.
-    legacy = roi(shop_pk=a[0], model=False)
-    model_fields = {
-        "forecast_quality",
-        "current_net_profit",
-        "projected_cogs_total",
-        "forecast_ad_spend",
-    }
-    for row in [legacy["totals"], *legacy["items"]]:
-        assert model_fields.isdisjoint(row)
-    assert legacy["totals"]["net_profit"] == "58.4000"
-    assert {r["net_profit"] for r in legacy["items"]} == {"29.2000"}
     # Unavailable values always sort after real amounts, even for losses.
     for direction in ("asc", "desc"):
         page = roi(shop_pk=a[0], sort="net_profit", order=direction, limit=1)
@@ -501,7 +493,8 @@ def test_snapshot_only_product_and_advertising_only_product(db_session, roi):
     _profit(result["totals"], "0.0000", "break_even")
 
 
-def test_legacy_table_view_rejects_a_model_basis(api_client, readonly_key):
+def test_table_view_is_rejected_by_the_v2_contract(api_client, readonly_key):
+    # 2026-12-18 固定 V2 契约（#14）：精简表分支随旧契约下线，view=table 一律 422。
     response = api_client.get(
         URL,
         params={"profit_basis": "model", "view": "table", "scope": "all"},
@@ -558,12 +551,10 @@ def test_focused_projection_replaces_only_final_profit_and_keeps_current_ranking
     book._quality(empty["totals"], covered=2)
 
     _focus(db_session, a, b)
-    legacy = roi(**params, model=False, projection_lookback_days=90)
     focused = roi(**projection, projection_lookback_days=90)
     standard = roi(shop_pk=a[0])
     sample = focused["meta"]["projection"]
     assert "V15" in sample["note"]
-    assert sample == {**legacy["meta"]["projection"], "note": sample["note"]}
     # 2026-12-13 统计投影下线（逻辑保留待恢复）：meta.projection 为 offline 桩，不再有 lookback_days。
     assert sample["status"] == "offline"
     assert "lookback_days" not in sample
@@ -575,17 +566,16 @@ def test_focused_projection_replaces_only_final_profit_and_keeps_current_ranking
     assert first["projected_net_profit"] == "-17.0000"
     assert second["projected_net_profit"] == "8.0000"
     model_rows = {row["spu_pk"]: row for row in standard["items"]}
-    for old, actual in zip(
-        [legacy["totals"], *legacy["items"]],
-        [focused["totals"], *focused["items"]],
-        strict=True,
+    for actual, source in (
+        (focused["totals"], standard["totals"]),
+        (first, model_rows[a[1]]),
+        (second, model_rows[b[1]]),
     ):
-        source = model_rows[old["spu_pk"]] if "spu_pk" in old else standard["totals"]
-        assert actual == {
-            **old,
-            "projected_net_profit": source["projected_net_profit"],
-            "forecast_quality": source["forecast_quality"],
-        }
+        # 模型投影只替换最终利润与置信度；当前利润与其余口径与标准模型报表一致。
+        assert actual["net_profit"] == source["current_net_profit"]
+        assert actual["projected_net_profit"] == source["net_profit"]
+        for key in ("forecast_quality", "net_revenue", "cogs_total", "spend", "total_orders"):
+            assert actual[key] == source[key], key
     for filters in ({"q": "TEST_MODEL_SOLD"}, {"limit": 1, "offset": 1}):
         page = roi(**projection, **filters)
         # 2026-12-13 统计投影下线（逻辑保留待恢复）：offline 桩无 lookback_days。
@@ -615,6 +605,7 @@ def test_focused_history_matches_standard_and_explicit_vietnam_cutoff(db_session
     }
     explicit = roi(**params, w_end="2026-12-11")
     standard = roi(shop_pk=store[0], day=None, w_end="2026-12-11")
+    assert explicit["meta"]["window"] == standard["meta"]["window"]
     assert explicit["meta"]["window"]["start"] is None
     assert explicit["meta"]["window"]["end"] == "2026-12-11"
     for focused, regular in (
@@ -626,7 +617,7 @@ def test_focused_history_matches_standard_and_explicit_vietnam_cutoff(db_session
         assert focused["projected_net_profit"] == regular["net_profit"] == "18.0000"
         book._quality(focused, covered=1)
 
-    # Explicit dates, including one-sided ranges, keep the current day in view.
+    # Explicit dates define the window; one-sided ranges keep the current day in view.
     for bounds in (
         {"w_start": DAY},
         {"w_end": "2026-12-12"},
@@ -644,23 +635,16 @@ def test_focused_projection_preserves_today_and_does_not_fill_missing_model(
     store = book._store(db_session, 3)
     _focus(db_session, store)
     today = book._order(db_session, store, book.CUT)
-    # The legacy formula sees the component. A failed statement is not
+    # The current formula sees the component. A failed statement is not
     # verified income and no official prediction covers this order.
     _tx(db_session, today, book.CUT + book.HOUR, 350000, status="FAILED")
     params = {"scope": "focused", "shop_pk": store[0], "day": None}
-    legacy = roi(**params, model=False)
     focused = roi(**params, profit_basis="model_projection")
-    for old, actual in zip(
-        [legacy["totals"], legacy["items"][0]],
-        [focused["totals"], focused["items"][0]],
-        strict=True,
-    ):
-        # 2026-12-13 统计投影下线（逻辑保留待恢复）：legacy basis 的行级/汇总投影字段全部置 None，
-        # V15 模型投影的 today 语义仍由 actual 侧断言保留。
+    for actual in (focused["totals"], focused["items"][0]):
+        # 2026-12-13 统计投影下线（逻辑保留待恢复）：投影字段全部置 None，
+        # V15 模型投影的 today 语义（未覆盖订单不补造利润）由 net_profit 保留。
         assert actual["net_profit"] == "30.0000"
-        assert old["projected_net_profit"] is None
         assert actual["projected_net_revenue"] is None
-        assert old["projected_net_revenue"] is None
         assert actual["profit_status"] == "profit"
         assert actual["projected_net_profit"] is None
         book._quality(actual, missing=1)
@@ -686,8 +670,7 @@ def test_focused_projection_requires_authorized_shop_and_overview(
     assert api_client.get(URL, params=params).status_code == 401
 
 
-@pytest.mark.parametrize("version", [None, 2])
-def test_report_filters_and_pages_share_a_single_valuation(db_session, roi, monkeypatch, version):
+def test_report_filters_and_pages_share_a_single_valuation(db_session, roi, monkeypatch):
     from tts_erp_v2.analytics.spu_profitability import _model_profit
 
     store = book._store(db_session, 5)
@@ -707,16 +690,13 @@ def test_report_filters_and_pages_share_a_single_valuation(db_session, roi, monk
 
     monkeypatch.setattr(_model_profit, "order_amounts", count)
     params = {"shop_pk": store[0], "batch": f"TEST_shared_report_{store[0]}"}
-    if version:
-        params["report_version"] = version
     full = roi(**params, stage="forecast")
     assert full["total"] == 1
     assert previews[0]["meta"]["forecast_pending"] is True
     assert previews[0]["items"][0]["net_profit"] is None
-    if version:
-        assert previews[0]["meta"]["reportScope"] == full["meta"]["reportScope"]
-        assert previews[0]["meta"]["window"] == full["meta"]["window"]
-        assert previews[0]["items"][0]["current_net_profit"] == full["items"][0]["current_net_profit"]
+    assert previews[0]["meta"]["reportScope"] == full["meta"]["reportScope"]
+    assert previews[0]["meta"]["window"] == full["meta"]["window"]
+    assert previews[0]["items"][0]["current_net_profit"] == full["items"][0]["current_net_profit"]
     assert previews[0]["items"][0]["spu_pk"] == full["items"][0]["spu_pk"]
     assert previews[0]["totals"]["current_net_profit"] == full["totals"]["current_net_profit"]
     assert full["meta"]["forecast_pending"] is False
@@ -725,10 +705,9 @@ def test_report_filters_and_pages_share_a_single_valuation(db_session, roi, monk
     selected = roi(**params, stage="rows", spu_ids="TEST_MODEL_IDLE")
     assert [r["spu_pk"] for r in selected["items"]] == [idle[1]]
     assert selected["totals"] == full["totals"]
-    if version:
-        filters = {"spu_ids": "TEST_MODEL_IDLE", "ad_delivery": "active"}
-        filtered = roi(**params, stage="rows", **filters)
-        assert filtered["items"] == []
-        assert filtered["meta"]["reportScope"]["baseCount"] == selected["meta"]["reportScope"]["baseCount"] == 2
-        assert filtered["totals"] == full["totals"]
+    filters = {"spu_ids": "TEST_MODEL_IDLE", "ad_delivery": "active"}
+    filtered = roi(**params, stage="rows", **filters)
+    assert filtered["items"] == []
+    assert filtered["meta"]["reportScope"]["baseCount"] == selected["meta"]["reportScope"]["baseCount"] == 2
+    assert filtered["totals"] == full["totals"]
     assert calls == [store[0]]

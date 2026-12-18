@@ -149,16 +149,6 @@ def test_price_stats_invariant_under_search_sort_and_pagination(
             w_end=DAY,
             **variant,
         )
-        compact = _get(
-            api_client, readonly_key, shop_pk=shop_pk, w_start=DAY, w_end=DAY,
-            view="table", **variant,
-        )
-        assert compact["total"] == body["total"]
-        assert [item["spu_pk"] for item in compact["items"]] == [item["spu_pk"] for item in body["items"]]
-        for item, full in zip(compact["items"], body["items"], strict=True):
-            for metric, fields in item["priceStats"].items():
-                assert fields == {key: full["priceStats"][metric][key] for key in fields}
-        assert "totals" not in compact
         assert body["totals"] == baseline["totals"], variant
         assert body["meta"]["priceFx"] == baseline["meta"]["priceFx"], variant
         # basisFingerprint/asOfAt 是 response-local（含 calculatedAt），跨请求可变；
@@ -170,6 +160,17 @@ def test_price_stats_invariant_under_search_sort_and_pagination(
             baseline["meta"]["priceCost"]["defaultK1Cny"],
             baseline["meta"]["priceCost"]["estimated"],
         ), variant
+
+    # 精简表分支随旧契约下线：view=table 一律 422。
+    rejected = api_client.get(
+        "/v2/analytics/spu-roi",
+        headers={"Authorization": f"Bearer {readonly_key}"},
+        params={
+            "shop_pk": shop_pk, "w_start": DAY, "w_end": DAY,
+            "profit_basis": "model", "view": "table",
+        },
+    )
+    assert rejected.status_code == 422
 
     # 分页确实改变 items（否则上面的不变性断言没有意义）
     paged = _get(
