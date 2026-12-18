@@ -100,7 +100,7 @@ export function Inventory(props: Props) {
       <p className="text-sm text-muted">{data.startState === 'started' ? '已启动' : '未启动'} · 已知应发 {data.knownExpected} 条 · 未清点 {data.unscanned} 店 · 最近刷新 {data.updatedAt}</p>
       <VirtualizedTable variant="secondary" className="erp-table" aria-label="店铺清单进度" contentClassName="erp-table-content min-w-[60rem]"><Table.Header className="erp-table-head">
           {['店铺', '状态', '商品 / 应发', '已确认', '待核对', '未发', '进度', '在线 / 参与', '收尾', '详情'].map((title, i) =>
-            <Table.Column className="erp-table-column" key={title} isRowHeader={i === 0}>{title}</Table.Column>)}
+            <Table.Column className="erp-table-column" key={title} isRowHeader={i === 0} minWidth={[176, 100, 96, 76, 80, 64, 68, 96, 100, 88][i]}>{title}</Table.Column>)}
         </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <p>没有符合条件的可见店铺。</p>}>
           {data.shops.map(s => <Table.Row id={s.shopPk} key={s.shopPk} className="erp-table-row">
             <Table.Cell className="erp-table-cell">{s.shopName}</Table.Cell>

@@ -7,7 +7,7 @@ import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
-// 表格只在 md 及以上显示；md 断点下网格按 min-w-[46rem]（736px）布局，8 列均分只有 92px。
+// 表格只在 md 及以上显示；把网格视口压到旧的下限 736px（小于各列最小宽度合计 1204px），让列 minWidth 成为约束。
 for (const name of ['clientWidth', 'scrollWidth'] as const) {
   Object.defineProperty(HTMLElement.prototype, name, {
     configurable: true,
@@ -31,5 +31,5 @@ it('设备绑定的操作列保留最小宽度，窄屏平板下按钮不溢出�
   const grid = await screen.findByRole('grid', { name: '设备绑定列表' });
   const header = within(grid).getByRole('columnheader', { name: '操作' });
   const wrapper = header.closest<HTMLElement>('[role="presentation"]');
-  expect(Number.parseFloat(wrapper?.style.width ?? '')).toBeGreaterThanOrEqual(112);
+  expect(Number.parseFloat(wrapper?.style.width ?? '')).toBeGreaterThanOrEqual(316);
 });

@@ -342,8 +342,8 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
             onEdit={openEdit} onToggle={openToggle} onDelete={(row) => openDelete([row])} />)}
         </div>
         <div className="hidden md:block">
-          <VirtualizedTable variant="secondary" className="erp-table" aria-label="设备绑定列表" contentClassName="erp-table-content min-w-[46rem]" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '设备绑定表格', tabIndex: 0 }}><Table.Header className="erp-table-head">
-        {['选择', '机号', '设备序列号', '店铺', '状态', '在线', '最近更新', '操作'].map((name) => <Table.Column className="erp-table-column" key={name} isRowHeader={name === '机号'} minWidth={name === '操作' ? 112 : undefined}>{name === '选择'
+          <VirtualizedTable variant="secondary" className="erp-table" aria-label="设备绑定列表" contentClassName="erp-table-content min-w-[76rem]" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '设备绑定表格', tabIndex: 0 }}><Table.Header className="erp-table-head">
+        {['选择', '机号', '设备序列号', '店铺', '状态', '在线', '最近更新', '操作'].map((name) => <Table.Column className="erp-table-column" key={name} isRowHeader={name === '机号'} minWidth={({ 选择: 56, 机号: 92, 设备序列号: 100, 店铺: 188, 状态: 88, 在线: 212, 最近更新: 152, 操作: 316 } as Record<string, number>)[name]}>{name === '选择'
           ? <Checkbox slot={null} aria-label="选择全部设备绑定" isSelected={items.length > 0 && selectedRows.length === items.length}
               onChange={(checked) => setSelected(checked ? items.map((binding) => binding.deviceSerial) : [])}>
               <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>

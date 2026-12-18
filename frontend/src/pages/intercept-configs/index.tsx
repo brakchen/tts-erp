@@ -14,7 +14,7 @@ import { batchBody, configDetail, configInput, configList, configRow, count, imp
 const base = '/v2/intercept/configs';
 const pageSize = 50;
 // 实测列内容需要宽度（390/1440）：ID 174、域名/Endpoint/描述 210、标签 162、操作 221（只读长按钮），取 8 的倍数并留余量。
-const columnMinWidths: Record<string, number> = { ID: 192, 域名: 224, Endpoint: 224, 描述: 224, 标签: 176, 操作: 232 };
+const columnMinWidths: Record<string, number> = { 选择: 96, ID: 192, 域名: 236, Endpoint: 236, 模式: 84, 状态: 72, 记录头: 80, 记录体: 80, 描述: 236, 标签: 188, 操作: 288 };
 const actions = { enable: '启用', disable: '禁用', delete: '删除' };
 type BatchAction = keyof typeof actions;
 type Filters = { domain: string; enabled: string };

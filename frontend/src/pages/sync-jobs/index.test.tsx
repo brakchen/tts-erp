@@ -8,7 +8,7 @@ import Page from './index';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
-stubVirtualTableSizes();
+stubVirtualTableSizes({ viewportWidth: 1600 });
 
 // The server has admitted this readwrite session to page:sync-jobs.
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'sync-jobs', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } } };

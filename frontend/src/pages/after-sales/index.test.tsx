@@ -7,7 +7,7 @@ import type { PageProps } from '../../shared/contracts';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
-stubVirtualTableSizes();
+stubVirtualTableSizes({ viewportWidth: 1800 });
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'after-sales', navigation: [], releaseId: 'TEST' } };
 const lines = [
@@ -141,7 +141,10 @@ describe('after-sales page', () => {
     await mount();
     const table = await screen.findByRole('grid', { name: '售后案例' });
     await within(table).findByText('黑色 3XL ×1');
-    expect(columnWidth(table, '商品明细')).toBeGreaterThanOrEqual(160);
+    expect(columnWidth(table, '售后编号')).toBeGreaterThanOrEqual(196);
+    expect(columnWidth(table, '售后原因')).toBeGreaterThanOrEqual(240);
+    expect(columnWidth(table, '商品明细')).toBeGreaterThanOrEqual(264);
+    expect(columnWidth(table, '创建时间')).toBeGreaterThanOrEqual(180);
     expect(columnWidth(table, '处理状态')).toBeGreaterThanOrEqual(136);
   });
 });

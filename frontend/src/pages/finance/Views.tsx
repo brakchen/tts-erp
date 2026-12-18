@@ -61,19 +61,35 @@ function SortButton({ title, field, sorting }: { title: string; field: string; s
   );
 }
 
+// 虚拟化表格按 1fr 均分列宽；按生产实测的内容宽度给每列最小宽度，避免单号、金额与时间在词中间折断或表头溢出。
+const columnMinWidths: Record<string, number> = {
+  打款号: 184, 店铺: 176, 付款时间: 168, 平台状态: 76, 实际打款: 112, 账单合计: 112, 结算金额: 112,
+  已打款: 120, 账单结算额: 120, 打款差额: 80, 不符笔数: 80,
+  核对: 60, 关联账单: 88, 账单号: 184, 出账日: 108, 结算净额: 112, 付款状态: 76, 关联: 88, 明细核对: 80,
+  订单号: 176, 下单日: 108, 已付净额: 96, 处理中净额: 108, 笔数: 52, 状态: 72, 交易号: 184, 类型: 56,
+  关联订单: 176, 所选分项: 120, 净额: 100, 公式项: 116, 已付款: 124, 处理中: 112, 其他: 52, 金额项: 140,
+  字段码: 308, 分类: 84, 非零笔数: 96, 单号: 184, 日期: 108, 原币: 60, 收入: 112, 费用: 112,
+  调整: 112, 公式差: 112, 分项: 160, 角色: 124, 金额: 120, 已付款部分: 144, 处理中部分: 144, 当前已付净额: 144,
+};
+function columnMinWidth(titles: string, title: string) {
+  if (title === '差额') return titles.startsWith('打款号|') ? 152 : 72;
+  return columnMinWidths[title];
+}
 export function Grid({ titles, rows, rowKeys, sorting }: { titles: string; rows: ReactNode[][]; rowKeys: string[]; sorting?: Sorting }) {
   const title = titles.split('|')[0] + '明细';
+  const minWidth = titles.split('|').reduce((sum, item) => sum + (columnMinWidth(titles, item) ?? 0), 0) + 16;
   return rows.length ? (
     <VirtualizedTable
       variant="secondary"
       className="erp-table"
       aria-label={title}
       contentClassName="erp-table-content"
+      style={{ minWidth }}
       scrollContainerProps={{ className: 'erp-table-scroll fc-scroll', role: 'region', 'aria-label': '财务表格横向滚动区域', tabIndex: 0 }}
     >
       <Table.Header>
         {titles.split('|').map((t, i) => (
-          <Table.Column key={t} isRowHeader={i === 0} className={i === 0 ? 'erp-table-column fc-first-col' : 'erp-table-column'}>
+          <Table.Column key={t} isRowHeader={i === 0} minWidth={columnMinWidth(titles, t)} className={i === 0 ? 'erp-table-column fc-first-col' : 'erp-table-column'}>
             {sorting && sortFields[t] ? (
               <SortButton title={t} field={sortFields[t]} sorting={sorting} />
             ) : t}

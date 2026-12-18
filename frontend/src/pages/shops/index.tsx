@@ -18,6 +18,8 @@ interface Recovery { attempt: Attempt; phase: 'unverified' | 'checking' | 'check
 interface Filters { q: string; source: string; app_state: string; auth_state: string }
 const initialFilters: Filters = { q: '', source: '', app_state: '', auth_state: '' };
 const pageSize = 50;
+// 列最小宽度按实际内容实测：店铺 206、区域 121、插件资料 155、App 配置 170、OAuth 120、操作 188。
+const shopColumnMinWidths = [212, 128, 160, 176, 128, 196];
 const shopKey = (shop?: Shop) => shop ? String(shop.id) : 'register';
 const authLabels = { unauthorized: '未授权', authorized: '已授权', reauthorize: '需重新授权', unknown: '待确认' };
 const sourceLabels: Record<string, string> = { 'ads-data-sync': 'Ads', monitor: 'Monitor' };
@@ -240,7 +242,7 @@ export default function Shops({ bootstrap }: PageProps) {
     <ReadToast title="列表读取失败" error={list.error} blocked={readBlocked} retry={() => setRefresh((value) => value + 1)} retryLabel="重试" />
     {list.shops && <VirtualizedTable variant="secondary" className="erp-table shops-table" aria-label="店铺接入列表" contentClassName="erp-table-content shops-table-content" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '店铺表格', tabIndex: 0 }}>
       <Table.Header className="erp-table-head">
-      {['店铺', '区域 / 开店日期', '插件资料同步', 'App 配置', 'OAuth 授权', '操作'].map((name, index) => <Table.Column className="erp-table-column" key={name} isRowHeader={index === 0}>{name}</Table.Column>)}
+      {['店铺', '区域 / 开店日期', '插件资料同步', 'App 配置', 'OAuth 授权', '操作'].map((name, index) => <Table.Column className="erp-table-column" key={name} isRowHeader={index === 0} minWidth={shopColumnMinWidths[index]}>{name}</Table.Column>)}
     </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">没有符合条件的店铺。绑定插件后会自动登记，也可以手工补录。</div>}>{list.shops.map((shop) => <Table.Row className="erp-table-row" key={shop.id} id={shop.id}>
       <Table.Cell className="erp-table-cell"><p className="erp-table-primary shops-name">{displayShopName(shop, '名称待同步')}</p>{shop.shop_alias && <p className="erp-table-meta">店铺名称：{shop.account_name ?? '待同步'}</p>}<p className="erp-table-id mt-1">{shop.shop_id}</p>{shop.shop_code && <p className="erp-table-meta">编码 {shop.shop_code}</p>}{shop.discovered_at && <p className="erp-table-meta">首次发现 {localTime(shop.discovered_at)}</p>}</Table.Cell>
       <Table.Cell className="erp-table-cell"><p className="font-medium">{shop.region ?? '区域待同步'}</p><p className="erp-table-meta">{shop.opened_date ?? '未填开店日期'}</p></Table.Cell>

@@ -207,16 +207,16 @@ export function Cases({ bootstrap,extra,revision=0 }: PageProps & {extra:string;
     {markError && <Alert status="danger"><Alert.Content><Alert.Title>处理状态更新失败</Alert.Title><Alert.Description>{markError}</Alert.Description></Alert.Content></Alert>}
     {rows && <section className="min-w-0 space-y-2">
       <h2>售后案例（共 {rows.total} 条）</h2>
-      <VirtualizedTable variant="secondary" className="erp-table" aria-label="售后案例" contentClassName="erp-table-content min-w-[1080px]" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '数据表格横向滚动区域', tabIndex: 0 }}>
+      <VirtualizedTable variant="secondary" className="erp-table" aria-label="售后案例" contentClassName="erp-table-content min-w-[101rem]" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '数据表格横向滚动区域', tabIndex: 0 }}>
         <Table.Header className="erp-table-head">
-          <Table.Column className="erp-table-column" isRowHeader>售后编号</Table.Column>
-          <Table.Column className="erp-table-column">类型</Table.Column>
-          <Table.Column className="erp-table-column">状态</Table.Column>
-          <Table.Column className="erp-table-column">售后原因</Table.Column>
-          <Table.Column className="erp-table-column" minWidth={160}>商品明细</Table.Column>
-          <Table.Column className="erp-table-column">退款金额</Table.Column>
-          <Table.Column className="erp-table-column">订单号</Table.Column>
-          <Table.Column className="erp-table-column">创建时间</Table.Column>
+          <Table.Column className="erp-table-column" isRowHeader minWidth={196}>售后编号</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={148}>类型</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={124}>状态</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={240}>售后原因</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={264}>商品明细</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={128}>退款金额</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={188}>订单号</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={180}>创建时间</Table.Column>
           <Table.Column className="erp-table-column" minWidth={136}>处理状态</Table.Column>
         </Table.Header>
         <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无售后案例</div>}>{rows.items.map((item) => <Table.Row className="erp-table-row" key={item.casePk} id={String(item.casePk)}>

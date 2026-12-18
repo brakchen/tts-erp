@@ -366,7 +366,7 @@ export default function Workspace(props: PageProps) {
             </div>
             <VirtualizedTable variant="secondary" aria-label="店铺原因矩阵" scrollContainerProps={{ className: "scroll" }}>
                   <Table.Header>
-                    <Table.Column isRowHeader minWidth={160}>店铺</Table.Column>
+                    <Table.Column isRowHeader minWidth={172}>店铺</Table.Column>
                     {Object.values(reasons).map((t) => (
                       <Table.Column
                         isRowHeader={String(t) === "店铺 / SPU"}
@@ -505,7 +505,7 @@ export default function Workspace(props: PageProps) {
                     ].map((t) => (
                       <Table.Column
                         isRowHeader={String(t) === "店铺 / SPU"}
-                        minWidth={String(t) === "店铺 / SPU" ? 192 : undefined}
+                        minWidth={[336, 80, 120, 48, 52, 72, 48, 104, 84][["店铺 / SPU", "原因", "信号", "7 天", "30 天", "出现天数", "趋势", "最近", "跟进"].indexOf(String(t))]}
                         key={t}
                       >
                         {t}

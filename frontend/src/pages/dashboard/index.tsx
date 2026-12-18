@@ -127,8 +127,8 @@ export default function Dashboard({ bootstrap }: PageProps) {
     </Card.Content></Card>
     <section aria-label="数据同步状态" className="min-w-0 space-y-4"><div><h2 className="erp-section-heading">数据同步状态</h2><p className="erp-table-meta">{sync.data ? `刷新于 ${formatTime(sync.data.server_time)}` : '—'}</p></div>
       <ReadFeedback state={sync} label="同步状态" />
-      {sortedJobs && <VirtualizedTable variant="secondary" className="erp-table erp-compact-table" aria-label="数据同步状态" contentClassName="min-w-[56rem] erp-table-content" scrollContainerProps={{ 'aria-label': '数据表格横向滚动区域' }}>
-        <Table.Header className="erp-table-head">{['健康', '作业', '周期', '最近一次同步', '预计下次同步', '状态'].map((label) => <Table.Column className="erp-table-column" key={label} isRowHeader={label === '作业'}>{label}</Table.Column>)}</Table.Header>
+      {sortedJobs && <VirtualizedTable variant="secondary" className="erp-table erp-compact-table" aria-label="数据同步状态" contentClassName="min-w-[70rem] erp-table-content" scrollContainerProps={{ 'aria-label': '数据表格横向滚动区域' }}>
+        <Table.Header className="erp-table-head">{['健康', '作业', '周期', '最近一次同步', '预计下次同步', '状态'].map((label, index) => <Table.Column className="erp-table-column" key={label} isRowHeader={label === '作业'} minWidth={[168, 296, 86, 172, 172, 216][index]}>{label}</Table.Column>)}</Table.Header>
         <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{'暂无周期作业'}</div>}>{sortedJobs.map((job) => <Table.Row className="erp-table-row" key={job.job_name} id={job.job_name}>
           <Table.Cell className="erp-table-cell">{severityLabels[job.severity] ?? severityLabels.unknown}</Table.Cell><Table.Cell className="erp-table-cell">{job.job_name}</Table.Cell><Table.Cell className="erp-table-cell">{formatInterval(job.interval_seconds)}</Table.Cell>
           <Table.Cell className="erp-table-cell">{formatTime(job.last_run_at)}</Table.Cell><Table.Cell className="erp-table-cell">{formatTime(job.next_expected_at)}</Table.Cell><Table.Cell className="erp-table-cell">

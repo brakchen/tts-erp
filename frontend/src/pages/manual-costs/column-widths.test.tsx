@@ -38,7 +38,7 @@ describe('人工成本表格列最小宽度', () => {
     stubReads();
     render(<><PurchasePrices {...props} /><Toast.Provider /></>);
     const grid = await screen.findByRole('grid', { name: 'SPU 采购价工作台' });
-    expect(grid.className).toContain('min-w-[117rem]');
+    expect(grid.className).toContain('min-w-[105rem]');
     expect(width(grid, '店铺')).toBeGreaterThanOrEqual(208);
     expect(width(grid, 'SPU')).toBeGreaterThanOrEqual(192);
     expect(width(grid, '标题')).toBeGreaterThanOrEqual(256);
@@ -52,7 +52,7 @@ describe('人工成本表格列最小宽度', () => {
     render(<><PurchasePrices {...props} /><Toast.Provider /></>);
     await user.click(within(screen.getByLabelText('工作台视图')).getByRole('button', { name: '最近提交' }));
     const grid = await screen.findByRole('grid', { name: '最近提交记录' });
-    expect(grid.className).toContain('min-w-[118rem]');
+    expect(grid.className).toContain('min-w-[119rem]');
     expect(width(grid, '店铺')).toBeGreaterThanOrEqual(208);
     expect(width(grid, 'SPU')).toBeGreaterThanOrEqual(192);
     expect(width(grid, '标题')).toBeGreaterThanOrEqual(256);

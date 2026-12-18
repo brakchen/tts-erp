@@ -7,8 +7,8 @@ import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 stubVirtualTableSizes();
 
 // 1200px 视口下拦截记录 8 列每列 150px，已经大于这几列的最小宽度，测不出窄屏挤压。
-// 这里把虚拟表格视口收窄到 600px（8 列各 75px 默认最小值），复现 390px 窄屏的列宽。
-for (const [name, value] of [['clientWidth', 600], ['scrollWidth', 600]] as const) {
+// 这里把虚拟表格视口收窄到 780px（小于各列最小宽度合计 1020px），让列 minWidth 真正成为约束，同时保证右侧列仍在挂载窗口内。
+for (const [name, value] of [['clientWidth', 780], ['scrollWidth', 780]] as const) {
   Object.defineProperty(HTMLElement.prototype, name, {
     configurable: true,
     get(this: HTMLElement) {
@@ -40,7 +40,11 @@ describe('拦截请求记录 列最小宽度', () => {
     expect(await within(table).findByText('查看详情')).toBeVisible();
     expect(columnWidth(table, '时间（UTC）')).toBeGreaterThanOrEqual(216);
     expect(columnWidth(table, '方法')).toBeGreaterThanOrEqual(96);
+    expect(columnWidth(table, '域名')).toBeGreaterThanOrEqual(160);
+    expect(columnWidth(table, '路径')).toBeGreaterThanOrEqual(180);
+    expect(columnWidth(table, '状态')).toBeGreaterThanOrEqual(80);
     expect(columnWidth(table, '耗时')).toBeGreaterThanOrEqual(104);
+    expect(columnWidth(table, '白名单')).toBeGreaterThanOrEqual(88);
     expect(columnWidth(table, '详情')).toBeGreaterThanOrEqual(96);
   });
 });

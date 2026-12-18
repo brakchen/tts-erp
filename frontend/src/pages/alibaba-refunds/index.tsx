@@ -107,11 +107,11 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
       <Feedback read={list} name="退款列表"/>
       {data && <><strong>{data.total} 笔退款 · {data.orderTotal} 个采购单</strong>
       {!data.total ? <div className="erp-table-empty">没有匹配记录 <Button onPress={()=>reset(accountId,'all')}>查看全部</Button></div> :
-      <VirtualizedTable variant="secondary" className="erp-table" aria-label="1688 退款" contentClassName="min-w-[56rem] erp-table-content"
+      <VirtualizedTable variant="secondary" className="erp-table" aria-label="1688 退款" contentClassName="min-w-[85rem] erp-table-content"
         scrollContainerProps={{ className: 'erp-table-scroll', tabIndex: 0, role: 'region', 'aria-label': '退款明细滚动区域' }}>
             <Table.Header className="erp-table-head">
               {['商品与商家','退款号 / 采购单号','同单','最后记录状态','预约取件','最后采集','操作'].map((h,i)=>
-                <Table.Column className="erp-table-column" key={h} isRowHeader={i===0}>{h}</Table.Column>)}
+                <Table.Column className="erp-table-column" key={h} isRowHeader={i===0} minWidth={[320,312,68,168,204,180,92][i]}>{h}</Table.Column>)}
             </Table.Header>
             <Table.Body className="erp-table-body">
               {data.records.map(r=>{

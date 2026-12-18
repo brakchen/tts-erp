@@ -92,7 +92,7 @@ export function CohortPanel({
               ].map((t) => (
                 <Table.Column
                   isRowHeader={String(t) === "店铺 / SPU"}
-                  minWidth={String(t) === "店铺 / SPU" ? 192 : undefined}
+                  minWidth={[252, 88, 112, 124, 136, 108, 60, 80, 140][["店铺 / SPU", "签收单 / 件", "本期发生率", "历史基线", "变化 / 倍数", "问题 / 销量占比", "占比差", "判断", "核查"].indexOf(String(t))]}
                   key={t}
                 >
                   {t}
