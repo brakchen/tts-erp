@@ -60,7 +60,7 @@ export default function AdTable({ items, query, disabled, onSort }: { items: AdR
           <Table.Cell className="p-3 whitespace-nowrap erp-table-cell">{item.day ?? '—'}</Table.Cell>
           <Table.Cell className="p-3 erp-table-cell"><strong>{item.shop_name ?? item.seller_id}</strong><div className="break-all">shop {item.seller_id}</div><div className="break-all">adv {item.advertiser_id}</div></Table.Cell>
           <Table.Cell className="p-3 erp-table-cell" focusMode="child"><CopyId value={item.campaign_id} kind="计划" /></Table.Cell>
-          <Table.Cell className="p-3 erp-table-cell" focusMode="child"><strong>{item.product_title}</strong><CopyId value={item.product_id} kind="商品" /></Table.Cell>
+          <Table.Cell className="p-3 erp-table-cell" focusMode="child"><CopyId value={item.product_id} kind="商品" /></Table.Cell>
           <Table.Cell className="p-3 text-right whitespace-nowrap erp-table-cell erp-table-number">{displayDecimal(item.mixed_real_cost)}</Table.Cell>
           <Table.Cell className="p-3 text-right erp-table-cell erp-table-number">{displayDecimal(item.onsite_roi2_shopping_sku)}</Table.Cell>
           <Table.Cell className="p-3 text-right whitespace-nowrap erp-table-cell erp-table-number">{displayDecimal(item.onsite_roi2_shopping_value)}</Table.Cell>
