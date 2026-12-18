@@ -30,7 +30,6 @@ SPEC = JOBS["analytics.profit_forecast"]
 @pytest.fixture(autouse=True)
 def isolated_job(monkeypatch):
     monkeypatch.setattr(job, "JOB_NAME", "TEST_" + SPEC.job_name)
-    monkeypatch.setenv("TTS_ERP_FORECAST_INTRADAY_ENABLED", "0")
     monkeypatch.setenv(MODEL, PATH)
     monkeypatch.setenv(SHA, DIGEST.upper())
     monkeypatch.setenv("TTS_ERP_FORECAST_V16_ENABLED", "0")
@@ -87,7 +86,6 @@ def test_incomplete_configuration_still_reconciles(db_session, monkeypatch, miss
 
 
 def test_hourly_is_separate_and_counted(db_session, monkeypatch):
-    monkeypatch.delenv("TTS_ERP_FORECAST_INTRADAY_ENABLED")
     stages = []
 
     def publish(session, now, path, digest, *, intraday=False):
@@ -110,17 +108,17 @@ def test_hourly_is_separate_and_counted(db_session, monkeypatch):
 @pytest.mark.parametrize("inserted", [True, False])
 def test_daily_once_and_outcome_counts(db_session, monkeypatch, inserted):
     run_id = str(uuid4())
+    intraday_id = str(uuid4())
     seen = []
 
     def daily(session, *, now, model_path, expected_sha256, intraday):
-        assert not intraday
         assert now.tzinfo is UTC and model_path == Path(PATH)
         assert expected_sha256 == DIGEST
         seen.append((now, session.get_transaction()))
         return {
             "as_of_date": "2026-12-11",
-            "order_count": 7,
-            "run_id": run_id,
+            "order_count": 3 if intraday else 7,
+            "run_id": intraday_id if intraday else run_id,
             "inserted": inserted,
             "debug": PRIVATE,
         }
@@ -136,11 +134,12 @@ def test_daily_once_and_outcome_counts(db_session, monkeypatch, inserted):
     )
     monkeypatch.setattr(job, "sync_outcomes", reconcile)
     result = job.run_scheduled(db_session)
-    assert len(seen) == 2 and seen[0][0] == seen[1][0]
-    assert seen[0][1] is not seen[1][1] and all(tx is not None for _, tx in seen)
+    assert len(seen) == 3 and seen[0][0] == seen[1][0] == seen[2][0]
+    assert len({tx for _, tx in seen}) == 3
+    assert all(tx is not None for _, tx in seen)
     row = _audit(db_session)
-    assert row.status == "succeeded" and row.rows_total == 10
-    assert row.rows_inserted == (10 if inserted else 3)
+    assert row.status == "succeeded" and row.rows_total == 13
+    assert row.rows_inserted == (13 if inserted else 3)
     assert (
         row.extra
         == result
@@ -151,15 +150,21 @@ def test_daily_once_and_outcome_counts(db_session, monkeypatch, inserted):
             "inserted": inserted,
             "outcomes_inserted": 3,
             "run_id": run_id,
+            "intraday": {
+                "as_of_date": "2026-12-11",
+                "order_count": 3,
+                "run_id": intraday_id,
+                "inserted": inserted,
+            },
         }
     )
 
 
 @pytest.mark.parametrize("failed", ["forecast", "settlement", "both"])
 def test_stage_rollbacks_and_redacted_failure(db_session, monkeypatch, caplog, failed):
-    stages = ["forecast", "settlement"]
+    stages = ["forecast", "settlement", "intraday"]
 
-    def write(session, stage):
+    def write(session, stage, *, should_fail=False):
         # A synthetic write proves that an independent stage survives rollback.
         session.add(
             SyncJob(
@@ -169,11 +174,15 @@ def test_stage_rollbacks_and_redacted_failure(db_session, monkeypatch, caplog, f
             )
         )
         session.flush()
-        if stage == failed or failed == "both":
+        if should_fail:
             raise ValueError(f"{PRIVATE} {PATH} {DIGEST}")
 
-    def daily(session, **kwargs):
-        write(session, "forecast")
+    def daily(session, *, intraday=False, **kwargs):
+        write(
+            session,
+            "intraday" if intraday else "forecast",
+            should_fail=not intraday and failed in ("forecast", "both"),
+        )
         return {
             "as_of_date": "2026-12-11",
             "order_count": 1,
@@ -182,7 +191,7 @@ def test_stage_rollbacks_and_redacted_failure(db_session, monkeypatch, caplog, f
         }
 
     def reconcile(session, **kwargs):
-        write(session, "settlement")
+        write(session, "settlement", should_fail=failed in ("settlement", "both"))
         return 2
 
     monkeypatch.setitem(
@@ -196,8 +205,10 @@ def test_stage_rollbacks_and_redacted_failure(db_session, monkeypatch, caplog, f
     assert not db_session.in_transaction()
     row = _audit(db_session)
     assert row.status == "failed"
-    assert row.extra["failed_stages"] == (stages if failed == "both" else [failed])
-    assert row.rows_inserted == {"forecast": 2, "settlement": 1, "both": 0}[failed]
+    assert row.extra["failed_stages"] == (
+        ["forecast", "settlement"] if failed == "both" else [failed]
+    )
+    assert row.rows_inserted == {"forecast": 3, "settlement": 2, "both": 1}[failed]
     saved = db_session.scalars(
         select(SyncJob.job_name).where(
             SyncJob.job_name.in_(["TEST_SAVED_" + stage for stage in stages])
@@ -236,9 +247,14 @@ def test_shadow_runs_after_official_commit_even_on_retry(
         if name == failed:
             raise ValueError(PRIVATE)
 
-    def daily(session, *args):
-        record(session, "forecast")
-        return {"run_id": str(official), "order_count": 3, "inserted": False}
+    def daily(session, *args, **kwargs):
+        intraday = bool(kwargs.get("intraday"))
+        record(session, "intraday" if intraday else "forecast")
+        return {
+            "run_id": str(uuid4() if intraday else official),
+            "order_count": 3,
+            "inserted": False,
+        }
 
     def settle(session, **kwargs):
         record(session, "settlement")
@@ -259,8 +275,8 @@ def test_shadow_runs_after_official_commit_even_on_retry(
     else:
         job.run_scheduled(db_session)
     row = _audit(db_session)
-    assert [n for n, _ in seen] == ["forecast", "settlement", "shadow"]
-    assert len({tx for _, tx in seen}) == 3
+    assert [n for n, _ in seen] == ["forecast", "settlement", "shadow", "intraday"]
+    assert len({tx for _, tx in seen}) == 4
     assert row.extra["run_id"] == str(official)
     assert row.extra.get("shadow_run_id") == (
         None if failed == "shadow" else str(other)
