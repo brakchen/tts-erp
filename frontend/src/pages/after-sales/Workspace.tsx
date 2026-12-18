@@ -30,9 +30,7 @@ import "./analysis.css";
 export default function Workspace(props: PageProps) {
   const root = props.bootstrap.rootPath;
   const [filter, set] = useState(() => new URLSearchParams(location.search));
-  const tab =
-    Number(filter.get("afterTab") ?? (location.hash === "#cohort" ? 1 : 0)) ||
-    0;
+  const tab = Number(filter.get("afterTab") ?? 0) || 0; // 默认「异常监控」
   const get = (k: string, d = "") => filter.get(k) || d;
   const [dateDraft, setDateDraft] = useState({ from: get("from"), to: get("to"), signedTo: get("signedTo") });
   useEffect(() => {
@@ -73,14 +71,14 @@ export default function Workspace(props: PageProps) {
     scope = get("scope", tab === 1 ? "shop" : "spu"),
     metric = get("metric", "size") as Metric;
   const offset = +get("offset", "0");
-  const options = useRead<
-    { shops: Record<string, string>; readyShopPks: number[] } | Record<string, string>
-  >(root, "shops?includeCohortStatus=true", rev);
+  const options = useRead<{ shops: Record<string, string>; readyShopPks: number[] }>(
+    root,
+    "shops?includeCohortStatus=true",
+    rev,
+  );
   const data = options.data;
-  // Older API builds return the name map directly.
-  const shops: Record<string, string> =
-    data && typeof data.shops === "object" ? data.shops : (data as Record<string, string>) || {};
-  const ready = Array.isArray(data?.readyShopPks) ? data.readyShopPks : undefined;
+  const shops: Record<string, string> = data?.shops ?? {};
+  const ready = data?.readyShopPks;
   const query = (fields: string[]) => {
     const q = new URLSearchParams();
     for (const f of fields) if (get(f)) q.set(f, get(f));

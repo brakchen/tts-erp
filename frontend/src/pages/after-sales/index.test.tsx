@@ -21,7 +21,7 @@ const page = { items, total: 2, limit: 50, offset: 0 };
 const statuses = { statusesByCaseType: { CANCEL: ['CANCELLATION_REQUEST_COMPLETE'], RETURN_AND_REFUND: ['AWAITING_BUYER_SHIP', 'RETURN_OR_REFUND_REQUEST_COMPLETE'] } };
 const json = (data: unknown, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
 const mockFetch = () => vi.fn().mockImplementation((url: string) => Promise.resolve(json(
-  String(url).includes('/shops') ? {} : String(url).includes('/handled') ? { casePk: 1, handled: true, handledAt: '2026-11-13T03:34:49+00:00', handledBy: 'api_key:TEST_abcd' }
+  String(url).includes('/shops') ? { shops: {}, readyShopPks: [] } : String(url).includes('/handled') ? { casePk: 1, handled: true, handledAt: '2026-11-13T03:34:49+00:00', handledBy: 'api_key:TEST_abcd' }
     : String(url).includes('/statuses') ? statuses : page)));
 async function mount() { return render(<><Cases extra="" {...props} /><Toast.Provider /></>); }
 // 虚拟化表格按 1fr 均分列宽：首列与不换行内容需要最小宽度，否则会压到相邻单元格。
@@ -76,7 +76,7 @@ describe('after-sales page', () => {
   });
   it('surfaces mark failures without touching the row', async () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => Promise.resolve(
-      String(url).includes('/shops') ? {} : String(url).includes('/handled') ? json({ detail: 'denied' }, 403)
+      String(url).includes('/shops') ? { shops: {}, readyShopPks: [] } : String(url).includes('/handled') ? json({ detail: 'denied' }, 403)
         : json(String(url).includes('/statuses') ? statuses : page))));
     const user = userEvent.setup(); await mount();
     const table = await screen.findByRole('grid', { name: '售后案例' });
@@ -252,7 +252,7 @@ describe("analysis workspace",()=>{
   const {default:Page}=await import('./Workspace')
   const watermark={stale:false,completeThrough:null,revision:'TEST_1'}
   const fetcher=vi.fn(async(url:string)=>json(
-    url.includes('/shops')?{}:url.includes('/overview')?{watermark,summary:{cases:0,withdrawn:0,validOrders:0,monitoredOrders:0},matrix:[]}:{watermark,items:[],total:0}
+    url.includes('/shops')?{shops:{},readyShopPks:[]}:url.includes('/overview')?{watermark,summary:{cases:0,withdrawn:0,validOrders:0,monitoredOrders:0},matrix:[]}:{watermark,items:[],total:0}
   ))
   vi.stubGlobal('fetch',fetcher)
   render(<><Page {...props}/><Toast.Provider/></>)
