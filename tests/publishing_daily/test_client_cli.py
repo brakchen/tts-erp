@@ -24,7 +24,7 @@ def run_cli(*arguments):
 def test_cli_starts_and_exposes_executor_commands_without_network_configuration():
     result = run_cli("--help")
     assert result.returncode == 0, result.stderr
-    assert all(command in result.stdout for command in ("manifest", "recover", "execute", "export-evidence"))
+    assert all(command in result.stdout for command in ("recover", "execute", "export-evidence"))
 
 
 def test_cli_exports_original_observation_without_api_credentials(tmp_path):

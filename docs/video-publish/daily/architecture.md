@@ -22,7 +22,7 @@
 
 各机发送与核验落定后派 `closeout_device`。
 
-首版仅接受 `policyVersion=v1`，不把任意版本名称解释成新规则。新素材生成逐视频稳定 `publicationMarker` 并追加到冻结文案，供核对作品时使用。旧批次缺少该标识时保留未知，不能按商品或日期猜配并自动补发。清单预览会展示最终文案。
+首版仅接受 `policyVersion=v1`，不把任意版本名称解释成新规则。新素材生成逐视频稳定 `publicationMarker` 并追加到冻结文案，供核对作品时使用。旧批次缺少该标识时保留未知，不能按商品或日期猜配并自动补发。
 
 批次只做发布、核验与设备收尾；有失败/未知项时保持 `publishing` 并在截止后收口，全部落定才进入 `complete`。结果未知、仍在途或有 hold 时不能用“完成”跳过恢复。
 
@@ -61,12 +61,12 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 所有 cookie 写请求需 `X-Requested-With: tts-erp`。读操作 readonly，普通命令 readwrite；executor grant 和孤儿动作人工协调同样 readwrite。页面另受 `page:daily-video` 控制，初始仅授予 admin；`/device-bindings*` 管理 API 与其管理页受 `page:daily-video-devices` 控制，同样初始仅授予 admin。
 
-用户明确将规划/执行凭据的独立权限隔离延期，本轮不实现这一项。当前 `executor grant` 约束执行会话声明、资源、店铺及动作范围；现有 Bearer/API key 仍按通用角色授权，有 readwrite 的同一 principal 可能同时调用 preview/建批等普通命令。规划与执行分入口、分配置是操作职责约定，不能宣称“执行凭据无法建批”。`sessionToken` 不是独立的 HTTP 身份；持有客户端的 API 凭据仍应按它的实际角色保护。
+用户明确将规划/执行凭据的独立权限隔离延期，本轮不实现这一项。当前 `executor grant` 约束执行会话声明、资源、店铺及动作范围；现有 Bearer/API key 仍按通用角色授权，有 readwrite 的同一 principal 可能同时调用建批等普通命令。规划与执行分入口、分配置是操作职责约定，不能宣称“执行凭据无法建批”。`sessionToken` 不是独立的 HTTP 身份；持有客户端的 API 凭据仍应按它的实际角色保护。
 
 | 路由（前缀 `/v2/daily-video`） | 用途 |
 |---|---|
 | POST `/executor/actions/<runId>/publication` | 发送前占位；返回已租约的 `publish_one` 或 `posted`/`pending`/`failed_limit` |
-| POST `/plans/preview`、`/batches` | 历史兼容：校验清单并幂等创建冻结批次；新流程不使用 |
+| POST `/batches` | 幂等登记当天根批次；不接收计划 |
 | GET `/batches`、`/batches/{id}`、`/batches/{id}/videos` | 分页查询批次与逐视频事实 |
 | POST `/batches/{id}/pause`、`/resume` | 带 expectedVersion 的范围控制 |
 | POST `/batches/{id}/void` | 作废零提交批次（软删除）：队列动作取消、过期租约先转 orphaned 保留证据；已作废批次退出列表、领取与当日根批次唯一性，同日可重建 |

@@ -2,7 +2,7 @@
 
 客户端入口为 `python -m tts_erp_v2.publishing.daily.client_cli --help`。不启动常驻节点；每次 live action 的客户端在后台线程续租，外部动作通过每设备独立 Python 子进程执行。
 
-素材在发布机磁盘上，系统不保存计划：按店铺配置的目录在发布机本地扫描，发送前向服务端占位，发送后回传事实。执行入口只需注册/恢复 session → claim → 执行 → 回传；每台手机领取到的是 `publish_device` 租约，内部逐条调用 `/executor/actions/<run>/publication` 占位并执行 `publish_one`。`manifest`/`preview`/`submit` 仍保留为历史冻结批次的兼容入口，新流程不使用。每次新的 claim 使用新的 key；网络响应丢失时才以原 key 重试。已成功响应的 key 会返回原始缓存结果，不能用作下一次轮询。
+素材在发布机磁盘上，系统不保存计划：按店铺配置的目录在发布机本地扫描，发送前向服务端占位，发送后回传事实。执行入口只需注册/恢复 session → claim → 执行 → 回传；每台手机领取到的是 `publish_device` 租约，内部逐条调用 `/executor/actions/<run>/publication` 占位并执行 `publish_one`。每次新的 claim 使用新的 key；网络响应丢失时才以原 key 重试。已成功响应的 key 会返回原始缓存结果，不能用作下一次轮询。
 
 ## 配置与入口
 
@@ -11,8 +11,6 @@
 所有控制命令加 `--journal <私有本地JSON路径>`；该文件含 execution session secret 和待回传事件，应使用当前用户私有目录。它是收据和 outbox，不是业务数据库。确认后也保留历史，至少覆盖数据库备份恢复窗口；当前客户端不自动删除 journal。
 
 ```text
-python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> preview --manifest <offline-manifest.json> --key <preview-key>
-python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> submit --manifest <saved-preview-response.json> --key <submit-key>
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> register --config <runner-config> --key <stable-registration-key>
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> claim --session <id> --key <stable-claim-key>
 python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> execute --session <id> --action-id <id> --config <adapter-config>
@@ -23,8 +21,6 @@ python -m tts_erp_v2.publishing.daily.client_cli --journal <journal> export-evid
 ```
 
 `run` 是本机常驻执行入口：从 planner 的设备列表推导每台机一个 execution session，并发领取、执行、回传，并把状态写进 `--status-dir`（缺省为 journal 同级 `status/`）的 `<serial>.json`。同一台机第二个 runner 被本机锁拒绝；`stop` 文件是优雅停止方式。原子命令保留给排查与单步恢复。模型会话不应在 turn 内手工循环 claim/execute：手机动作单条耗时数分钟，会话退出会中断执行。
-
-preview/submit 使用普通 readwrite 角色授权；同一 API 凭据可能同时满足建批和 executor 请求的角色条件。宿主仍须明确区分规划入口与执行入口，执行模式只领取和回报。先保存并审阅 preview 返回的规范 manifest，再 submit；客户端移除 preview 的 serverTime/plannedCount。素材扫描的 sourceManifestHash 仅用于本地对账；权威 manifestHash 由服务端规范化后返回。两个命令的请求 ID 均在发送前持久保存，超时重用同一 key，不手写重建 HTTP 请求。
 
 注册配置包含 `clientInstance, resources, operations, shopPks`；这些只是能力声明，必须全部属于管理员持久授权的子集，越界返回 `EXECUTOR_SCOPE_FORBIDDEN`。注册请求生成随机 sessionToken，后续 POST 通过请求体传递；GET recover 通过 `X-Daily-Session-Token` 头传递，token 不进入 URL 或输出。
 
@@ -54,7 +50,7 @@ prepare 默认只预览；Apply 产出 `<root>/<date>/{planner,runner,adapter,no
 
 ## 素材 manifest
 
-`manifest --config <file> --date YYYY-MM-DD` 只读取素材，不连接 ERP/设备。配置示例：
+发布机按 planner 配置在本地扫描素材，不连接 ERP/设备。配置示例：
 
 ```json
 {"policyVersion":"v1","stores":[{"shopPk":4,"sources":[{"sourceId":"store4-old","directory":"D:/materials/4店/老品","allowedRoot":"D:/materials/4店"}],"accounts":[{"accountId":"account-stable-id","accountName":"shop_user","deviceSerial":"hardware-serial","enabled":true}]}]}
@@ -64,7 +60,7 @@ prepare 默认只预览；Apply 产出 `<root>/<date>/{planner,runner,adapter,no
 
 复用旧 batch_plan 的日期/SPU/MP4层级、两类文案文件及整 SPU 连续均分规则，但不导入手机树里会探测设备的模块。按设备去重、按设备连续均分，临时离线份额保留。每视频包含 sourceId、相对路径、SHA256、大小、文案/文案来源与计划设备。禁止把多视频总文案静默当每条文案；不能确定对应时拒绝。重复导入保持 publicationKey；素材变化保留身份并由服务器检测计划冲突。符号链接逃出源目录、缺目录、空源、缺文案均失败。
 
-新批次冻结 `publicationMarker = #tkd<publicationKey去连字符32hex>`，追加到实际发布 caption，原文保存在 sourceCaption。预览显示含标记的完整正文；源文案包含其他视频的标记时拒绝。核验时不能用日期/SPU或单候选猜测归属。
+新批次冻结 `publicationMarker = #tkd<publicationKey去连字符32hex>`，追加到实际发布 caption，原文保存在 sourceCaption。源文案包含其他视频的标记时拒绝。核验时不能用日期/SPU或单候选猜测归属。
 
 ## 受控 Adapter
 
