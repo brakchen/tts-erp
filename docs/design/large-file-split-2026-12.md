@@ -31,7 +31,7 @@
 
 ### 例外：`tests/e2e/test_device_agent_real_e2e.py`（A 方案：只拆外围）
 
-该文件 2292 行，其中 `test_real_device_agent_remote_control` 是单个 1598 行的真机验收函数：
+该文件 2292 行，其中 `test_real_device_agent_remote_control` 是单个 1596 行的真机验收函数：
 按步骤顺序串起整条真实链路（ADB、scrcpy、证书、ASGI 服务、WebCodecs 探针、数据库断言），
 局部变量与步骤断言互相交织；把它挪进子模块等于重写流程，超出「只移动代码、不改逻辑」的边界。
 
@@ -99,7 +99,7 @@
 
 ## 7. 验收标准
 
-- 范围内每个文件拆分后都不超过 800 行（唯一例外：`tests/e2e/test_device_agent_real_e2e.py`，见 §2「例外：A 方案」一节——1598 行单体真机验收函数原样保留，只拆外围）。
+- 范围内每个文件拆分后都不超过 800 行（唯一例外：`tests/e2e/test_device_agent_real_e2e.py`，见 §2「例外：A 方案」一节——1596 行单体真机验收函数原样保留，只拆外围）。
 - 无损校验（语句恰好移动一次 + 门面名字完整）通过。
 - PR CI 全绿；合并后 master CI 与生产部署成功。
 - 不引入新的门禁违规（白名单是存量登记，不新增条目）。
