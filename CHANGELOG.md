@@ -1,5 +1,11 @@
 # tts-erp CHANGELOG
 
+## 2026-12-19 — 虚拟化表格第二轮修复：1688 单元格对齐、财务趋势表头与空表高度
+
+- 1688 退款核对：去掉 `.ar-panel .erp-table-cell` 的 `min-width: 6rem`。虚拟化后单元格宽度由列宽决定，`min-width` 把「同单」「操作」两列的数据格撑到 96px，比表头宽 12px/4px 并叠到相邻列。
+- 财务中心每日趋势「等价数据表」：按实测表头给三列设置 `minWidth`（日期 108、两个金额列各 160）并把网格最小宽设为 444px，修复 390px 视口下「账单结算额（出账日）」「平台已打款（付款日）」表头溢出（clientWidth 104/105，scrollWidth 129）。
+- 空表：`tables.css` 对含空态行的虚拟化网格（`[data-erp-virtual-table] .erp-table-content:has([role="rowheader"][aria-colspan])`）设 `min-height: 168px`。react-aria `TableLayout` 在 0 行时把行体高度取为视口高度，空网格自身高度又来自内容，高度被算成 0，导致表头和「暂无…」空态都被裁掉（凭证管理、店铺清单进度、用户等空表均受影响）。规范补充到 `docs/guides/frontend-development.md` §2.3。
+- 验证：PR CI 与生产部署后的 Playwright 复检结果另见交付说明；本地未安装前端依赖，未在本地跑测试套件。
 ## 2026-12-18 — 全系统虚拟化表格按实测内容补齐列最小宽度
 
 - 根因：`TableLayout` 默认按 `1fr` 均分列宽、每列默认 `minWidth` 只有 75px，不按内容自适应；宽表的长 ID、时间戳、金额、表头与操作按钮被压到 100–180px，`overflow-wrap: anywhere` 把内容在词中间折成多行，行高升到 140–366px，部分操作列被裁掉、财务打款表表头溢出。另有单元格内 `w-36`/`w-44`/`w-48`/`w-52` 等固定宽度大于列内容区，导致必然折行。
