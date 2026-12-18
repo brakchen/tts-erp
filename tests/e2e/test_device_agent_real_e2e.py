@@ -520,7 +520,7 @@ def test_real_device_agent_remote_control(db_engine) -> None:
         _wait_page_ready(page)
 
         def open_dialog():
-            row = page.locator("tr", has_text=SERIAL)
+            row = page.locator("[role=row]", has_text=SERIAL)
             row.wait_for(state="visible")
             button = row.get_by_role("button", name="远程操控")
             button.wait_for(state="visible")

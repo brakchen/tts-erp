@@ -18,7 +18,7 @@ function stalledBody(body: Promise<string>) {
 }
 async function openPassword() {
   const user = userEvent.setup({ delay: null });
-  const row = (await screen.findByText('test_user')).closest('tr')!;
+  const row = (await screen.findByText('test_user')).closest<HTMLElement>('[role="row"]')!;
   await user.click(within(row).getByRole('button', { name: '重置密码' }));
   const dialog = screen.getByRole('dialog');
   fireEvent.change(within(dialog).getByLabelText('新密码'), { target: { value: 'TESTPass123' } });

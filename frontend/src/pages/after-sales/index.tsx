@@ -3,6 +3,7 @@ import PageIntro from '../../shared/PageIntro';
 import OffsetPagination from '../../shared/OffsetPagination';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Modal, Table } from '@heroui/react';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import type { PageProps } from '../../shared/contracts';
 
@@ -206,17 +207,17 @@ export function Cases({ bootstrap,extra,revision=0 }: PageProps & {extra:string;
     {markError && <Alert status="danger"><Alert.Content><Alert.Title>处理状态更新失败</Alert.Title><Alert.Description>{markError}</Alert.Description></Alert.Content></Alert>}
     {rows && <section className="min-w-0 space-y-2">
       <h2>售后案例（共 {rows.total} 条）</h2>
-      <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="数据表格横向滚动区域" tabIndex={0}><Table.Content className="erp-table-content" aria-label="售后案例">
+      <VirtualizedTable variant="secondary" className="erp-table" aria-label="售后案例" contentClassName="erp-table-content min-w-[1080px]" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '数据表格横向滚动区域', tabIndex: 0 }}>
         <Table.Header className="erp-table-head">
           <Table.Column className="erp-table-column" isRowHeader>售后编号</Table.Column>
           <Table.Column className="erp-table-column">类型</Table.Column>
           <Table.Column className="erp-table-column">状态</Table.Column>
           <Table.Column className="erp-table-column">售后原因</Table.Column>
-          <Table.Column className="erp-table-column">商品明细</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={160}>商品明细</Table.Column>
           <Table.Column className="erp-table-column">退款金额</Table.Column>
           <Table.Column className="erp-table-column">订单号</Table.Column>
           <Table.Column className="erp-table-column">创建时间</Table.Column>
-          <Table.Column className="erp-table-column">处理状态</Table.Column>
+          <Table.Column className="erp-table-column" minWidth={136}>处理状态</Table.Column>
         </Table.Header>
         <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无售后案例</div>}>{rows.items.map((item) => <Table.Row className="erp-table-row" key={item.casePk} id={String(item.casePk)}>
           <Table.Cell className="erp-table-cell"><span className="break-all">{item.externalCaseId}</span></Table.Cell>
@@ -243,7 +244,7 @@ export function Cases({ bootstrap,extra,revision=0 }: PageProps & {extra:string;
               <Button size="sm" variant="ghost" isDisabled={marking !== null} onPress={() => setHandled(item, false)}>撤销处理标记</Button></span>
             : <Button size="sm" isDisabled={marking !== null} onPress={() => setHandled(item, true)}>标记已处理</Button>}</Table.Cell>
         </Table.Row>)}</Table.Body>
-      </Table.Content></Table.ScrollContainer></Table>
+      </VirtualizedTable>
       <OffsetPagination label="售后案例分页" offset={rows.offset} pageSize={rows.limit} total={rows.total}
         disabled={state.loading} onPage={setOffset} />
     </section>}

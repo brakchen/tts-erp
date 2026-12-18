@@ -1,10 +1,14 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import summaryContract from '../../../../tests/fixtures/ad_daily_summary.json';
 import AdDaily from './index';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 const row = { id: 7, seller_id: '900719925474099312345', shop_pk: null, shop_name: null, advertiser_id: 'TEST_ADV', campaign_id: 'TEST_CAMPAIGN', product_id: 'TEST_PRODUCT', product_title: null, endpoint: '/TEST/a?x=1&y=2', day: '2026-09-03', mixed_real_cost: '9999999999999999.9999', onsite_roi2_shopping_sku: 0, onsite_roi2_shopping_value: '0.0000', onsite_mixed_real_roi2_shopping: null, metrics_extra: { clicks: 0 }, created_at: '2026-09-03T00:00:00+00:00', updated_at: '2026-09-03T00:00:00+00:00' };
 const payload = { items: [row], total: 1, limit: 50, offset: 0, summary: { row_count: 1, spend: row.mixed_real_cost, attributed_orders: 0, attributed_gmv: '0.0000', weighted_roi: null, currency: 'USD' } };
 const options = { sellers: [{ seller_id: row.seller_id, shop_name: null, row_count: 1 }], advertisers: [{ seller_id: row.seller_id, advertiser_id: row.advertiser_id, row_count: 1 }], endpoints: [{ endpoint: row.endpoint, row_count: 1 }], min_day: row.day, max_day: row.day };
@@ -66,7 +70,8 @@ it('keeps the ad day and date bounds literal while displaying write times across
 });
 it('preserves every source decimal digit in React spend and server full-filter summary', async () => {
   api({ ...payload, summary: { ...payload.summary, row_count: 999, weighted_roi: '7.1234' } }); await mount();
-  expect(await screen.findAllByText('9,999,999,999,999,999.9999')).toHaveLength(2);
+  // 虚拟化表格的行在布局测量后才挂载，汇总先出现：等两处都渲染出来再断言数量。
+  await waitFor(() => expect(screen.getAllByText('9,999,999,999,999,999.9999')).toHaveLength(2));
   const summary = screen.getByRole('region', { name: '全部筛选结果汇总' });
   expect(summary).toHaveTextContent('999'); expect(summary).toHaveTextContent('7.1234×'); expect(summary).toHaveTextContent('USD');
   expect(screen.getByRole('grid', { name: '广告日明细' })).toHaveTextContent('0.0000');
@@ -283,4 +288,36 @@ it.each([
   const detail = screen.getByRole('region', { name: '记录详情 TEST_BIGINT' });
   expect(within(detail).getByText(id, { exact: true })).toBeVisible();
   expect(detail).toHaveAttribute('id', `ad-detail-${id}`);
+});
+
+it('只挂载可视窗口内的广告日明细行并暴露总行数', async () => {
+  const items = Array.from({ length: 60 }, (_, index) => ({ ...row, id: 1000 + index, campaign_id: `TEST_CAMPAIGN_${index}` }));
+  api({ ...payload, items, total: items.length, limit: 200 });
+  await mount();
+  const grid = await screen.findByRole('grid', { name: '广告日明细' });
+  expect(grid).toHaveAttribute('aria-rowcount', '61');
+  expect(within(grid).getAllByRole('row').length).toBeLessThan(items.length);
+  expect(within(grid).getByText('TEST_CAMPAIGN_0')).toBeVisible();
+  expect(within(grid).queryByText('TEST_CAMPAIGN_59')).toBeNull();
+});
+
+// 虚拟化表格按 1fr 均分列宽；时间戳与状态徽标不换行，必须给这些列留出最小宽度，
+// 否则内容会溢出到相邻单元格。
+function columnWidth(table: HTMLElement, name: string) {
+  const header = within(table).getByRole('columnheader', { name });
+  const wrapper = header.closest('[role="presentation"]') as HTMLElement | null;
+  return Number.parseFloat(wrapper?.style.width ?? '0');
+}
+it('给不换行的时间戳列与状态列留出最小宽度', async () => {
+  api({ ...payload, items: [{ ...row, campaignStatus: {
+    code: 'paused', label: '已暂停', detail: null, isStale: true,
+    observedAt: '2026-11-29T06:10:00Z', receivedAt: '2026-11-29T06:11:00Z',
+    rawPrimaryStatus: 'disable', rawStatus: 'campaign_disable', rawOptStatus: '1',
+  } }] });
+  await mount();
+  const table = await screen.findByRole('grid', { name: '广告日明细' });
+  await within(table).findByText('上次：已暂停');
+  expect(columnWidth(table, '最近更新')).toBeGreaterThanOrEqual(160);
+  expect(columnWidth(table, '状态最后同步')).toBeGreaterThanOrEqual(160);
+  expect(columnWidth(table, '当前计划状态')).toBeGreaterThanOrEqual(152);
 });

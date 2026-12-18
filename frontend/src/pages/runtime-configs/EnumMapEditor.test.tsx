@@ -6,6 +6,10 @@ import { Toast, toastQueue } from '@heroui/react';
 import EnumMapEditor from './EnumMapEditor';
 import { decodeEnumEntries, type EnumRemoval } from './enum-map';
 import { stringifyRuntime } from './json';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const entries = [
   { enumType: 'order_status', enumValue: 'TEST_ORDER', labelZh: 'TEST 订单', sortOrder: 1 },
@@ -76,6 +80,16 @@ describe('runtime enum editor', () => {
     await waitFor(() => expect(change).toHaveBeenCalledTimes(1));
     expect(decodeEnumEntries(change.mock.calls[0][0])[0].labelZh).toBe(label);
   });
+  it('virtualizes the enum map and renders only rows inside the viewport', () => {
+    const many = Array.from({ length: 300 }, (_, index) => ({ enumType: 'TEST_many', enumValue: `TEST_VALUE_${index}`, labelZh: `TEST 标签 ${index}`, sortOrder: index }));
+    mount(false, many);
+    const grid = screen.getByRole('grid', { name: '枚举映射' });
+    expect(grid).toHaveAttribute('aria-rowcount', '301');
+    expect(within(grid).getAllByRole('row').length).toBeLessThan(100);
+    expect(within(grid).getByText('TEST_VALUE_0')).toBeVisible();
+    expect(within(grid).queryByText('TEST_VALUE_299')).toBeNull();
+  });
+
   it('keeps published content read-only and supports category keyboard selection', async () => {
     mount(true);
     expect(screen.queryByRole('button', { name: '新增映射' })).toBeNull();

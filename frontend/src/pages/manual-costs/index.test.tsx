@@ -7,6 +7,10 @@ import PurchasePrices from './index';
 import { initialFields } from './contracts';
 import type { Product } from './contracts';
 import type { PageProps } from '../../shared/contracts';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+
+// 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
+stubVirtualTableSizes();
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'manual-costs', navigation: [], releaseId: 'TEST', roleCapabilities: { readwrite: true, admin: false } } };
 const shop = { id: '9007199254740993', shop_id: 'TEST_shop', account_name: 'TEST 店铺', platform: 'tiktok' };
@@ -38,7 +42,7 @@ async function chooseShop(user: ReturnType<typeof userEvent.setup>, label: strin
   await user.click(within(await screen.findByRole('listbox')).getByRole('option', { name: label }));
 }
 async function editCost(value = '12.3400', name = 'TEST 商品') {
-  const row = (await screen.findByText(name)).closest('tr')!;
+  const row = (await screen.findByText(name)).closest<HTMLElement>('[role="row"]')!;
   const dialog = openRowEditor(row);
   fireEvent.change(dialog.getByRole('textbox', { name: '采购价' }), { target: { value } });
   return dialog;
@@ -56,6 +60,18 @@ describe('purchase-price workbench', () => {
     expect(image).toHaveAttribute('loading', 'lazy');
     expect(image).toHaveAttribute('width', '64');
     expect(image).toHaveAttribute('height', '64');
+  });
+  it('mounts only the virtualized window of a full catalogue page', async () => {
+    const rows = Array.from({ length: 50 }, (_, index) => product(String(2000 + index), `TEST virtual row ${index}`));
+    setup(undefined, rows); render(<ManualCosts {...props} />);
+    const grid = await screen.findByRole('grid', { name: 'SPU 采购价工作台' });
+    expect(grid).toHaveAttribute('aria-rowcount', '51');
+    expect(screen.getByRole('region', { name: 'SPU 表格滚动区域' })).toBeVisible();
+    const rendered = within(grid).getAllByRole('row').filter((row) => within(row).queryAllByRole('columnheader').length === 0);
+    expect(rendered.length).toBeGreaterThan(0);
+    expect(rendered.length).toBeLessThan(50);
+    expect(within(grid).getByText('TEST virtual row 0')).toBeVisible();
+    expect(within(grid).queryByText('TEST virtual row 49')).toBeNull();
   });
   it('defaults to all shops and can filter and return to all without changing identity', async () => {
     const other = { ...product('9007199254740996', 'TEST 跨店商品'), shop_pk: otherShop.id };
@@ -85,7 +101,7 @@ describe('purchase-price workbench', () => {
   });
   it('discards unsaved input on cancel and never creates a draft or a write', async () => {
     const fetcher = setup(); render(<ManualCosts {...props} />); await editCost('88.0000'); closeRowEditor();
-    const row = screen.getByText('TEST 商品').closest('tr')!; expect(readRowCost(row)).toBe('0.0000');
+    const row = screen.getByText('TEST 商品').closest<HTMLElement>('[role="row"]')!; expect(readRowCost(row)).toBe('0.0000');
     expect(screen.queryByLabelText('保留草稿')).toBeNull(); expect(screen.getByLabelText('采购价 Excel 文件')).toBeEnabled();
     expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
   });

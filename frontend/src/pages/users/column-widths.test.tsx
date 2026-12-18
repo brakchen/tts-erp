@@ -1,0 +1,46 @@
+import { render, screen, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
+import { RolesTable, SessionsTable, UsersTable } from './Tables';
+import type { Catalog, Session, User } from './contracts';
+
+stubVirtualTableSizes();
+
+const userRows: User[] = [{ id: '1', username: 'TEST_user', displayName: 'TEST 用户', status: 'active', roles: ['admin', 'readwrite'], lastLoginAt: '2026-12-18T02:00:00+00:00', activeSessions: 2 }];
+const catalog: Catalog = {
+  roles: [{ code: 'TEST_role', name: 'TEST 角色', description: 'TEST 描述', apiTier: 'readwrite', isBuiltin: false, permissions: ['page:users:read', 'page:users:write'], userCount: 1 }],
+  allPermissions: [{ code: 'page:users:read', label: '用户管理查看', group: 'TEST' }, { code: 'page:users:write', label: '用户管理写入', group: 'TEST' }],
+};
+const sessionRows: Session[] = [{ id: '1', createdAt: '2026-12-17T10:00:00+00:00', expiresAt: '2026-12-24T10:00:00+00:00', lastSeenAt: null, revokedAt: null, ip: '127.0.0.1', userAgent: 'TEST agent', active: true }];
+
+function width(grid: HTMLElement, name: string) {
+  const header = within(grid).getByRole('columnheader', { name });
+  const wrapper = header.closest<HTMLElement>('[role="presentation"]');
+  if (!wrapper) throw new Error('缺少列包装层: ' + name);
+  return Number.parseFloat(wrapper.style.width);
+}
+
+describe('用户页面表格列最小宽度', () => {
+  it('用户列表的用户名、显示名、角色、操作列不窄于内容所需宽度', () => {
+    render(<UsersTable rows={userRows} filtered={false} canManage blocked={false} onAction={() => {}} />);
+    const grid = screen.getByRole('grid', { name: '用户列表' });
+    expect(width(grid, '用户名')).toBeGreaterThanOrEqual(168);
+    expect(width(grid, '显示名')).toBeGreaterThanOrEqual(184);
+    expect(width(grid, '角色')).toBeGreaterThanOrEqual(168);
+    expect(width(grid, '操作')).toBeGreaterThanOrEqual(208);
+  });
+
+  it('角色列表的描述、权限点、操作列不窄于内容所需宽度', () => {
+    render(<RolesTable catalog={catalog} canManage blocked={false} onAction={() => {}} />);
+    const grid = screen.getByRole('grid', { name: '角色列表' });
+    expect(width(grid, '描述')).toBeGreaterThanOrEqual(192);
+    expect(width(grid, '权限点')).toBeGreaterThanOrEqual(256);
+    expect(width(grid, '操作')).toBeGreaterThanOrEqual(208);
+  });
+
+  it('用户会话的 User-Agent 列不窄于内容所需宽度', () => {
+    render(<SessionsTable rows={sessionRows} blocked={false} canManage onRevoke={() => {}} />);
+    const grid = screen.getByRole('grid', { name: '用户会话' });
+    expect(width(grid, 'User-Agent')).toBeGreaterThanOrEqual(224);
+  });
+});

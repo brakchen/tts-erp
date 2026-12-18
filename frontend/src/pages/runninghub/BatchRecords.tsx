@@ -1,5 +1,6 @@
 import { ReadToast } from '../../shared/read-toast';
 import OffsetPagination from '../../shared/OffsetPagination';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { useState } from 'react';
 import { Button, Chip, ProgressBar, Table } from '@heroui/react';
 import { canDispatchBatch, statuses, type Batch } from './contracts';
@@ -35,13 +36,11 @@ export default function BatchRecords({ batches, loading, error, canWrite, busy, 
       </div>
     </div>
     <ReadToast title="读取失败" error={error} />
-    <Table variant="secondary" className="erp-table erp-compact-table">
-      <Table.ScrollContainer className="erp-table-scroll" role="region" aria-label="批次记录表格滚动区域" tabIndex={0}>
-        <Table.Content aria-label="批次记录" className="erp-table-content min-w-[31rem]">
+    <VirtualizedTable variant="secondary" className="erp-table erp-compact-table" aria-label="批次记录" contentClassName="erp-table-content min-w-[33rem]" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '批次记录表格滚动区域', tabIndex: 0 }}>
           <Table.Header className="erp-table-head">
             <Table.Column className="erp-table-column" isRowHeader>批次</Table.Column>
             <Table.Column className="erp-table-column">状态</Table.Column>
-            <Table.Column className="erp-table-column">成片进度</Table.Column>
+            <Table.Column className="erp-table-column" minWidth={152}>成片进度</Table.Column>
             <Table.Column className="erp-table-column">操作</Table.Column>
           </Table.Header>
           <Table.Body className="erp-table-body" renderEmptyState={() => (
@@ -85,9 +84,7 @@ export default function BatchRecords({ batches, loading, error, canWrite, busy, 
               </Table.Row>;
             })}
           </Table.Body>
-        </Table.Content>
-      </Table.ScrollContainer>
-    </Table>
+    </VirtualizedTable>
     {(offset > 0 || batches.length === 30) &&
       <OffsetPagination label="批次分页" offset={offset} pageSize={30} hasNext={batches.length >= 30} disabled={loading} onPage={onPage} />}
   </section>;

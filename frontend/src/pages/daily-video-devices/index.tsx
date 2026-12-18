@@ -3,6 +3,7 @@ import { ReadToast } from '../../shared/read-toast';
 import { displayShopName } from '../../shared/shop-name';
 import DeviceControlDialog from '../../shared/device-control/DeviceControlDialog';
 import PageIntro from '../../shared/PageIntro';
+import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Checkbox, Chip, FieldError, Input, Label, ListBox, Modal, Select, Table, TextField } from '@heroui/react';
 import { ApiError, requestJson } from '../../shared/api/client';
@@ -341,8 +342,8 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
             onEdit={openEdit} onToggle={openToggle} onDelete={(row) => openDelete([row])} />)}
         </div>
         <div className="hidden md:block">
-          <Table variant="secondary" className="erp-table"><Table.ScrollContainer className="erp-table-scroll" tabIndex={0} role="region" aria-label="设备绑定表格"><Table.Content aria-label="设备绑定列表" className="erp-table-content"><Table.Header className="erp-table-head">
-        {['选择', '机号', '设备序列号', '店铺', '状态', '在线', '最近更新', '操作'].map((name) => <Table.Column className="erp-table-column" key={name} isRowHeader={name === '机号'}>{name === '选择'
+          <VirtualizedTable variant="secondary" className="erp-table" aria-label="设备绑定列表" contentClassName="erp-table-content min-w-[46rem]" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '设备绑定表格', tabIndex: 0 }}><Table.Header className="erp-table-head">
+        {['选择', '机号', '设备序列号', '店铺', '状态', '在线', '最近更新', '操作'].map((name) => <Table.Column className="erp-table-column" key={name} isRowHeader={name === '机号'} minWidth={name === '操作' ? 112 : undefined}>{name === '选择'
           ? <Checkbox slot={null} aria-label="选择全部设备绑定" isSelected={items.length > 0 && selectedRows.length === items.length}
               onChange={(checked) => setSelected(checked ? items.map((binding) => binding.deviceSerial) : [])}>
               <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
@@ -367,7 +368,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
           <Button variant={binding.enabled ? 'danger' : 'secondary'} size="sm" isDisabled={!canWrite || pending} onPress={() => openToggle(binding)}>{binding.enabled ? '停用解绑' : '重新启用'}</Button>
           <Button variant="danger" size="sm" isDisabled={!canWrite || pending} onPress={() => openDelete([binding])}>删除</Button>
         </div></Table.Cell>
-      </Table.Row>)}</Table.Body></Table.Content></Table.ScrollContainer></Table>
+      </Table.Row>)}</Table.Body></VirtualizedTable>
         </div>
       </>}
     </section>
