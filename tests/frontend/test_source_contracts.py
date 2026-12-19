@@ -78,6 +78,18 @@ def test_virtual_table_empty_block_follows_row_body_height() -> None:
     assert "min-height: 0" in body
 
 
+def test_virtual_table_header_cells_fill_header_box() -> None:
+    """Header cells stretch to the header box with min-height, never a fixed height."""
+    css = (
+        Path(__file__).resolve().parents[2] / "frontend/src/shared/tables.css"
+    ).read_text(encoding="utf-8")
+    rule = re.search(r"\[data-erp-virtual-table\] \[role=\"columnheader\"\] \{([^}]*)\}", css)
+    assert rule, "虚拟表格的表头单元格缺少撑满表头容器的规则"
+    body = rule.group(1)
+    assert "min-height: 100%" in body
+    assert "height: 100%" not in body
+
+
 def test_focus_manager_saves_independently_of_shop_filters() -> None:
     root = Path(__file__).resolve().parents[2] / "frontend/src/pages/spu-profitability"
     drawer = (root / "FocusManager.tsx").read_text(encoding="utf-8")
