@@ -107,4 +107,22 @@ describe('bi-cockpit 虚拟化表格列最小宽度', () => {
       expect(columnWidth(table, column), column).toBeGreaterThanOrEqual(minWidth);
     }
   });
+
+  // 店铺列单元格不能设最大宽度：列宽由虚拟化布局决定，单元格被 max-w 截断时
+  // 表头底色会比数据格宽出一截（390px 实测表头 171px、数据格 128px）。
+  it('未结清利润各表的店铺列单元格不设最大宽度', () => {
+    render(<ForecastTables snapshot={snapshot} />);
+    const cell = within(screen.getByRole('grid', { name: '整批结算复盘' }))
+      .getByRole('rowheader', { name: 'TEST_河内美妆店' });
+    expect(cell.className).toMatch(/truncate/);
+    expect(cell.className).not.toMatch(/max-w-/);
+  });
+
+  it('店铺经营对比的店铺列单元格不设最大宽度', () => {
+    render(<ComparisonTable data={comparison} shopPk={null} loading={false} failed={false} />);
+    const cell = within(screen.getByRole('grid', { name: '店铺各项指标的本期值' }))
+      .getByRole('rowheader', { name: 'TEST_越南胡志明市第一郡旗舰直播专营官方授权店' });
+    expect(cell.className).toMatch(/truncate/);
+    expect(cell.className).not.toMatch(/max-w-/);
+  });
 });
