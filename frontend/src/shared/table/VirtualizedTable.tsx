@@ -1,6 +1,6 @@
 import { Table } from '@heroui/react';
 import type { ComponentProps, CSSProperties, ReactNode } from 'react';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { TableLayout, Virtualizer } from 'react-aria-components';
 
 type TableRootProps = ComponentProps<typeof Table>;
@@ -59,10 +59,23 @@ export function VirtualizedTable({
     [maxHeight, style],
   );
   const { className: scrollClassName, ...scrollRest } = scrollContainerProps ?? {};
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // The grid can be much wider than what the user sees; the empty state needs the visible width
+  // to centre its text inside the scroll region instead of the middle of the whole grid.
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller || typeof ResizeObserver === 'undefined') return;
+    const publish = () => scroller.style.setProperty('--erp-scroll-width', `${scroller.clientWidth}px`);
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(scroller);
+    return () => { observer.disconnect(); scroller.style.removeProperty('--erp-scroll-width'); };
+  }, []);
 
   return (
     <Table variant={variant} className={className} data-erp-virtual-table="">
       <Table.ScrollContainer
+        ref={scrollRef}
         className={scrollClassName ?? 'erp-table-scroll'}
         role="region"
         aria-label={ariaLabel ? `${ariaLabel}横向滚动区域` : undefined}

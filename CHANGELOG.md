@@ -1,5 +1,11 @@
 # tts-erp CHANGELOG
 
+## 2026-12-19 — 虚拟化表格空态文字保持在可见区域内
+
+- 回归修复：空态统一为 `erp-table-empty` 居中后，宽表在窄视口下文字被居中到整张表的中部、超出可见区域（390 与 1024 下「无匹配用户」「没有符合条件的可见店铺。」看不到）。这是 PR #369 引入的。
+- `VirtualizedTable` 把横向滚动区的可见宽度写成 `--erp-scroll-width`（ResizeObserver 监听；`tables.css` 在 `.erp-table-scroll` 上声明默认值 `100%`，覆盖没有 ResizeObserver 的环境）；`tables.css` 让 `.erp-table-empty` 的宽度取该变量并 `max-width: 100%`，空态文字在可见区域内居中。
+- `VirtualizedTable.test.tsx` 新增用例，断言滚动区发布 `--erp-scroll-width`。
+
 ## 2026-12-19 — 虚拟化表格空态统一与每日视频设备区限高
 
 - 用户页与店铺清单进度的空态改为共享样式块 `<div className="erp-table-empty">…</div>`。原先直接返回字符串或 `<p>`，文字没有留白、贴着表头左对齐，与其他表的空态不一致。
