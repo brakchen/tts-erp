@@ -3,7 +3,7 @@
 ## 2026-12-19 — 表头与首行之间的空带消除
 
 - 现象：390px 视口下几乎所有宽表，以及财务「每日趋势数据」、驾驶舱「每日经营趋势数据」「每日 ROI 数据」（1440px 也有），表头与首行之间有一条空带（多数 16px，售后与驾驶舱对比表 26–28px）。
-- 根因：这些表里布局给出的表头容器高度取 `estimatedRowHeight`（64px），表头单元格按内容只有 48px（紧凑表头 36–38px）。
+- 根因（源码）：`react-stately@3.51.0` 的 `TableLayout.buildColumn` 用 `getEstimatedHeight(node, width, this.headingHeight ?? this.rowHeight, this.estimatedHeadingHeight ?? this.estimatedRowHeight)` 取表头单元格高度；`VirtualizedTable` 只传 `estimatedRowHeight`（`DEFAULT_ESTIMATED_ROW_HEIGHT = 64`），表头单元格没有已测量的布局节点时取 64px 并标记 `estimatedSize`（宽度变化后仍沿用估算值），`buildHeaderRow` 取各单元格最大值作为表头行高度。表头单元格 DOM 按内容只有 48px（紧凑表头 36–38px），容器比单元格高，之间就留出空带。实测观察（不是源码结论）：出现空带的是 390px 下比视口宽的表，以及财务、驾驶舱先隐藏后显示的等价数据表。
 - 修复：`tables.css` 增加 `[data-erp-virtual-table] [role="columnheader"] { min-height: 100%; }`，表头单元格至少撑满容器；用 `min-height` 不用 `height`，内容更高时仍能撑开。桌面端唯一变化是同一行表头单元格高度拉齐（广告日明细 48/61 → 61，驾驶舱对比表 32/36 → 36）。
 - 新增源契约测试 `tests/frontend/test_source_contracts.py::test_virtual_table_header_cells_fill_header_box`。
 - 验证：生产页面注入该规则实测，390 全部表格空带归零、无单元格溢出；1440 仅上述等高变化。
@@ -11,7 +11,7 @@
 ## 2026-12-19 — 窄屏宽表空态块不再被行体裁掉
 
 - 现象：390px 视口下，凭证元数据、店铺清单进度、拦截记录三张比视口宽的空表，空态块整体下移 16px，底边被裁掉 16px，文字偏离垂直居中（上方 67px / 下方 36px，正常为 51 / 52）。
-- 根因：这些表有列被虚拟化卸载，react-aria 布局把表头容器算成 64px（表头单元格实际 48px），行体只剩 168-64=104px，而 `.erp-table-empty` 固定 `min-height: 120px`。
+- 根因（源码）：与上一条同源——表头容器按 64px 布局（表头单元格实际 48px），空表网格 `min-height: 168px` 里行体只剩 104px，而 `.erp-table-empty` 固定 `min-height: 120px`，底边被行体裁掉 16px。实测观察（不是源码结论）：受影响的凭证元数据、店铺清单进度、拦截记录三张表在 390px 下都比视口宽、有列被虚拟化卸载。
 - 修复：`tables.css` 增加 `[data-erp-virtual-table] .erp-table-empty { height: 100%; min-height: 0; }`，空态块在虚拟表格内跟随行体高度；表格外单独使用的 `erp-table-empty`（1688 无记录提示、设备绑定窄屏卡片）仍保留 120px 最小高度。768 / 1024 / 1440 与窄表的空态尺寸不变。
 - 新增源契约测试 `tests/frontend/test_source_contracts.py::test_virtual_table_empty_block_follows_row_body_height`。
 - 验证：生产页面注入该规则实测，390 三处裁剪消失、其余宽度数值不变；PR CI 与部署后复检另见交付说明。
