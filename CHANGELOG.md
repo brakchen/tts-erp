@@ -1,5 +1,12 @@
 # tts-erp CHANGELOG
 
+## 2026-12-19 — SPU 管理表格固定列贴左、压在数据之上并补齐勾选列
+
+- 现象：SPU 管理「商品经营明细」横向右滑后，商品列停在表格左边缘往右 75px 的原位不动，数据列从它下面滚过去并盖住商品 ID、标题、店铺名；表头「商品」块压住相邻表头；勾选列滚出可视区后被虚拟化器卸载，左侧留白。
+- 根因（源码）：虚拟化器给每个单元格包一层等宽的绝对定位外壳，单元格自身的 `position: sticky` 不生效；原实现给单元格加 `transform: translateX(滚动距离)`，位置钉在原位而不是表格左边缘；数据单元格外壳同样是 `z-index: 1` 且 DOM 靠后，于是盖住固定列；勾选列不是 sticky 列，滚出可视区即被卸载（`TableLayout.buildCollection` 只把 `isStickyColumn` 或行表头列加入常驻集合）。
+- 修复：`ProfitabilityTable.tsx` 增加 `PinnedColumnsLayout extends TableLayout`，`isStickyColumn` 对勾选列与商品列返回 true（常驻 + 外壳 `z-index: 2`）；`profitability.css` 把这些外壳改回绝对定位并按 `--spu-scroll-x` 平移、单元格撑满外壳；勾选列补 `minWidth={44}` 去掉 31px 空隙；删除无效的单元格 `position: sticky`。
+- 验证：部署后 1440 / 390 右滑到 50% 与 100% 实测，另有交付说明。
+
 ## 2026-12-19 — 表头与首行之间的空带消除
 
 - 现象：390px 视口下几乎所有宽表，以及财务「每日趋势数据」、驾驶舱「每日经营趋势数据」「每日 ROI 数据」（1440px 也有），表头与首行之间有一条空带（多数 16px，售后与驾驶舱对比表 26–28px）。

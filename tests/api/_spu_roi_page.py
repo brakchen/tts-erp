@@ -182,7 +182,7 @@ def test_spu_roi_page_uses_bootstrap_responsive_layout(api_client, readonly_key)
     assert "erp-page" in page and "erp-panel" in page
     assert "flex flex-wrap" in page and "@media (max-width: 767px)" in css
     assert "minmax(0, 1fr)" in css
-    assert "erp-profit-frozen" in table and "position: sticky" in css
+    assert "erp-profit-frozen" in table and "PinnedColumnsLayout" in table and "isStickyColumn" in table
     assert "bootstrap.min" not in body and "row-cols-" not in page
     assert "prices ? [...metrics, ...priceColumns] : metrics" in table and "visible.map" in table
 
@@ -206,12 +206,13 @@ def test_spu_roi_hidden_state_overrides_bootstrap_display_utilities(api_client, 
 def test_spu_roi_mobile_sticky_product_cells_use_opaque_backgrounds():
     css = _react_profitability_source("profitability.css")
     table = _react_profitability_source("ProfitabilityTable.tsx")
-    for selector in (".erp-profit-grid .erp-table-cell.erp-profit-frozen",):
+    for selector in (".erp-profit-grid .erp-table-cell.erp-profit-pick", ".erp-profit-grid .erp-table-cell.erp-profit-frozen"):
         match = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", css)
         assert match is not None, selector
         assert "background: var(--surface)" in match[1]
         assert "transparent" not in match[1] and "rgba(" not in match[1]
-    assert "erp-profit-frozen" in table and "--product-width: clamp(" in css
+    assert "erp-profit-frozen" in table and "PinnedColumnsLayout" in table
+    assert "width: 100%" in css and "height: 100%" in css
     assert ".erp-profit-title" in css and "overflow-wrap: anywhere" in css
 
 
@@ -600,8 +601,8 @@ def test_spu_roi_heroui_fills_container_width():
     table = _react_profitability_source("ProfitabilityTable.tsx")
     css = _react_profitability_source("profitability.css")
     assert "<Table.ScrollContainer" in table and "erp-table-content w-full" in table
-    assert "position: sticky" in css and "left: var(--pick-width)" in css
-    assert "min-width: var(--product-width)" in css and "overflow: auto" in css
+    assert ":has(> .erp-profit-frozen)" in css and "translateX(var(--spu-scroll-x" in css
+    assert "layout={PinnedColumnsLayout}" in table and "overflow: auto" in css
 
 
 def test_spu_roi_table_wrap_content_insets_match_toolbar():

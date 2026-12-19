@@ -6,6 +6,17 @@ import { displayForecastQuality } from '../../shared/forecast-quality';
 import { optionalRecord, text, type ProfitRow, type RecordValue } from './contracts';
 import { displayPercent, displayValue, HintValue, modelProfitHint, modelProfitLabel, priceValue } from './Summary';
 
+// 勾选列与商品列必须常驻并压在数据列之上：布局把 isSticky 的列加入常驻集合（横向滚动不卸载）并给外壳 z-index 2。
+// 渲染器会把这些外壳渲染成 position: sticky，而行组外壳是 overflow: hidden，sticky 不生效，
+// profitability.css 把外壳改回绝对定位并按 --spu-scroll-x 平移，钉在表格左边缘。
+class PinnedColumnsLayout extends TableLayout<unknown> {
+  // 参数类型与基类 GridNode<unknown> 兼容：colIndex 在库里是 number | null | undefined。
+  protected isStickyColumn(node: { key?: unknown; colIndex?: number | null; index?: number | null }): boolean {
+    const index = node.colIndex ?? node.index;
+    return node.key === 'pick' || node.key === 'spu_id' || index === 0 || index === 1;
+  }
+}
+
 export const columns = [
   ['广告消耗', 'spend'], ['广告实际ROI', 'ad_system_actual_roi'], ['广告保本ROI', 'ad_system_breakeven_roi'], ['总单量', 'total_orders'], ['当前净利润', 'current_net_profit'], ['净利润', 'net_profit'], ['退款率%', 'refund_rate'], ['有效单量', 'effective_order_count'], ['单量有效率%', 'effective_order_rate'], ['全损率%', 'strict_full_loss_rate'], ['取消率%', 'cancel_rate'], ['有效销售', 'effective_sales'],
 ] as const;
@@ -183,14 +194,14 @@ export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, 
   const stableZoom = useMemo(() => (url: string) => latest.current.onZoom(url), []);
   return useMemo(() => <Table variant="secondary" className="erp-table">
     <Table.ScrollContainer ref={host} id="rows" className="erp-table-scroll erp-profit-grid" role="region" aria-label="商品明细表格滚动区域" tabIndex={0}>
-      <Virtualizer layout={TableLayout} layoutOptions={{ rowHeight: productWidth < 280 ? 134 : 112, headingHeight: 64 }}>
+      <Virtualizer layout={PinnedColumnsLayout} layoutOptions={{ rowHeight: productWidth < 280 ? 134 : 112, headingHeight: 64 }}>
       <Table.Content aria-label="SPU 盈利明细表" className="erp-table-content w-full"
         style={{ maxHeight: 'min(72vh, 880px)', overflow: 'auto', scrollPaddingTop: 64 }}
         onScroll={event => event.currentTarget.style.setProperty('--spu-scroll-x', `${event.currentTarget.scrollLeft}px`)}
         sortDescriptor={{ column: sort, direction: order === 'asc' ? 'ascending' : 'descending' }}
         onSortChange={({ column, direction }) => latest.current.onSort(String(column), direction === 'ascending' ? 'asc' : 'desc')}>
         <Table.Header className="erp-table-head">
-          <Table.Column id="pick" width={44} className="erp-table-column erp-profit-pick">
+          <Table.Column id="pick" width={44} minWidth={44} className="erp-table-column erp-profit-pick">
             <SelectionHeader ids={ids} store={selection} onChange={next => ids.forEach(id => { if (selection.has(id) !== next) updateSelection(id, next); })} />
           </Table.Column>
           <Table.Column id="spu_id" width={productWidth} isRowHeader className="erp-table-column erp-profit-frozen">商品</Table.Column>
