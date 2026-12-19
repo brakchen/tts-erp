@@ -19,7 +19,7 @@ export function UsersTable({ rows, filtered, canManage, blocked, onAction }: {
           <Table.Column className="erp-table-column" minWidth={100}>活跃会话数</Table.Column>
           <Table.Column className="erp-table-column" minWidth={440}>操作</Table.Column>
         </Table.Header>
-        <Table.Body className="erp-table-body" renderEmptyState={() => filtered ? '无匹配用户' : '暂无用户'}>
+        <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{filtered ? '无匹配用户' : '暂无用户'}</div>}>
           {rows.map((user) => {
             const actions: [UserAction, string][] = [
               ['displayName', '编辑显示名'], ['roles', '分配角色'],
