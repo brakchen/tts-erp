@@ -151,7 +151,7 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
         if slug == "bi-cockpit":
             check_lines(path, i)
         else:
-            check_table(target, slug, out)
+            check_table(target, slug, out, reference)
             if slug == "spu-roi" and target.evaluate(
                 "el=>el.matches('.erp-table-scroll')"
             ):
@@ -263,7 +263,7 @@ def scroll_to_end(target, holder) -> None:
     )
 
 
-def check_table(target, slug: str, out: Path):
+def check_table(target, slug: str, out: Path, reference: bool = False):
     spu_page = slug == "spu-roi"
     spu = spu_page and target.evaluate("el=>el.matches('.tabulator')")
     virtual = target.locator(".erp-table-content[style*='max-height']").count() > 0
@@ -284,7 +284,7 @@ def check_table(target, slug: str, out: Path):
                     "product moved on scroll"
                 )
         result = target.evaluate(
-            """(table,[spu,virtual,end,spuPage])=>{
+            """(table,[spu,virtual,end,spuPage,reference])=>{
             const rects=s=>Array.from(table.querySelectorAll(s),el=>el.getBoundingClientRect()).filter(r=>r.width>0);
             const heads=rects(spu?'.tabulator-col[tabulator-field]':virtual?'[role=columnheader]':'thead th');
             const cells=rects(spu?'.tabulator-row:first-child .tabulator-cell':virtual?'[role=row][aria-rowindex="2"] :is([role=gridcell],[role=rowheader])':'tbody tr:first-child > *');
@@ -293,7 +293,7 @@ def check_table(target, slug: str, out: Path):
                 const headElements=Array.from(table.querySelectorAll('[role=columnheader]')).filter(el=>el.getBoundingClientRect().width>0);
                 const cellElements=Array.from(table.querySelectorAll('[role=row][aria-rowindex="2"] :is([role=gridcell],[role=rowheader])')).filter(el=>el.getBoundingClientRect().width>0);
                 const positional=headElements.length===cellElements.length;
-                if(spuPage && !end){
+                if(spuPage && !reference && !end){
                     const productHead=byField.get('spu_id');
                     const metricHead=byField.get('spend');
                     if(productHead && metricHead && (Math.abs(productHead.right-metricHead.left)>2 || Math.abs(productHead.bottom-metricHead.bottom)>2)){
@@ -311,7 +311,7 @@ def check_table(target, slug: str, out: Path):
                 if(!last) return ['missing virtual cells'];
                 if(end && last.right>table.getBoundingClientRect().right+2) return ['unreachable last column',last.right];
                 const grid=table.querySelector('.erp-table-content');
-                if(spuPage && !end && grid && grid.scrollWidth<=grid.clientWidth+2){
+                if(spuPage && !reference && !end && grid && grid.scrollWidth<=grid.clientWidth+2){
                     const visibleRight=grid.getBoundingClientRect().left+grid.clientWidth;
                     const lastHead=headElements.at(-1);
                     if(lastHead && Math.abs(lastHead.right-visibleRight)>2) return ['trailing header space',lastHead.right,visibleRight];
@@ -328,7 +328,7 @@ def check_table(target, slug: str, out: Path):
             if(end && last.right>table.getBoundingClientRect().right+2) return ['unreachable last column',last.right];
             return null;
         }""",
-            [spu, virtual, end, spu_page],
+            [spu, virtual, end, spu_page, reference],
         )
         assert result is None, f"table geometry: {result}"
 
