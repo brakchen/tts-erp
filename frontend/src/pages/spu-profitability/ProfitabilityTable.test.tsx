@@ -48,21 +48,35 @@ it('copies exact IDs and zooms without selecting the row', async () => {
   expect(props.onSelect).not.toHaveBeenCalled();
 });
 
-it('preserves V15 coverage, loss styling, remote sort and focused header', async () => {
+it('shows V15 coverage on hover only for incomplete rows, preserving loss styling and remote sort', async () => {
+  const user = userEvent.setup();
   const forecast_quality = { total_count: 4, covered_count: 1, estimated_count: 1, missing_count: 2, coverage_rate: '0.2500' };
   const rows = [{ ...base, net_profit: '-3.40', profit_status: 'loss', forecast_quality }];
   const view = render(<ProfitabilityTable {...props} rows={rows} modelProfit />);
   const label = screen.getByText('预测净利润 · V15');
   expect(label.closest('[aria-description]')).toHaveAttribute('aria-description', expect.stringContaining('按订单创建日'));
   expect(sortLabel('net_profit', true)).toBe(label.textContent);
-  const partial = screen.getByText('-3.40');
+  const partial = screen.getByRole('button', { name: '查看预测净利润口径，-3.40' });
   expect(partial).toHaveClass('text-danger');
-  expect(partial.parentElement).toHaveTextContent(/3.40.*覆盖 25.00%.*补估 1 单.*部分汇总 · 2 单未计入/);
-  await userEvent.click(partial);
+  expect(screen.queryByText(/覆盖 25\.00%|补估 1 单|部分汇总/)).toBeNull();
+  await user.hover(partial);
+  const tip = await screen.findByRole('tooltip');
+  expect(tip).toHaveTextContent('覆盖 25.00%（1/4 单，含取消）');
+  expect(tip).toHaveTextContent('补估 1 单');
+  expect(tip).toHaveTextContent('部分汇总 · 2 单未计入');
+  await user.unhover(partial);
+  await user.click(partial);
   expect(await screen.findByRole('dialog', { name: '预测净利润口径' })).toHaveTextContent(/1\/4 单，含取消/);
-  await userEvent.keyboard('{Escape}');
-  await userEvent.click(label);
+  await user.keyboard('{Escape}');
+  await user.click(label);
   expect(props.onSort).toHaveBeenCalledWith('net_profit', 'desc');
+
+  const completeQuality = { total_count: 4, covered_count: 4, estimated_count: 1, missing_count: 0, coverage_rate: '1' };
+  view.rerender(<ProfitabilityTable {...props} rows={[{ ...base, net_profit: '0.00', forecast_quality: completeQuality }]} modelProfit />);
+  expect(screen.getByText('0.00')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /查看预测净利润口径/ })).toBeNull();
+  expect(screen.queryByText(/覆盖|补估/)).toBeNull();
+
   view.rerender(<ProfitabilityTable {...props} rows={[{...base, net_profit:'0.00'}]} />);
   expect(screen.getByText('0.00')).toBeVisible();
   expect(screen.getByText(sortLabel('net_profit'))).toHaveTextContent('净利润');

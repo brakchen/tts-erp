@@ -70,13 +70,13 @@ function Metric({ row, field, modelProfit }: { row: ProfitRow; field: string; mo
   const value = row[field];
   const estimated = field === 'ad_system_breakeven_roi' && row.ad_system_breakeven_roi_status === 'estimated_known_costs' && value != null;
   const percent = ['refund_rate', 'effective_order_rate', 'cancel_rate', 'strict_full_loss_rate'].includes(field);
-  const quality = modelProfit && field === 'net_profit' ? displayForecastQuality(row.forecast_quality) : undefined;
+  const quality = modelProfit && field === 'net_profit' && row.forecast_quality?.missing_count
+    ? displayForecastQuality(row.forecast_quality) : undefined;
   const displayed = `${estimated ? '≈' : ''}${percent ? displayPercent(value) : displayValue(value)}`;
   const danger = (field === 'net_profit' && row.profit_status === 'loss') || (field === 'current_net_profit' && String(value).startsWith('-'));
   return <span className={danger ? 'text-danger' : undefined}>
-    {quality ? <HintValue label="预测净利润" summary={quality.detail} className={danger ? 'text-danger' : undefined}>{displayed}</HintValue> : displayed}
-    {quality && [quality.coverage, quality.estimated, quality.missing].map(line => line &&
-      <small key={line} className={'block whitespace-normal text-xs ' + (line === quality.missing ? 'font-semibold text-danger' : 'text-muted')}>{line}</small>)}
+    {quality ? <HintValue label="预测净利润" summary={quality.detail} context={[quality.estimated, quality.missing].filter(Boolean).join('\n')}
+      className={danger ? 'text-danger' : undefined}>{displayed}</HintValue> : displayed}
   </span>;
 }
 
