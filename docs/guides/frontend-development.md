@@ -75,6 +75,8 @@
   虚拟化网格设 `min-height: 168px`，空态直接用 `renderEmptyState` 即可，页面不需要自己补高度。
   空态内容必须包在 `<div className="erp-table-empty">` 里；直接返回字符串或 `<p>` 会没有留白并贴着表头
   左对齐（`tests/frontend/test_source_contracts.py` 有源契约测试约束）。
+  空态文字要在可见区域内居中：`VirtualizedTable` 把滚动区可见宽度发布为 `--erp-scroll-width`，
+  `erp-table-empty` 用它作宽度；不要按整张表（可能比可见区域宽得多）的宽度居中，否则窄屏下文字会落到可见区域之外。
 - **测试**：React Aria 在测试环境会检测 `HTMLElement.prototype` 上的
   `clientWidth/clientHeight/scrollWidth/scrollHeight` 是否被 mock；未 mock 时按 Infinity 渲染全部行，
   虚拟化断言会失效。尺寸桩是按需安装的 `frontend/src/test/virtual-table-size-stub.ts`，由需要断言

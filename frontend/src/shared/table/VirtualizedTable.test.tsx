@@ -81,6 +81,20 @@ describe('VirtualizedTable', () => {
     expect(container.querySelector('.erp-table-content')).not.toBeNull();
   });
 
+  it('把横向滚动区的可见宽度发布给空态', () => {
+    const observeMock = vi.fn();
+    const disconnectMock = vi.fn();
+    vi.stubGlobal('ResizeObserver', class { observe = observeMock; disconnect = disconnectMock; });
+    try {
+      const { container } = renderTable([]);
+      const scroller = container.querySelector('.erp-table-scroll') as HTMLElement;
+      expect(scroller.style.getPropertyValue('--erp-scroll-width')).toBe('1200px');
+      expect(observeMock).toHaveBeenCalledWith(scroller);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('默认提供可滚动的高度上限', () => {
     renderTable(makeRows(2));
 
