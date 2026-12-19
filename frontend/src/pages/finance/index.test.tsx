@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import Finance from './index';
@@ -65,6 +66,22 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('groups finance metadata into a hoverable explanation instead of inline clutter', async () => {
+  render(<Finance {...({ bootstrap: { rootPath: '' } } as PageProps)} />);
+  expect(screen.queryByRole('navigation', { name: '当前财务范围' })).toBeNull();
+  expect(screen.queryByText('汇率与币种')).toBeNull();
+  const user = userEvent.setup();
+  await user.hover(document.body);
+  await user.hover(screen.getByRole('button', { name: '数据说明' }));
+  const tooltip = await screen.findByRole('tooltip');
+  expect(tooltip).toHaveTextContent('汇率与币种');
+  expect(tooltip).toHaveTextContent('人民币 CNY');
+  expect(tooltip).toHaveTextContent('查询范围');
+  expect(tooltip).toHaveTextContent('当前范围：全部数据');
+  expect(tooltip).toHaveTextContent('数据覆盖');
+  expect(tooltip).toHaveTextContent('数据截点');
+});
+
 it('preserves the active tab and avoids redundant navigation for empty and pending results', () => {
   const props = { bootstrap: { rootPath: '' } } as PageProps;
   render(<Finance {...props} />);
@@ -77,6 +94,7 @@ it('preserves the active tab and avoids redundant navigation for empty and pendi
   click('账单');
   expect(screen.getByDisplayValue('TEST_1')).toBeTruthy();
   expect(screen.getByText(/第 2 页/)).toBeTruthy();
+  click('数据说明');
   click('查看待核验');
   expect(screen.queryByText('查看待核验')).toBeNull();
   expect(screen.queryByText('下一页')).toBeNull();
@@ -231,10 +249,15 @@ it('enters a payout scope, preserves it across views, and exits with reset pagin
   render(<Finance {...({ bootstrap: { rootPath: '' } } as PageProps)} />);
   const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
   const last = (tab: string) => reads.mock.calls.map(([call]) => call).filter((call) => call.tab === tab).at(-1);
+  const expectScope = (text: string) => {
+    click('数据说明');
+    expect(screen.getByRole('dialog')).toHaveTextContent(text);
+    click('关闭数据说明');
+  };
   click('打款');
   click('2 张账单');
   expect(last('statements')?.query).toMatchObject({ payout_id: 'TEST_PAY_A', shop_pk: '1', currency: 'VND' });
-  expect(screen.getByRole('navigation', { name: '当前财务范围' }).textContent).toContain('打款 TEST_PAY_A');
+  expectScope('打款 TEST_PAY_A');
   expect(screen.getByLabelText('店铺')).toBeDisabled();
   click('交易流水');
   expect(last('transactions')?.query).toMatchObject({ payout_id: 'TEST_PAY_A' });
@@ -246,7 +269,7 @@ it('enters a payout scope, preserves it across views, and exits with reset pagin
   click('查看全部');
   expect(last('statements')?.query).toMatchObject({ cursor: '' });
   expect(last('statements')?.query.payout_id).toBeUndefined();
-  expect(screen.getByRole('navigation', { name: '当前财务范围' }).textContent).toContain('全部数据');
+  expectScope('全部数据');
 });
 
 it('uses canonical statement scope for detail views and component drilldown', () => {
@@ -254,6 +277,11 @@ it('uses canonical statement scope for detail views and component drilldown', ()
   render(<Finance {...({ bootstrap: { rootPath: '' } } as PageProps)} />);
   const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
   const last = (tab: string) => reads.mock.calls.map(([call]) => call).filter((call) => call.tab === tab).at(-1);
+  const expectScope = (text: string) => {
+    click('数据说明');
+    expect(screen.getByRole('dialog')).toHaveTextContent(text);
+    click('关闭数据说明');
+  };
   click('打款');
   click('TEST_PAY_A');
   click('查看全部关联账单');
@@ -261,8 +289,8 @@ it('uses canonical statement scope for detail views and component drilldown', ()
   click('查看费用分析');
   expect(last('components')?.query).toMatchObject({ statement_id: 'TEST_BILL_A', shop_pk: '1' });
   expect(last('components')?.query.payout_id).toBeUndefined();
-  expect(screen.getByRole('navigation', { name: '当前财务范围' }).textContent).toContain('打款 TEST_PAY_A');
-  expect(screen.getByRole('navigation', { name: '当前财务范围' }).textContent).toContain('账单 TEST_BILL_A');
+  expectScope('打款 TEST_PAY_A');
+  expectScope('账单 TEST_BILL_A');
   click('订单结算');
   expect(last('orders')?.query).toMatchObject({ statement_id: 'TEST_BILL_A' });
   click('费用分析');
@@ -282,7 +310,8 @@ it('restores the previous unscoped screen with browser history', () => {
   fireEvent.popState(window, new PopStateEvent('popstate', { state: { financePast: 0 } }));
   const payouts = reads.mock.calls.map(([call]) => call).filter((call) => call.tab === 'payouts');
   expect(payouts.at(-1)?.query.payout_id).toBeUndefined();
-  expect(screen.getByRole('navigation', { name: '当前财务范围' }).textContent).toContain('全部数据');
+  click('数据说明');
+  expect(screen.getByRole('dialog')).toHaveTextContent('全部数据');
 });
 
 it('disables statement detail navigation while statement details are unverified', () => {

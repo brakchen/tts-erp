@@ -109,15 +109,15 @@ it('renders a read-only table without selection, deltas or extra requests', asyn
   // 纯展示：表头和单元格都不是按钮，也不渲染较上期差额。
   expect(within(table).queryAllByRole('button')).toHaveLength(0);
   expect(table.querySelectorAll('small')).toHaveLength(0);
-  expect(within(table).getAllByRole('columnheader')).toHaveLength(10);
+  const headers = within(table).getAllByRole('columnheader');
+  expect(headers).toHaveLength(10);
+  for (const header of headers) expect(header).toHaveClass('text-center');
   expect(screen.queryByText(/TEST 范围|金额单位/)).not.toBeInTheDocument();
   // 负值标红，缺值显示 —。
   const allRow = within(table).getByRole('row', { name: /全部店铺/ });
   expect(within(allRow).getByText('-5')).toHaveClass('text-danger');
   expect(within(table).getByRole('columnheader', { name: '预测净利' })).toBeVisible();
-  const definitions = screen.getByText('查看指标口径').closest('details')!;
-  expect(definitions).toHaveTextContent(/订单创建日.*已结算实际利润.*未结算订单的 V15 盘中预测.*昨日 V15 客观预测.*广告费/);
-  expect(definitions).toHaveTextContent(/采购成本 \+ 取消全损货本 \+ 广告成本/);
+  expect(screen.queryByText('查看指标口径')).toBeNull();
   expect(within(allRow).getAllByRole('gridcell').at(-1)).toHaveTextContent('—');
   const modelShop = within(table).getByRole('row', { name: /5店-TEST/ });
   expect(within(modelShop).getAllByRole('gridcell').at(-1)).toHaveTextContent('127.25');

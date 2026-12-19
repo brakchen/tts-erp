@@ -18,7 +18,7 @@ export default function CockpitRoiTrend({ rows }: { rows: CockpitSeriesPoint[] }
     return <p className="text-sm text-muted">当前范围暂无每日数据</p>;
   }
   return <>
-    <div className="min-w-0 w-full" role="img" aria-label={`四个 ROI 每日趋势，共 ${rows.length} 天；滚轮或拖动滑块可缩放日期与 ROI 范围`} aria-details={tableId}>
+    <div className="min-w-0 w-full" role="img" aria-label={`ROI 趋势，共 ${rows.length} 天；滚轮或拖动滑块可缩放日期与 ROI 范围`} aria-details={tableId}>
       <ReactEChartsCore echarts={echarts} option={option} opts={{ renderer: 'canvas' }} style={{ height: 300, width: '100%' }} />
     </div>
     <SeriesDataTable id={tableId} kind="roi" rows={rows} />
