@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,18 @@ def test_virtual_table_empty_states_use_shared_class() -> None:
             if "erp-table-empty" not in head:
                 offenders.append(f"{path.relative_to(pages)}: {head[:80]!r}")
     assert not offenders, offenders
+
+
+def test_virtual_table_empty_block_follows_row_body_height() -> None:
+    """The empty block inside a virtual table follows the row body height, not a fixed min-height."""
+    css = (
+        Path(__file__).resolve().parents[2] / "frontend/src/shared/tables.css"
+    ).read_text(encoding="utf-8")
+    scoped = re.search(r"\[data-erp-virtual-table\] \.erp-table-empty \{([^}]*)\}", css)
+    assert scoped, "虚拟表格内的空态块缺少跟随行体高度的规则"
+    body = scoped.group(1)
+    assert "height: 100%" in body
+    assert "min-height: 0" in body
 
 
 def test_focus_manager_saves_independently_of_shop_filters() -> None:

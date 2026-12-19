@@ -1,5 +1,13 @@
 # tts-erp CHANGELOG
 
+## 2026-12-19 — 窄屏宽表空态块不再被行体裁掉
+
+- 现象：390px 视口下，凭证元数据、店铺清单进度、拦截记录三张比视口宽的空表，空态块整体下移 16px，底边被裁掉 16px，文字偏离垂直居中（上方 67px / 下方 36px，正常为 51 / 52）。
+- 根因：这些表有列被虚拟化卸载，react-aria 布局把表头容器算成 64px（表头单元格实际 48px），行体只剩 168-64=104px，而 `.erp-table-empty` 固定 `min-height: 120px`。
+- 修复：`tables.css` 增加 `[data-erp-virtual-table] .erp-table-empty { height: 100%; min-height: 0; }`，空态块在虚拟表格内跟随行体高度；表格外单独使用的 `erp-table-empty`（1688 无记录提示、设备绑定窄屏卡片）仍保留 120px 最小高度。768 / 1024 / 1440 与窄表的空态尺寸不变。
+- 新增源契约测试 `tests/frontend/test_source_contracts.py::test_virtual_table_empty_block_follows_row_body_height`。
+- 验证：生产页面注入该规则实测，390 三处裁剪消失、其余宽度数值不变；PR CI 与部署后复检另见交付说明。
+
 ## 2026-12-19 — 虚拟化表格空态文字保持在可见区域内
 
 - 回归修复：空态统一为 `erp-table-empty` 居中后，宽表在窄视口下文字被居中到整张表的中部、超出可见区域（390 与 1024 下「无匹配用户」「没有符合条件的可见店铺。」看不到）。这是 PR #369 引入的。
