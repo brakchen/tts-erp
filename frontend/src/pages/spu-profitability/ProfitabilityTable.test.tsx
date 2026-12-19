@@ -26,15 +26,14 @@ it('formats server rates, ROI estimates and status flags', async () => {
   expect(screen.getByText('≈1.50')).toBeVisible();
 });
 
-it('targets the row shop for a cross-shop star and shows a non-interactive star for readers', async () => {
-  const toggle = vi.fn();
+it('omits product titles and focus markers from detail rows', () => {
   const rows = [{ ...base, shopPk: '8', shop_name: 'TEST_shop', isFocused: true }];
-  const view = render(<ProfitabilityTable {...props} rows={rows} showShops toggle={toggle} />);
-  await userEvent.click(screen.getByRole('button', { name: '取消关注 TEST 商品' }));
-  expect(toggle).toHaveBeenCalledWith('TEST_SPU', true, '8');
-  view.rerender(<ProfitabilityTable {...props} rows={rows} showShops />);
-  expect(screen.getByRole('img', {name: '已关注'})).toBeVisible();
-  expect(screen.queryByRole('button', {name: /取消关注/})).toBeNull();
+  render(<ProfitabilityTable {...props} rows={rows} showShops />);
+  expect(screen.queryByText('TEST 商品')).toBeNull();
+  expect(screen.queryByRole('button', { name: /关注/ })).toBeNull();
+  expect(screen.queryByRole('img', { name: '已关注' })).toBeNull();
+  expect(screen.getByText('TEST_SPU')).toBeVisible();
+  expect(screen.getByText('TEST_shop')).toBeVisible();
 });
 
 it('copies exact IDs and zooms without selecting the row', async () => {
@@ -42,16 +41,6 @@ it('copies exact IDs and zooms without selecting the row', async () => {
   const url = '/TEST_image';
   render(<ProfitabilityTable {...props} showShops rows={[{ ...base, shop_name: 'TEST_shop', main_image_url: url }]} />);
   expect(screen.getByText('TEST_shop')).toBeVisible();
-  const title = screen.getByRole('button', { name: '查看商品标题口径，TEST 商品' });
-  expect(title).toBeVisible();
-  title.focus();
-  await user.keyboard('{Enter}');
-  expect(await screen.findByRole('dialog', { name: '商品标题口径' })).toHaveTextContent('TEST 商品');
-  await user.keyboard('{Escape}');
-  title.focus();
-  await user.keyboard(' ');
-  expect(await screen.findByRole('dialog', { name: '商品标题口径' })).toBeVisible();
-  await user.keyboard('{Escape}');
   await user.click(screen.getByLabelText('复制商品 ID TEST_SPU'));
   expect(await navigator.clipboard.readText()).toBe('TEST_SPU');
   await user.click(screen.getByLabelText('放大图片 TEST_SPU'));

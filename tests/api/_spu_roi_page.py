@@ -213,7 +213,8 @@ def test_spu_roi_mobile_sticky_product_cells_use_opaque_backgrounds():
         assert "transparent" not in match[1] and "rgba(" not in match[1]
     assert "erp-profit-frozen" in table and "PinnedColumnsLayout" in table
     assert "width: 100%" in css and "height: 100%" in css
-    assert ".erp-profit-title" in css and "overflow-wrap: anywhere" in css
+    assert ".erp-profit-title" not in css and ".erp-product-media" not in css
+    assert "overflow-wrap: anywhere" in css
 
 
 def test_spu_roi_dashboard_metrics_are_never_truncated():
