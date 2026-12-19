@@ -205,8 +205,8 @@ export function ProfitabilityTable({ toggle, saving, denied, rows, sort, order, 
             <SelectionHeader ids={ids} store={selection} onChange={next => ids.forEach(id => { if (selection.has(id) !== next) updateSelection(id, next); })} />
           </Table.Column>
           <Table.Column id="spu_id" width={productWidth} isRowHeader className="erp-table-column erp-profit-frozen">商品</Table.Column>
-          {visible.map(({ field, title, sortKey }) =>
-            <Table.Column key={field} id={sortKey} width={modelProfit && field === 'net_profit' ? 152 : 96} data-field={field} allowsSorting className="erp-table-column">
+          {visible.map(({ field, title, sortKey }, index) =>
+            <Table.Column key={field} id={sortKey} width={index === visible.length - 1 ? '1fr' : modelProfit && field === 'net_profit' ? 152 : 96} minWidth={modelProfit && field === 'net_profit' ? 152 : 96} data-field={field} allowsSorting className="erp-table-column">
               {({ sortDirection }) => {
                 const hint = modelProfit && field === 'net_profit'
                   ? optionalRecord(meta.reportScope).kind === 'focused' ? '按整单分摊贡献，仅扣该商品广告费' : modelProfitHint
