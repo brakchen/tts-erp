@@ -73,7 +73,7 @@
   margin-inline-start: 4px; padding: 0; border: 0; border-radius: 3px; background: transparent;
   color: var(--danger); vertical-align: middle; cursor: help;
 }
-.erp-forecast-coverage-trigger:is(:hover, :focus-visible) { background: var(--surface-soft); outline: 1px solid var(--danger); }
+.erp-forecast-coverage-trigger:is(:hover, :focus-visible) { background: var(--paper-deep); outline: 1px solid var(--danger); }
 .erp-forecast-coverage-hint {
   inset: auto; top: anchor(bottom); left: anchor(left); margin: 0;
   position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
