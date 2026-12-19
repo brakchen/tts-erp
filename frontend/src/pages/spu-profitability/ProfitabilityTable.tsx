@@ -185,7 +185,7 @@ export function ProfitabilityTable({ rows, sort, order, prices, showShops, model
     return () => observer.disconnect();
   }, []);
   const stableZoom = useMemo(() => (url: string) => latest.current.onZoom(url), []);
-  return useMemo(() => <Table variant="secondary" className="erp-table">
+  return useMemo(() => <Table variant="secondary" className="erp-table" data-erp-virtual-table="">
     <Table.ScrollContainer ref={host} id="rows" className="erp-table-scroll erp-profit-grid" role="region" aria-label="商品明细表格滚动区域" tabIndex={0}>
       <Virtualizer layout={PinnedColumnsLayout} layoutOptions={{ rowHeight: productWidth < 280 ? 134 : 112, headingHeight: 64 }}>
       <Table.Content aria-label="SPU 盈利明细表" className="erp-table-content w-full"
@@ -197,7 +197,7 @@ export function ProfitabilityTable({ rows, sort, order, prices, showShops, model
           <Table.Column id="pick" width={44} minWidth={44} className="erp-table-column erp-profit-pick">
             <SelectionHeader ids={ids} store={selection} onChange={next => ids.forEach(id => { if (selection.has(id) !== next) updateSelection(id, next); })} />
           </Table.Column>
-          <Table.Column id="spu_id" width={productWidth} isRowHeader className="erp-table-column erp-profit-frozen">商品</Table.Column>
+          <Table.Column id="spu_id" width={productWidth} isRowHeader data-field="spu_id" className="erp-table-column erp-profit-frozen">商品</Table.Column>
           {visible.map(({ field, title, sortKey }) =>
             <Table.Column key={field} id={sortKey} width={modelProfit && field === 'net_profit' ? '1.5fr' : '1fr'} minWidth={modelProfit && field === 'net_profit' ? 152 : 96} data-field={field} allowsSorting className="erp-table-column">
               {({ sortDirection }) => {
