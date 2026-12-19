@@ -1,4 +1,5 @@
 import { ReadToast } from '../../shared/read-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import { openDatePicker } from '../../shared/date-input';
 import { Button, Input, Table, Select, ListBox } from "@heroui/react";
 import { useRef, useState, useEffect } from "react";
@@ -308,16 +309,12 @@ export default function Workspace(props: PageProps) {
             刷新
           </Button>}
         </div>
-        {tab !== 2 && (
-          <small>
-            越南时间 UTC+7 ·{" "}
-            {(b || g)?.watermark?.stale
-              ? "同步滞后，暂停升级"
-              : "完整数据截至 " + ((b || g)?.watermark?.completeThrough || "—")}
-          </small>
-        )}
+        <NoticeToast source="after-sales-watermark" title={tab !== 2 && (b || g)?.watermark ? ((b || g)?.watermark?.stale
+          ? "同步滞后，暂停升级"
+          : "完整数据截至 " + ((b || g)?.watermark?.completeThrough || "—")) : ""}
+          tone={(b || g)?.watermark?.stale ? "warning" : "default"} timeout={0} />
         {tab !== 2 && <CoverageNote shops={shops} value={(tab === 1 ? b ?? o : g ?? o)?.watermark?.coverage} />}
-        {status && <p role="alert">{status}</p>}
+        <ReadToast title="售后数据不可用" error={status} />
         {tab === 1 && batch.error === missingWatermark && ready && (
           <div className="bar">
             {ready.length ? "可单独查看的店铺" : "暂无数据完整的店铺，请稍后刷新。"}

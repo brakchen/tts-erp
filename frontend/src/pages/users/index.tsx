@@ -1,7 +1,8 @@
-import { ReadCooldown, ReadToast } from '../../shared/read-toast';
+import { ReadCooldown, ReadToast, useLoadingToast } from '../../shared/read-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import PageIntro from '../../shared/PageIntro';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Input, Label, ListBox, Modal, Select, Tabs, TextField } from '@heroui/react';
+import { Button, Input, Label, ListBox, Modal, Select, Tabs, TextField } from '@heroui/react';
 import type { PageProps } from '../../shared/contracts';
 import { catalog as decodeCatalog, detail as decodeDetail, sessions as decodeSessions, users as decodeUsers, userPath, type Catalog, type CommandKind, type Role, type Session, type User, type UserDetail } from './contracts';
 import { AccountForm, initialDraft, type Draft } from './AccountForm';
@@ -14,6 +15,7 @@ const emptyCatalog: Catalog = { roles: [], allPermissions: [] };
 export default function Users({ bootstrap }: PageProps) {
   const canManage = bootstrap.roleCapabilities?.readwrite === true;
   const command = useCommands(bootstrap.rootPath, canManage);
+  useLoadingToast(command.pending, '正在提交用户操作…');
   const [people, setPeople] = useState<ReadState<User[]>>({ loading: true });
   const [catalog, setCatalog] = useState<ReadState<Catalog>>({ loading: true });
   const [publicUser, setPublicUser] = useState<ReadState<UserDetail>>({ loading: false });
@@ -130,12 +132,18 @@ export default function Users({ bootstrap }: PageProps) {
     });
   }
   const recovery = command.failure && <div className="space-y-3">
-    <Alert status="danger"><Alert.Content><Alert.Title>提交未完成</Alert.Title><Alert.Description>{command.failure.message}</Alert.Description></Alert.Content></Alert>
+    <NoticeToast source="users-submit" title={Object.keys(command.failure.fieldErrors).length ? '' : '提交未完成'}
+      description={Object.keys(command.failure.fieldErrors).length ? '' : command.failure.message}
+      tone="danger" timeout={command.failure.uncertain ? 0 : 6000} />
     {command.failure.uncertain && <section aria-label="提交结果核对" className="space-y-2">
       <p>不会自动重放。公开状态不能证明原命令成功、失败或回滚，也不能验证密码；请自行核对后明确决定。</p>
       <Button variant="secondary" isDisabled={command.cooldown || command.phase === 'checking'} onPress={() => { void verify(); }}>查询公开状态</Button>
-      <ReadToast loading={command.phase === 'checking'} title="查询中…" />{command.phase === 'failed' && <p role="status">查询未完成，请手动重试查询；仍不能提交。</p>}
-      {['checked', 'allowed'].includes(command.phase) && <><p role="status">公开状态已读取；不证明原提交结果。</p>{verificationSummary && <p className="break-all">{verificationSummary}</p>}{publicUser.data && <p>当前用户：{publicUser.data.username} · {publicUser.data.displayName} · {publicUser.data.status} · {publicUser.data.roles.join('、')}</p>}{command.phase === 'checked' && <Button isDisabled={command.cooldown} onPress={command.allowRetry}>我已核对，允许手动重试</Button>}</>}
+      <ReadToast loading={command.phase === 'checking'} title="查询中…" />
+      <NoticeToast source="users-recovery" title={command.phase === 'failed' ? '查询未完成，请手动重试查询；仍不能提交。'
+        : ['checked', 'allowed'].includes(command.phase) ? '公开状态已读取' : ''}
+        description={['checked', 'allowed'].includes(command.phase) ? '不证明原提交结果。' : ''}
+        tone={command.phase === 'failed' ? 'danger' : 'default'} timeout={0} />
+      {['checked', 'allowed'].includes(command.phase) && <>{verificationSummary && <p className="break-all">{verificationSummary}</p>}{publicUser.data && <p>当前用户：{publicUser.data.username} · {publicUser.data.displayName} · {publicUser.data.status} · {publicUser.data.roles.join('、')}</p>}{command.phase === 'checked' && <Button isDisabled={command.cooldown} onPress={command.allowRetry}>我已核对，允许手动重试</Button>}</>}
     </section>}
   </div>;
   const title = dialog?.kind === 'createUser' ? '新建用户' : dialog?.kind === 'displayName' ? '编辑显示名' : dialog?.kind === 'roles' ? '分配角色' : dialog?.kind === 'password' ? '重置密码' : dialog?.kind === 'sessions' ? '会话管理' : dialog?.kind === 'detail' ? '用户详情' : dialog?.kind === 'status' ? '确认更改用户状态' : dialog?.kind === 'createRole' ? '新建角色' : dialog?.kind === 'editRole' ? '编辑角色' : '确认删除角色';
@@ -145,7 +153,7 @@ export default function Users({ bootstrap }: PageProps) {
     <PageIntro eyebrow="ACCESS MANAGEMENT" title="为团队配置合适的访问权限" description="管理账号、角色与会话，按实际工作职责分配能力。" />
     <p>用户与角色权限管理。显示名、角色和启停分别提交；所有授权及自身 / 最后管理员保护由服务端判定。</p>
     {!canManage && <p>当前仅浏览；维护需要 readwrite 权限，以服务端判定为准。</p>}
-    {command.pending && <p role="status">提交中，请勿重复操作…</p>}{command.cooldown && <ReadCooldown message="服务端冷却中，请等待指定时间后手动重试，不会自动请求。" />}
+    {command.cooldown && <ReadCooldown message="服务端冷却中，请等待指定时间后手动重试，不会自动请求。" />}
     {!isOpen && recovery}{!isOpen && unresolved && <Button onPress={() => setOpen(true)}>返回未确认的操作</Button>}
     <Tabs defaultSelectedKey="users"><Tabs.ListContainer className="w-fit max-w-full"><Tabs.List aria-label="管理页签"><Tabs.Tab id="users" className="w-auto shrink-0 whitespace-nowrap">用户<Tabs.Indicator /></Tabs.Tab><Tabs.Tab id="roles" className="w-auto shrink-0 whitespace-nowrap">角色权限<Tabs.Indicator /></Tabs.Tab></Tabs.List></Tabs.ListContainer>
       <Tabs.Panel id="users" className="space-y-4"><div className="flex flex-wrap items-end gap-3">
@@ -159,8 +167,7 @@ export default function Users({ bootstrap }: PageProps) {
     <Modal.Backdrop isOpen={isOpen} isDismissable={!command.pending && command.phase !== 'checking'} isKeyboardDismissDisabled={command.pending || command.phase === 'checking'} onOpenChange={(open) => { if (!open) close(); }}><Modal.Container size={dialog?.kind === 'sessions' ? 'full' : 'lg'} scroll="inside"><Modal.Dialog>
       <Modal.CloseTrigger aria-label="关闭用户操作" isDisabled={command.pending || command.phase === 'checking'} /><Modal.Header><Modal.Heading>{title}</Modal.Heading>{dialog?.user && <p>{dialog.user.username} · ID {dialog.user.id}</p>}</Modal.Header><Modal.Body className="space-y-4">
         {recovery}
-        {command.pending && <p role="status">提交中，请等待服务端确认…</p>}
-        {dialog && formKind && <AccountForm kind={dialog.kind as CommandKind} role={dialog.role} draft={draft} catalog={catalog.data ?? emptyCatalog} pending={command.pending} blocked={command.blocked || !catalogReady && ['createUser', 'roles', 'createRole', 'editRole'].includes(dialog.kind)} errors={command.failure?.fieldErrors ?? {}} retry={command.phase === 'allowed'} onEdit={(next) => { setDraft(next); command.edit(); }} onCancel={close} onSubmit={() => { void submit(); }} />}
+        {dialog && formKind && <AccountForm kind={dialog.kind as CommandKind} role={dialog.role} draft={draft} catalog={catalog.data ?? emptyCatalog} pending={command.pending} blocked={command.blocked || !catalogReady && ['createUser', 'roles', 'createRole', 'editRole'].includes(dialog.kind)} errors={command.failure?.fieldErrors ?? {}} summary={command.failure?.message} retry={command.phase === 'allowed'} onEdit={(next) => { setDraft(next); command.edit(); }} onCancel={close} onSubmit={() => { void submit(); }} />}
         {dialog?.kind === 'detail' && <><ReadToast loading={publicUser.loading} title="加载详情中…" /><ReadToast title="读取失败" error={publicUser.error} />{publicUser.data && <dl className="space-y-2"><dt>显示名</dt><dd>{publicUser.data.displayName}</dd><dt>状态</dt><dd>{publicUser.data.status}</dd><dt>角色</dt><dd>{publicUser.data.roles.join('、') || '—'}</dd><dt>API 档位</dt><dd>{publicUser.data.apiTier}</dd><dt>可访问页面（服务端结果）</dt><dd>{publicUser.data.pages.map((page) => <p key={page}>{page}</p>)}</dd><dt>最后登录</dt><dd>{publicUser.data.lastLoginAt ?? '—'}</dd></dl>}<Button isDisabled={command.cooldown || publicUser.loading} onPress={() => { void loadDialog(dialog); }}>刷新详情</Button></>}
         {dialog?.kind === 'sessions' && <>
           <div className="flex flex-wrap gap-3"><Button isDisabled={!canManage || blockActions || sessionList.loading} onPress={() => setRevoke('all')}>吊销全部会话</Button><Button variant="secondary" isDisabled={command.cooldown || sessionList.loading} onPress={() => { void loadDialog(dialog); }}>刷新会话</Button></div>

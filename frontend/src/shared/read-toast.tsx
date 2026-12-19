@@ -7,7 +7,7 @@ function markToastLayer(node: HTMLSpanElement | null) {
   node?.closest('[data-slot="toast"]')?.setAttribute('data-react-aria-top-layer', 'true');
 }
 
-function toastTitle(title: string) {
+export function toastTitle(title: string) {
   return <span ref={markToastLayer}>{title}</span>;
 }
 

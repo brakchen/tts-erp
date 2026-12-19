@@ -82,7 +82,7 @@ it('creates once using actual camelCase aliases, CSRF header and server identity
 }, 15000);
 it('retains draft and clears stale submitted errors on edit without exposing raw validation input', async () => {
   api(async () => json({ detail: [{ loc: ['body', 'displayName'], type: 'string_too_long', input: 'TEST_SECRET_RAW' }] }, 422)); const user = userEvent.setup({ delay: null }); await mount(); const dialog = await openUser(user, '编辑显示名');
-  await user.click(within(dialog).getByRole('button', { name: '保存' })); await within(dialog).findByText('请检查标红的字段');
+  await user.click(within(dialog).getByRole('button', { name: '保存' })); await screen.findByText('请检查标红的字段');
   const field = within(dialog).getByRole('textbox', { name: '显示名' }); expect(field).toBeInvalid();
   await user.clear(field); await user.type(field, 'TEST Corrected'); expect(field).toBeValid(); expect(document.body.textContent).not.toContain('TEST_SECRET_RAW');
 });
@@ -90,7 +90,7 @@ it('confirms status and submits status only; server owns self/last-admin rejecti
   const fetcher = api(async () => json({ detail: 'TEST_RAW_SELF_ERROR' }, 400)); const user = userEvent.setup({ delay: null }); await mount(); let dialog = await openUser(user, '停用');
   expect(within(dialog).getByText(/吊销其全部会话/)).toBeVisible(); await user.click(within(dialog).getByRole('button', { name: '取消' }));
   expect(fetcher.mock.calls.filter(([, init]) => init.method !== 'GET')).toHaveLength(0);
-  dialog = await openUser(user, '停用'); await user.click(within(dialog).getByRole('button', { name: '确认操作' })); await within(dialog).findByText('请求未通过检查，请核对后重试');
+  dialog = await openUser(user, '停用'); await user.click(within(dialog).getByRole('button', { name: '确认操作' })); await screen.findByText('请求未通过检查，请核对后重试');
   const call = fetcher.mock.calls.find(([, init]) => init.method === 'PATCH')!; expect(call[0]).toBe('/tts/v2/users/9007199254740993'); expect(JSON.parse(String(call[1].body))).toEqual({ status: 'disabled' }); expect(document.body.textContent).not.toContain('TEST_RAW_SELF_ERROR');
 });
 it('assigns roles separately without changing status or display name', async () => {
@@ -101,14 +101,14 @@ it('assigns roles separately without changing status or display name', async () 
 it('never proves unknown password reset through GET and requires an explicit retry decision', async () => {
   let writes = 0; api(async () => { writes++; throw new TypeError('TEST_SECRET_RAW'); }); const user = userEvent.setup({ delay: null }); await mount(); const dialog = await openUser(user, '重置密码');
   const input = within(dialog).getByLabelText('新密码'); expect(input).toHaveValue(''); fireEvent.change(input, { target: { value: 'TESTPass123' } });
-  await user.click(within(dialog).getByRole('button', { name: '重置密码并吊销会话' })); await within(dialog).findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
+  await user.click(within(dialog).getByRole('button', { name: '重置密码并吊销会话' })); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
   expect(within(dialog).getByRole('button', { name: '重置密码并吊销会话' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: '查询公开状态' })).toBeNull();
     return;
 });
 it('lists all session columns and confirms one and all revocation using exact IDs', async () => {
   const fetcher = api(async () => json({ ok: true, revoked: 1 })); const user = userEvent.setup({ delay: null }); await mount(); const dialog = await openUser(user, '会话');
-  await within(dialog).findByText('TEST Agent'); expect(within(dialog).getByRole('grid')).toHaveTextContent('9007199254740995');
+  await screen.findByText('TEST Agent'); expect(within(dialog).getByRole('grid')).toHaveTextContent('9007199254740995');
   await user.click(within(dialog).getByRole('button', { name: '吊销此会话' })); await user.click(within(dialog).getByRole('button', { name: '确认操作' })); await screen.findByText('操作已确认');
   await user.click(within(dialog).getByRole('button', { name: '吊销全部会话' })); await user.click(within(dialog).getByRole('button', { name: '确认操作' }));
   const calls = fetcher.mock.calls.filter(([, init]) => init.method === 'DELETE'); expect(calls.map(([url]) => url)).toEqual(['/tts/v2/users/9007199254740993/sessions/9007199254740995', '/tts/v2/users/9007199254740993/sessions']);

@@ -5,6 +5,7 @@ import { displayShopName } from '../../shared/shop-name';
 import { formatReportingTimestamp, REPORTING_TIME_LABEL } from '../../shared/reporting-time';
 import OffsetPagination from '../../shared/OffsetPagination';
 import { useOperationToast } from '../../shared/operation-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Disclosure, Input, Label, ListBox, Modal, Select, toast } from '@heroui/react';
 import type { PageProps } from '../../shared/contracts';
@@ -215,6 +216,9 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const reportRange = !query.wStart && !query.wEnd
     ? '全部历史'
     : query.wStart === query.wEnd ? query.wStart : `${query.wStart || '不限'} ~ ${query.wEnd || '不限'}`;
+  const reportWarningText = (Array.isArray(meta.warnings) ? meta.warnings : []).map(warning =>
+    typeof warning === 'string' ? warning : text(optionalRecord(warning).message ?? optionalRecord(warning).detail ?? optionalRecord(warning).code),
+  ).filter(Boolean).join('；');
   const datesDirty = dateStart !== query.wStart || dateEnd !== query.wEnd || datePreset !== query.presetId;
   const filterBar = <section className="erp-profit-controls" aria-label="店铺、日期与 SPU 筛选">
       <div className="erp-profit-toolbar">
@@ -222,7 +226,8 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       <div className="erp-profit-dates"><label>起始日<Input fullWidth className="min-w-0" id="filter-w-start" type="date" aria-label="销售/退款起始日期（空 = 不限）" value={dateStart} disabled={blocked} onClick={openDatePicker} onChange={(event) => { setDateStart(event.target.value); setDatePreset(undefined); }} /></label><label>截止日<Input fullWidth className="min-w-0" id="filter-w-end" type="date" aria-label="销售/退款截止日期（空 = 不限）" value={dateEnd} disabled={blocked} onClick={openDatePicker} onChange={(event) => { setDateEnd(event.target.value); setDatePreset(undefined); }} /></label>
       </div>
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="快捷日期范围">{presetOptions.map(({ id, label, start, end }) => <Button key={id} size="sm" variant="secondary" data-date-preset={id} aria-pressed={datePreset === id} isDisabled={blocked} onPress={id === 'today' ? selectToday : () => preset(start, end, id)}>{label}</Button>)}</div>
-      {datesDirty && <span className="erp-table-meta">日期未应用，点击查询生效</span>}
+      <NoticeToast source="spu-date-draft" title={datesDirty ? '日期未应用' : ''}
+        description="点击查询后生效" tone="warning" timeout={0} />
       </div>
     </section>;
   // 2026-12-13 统计投影下线（逻辑保留待恢复）：预测样本天数选择控件随统计投影下线隐藏
@@ -252,6 +257,8 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     {empty ? <section className="erp-panel erp-focus-empty"><h2>{allShops ? '全部店铺暂无重点关注的 SPU' : '本店还没有重点关注的 SPU'}</h2>
       {write && !!shops.data?.length && <Button onPress={() => focus.setOpen(true)}>添加关注</Button>}
       {canStore && <Button onPress={() => changeScope(false)}>{allShops ? '回到整体经营' : '回到全店经营'}</Button>}</section> : <>
+    <NoticeToast source="spu-report-warnings" title={reportWarningText ? '数据提示' : ''}
+      description={reportWarningText} tone="warning" timeout={0} />
     <Summary data={summary ?? emptyOverview} dataPending={!summary} scope={reportRange}
       modelProfit
       feeFacts={<FeeFacts fee={fee} dismissed={feeDismissed} onDismiss={() => setFeeDismissed(true)} />}
@@ -287,7 +294,6 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
       [`计算时间 · ${REPORTING_TIME_LABEL}`, formatReportingTimestamp(meta.computed_at ?? meta.calculated_at ?? meta.calculatedAt)], ['口径版本', meta.rubric_version], ['金额单位', optionalRecord(meta.currency).display ?? 'CNY'], ['经营日期', `${reportRange}（含截止日）`],
       ['源数据覆盖', `${text(optionalRecord(meta.window).coverage_first_day)} ~ ${text(optionalRecord(meta.window).coverage_last_day)}`], ['汇率快照', optionalRecord(meta.fx).snapshot_id ?? optionalRecord(meta.priceFx).snapshotId], ['汇率时间（越南时间）', formatReportingTimestamp(fxTimestamp)], ['成本基准', optionalRecord(meta.priceCost).basisFingerprint],
     ].map(([label, value]) => <div key={String(label)}><dt className="erp-table-meta">{String(label)}</dt><dd className="break-all">{text(value)}</dd></div>)}</dl>
-      {Array.isArray(meta.warnings) && meta.warnings.length > 0 && <div><h3 className="font-medium">数据提示</h3><ul className="list-inside list-disc">{meta.warnings.map((warning, index) => <li key={index}>{typeof warning === 'string' ? warning : text(optionalRecord(warning).message ?? optionalRecord(warning).detail ?? optionalRecord(warning).code)}</li>)}</ul></div>}
       {/* 2026-12-13 统计投影下线（逻辑保留待恢复）：原文案含统计投影说明「预测样本窗口独立于经营日期」，随投影下线移除。 */}
       <p>当前指标均使用服务端计算值；分页和排序不改变汇总范围。</p>
     </Disclosure.Body></Disclosure.Content></Disclosure>}
@@ -295,5 +301,5 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
     <Modal.Backdrop isOpen={Boolean(shops.data && !hasShopScope)} isDismissable={false}><Modal.Container><Modal.Dialog><Modal.Header><Modal.Heading>请选择店铺</Modal.Heading></Modal.Header><Modal.Body><p>{query.shopPk ? '原店铺不可用，请重新选择。' : '请先选择当前经营店铺。'}</p><div id="shop-modal-list" className="max-h-[50vh] space-y-2 overflow-y-auto">{canStore && <Button className="w-full justify-start" variant="secondary" onPress={() => changeShop(ALL_SHOPS)}>全部店铺</Button>}{shops.data?.length ? shops.data.map((row) => <Button className="h-auto w-full justify-start py-3 whitespace-normal" key={row.id} variant="secondary" onPress={() => changeShop(row.id)}><span className="min-w-0 break-words text-left">{displayShopName(row, row.shop_id)}<span className="block break-all text-xs">{row.shop_id}</span></span></Button>) : <p>暂无可用店铺。</p>}</div></Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>
   </div>;
 }
-export default function ProfitabilityPage(props: PageProps) { if (!props.bootstrap.pageCapabilities?.spuFocus) return <p role="alert">页面权限信息已更新，请刷新页面</p>;
+export default function ProfitabilityPage(props: PageProps) { if (!props.bootstrap.pageCapabilities?.spuFocus) return <NoticeToast source="spu-page-capability" title="页面权限信息已更新" description="请刷新页面" tone="warning" timeout={0} />;
   return <ProfitabilityContent key={`${props.bootstrap.preferenceSubject}:${props.bootstrap.rootPath}:${props.bootstrap.pageId}`} {...props} />; }

@@ -3,6 +3,7 @@ import { Button, Checkbox, Disclosure, Input, Label, Tag, TagGroup, TextField, b
 import { decodeTags } from './contracts';
 import { useOperationToast } from '../../shared/operation-toast';
 import { ReadStatus, useMediaRead } from './media-ui';
+import { NoticeToast } from '../../shared/notice-toast';
 
 /** Each input is one tag, including punctuation. Candidates stay server-owned. */
 export function withPendingTag(selected: readonly string[], input: string, catalog: readonly string[] = []): string[] {
@@ -71,7 +72,7 @@ export default function TagEditor({ root, selected, input, onChange, onInput, on
       </TextField>
       <Button variant="secondary" isDisabled={disabled || read.loading || !read.data} onPress={add}>添加标签</Button>
     </div>
-    {error && <p className="media-error" role="alert">{error}</p>}
+    <NoticeToast source="media-tag-validation" title={error} tone="warning" timeout={0} />
   </div>;
 }
 

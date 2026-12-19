@@ -77,6 +77,10 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
                                 "baseCount": data["total"], "focusedCount": 0,
                                 "emptyFocus": False, "idleCount": None,
                             },
+                            "sources": {
+                                "basis": "intraday", "cutoff": "2026-12-12T00:30:00Z", "stale": False,
+                                "ads": {"latest": "2026-12-12T00:20:00Z", "oldest": "2026-12-12T00:10:00Z", "missing": 0, "stale": 2},
+                            },
                         },
                     }
                 return route.fulfill(json=data)
@@ -92,6 +96,18 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
     if slug == "spu-roi":
         page.locator("#rows").wait_for(state="attached")
     page.evaluate("document.fonts.ready.then(()=>true)")
+
+
+def check_spu_toast(page: Page) -> None:
+    page.get_by_text("预测与广告更新情况", exact=True).wait_for()
+    toast = page.locator('[data-slot="toast"]').filter(
+        has_text="2 家店广告采集已超过 90 分钟"
+    )
+    assert toast.count() == 1
+    assert "部分汇总 · 1 单未计入" in toast.text_content()
+    assert "预测净利未覆盖全部订单" in toast.text_content()
+    assert page.locator("#summaries").get_by_text("2 家店广告采集已超过 90 分钟").count() == 0
+    assert page.locator("#summaries").get_by_text("部分汇总 · 1 单未计入").count() == 0
 
 
 def check(page: Page, slug: str, out: Path, reference: bool = False):
@@ -125,6 +141,8 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
         page.locator("[role=row], tbody tr").filter(has_text="TEST_ADV").first.wait_for()
         targets = page.locator(".erp-table-scroll").first
     page.evaluate("document.fonts.ready.then(()=>true)")
+    if slug == "spu-roi" and not reference:
+        check_spu_toast(page)
     page.evaluate(
         "()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))"
     )

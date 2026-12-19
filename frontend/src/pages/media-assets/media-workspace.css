@@ -99,7 +99,6 @@
 :is(.media-workspace, .media-dialog) .media-tag-selected { background: var(--media-accent); color: light-dark(#fff, #172d22); border-color: var(--media-accent); }
 .media-tag-tick { display: inline-block; width: 13px; margin-inline-end: 6px; text-align: center; }
 .media-tag-count { color: var(--media-muted); }
-.media-error { border-radius: 7px; padding: 8px 11px; background: light-dark(#fff0ed, #392421); color: light-dark(#8f2424, #ffb4ad); }
 .media-status { border-radius: 7px; padding: 8px 11px; background: var(--media-soft); overflow-wrap: anywhere; }
 .media-upload-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border-radius: 8px; background: var(--surface-secondary); }
 .media-upload-file > span { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; }

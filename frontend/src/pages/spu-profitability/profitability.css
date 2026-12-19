@@ -157,7 +157,6 @@
 .erp-profit-flags > span[data-flag=missing-cost], .erp-profit-flags > span[data-flag=high-refund] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--rule)); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
 .erp-profit-flags > span[data-flag=ad-delivery] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--rule)); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
 .erp-profit-flags > span[data-flag=loss] { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--rule)); background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
-.erp-spu-pending { color: var(--warn); font-size: 12px; }
 .erp-spu-apply-pending { box-shadow: 0 0 0 2px color-mix(in srgb, var(--warn) 65%, transparent); }
 [data-page-profile] summary { cursor: pointer; color: var(--ink-soft); }
 @media (max-width: 767px) {
@@ -229,7 +228,6 @@
   .erp-detail-filters .erp-spu-selection-heading > *, .erp-detail-search > :first-child { grid-column: 1/-1; min-width: 0; }
   .erp-detail-filters .erp-spu-selection-heading h2 { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .erp-detail-filters .erp-spu-selection-heading > div:last-child button { flex: 1; }
-  .erp-detail-filters .erp-spu-pending { flex-basis: 100%; }
   .erp-detail-heading > div { width: 100%; }
   .erp-detail-heading #sort-note { margin-inline-end: auto; }
   .erp-overview-heading > div:first-child { flex: 1; min-width: 0; }

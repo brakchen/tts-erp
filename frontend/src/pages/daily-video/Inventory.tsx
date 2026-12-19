@@ -1,4 +1,5 @@
 import { Button, Table } from '@heroui/react';
+import { ReadToast } from '../../shared/read-toast';
 import { openDatePicker } from '../../shared/date-input';
 import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { useState } from 'react';
@@ -39,7 +40,7 @@ function Files({ root, revision, auto, visible, path, control, shop }: Props & {
   }, revision, auto, visible);
   return <section className="erp-panel space-y-3" aria-label="店铺清单">
     <h3 className="text-lg font-semibold">{shop.shopName} · 设备与账号</h3>
-    {(detail.error || files.error) && <p role="alert">详情刷新失败，数据可能过期。</p>}
+    <ReadToast title="详情刷新失败，数据可能过期" error={detail.error || files.error} />
     {detail.data && <p>尚未分配 {detail.data.unassigned} 条</p>}
     {detail.data?.currentDevices?.map(d => <div key={d.deviceSerial}>
       {d.machineLabel} · {d.connectionHost || '主机未上报'} · {d.currentOperation || d.resourceState} {d.controlReason}
@@ -95,7 +96,7 @@ export function Inventory(props: Props) {
       {[['', '全部店铺'], ['exceptions', '仅异常'], ['incomplete', '未完成']].map(([k, text]) =>
         <Button size="sm" key={k} variant={filter === k ? 'primary' : 'secondary'} onPress={() => setFilter(k)}>{text}</Button>)}
     </div>
-    {result.error && <p role="alert">清单读取失败，数据可能过期。</p>}
+    <ReadToast title="清单读取失败，数据可能过期" error={result.error} />
     {data && <>
       <p className="text-sm text-muted">{data.startState === 'started' ? '已启动' : '未启动'} · 已知应发 {data.knownExpected} 条 · 未清点 {data.unscanned} 店 · 最近刷新 {data.updatedAt}</p>
       <VirtualizedTable variant="secondary" className="erp-table" aria-label="店铺清单进度" contentClassName="erp-table-content min-w-[60rem]"><Table.Header className="erp-table-head">

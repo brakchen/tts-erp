@@ -124,8 +124,7 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
     const attempt = editor; const errors = validateFields(attempt.fields);
     if (Object.keys(errors).length) {
       setEditor({ ...attempt, errors });
-      if (saveToast.current) toast.close(saveToast.current);
-      saveToast.current = toast.danger('处理失败', { description: '请检查输入', timeout: 6000 }); return;
+      return;
     }
     singleFlight.current = true; setSaveBusy(true);
     if (saveToast.current) toast.close(saveToast.current);
@@ -148,7 +147,9 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
       if (uncertain) setWriteFenced(true);
       if (error instanceof ApiError && error.status === 403) setDenied(true);
       setEditor({ ...attempt, errors: failure.fieldErrors });
-      saveToast.current = toast.update(notification, '处理失败', { variant: 'danger', isLoading: false, timeout: uncertain ? 0 : 6000,
+      if (Object.keys(failure.fieldErrors).length && !uncertain) {
+        toast.close(notification); saveToast.current = undefined;
+      } else saveToast.current = toast.update(notification, '处理失败', { variant: 'danger', isLoading: false, timeout: uncertain ? 0 : 6000,
         description: uncertain ? '保存结果未确认，请刷新页面核对采购价，避免重复提交。' : failure.message });
     } finally {
       if (writeController.current === controller) writeController.current = undefined;

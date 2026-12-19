@@ -3,6 +3,7 @@ import { Button } from '@heroui/react';
 import { decodeAsset, type Asset } from './contracts';
 import { mediaRequest, useMediaAction } from './media-ui';
 import CaptionUpload from '../../shared/CaptionUpload';
+import { NoticeToast } from '../../shared/notice-toast';
 
 export default function AssetPreview({ asset, root, compact = false, canWrite = false }: { asset: Asset; root: string; compact?: boolean; canWrite?: boolean }) {
   const [replacement, setReplacement] = useState<Asset>();
@@ -22,9 +23,10 @@ export default function AssetPreview({ asset, root, compact = false, canWrite = 
     setFailedUrl(null);
   });
   if (unavailable) return <div className={'media-preview-unavailable ' + (compact ? 'media-preview-compact' : '')}>
-    <p role="status">{source.status === 'ready' ? '暂时无法预览此文件。' : '入库完成后可以预览文件。'}</p>
+    <NoticeToast source={`asset-preview-${asset.assetId}`} title={source.status === 'ready' ? '暂时无法预览此文件。' : '入库完成后可以预览文件。'}
+      tone={source.status === 'ready' ? 'warning' : 'default'} timeout={0} />
     {source.status === 'ready' && <Button variant="secondary" isPending={action.pending} onPress={retry}>重新获取预览</Button>}
-    {action.error && <p role="alert">{action.error}</p>}
+    <NoticeToast source={`asset-preview-error-${asset.assetId}`} title={action.error} tone="danger" timeout={0} />
   </div>;
   return <>
     <div className={'media-preview ' + (compact ? 'media-preview-compact' : 'media-preview-large')}>

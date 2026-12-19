@@ -1,7 +1,8 @@
 import { keyboardInput, textChunks, type AgentKey } from './keyboard';
 import { AgentStream, terminal } from './AgentStream';
 import { useLoadingToast } from '../read-toast';
-import { Alert, Button } from '@heroui/react';
+import { NoticeToast } from '../notice-toast';
+import { Button } from '@heroui/react';
 import { AdbServerClient, type Adb } from '@yume-chan/adb';
 import { AdbScrcpyClient, AdbScrcpyOptionsLatest } from '@yume-chan/adb-scrcpy';
 import {
@@ -648,8 +649,8 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
         <Button size="sm" variant="danger" onPress={onClose}>关闭</Button>
       </div>
     </div>
-    {session?.automationBusy && <p className="rounded-md border border-amber-400/50 bg-amber-400/10 px-3 py-2 text-sm text-amber-100">设备上的自动任务可能仍在执行，人工操作可能与其冲突。</p>}
-    {error && <Alert status="danger"><Alert.Content><Alert.Title>无法操控设备</Alert.Title><Alert.Description>{error}</Alert.Description></Alert.Content></Alert>}
+    <NoticeToast source="device-automation-busy" title={session?.automationBusy ? '设备上的自动任务可能仍在执行，人工操作可能与其冲突。' : ''} tone="warning" timeout={0} />
+    <NoticeToast source="device-control-error" title={error ? '无法操控设备' : ''} description={error} tone="danger" timeout={0} />
     {phase === 'occupied' && occupied && <div role="alert" className="rounded-lg border border-amber-400/60 bg-amber-400/10 p-4 text-sm">
       <p className="font-semibold">{occupied.code === 'DEVICE_CONTROL_OCCUPIED' ? '设备正在被另一个会话操控' : '设备正在执行自动任务'}</p>
       <p className="mt-2 text-white/75">{occupied.code === 'DEVICE_CONTROL_OCCUPIED'

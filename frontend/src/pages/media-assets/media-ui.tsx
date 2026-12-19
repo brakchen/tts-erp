@@ -1,6 +1,7 @@
 import { ReadToast } from '../../shared/read-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, AlertDialog, Button, Chip, ListBox, Label, Select } from '@heroui/react';
+import { AlertDialog, Button, Chip, ListBox, Label, Select } from '@heroui/react';
 import { ApiError, requestJson } from '../../shared/api/client';
 import { parseIdentityJson } from '../../shared/api/identity-json';
 import { pathFor } from '../../shared/api/paths';
@@ -137,9 +138,7 @@ export function ReadStatus({ title, loading, error, onRetry }: {
 }
 
 export function ActionError({ message }: { message: string }) {
-  return message ? <Alert role="alert" status="danger" className="media-error shadow-none"><Alert.Content>
-    <Alert.Description className="text-inherit [overflow-wrap:anywhere]">{message}</Alert.Description>
-  </Alert.Content></Alert> : null;
+  return <NoticeToast source="media-action-error" title={message} tone="danger" timeout={0} />;
 }
 
 export function DiscardDialog({ open, description, onKeep, onDiscard }: {

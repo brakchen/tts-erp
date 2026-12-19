@@ -168,7 +168,7 @@ it.each([
   expect(screen.getByLabelText('销售/退款起始日期（空 = 不限）')).toHaveValue(expectedDay);
   expect(screen.getByLabelText('销售/退款截止日期（空 = 不限）')).toHaveValue(expectedDay);
   expect(today).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.queryByText('日期未应用，点击查询生效')).toBeNull();
+  expect(screen.queryByText('日期未应用')).toBeNull();
 });
 it.each(['spu-roi', 'focused-spus'] as const)('%s presets fill the date inputs and query immediately', async (pageId) => {
   componentScope.renderSummary = false;
@@ -190,7 +190,7 @@ it.each(['spu-roi', 'focused-spus'] as const)('%s presets fill the date inputs a
   expect(lastParams().get('w_end')).toBe(ranged.end);
   expect(lastParams().get('offset')).toBe('0');
   expect(lastParams().has('through_yesterday')).toBe(false);
-  expect(screen.queryByText('日期未应用，点击查询生效')).toBeNull();
+  expect(screen.queryByText('日期未应用')).toBeNull();
   count = reads().length;
   await user.click(screen.getByRole('button', { name: '全部历史' }));
   await waitFor(() => expect(reads()).toHaveLength(count + 1));
@@ -224,7 +224,7 @@ it('queries a legal preset after manually inverted dates without applying the in
   expect(params.get('w_end')).toBe(ranged.end);
   expect(start).toHaveValue(ranged.start);
   expect(end).toHaveValue(ranged.end);
-  expect(screen.queryByText('日期未应用，点击查询生效')).toBeNull();
+  expect(screen.queryByText('日期未应用')).toBeNull();
 });
 it('re-clicking a preset explicitly re-reads from the first page', async () => {
   componentScope.renderSummary = false;

@@ -281,7 +281,7 @@ it('keeps removal confirmation exclusive while pending and retains its failures'
   await user.click(await findButton('移除关联 ' + asset.filename));
   const confirmation = await findConfirmation();
   await user.click(confirmation.getByRole('button', { name: '确认移除' }));
-  expect(await confirmation.findByRole('alert')).toHaveTextContent('你没有权限执行此操作。');
+  expect(screen.getByText('你没有权限执行此操作。').closest('[data-slot="toast"]')).not.toBeNull();
   expect(screen.queryByRole('button', { name: '归档档案' })).not.toBeInTheDocument();
   await user.click(confirmation.getByRole('button', { name: '确认移除' }));
   await waitFor(() => expect(attempts).toBe(2));
@@ -311,7 +311,7 @@ it('blocks unsupported replacement files before preview or requesting an upload 
   expect(button('开始上传')).toBeEnabled();
 
   fireEvent.change(input, { target: { files: [new File(['text'], 'TEST_notes.txt', { type: 'text/plain' })] } });
-  expect(screen.getByRole('alert')).toHaveTextContent('不支持此文件格式');
+  expect(screen.getByText(/不支持此文件格式/).closest('[data-slot="toast"]')).not.toBeNull();
   expect(button('开始上传')).toBeDisabled();
   expect(screen.queryByRole('img', { name: /本地图片预览/ })).not.toBeInTheDocument();
   expect(URL.createObjectURL).toHaveBeenCalledTimes(1);

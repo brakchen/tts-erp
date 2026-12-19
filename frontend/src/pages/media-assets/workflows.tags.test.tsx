@@ -120,7 +120,7 @@ it('normalizes and reuses existing tags on Enter without submitting the editor',
   const input = editor.getByLabelText('新增标签');
   expect(input).not.toHaveAttribute('maxlength');
   await user.click(editor.getByRole('button', { name: '添加标签' }));
-  expect(await editor.findByText('请输入标签名称。')).toBeVisible();
+  expect(screen.getByText('请输入标签名称。').closest('[data-slot="toast"]')).not.toBeNull();
   fireEvent.change(input, { target: { value: '  TEST_a  \t b  ' } });
   await user.click(input);
   await user.keyboard('{Enter}');
@@ -189,7 +189,7 @@ it('uses tag arrays and retains a pending tag after failed save until an explici
   await user.type(input, ' TEST_待保存 ');
   expect(patchCount).toBe(0);
   await user.click(editor.getByRole('button', { name: '保存资料' }));
-  expect(await editor.findByText(/保存未完成/)).toBeVisible();
+  expect(await screen.findByText(/保存未完成/)).toBeVisible();
   expect(input).toHaveValue(' TEST_待保存 ');
   expect(editor.getByRole('row', { name: existingTags[0] })).toHaveAttribute('aria-selected', 'true');
   expect(patchCount).toBe(1);

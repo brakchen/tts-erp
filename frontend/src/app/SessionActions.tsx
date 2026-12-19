@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { requestJson } from '../shared/api/client';
 import { commandFailure } from '../shared/api/command-errors';
 import { pathFor } from '../shared/api/paths';
-import { useLoadingToast } from '../shared/read-toast';
+import { ReadToast, useLoadingToast } from '../shared/read-toast';
 import { useOperationToast } from '../shared/operation-toast';
 
 interface SessionInfo { authenticated: boolean; displayName?: string; username?: string }
@@ -38,6 +38,6 @@ export default function SessionActions({ rootPath, onSignedOut }: {rootPath: str
   return <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
     {session?.authenticated && <><span className="min-w-0 max-w-full break-words">{session.displayName || session.username || '已登录'}</span>
       <Button variant="secondary" isDisabled={busy} isPending={busy} onPress={logout}>退出登录</Button></>}
-    {error && <p role="alert">{error}</p>}
+    <ReadToast title="会话信息暂不可用" error={error} />
   </div>;
 }

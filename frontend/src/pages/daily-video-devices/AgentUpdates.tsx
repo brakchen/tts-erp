@@ -33,7 +33,7 @@ export function AgentUpdates({ root }: { root: string }) {
     <Button variant="secondary" isDisabled={busy} onPress={() => data ? setData(undefined) : void run()}>
       {data ? '收起软件更新' : '软件更新'}
     </Button>
-    {error && <p role="alert">{error}</p>}
+    <ReadToast title="软件更新状态不可用" error={error} />
     {data && <div className="space-y-3 rounded-xl border p-4">
       <p>{active ? '正在发布 v' + active : '暂无正在发布的版本'} · Windows x64</p>
       <p>发布后所有助手空闲时自动安装。撤回只停止尚未开始的安装。</p>
