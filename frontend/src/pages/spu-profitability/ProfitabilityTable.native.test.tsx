@@ -35,8 +35,8 @@ it('原生表格仅复选框改变勾选，翻页返回可恢复，表头全选�
   const view = render(<SelectionHarness rows={[first]} />);
   const rowInput = () => view.getByLabelText('导出选择 TEST_FIRST');
   await waitFor(() => expect(rowInput()).not.toBeNull());
-  // 商品标题不再是展开详情的按钮：点击不改变勾选，也不产生详情行。
-  await act(async () => { fireEvent.click(view.container.querySelector('.erp-profit-title')!); });
+  // 点击商品信息不改变勾选，也不产生详情行。
+  await act(async () => { fireEvent.click(view.container.querySelector('.erp-table-id')!); });
   expect(view.getByLabelText('TEST 选中ID')).toHaveTextContent('');
   expect(view.container.querySelector('.op-drill-row')).toBeNull();
   await act(async () => { fireEvent.click(rowInput()!); });
