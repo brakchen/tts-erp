@@ -92,18 +92,26 @@
   .erp-overview .erp-profit-metrics dt { font-size: 12px; }
   .erp-overview-profit .erp-profit-metrics > div + div { gap: 0 4px; }
 }
-.erp-profit-grid { max-width: 100%; --pick-width: 44px; --product-width: 280px; --spu-scroll-x: 0px; max-height: min(72vh, 880px); overflow: auto; }
+.erp-profit-grid { max-width: 100%; --spu-scroll-x: 0px; max-height: min(72vh, 880px); overflow: auto; }
 .erp-profit-grid .erp-table-row { min-height: 112px; }
-.erp-profit-grid .erp-table-column { position: sticky; top: 0; z-index: 2; }
-.erp-profit-grid .erp-profit-pick, .erp-profit-grid .erp-profit-frozen { position: sticky; z-index: 1; transform: translateX(var(--spu-scroll-x, 0px)); }
-.erp-profit-grid .erp-profit-pick { left: 0; width: var(--pick-width); min-width: var(--pick-width); padding-inline: 10px; text-align: center; }
-.erp-profit-grid .erp-profit-frozen { left: var(--pick-width); width: var(--product-width); min-width: var(--product-width); max-width: var(--product-width); border-right: 1px solid var(--rule); }
+/* 勾选列与商品列在布局里标记为 sticky（PinnedColumnsLayout）：横向滚动时不会卸载，外壳 z-index 为 2，压在数据列之上。
+   渲染器会把这些外壳渲染成 position: sticky + inline-block，而行组外壳是 overflow: hidden，sticky 不生效；
+   这里改回绝对定位（left 用布局给的列偏移，top 归零到行顶），再按 --spu-scroll-x 平移，钉在表格左边缘。 */
+.erp-profit-grid [role="presentation"]:has(> .erp-profit-pick),
+.erp-profit-grid [role="presentation"]:has(> .erp-profit-frozen) {
+  position: absolute !important;
+  display: block !important;
+  top: 0 !important;
+  transform: translateX(var(--spu-scroll-x, 0px)) !important;
+}
+.erp-profit-grid .erp-profit-pick, .erp-profit-grid .erp-profit-frozen { width: 100%; min-width: 0; max-width: none; height: 100%; }
+.erp-profit-grid .erp-profit-pick { padding-inline: 10px; text-align: center; }
+.erp-profit-grid .erp-profit-frozen { border-right: 1px solid var(--rule); }
+.erp-profit-grid .erp-table-cell.erp-profit-pick { background: var(--surface); }
 .erp-profit-grid .erp-table-cell.erp-profit-frozen { background: var(--surface); }
-.erp-profit-grid .erp-table-column:is(.erp-profit-pick, .erp-profit-frozen) { z-index: 3; }
 .erp-profit-grid .erp-table-number { min-width: 0; }
 .erp-profit-grid .erp-table-action { padding-inline: 0; }
 @media (max-width: 767px) {
-  .erp-profit-grid { --product-width: clamp(112px, 42vw, 180px); }
   .erp-profit-grid .erp-profit-frozen { padding-inline: 6px; }
   .erp-profit-id-row { flex-wrap: wrap; }
 }
