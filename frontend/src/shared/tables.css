@@ -2,7 +2,8 @@
  * Source: https://heroui.com/en/docs/react/components/table (MIT, 3.2.6).
  * Ordinary tables and their detail views use the same HeroUI table slots.
  */
-.erp-table-scroll { min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+/* --erp-scroll-width 由 VirtualizedTable 按滚动区可见宽度实时写入；未写入时按整表宽度。 */
+.erp-table-scroll { --erp-scroll-width: 100%; min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
 .erp-table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .erp-table-content { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; color: var(--ink); }
 /* React Aria 的 TableLayout 在 0 行时把行体高度取为视口高度，而空网格自身高度又来自内容，

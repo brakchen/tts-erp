@@ -83,8 +83,9 @@ describe('VirtualizedTable', () => {
 
   it('把横向滚动区的可见宽度发布给空态', () => {
     const observeMock = vi.fn();
+    const unobserveMock = vi.fn();
     const disconnectMock = vi.fn();
-    vi.stubGlobal('ResizeObserver', class { observe = observeMock; disconnect = disconnectMock; });
+    vi.stubGlobal('ResizeObserver', class { observe = observeMock; unobserve = unobserveMock; disconnect = disconnectMock; });
     try {
       const { container } = renderTable([]);
       const scroller = container.querySelector('.erp-table-scroll') as HTMLElement;
