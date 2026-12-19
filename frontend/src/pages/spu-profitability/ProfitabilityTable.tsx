@@ -4,6 +4,7 @@ import { TableLayout, Virtualizer } from 'react-aria-components/Virtualizer';
 import { useOperationToast } from '../../shared/operation-toast';
 import { displayForecastQuality } from '../../shared/forecast-quality';
 import { optionalRecord, text, type ProfitRow, type RecordValue } from './contracts';
+import { ForecastCoverageHint } from './ForecastCoverageHint';
 import { displayPercent, displayValue, HintValue, modelProfitHint, modelProfitLabel, priceValue } from './Summary';
 
 // 勾选列与商品列必须常驻并压在数据列之上：布局把 isSticky 的列加入常驻集合（横向滚动不卸载）并给外壳 z-index 2。
@@ -75,8 +76,8 @@ function Metric({ row, field, modelProfit }: { row: ProfitRow; field: string; mo
   const displayed = `${estimated ? '≈' : ''}${percent ? displayPercent(value) : displayValue(value)}`;
   const danger = (field === 'net_profit' && row.profit_status === 'loss') || (field === 'current_net_profit' && String(value).startsWith('-'));
   return <span className={danger ? 'text-danger' : undefined}>
-    {quality ? <HintValue label="预测净利润" summary={quality.detail} context={[quality.estimated, quality.missing].filter(Boolean).join('\n')}
-      className={danger ? 'text-danger' : undefined}>{displayed}</HintValue> : displayed}
+    {displayed}
+    {quality && <ForecastCoverageHint quality={quality} />}
   </span>;
 }
 

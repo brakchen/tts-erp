@@ -19,6 +19,8 @@
   "dependencies": {
     "@heroui/react": "3.2.6",
     "@heroui/styles": "3.2.6",
+    "@oddbird/css-anchor-positioning": "0.11.0",
+    "@oddbird/popover-polyfill": "0.7.3",
     "@yume-chan/adb": "2.6.4",
     "@yume-chan/adb-scrcpy": "2.3.2",
     "@yume-chan/scrcpy": "2.3.0",
@@ -28,6 +30,7 @@
     "echarts": "6.1.0",
     "echarts-for-react": "3.1.0",
     "exceljs": "^4.4.0",
+    "interestfor": "1.0.14",
     "lossless-json": "4.3.3",
     "react": "19.3.1",
     "react-aria-components": "1.22.1",
