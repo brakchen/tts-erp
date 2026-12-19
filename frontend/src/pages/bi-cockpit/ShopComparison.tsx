@@ -146,7 +146,8 @@ export function ComparisonTable({ data, shopPk, loading, failed, rowCount = 4 }:
             {columns.map(k => <Table.Column key={k} minWidth={metricMinWidths[k]} className="px-2 py-2">{metrics[k]}</Table.Column>)}
           </Table.Header>
           <Table.Body>{rows.map(row => <Table.Row key={row.shopPk ?? 'all'} id={row.shopPk ?? 'all'} className={'border-t border-default ' + (row.shopPk === null ? 'bg-default/30 font-semibold' : '')}>
-            <Table.Cell className="max-w-36 truncate bg-surface px-2 text-left"><span className="block truncate" title={row.name}>{row.name}</span></Table.Cell>
+            {/* 单元格宽度跟随列布局：不设 max-w，否则列比它宽时单元格填不满，表头与数据格宽度不一致。 */}
+            <Table.Cell className="truncate bg-surface px-2 text-left"><span className="block truncate" title={row.name}>{row.name}</span></Table.Cell>
             {columns.map(k => {
               const n = valueOf(row.current[k]);
               return <Table.Cell key={k} className="px-2 py-0.5 leading-tight">

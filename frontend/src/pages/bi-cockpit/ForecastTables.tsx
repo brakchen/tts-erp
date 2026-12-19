@@ -148,7 +148,8 @@ function ForecastTable({ title, note, rows, columns, contentMinWidth }: { title:
       </Table.Header>
       <Table.Body>{rows.map(row => <Table.Row key={row.shopPk ?? 'all'} id={row.shopPk ?? 'all'}
         className={'border-t border-default ' + (row.shopPk === null ? 'bg-accent/5 font-semibold' : 'hover:bg-default/30')}>
-        <Table.Cell className="max-w-32 truncate bg-surface px-3 text-left sm:max-w-48">
+        {/* 单元格宽度跟随列布局：不设 max-w，否则列比它宽时单元格填不满，表头与数据格宽度不一致。 */}
+        <Table.Cell className="truncate bg-surface px-3 text-left">
           <span className="block truncate" title={row.shopName}>{row.shopName}</span>
         </Table.Cell>
         {columns.map(([label, cell]) => <Table.Cell key={label} className="px-3 py-2">{cell(row)}</Table.Cell>)}
