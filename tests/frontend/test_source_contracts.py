@@ -87,7 +87,7 @@ def test_virtual_table_header_cells_fill_header_box() -> None:
     assert rule, "虚拟表格的表头单元格缺少撑满表头容器的规则"
     body = rule.group(1)
     assert "min-height: 100%" in body
-    assert "height: 100%" not in body
+    assert not re.search(r"(?<!min-)height\s*:", body), "用 min-height，不能用 height，否则更高的表头内容会被裁"
 
 
 def test_focus_manager_saves_independently_of_shop_filters() -> None:
