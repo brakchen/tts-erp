@@ -1,4 +1,5 @@
-import { useLoadingToast } from '../../shared/read-toast';
+import { ReadToast, useLoadingToast } from '../../shared/read-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import { Button, Input, Label, ListBox, Modal, Select } from '@heroui/react';
 import { useEffect, useRef, useState } from 'react';
 import { displayShopName } from '../../shared/shop-name';
@@ -10,12 +11,14 @@ import { resolveProducts, type useFocusedSpus } from './useFocusedSpus';
 type Focus = ReturnType<typeof useFocusedSpus>;
 export function FocusStatus({focus}: {focus: Focus}) {
   useLoadingToast(focus.busy, '正在保存关注清单…');
-  if (focus.busy || (!focus.notice && !focus.undo && !focus.error)) return null;
-  return <div role="status" className="flex flex-wrap items-center gap-2">
-    {focus.notice}
-    {focus.undo && <Button size="sm" isDisabled={focus.disabled} onPress={() => void focus.undo?.()}>撤销</Button>}
-    {focus.error && <Button size="sm" isDisabled={focus.cooling} onPress={focus.retry}>{focus.error} · 重新读取关注事实</Button>}
-  </div>;
+  const title = focus.busy ? '' : focus.error || focus.notice;
+  const action = focus.error
+    ? { label: '重新读取关注事实', onPress: focus.retry, disabled: focus.cooling }
+    : focus.undo ? { label: '撤销', onPress: () => void focus.undo?.(), disabled: focus.disabled } : undefined;
+  return <NoticeToast source={`spu-focus-${focus.managedShop || 'current'}`} title={title}
+    description={focus.error ? focus.notice || undefined : undefined}
+    tone={focus.error ? 'danger' : focus.uncertain ? 'warning' : 'success'}
+    timeout={focus.error || focus.uncertain || focus.undo ? 0 : 4000} action={action} />;
 }
 
 export default function FocusManager({focus, root, shops, name, write, show}: {
@@ -89,9 +92,11 @@ function ShopMembers({ focus, root, shop, write }: {
     <p>本店共享 · 已关注 {focus.list?.size ?? '—'} 个。{write ? '增删后立即保存。' : '当前为只读权限。'}</p>
     {write && <><textarea aria-label="批量添加 SPU ID" className="block w-full rounded-lg border p-2" disabled={disabled} value={raw} onChange={event => setRaw(event.target.value)} placeholder="粘贴 SPU ID，用空格、换行或逗号分隔" />
       <Button isDisabled={disabled} onPress={() => void add()}>校验并添加</Button>
-      {message && <p role="status">{message}</p>}</>}
+      <NoticeToast source="spu-focus-add" title={message} tone={message.startsWith('新增') ? 'success' : 'warning'}
+        timeout={message.startsWith('新增') ? 4000 : 0} /></>}
     <Input fullWidth aria-label="查找本店商品" maxLength={200} value={query} onChange={event => setQuery(event.target.value)} placeholder="按 ID 或标题搜索本店完整目录" />
-    {options.error ? <p role="alert">{options.error}</p> : reading ? null :
+    <ReadToast title="商品读取失败" error={options.error} />
+    {options.error || reading ? null :
       items.length === 0 ? <p>{search ? '没有匹配的本店商品' : '本店还没有重点关注的 SPU'}</p> : items.map(item => {
         const active = focus.list!.has(item.spu_id);
         const label = active ? '取消关注' : '关注';

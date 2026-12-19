@@ -1,9 +1,10 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
 import userEvent from '@testing-library/user-event';
+import { Toast, toastQueue } from '@heroui/react';
 import { compareDecimals, displayPercent, displayValue, priceValue, Summary } from './Summary';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); toastQueue.clear(); });
 
 function expectProfitHeadlines(modelProfit = false) {
   const profit = screen.getByLabelText('利润');
@@ -337,8 +338,8 @@ it('moves the model cost and store ad figures into the profit explanation', asyn
 
 it('displays V15 coverage and labels partial profit using the whole selection, even on an empty page', async () => {
   const totals = { net_profit: '-9.00', projected_net_profit: '-9.00', forecast_quality: { total_count: 10, covered_count: 7, estimated_count: 2, missing_count: 1, coverage_rate: '0.7000' } };
-  render(<Summary modelProfit data={{ items: [], total: 4, totals, meta: {} }} />);
-  expect(screen.queryByText(/覆盖 70/)).toBeNull();
+  render(<><Summary modelProfit data={{ items: [], total: 4, totals, meta: { sources: { basis: 'daily' } } }} /><Toast.Provider /></>);
+  expect(within(screen.getByLabelText('经营概览')).queryByText(/覆盖 70/)).toBeNull();
   const user = userEvent.setup();
   await user.hover(document.body);
   await user.hover(screen.getByRole('button', { name: /查看预测净利润 · V15口径/ }));
@@ -346,7 +347,8 @@ it('displays V15 coverage and labels partial profit using the whole selection, e
   expect(tip).toHaveTextContent('覆盖 70.00%（7/10 单，含取消）');
   expect(tip).toHaveTextContent('V15 预测或按订单证据补估');
   expect(tip).toHaveTextContent('补估 2 单');
-  expect(screen.getByText('部分汇总 · 1 单未计入')).toBeVisible();
+  const noticeTitle = await screen.findByText('预测与广告更新情况');
+  expect(noticeTitle.closest('[data-slot="toast"]')).toHaveTextContent('部分汇总 · 1 单未计入');
   expect(document.getElementById('sum-projected-net-profit')).toHaveClass('underline');
   expect(document.getElementById('sum-net-profit')).toHaveTextContent('—');
   // 2026-12-14 恢复投影 id：
@@ -372,7 +374,7 @@ it('never fills unavailable V15 profit with the current value or a sum of visibl
 it('keeps profit, ROI and incomplete coverage visible when detail metrics are collapsed', async () => {
   const totals = { total_orders: 19, refund_order_count: 2, strict_full_loss_order_count: 1, domestic_cancelled_order_count: 3,
     forecast_quality: { total_count: 19, covered_count: 18, estimated_count: 0, missing_count: 1, coverage_rate: '0.9474' } };
-  render(<Summary modelProfit data={{ items: [], total: 0, totals, meta: { sources: { basis: 'daily' } } }} />);
+  render(<><Summary modelProfit data={{ items: [], total: 0, totals, meta: { sources: { basis: 'daily' } } }} /><Toast.Provider /></>);
   const risk = screen.getByRole('region', { name: '订单风险' });
   expect(risk.querySelector('#sum-refund-count')).toHaveTextContent('2');
   expect(risk.querySelector('#sum-loss-qty')).toHaveTextContent('1');
@@ -384,16 +386,21 @@ it('keeps profit, ROI and incomplete coverage visible when detail metrics are co
   expect(risk).not.toBeVisible();
   expectProfitHeadlines(true);
   expect(screen.getByRole('group', { name: 'ROI对照' })).toBeVisible();
-  expect(screen.getByText('部分汇总 · 1 单未计入')).toBeVisible();
+  const noticeTitle = await screen.findByText('预测与广告更新情况');
+  expect(noticeTitle.closest('[data-slot="toast"]')).toHaveTextContent('部分汇总 · 1 单未计入');
+  expect(within(screen.getByLabelText('经营概览')).queryByText('部分汇总 · 1 单未计入')).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: '展开明细指标' }));
   expect(risk).toBeVisible();
 });
 
 it('puts collection time and ROI explanations on the respective numbers while keeping delays visible', async () => {
   const sources = { basis: 'intraday', cutoff: '2026-12-14T12:00:00Z', ads: { latest: '2026-12-14T11:50:00Z', stale: 2 } };
-  render(<Summary modelProfit data={{ items: [], total: 0, totals: { spend: '36.50', roi_real: '3.05' }, meta: { sources } }} />);
-  expect(screen.getByText(/2 家店广告采集已超过 90 分钟/)).toBeVisible();
-  expect(screen.queryByText(/广告最近采集/)).toBeNull();
+  render(<><Summary modelProfit data={{ items: [], total: 0, totals: { spend: '36.50', roi_real: '3.05' }, meta: { sources } }} /><Toast.Provider /></>);
+  const noticeTitle = await screen.findByText('预测与广告更新情况');
+  const notice = noticeTitle.closest('[data-slot="toast"]');
+  expect(notice).toHaveTextContent('2 家店广告采集已超过 90 分钟');
+  expect(notice).toHaveTextContent('广告最近采集 2026/12/14 18:50');
+  expect(within(screen.getByLabelText('经营概览')).queryByText(/2 家店广告采集已超过 90 分钟/)).toBeNull();
   const user = userEvent.setup();
   await user.hover(document.body);
   await user.hover(screen.getByText('36.50'));

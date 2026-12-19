@@ -13,6 +13,7 @@ import { canTerminateBatch, statuses, templateLabel } from './contracts';
 import { Check, Choice, Field, SelectTile, WorkModal } from './controls';
 import { errorText, useRead } from './requests';
 import { useOperationToast } from '../../shared/operation-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import CaptionUpload from '../../shared/CaptionUpload';
 import TemplateEditor from './TemplateEditor';
 import './runninghub.css';
@@ -30,7 +31,7 @@ function ClipPreview({ jobId, root, first, canWrite = false }: { jobId: string; 
     <ReadToast title="成片读取失败" error={artifacts.error} retryLabel="重新读取成片"
       retry={() => { setFailed(false); setRevision((n) => n + 1); }} />
     {!artifacts.error && (failed || (artifacts.data && !final)) && <div className="rh-empty space-y-2">
-      <p role="status">成片暂时无法预览。</p>
+      <NoticeToast source={`runninghub-preview-${jobId}`} title="成片暂时无法预览。" tone="warning" timeout={0} />
       <Button size="sm" variant="secondary" onPress={() => { setFailed(false); setRevision((n) => n + 1); }}>重新读取成片</Button>
     </div>}
     {final && !failed && <video aria-label={title} className="mx-auto max-h-72 max-w-full" controls playsInline
@@ -50,8 +51,9 @@ function BatchArchive({ batch, root }: { batch: Batch; root: string }) {
   return <section aria-labelledby="rh-archive-title" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
     <div className="min-w-0 flex-1 space-y-1">
       <h3 id="rh-archive-title" className="erp-section-heading">批次成片 ZIP</h3>
+      <NoticeToast source={`runninghub-archive-${batch.id}`} title={finished && requested ? '已请求服务器打包，可在浏览器下载列表查看进度。' : ''} tone="success" />
       <p role="status">{finished
-        ? requested ? '已请求服务器打包，可在浏览器下载列表查看进度。' : batch.total + ' 段成片 · 服务器从 MinIO 取文件并打包。'
+        ? batch.total + ' 段成片 · 服务器从 MinIO 取文件并打包。'
         : stopped ? '可在任务详情下载已完成的单段成片。整批完成后才能下载 ZIP。'
           : '全部 ' + batch.total + ' 段完成后可下载 ZIP。'}</p>
     </div>
@@ -302,9 +304,7 @@ export default function RunningHub({ bootstrap }: PageProps) {
     <ReadToast title="图片读取失败" error={assets.error} />
     <ReadToast title="模板读取失败" error={templateError} />
     <ReadToast title="数据解析失败" error={decodeError} />
-    {profile?.dispatchPausedReason && <p className="rh-empty" role="status">
-      账户新任务派发已暂停：{profile.dispatchPausedReason}。已受理任务继续跟踪。
-    </p>}
+    <NoticeToast source="runninghub-dispatch-paused" title={profile?.dispatchPausedReason ? `账户新任务派发已暂停：${profile.dispatchPausedReason}。已受理任务继续跟踪。` : ''} tone="warning" timeout={0} />
 
     <div className="rh-workbench">
       <section className="rh-panel space-y-4" aria-labelledby="rh-create-title">
@@ -387,7 +387,8 @@ export default function RunningHub({ bootstrap }: PageProps) {
           : config.loading || config.error ? null : '工作流配置暂不可用'}</p>
         <div className="rh-plan-action">
           {canWrite && <Button className="rh-plan-button" isDisabled={disabled || Boolean(selectionHint)} onPress={() => { void previewPlan(); }}>预览计划 <span aria-hidden="true">→</span></Button>}
-          <p className="mt-2 text-xs">{canWrite ? selectionHint || trialHint || '预览后保存批次，启动时确认付费。' : '由有操作权限的人员创建并启动批次。'}</p>
+          <NoticeToast source="runninghub-selection" title={canWrite ? selectionHint : ''} tone="warning" timeout={0} />
+          <p className="mt-2 text-xs">{canWrite ? trialHint || '预览后保存批次，启动时确认付费。' : '由有操作权限的人员创建并启动批次。'}</p>
         </div>
       </section>
     </div>
@@ -460,7 +461,7 @@ export default function RunningHub({ bootstrap }: PageProps) {
       <p className="rh-empty">{single && preview.fullTotal > 1
         ? '首段完成后，可在原批次继续生成剩余 ' + (preview.fullTotal - preview.total) + ' 段。'
         : '成片段数以模板实际选入的参考视频为准。'}</p>
-      {!profile?.workflowVersionId && <p className="rh-empty">请先在工作流配置中检查并保存版本。</p>}
+      <NoticeToast source="runninghub-workflow-required" title={!profile?.workflowVersionId ? '请先在工作流配置中检查并保存版本。' : ''} tone="warning" timeout={0} />
       <details><summary>查看成片归档路径</summary><ul className="max-h-52 overflow-auto">{preview.paths.map((path) => <li className="break-all" key={path}>{path}</li>)}</ul></details>
     </WorkModal>}
 

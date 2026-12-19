@@ -1,7 +1,8 @@
-import { ReadCooldown, ReadToast } from '../../shared/read-toast';
+import { ReadCooldown, ReadToast, useLoadingToast } from '../../shared/read-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import OffsetPagination from '../../shared/OffsetPagination';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Input, Label, ListBox, Modal, Select, Table, TextArea, TextField } from '@heroui/react';
+import { Button, Checkbox, Input, Label, ListBox, Modal, Select, Table, TextArea, TextField } from '@heroui/react';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import { commandFailure, type CommandFailure } from '../../shared/api/command-errors';
 import type { PageProps } from '../../shared/contracts';
@@ -41,6 +42,7 @@ export default function InterceptConfigs({ bootstrap, onNavigationBlockedChange 
   const [failure, setFailure] = useState<CommandFailure>(); const [recovery, setRecovery] = useState<Recovery>();
   const [readBlocked, setReadBlocked] = useState(false); const [commandBlocked, setCommandBlocked] = useState(false);
   const notify = useOperationToast();
+  useLoadingToast(pending, '正在提交配置…');
   const mounted = useRef(true); const inFlight = useRef(false); const exportFlight = useRef(false);
   const recoveryGate = useRef<Recovery['phase'] | 'none'>('none');
   const readDeadline = useRef(0); const commandDeadline = useRef(0);
@@ -183,10 +185,13 @@ export default function InterceptConfigs({ bootstrap, onNavigationBlockedChange 
     } catch (error: unknown) { if (mounted.current) { blockRead(error); notify.failure('导出未完成', readMessage(error)); } }
     finally { exportFlight.current = false; if (mounted.current) setExporting(false); }
   }
-  const alert = failure && <Alert status="danger"><Alert.Content><Alert.Title>提交未完成</Alert.Title><Alert.Description>{failure.message}</Alert.Description>{Object.entries(failure.fieldErrors).filter(([key]) => !['domain', 'endpoint', 'description', 'tags'].includes(key)).map(([key, value]) => <p key={key}>{value}</p>)}</Alert.Content></Alert>;
+  const alert = <NoticeToast source="intercept-submit" title={failure && !Object.keys(failure.fieldErrors).length ? '提交未完成' : ''}
+    description={failure && !Object.keys(failure.fieldErrors).length ? failure.message : ''}
+    tone="danger" timeout={failure?.uncertain ? 0 : 6000} />;
   const check = recovery && <section aria-label="提交结果核对" className="space-y-3"><p className="break-all">捕获目标：{recovery.attempt.description}</p><p>先读取当前事实，再由你明确决定下一步；GET 不是原命令的提交证明。</p>
     <Button variant="secondary" isDisabled={recovery.phase === 'checking' || readBlocked} onPress={() => { void verifyAttempt(); }}>查询核对</Button>
-    <ReadToast loading={recovery.phase === 'checking'} title="核对中…" />{recovery.message && <p role="status">{recovery.message}</p>}
+    <ReadToast loading={recovery.phase === 'checking'} title="核对中…" />
+    <NoticeToast source="intercept-recovery" title={recovery.message} tone={recovery.phase === 'failed' ? 'danger' : 'default'} timeout={0} />
     {recovery.absent?.length ? <p>当前未找到 ID：{recovery.absent.join('、')}</p> : null}
     {recovery.facts?.map((row) => <section key={row.id} aria-label={`当前配置 ${row.id}`}><h3>当前公开配置</h3><Facts row={row} /></section>)}
   </section>;
@@ -205,9 +210,9 @@ export default function InterceptConfigs({ bootstrap, onNavigationBlockedChange 
     <div className="erp-toolbar"><Button isDisabled={disabled} onPress={() => open({ kind: 'create' })}>新增配置</Button><Button variant="secondary" isDisabled={disabled} onPress={() => open({ kind: 'import' })}>导入配置</Button><Button variant="secondary" isDisabled={readBlocked || exporting} onPress={() => { void exportConfigs(); }}>导出全部配置</Button>
     <p role="status">{list.total === undefined ? '共 — 条' : `共 ${list.total} 条`} · 已选 {selectedRows.length} 条</p>
     <div className="erp-toolbar">{(Object.keys(actions) as BatchAction[]).map((action) => <Button key={action} variant={action === 'delete' ? 'danger' : 'secondary'} isDisabled={disabled || !selectedRows.length} onPress={() => open({ kind: 'batch', action, rows: [...selectedRows] })}>批量{actions[action]}</Button>)}</div></div>
-    {!dialog && savedForm && <div className="flex flex-wrap gap-3"><p>有未完成配置草稿，切换配置不会覆盖输入。</p><Button variant="secondary" isDisabled={pending} onPress={() => setDialog(savedForm.target)}>恢复配置草稿</Button><Button variant="danger" isDisabled={pending || needsCheck} onPress={() => setSavedForm(undefined)}>放弃配置草稿</Button></div>}
+    {!dialog && savedForm && <><NoticeToast source="intercept-saved-form" title="有未完成配置草稿" description="切换配置不会覆盖输入。" tone="warning" timeout={0} /><div className="flex flex-wrap gap-3"><Button variant="secondary" isDisabled={pending} onPress={() => setDialog(savedForm.target)}>恢复配置草稿</Button><Button variant="danger" isDisabled={pending || needsCheck} onPress={() => setSavedForm(undefined)}>放弃配置草稿</Button></div></>}
     {!canWrite && <p>配置列表、详情、导出及变更均需 readwrite 权限和服务端授权；当前权限提示不允许变更。</p>}
-    {pending && <p role="status">提交中，请等待确认…</p>}{commandBlocked && <p role="status">提交冷却中；请等待服务端指定时间，届时仅允许明确重试。</p>}{readBlocked && <ReadCooldown message="读取冷却中；等待结束后请明确查询，不会自动重试。" />}
+    {commandBlocked && <ReadCooldown message="提交冷却中；请等待服务端指定时间，届时仅允许明确重试。" />}{readBlocked && <ReadCooldown message="读取冷却中；等待结束后请明确查询，不会自动重试。" />}
     {!dialog && <>{alert}{check}</>}
     <ReadToast loading={list.loading} title="加载配置中…" /><ReadToast title="列表不可用" error={list.error} blocked={readBlocked} retry={() => setRefresh((value) => value + 1)} retryLabel="重试列表" />
     {list.configs && <><p>字段较多，可在表格区域横向滚动。</p><VirtualizedTable variant="secondary" className="erp-table" aria-label="拦截配置" contentClassName="min-w-[120rem] erp-table-content" scrollContainerProps={{ 'aria-label': '拦截配置表格' }}><Table.Header className="erp-table-head">
@@ -222,8 +227,8 @@ export default function InterceptConfigs({ bootstrap, onNavigationBlockedChange 
     <Modal.Backdrop isOpen={dialog !== undefined} isDismissable={!pending} isKeyboardDismissDisabled={pending} onOpenChange={(isOpen) => { if (!isOpen) close(); }}><Modal.Container size="lg" scroll="inside"><Modal.Dialog>
       <Modal.CloseTrigger aria-label="关闭配置窗口" isDisabled={pending} /><Modal.Header><Modal.Heading>{dialog?.kind === 'create' ? '新增拦截配置' : dialog?.kind === 'detail' ? '配置详情' : dialog?.kind === 'import' ? '导入拦截配置' : dialog?.kind === 'batch' ? `确认批量${actions[dialog.action]}` : dialog?.kind === 'toggle' ? '确认切换状态' : '确认删除配置'}</Modal.Heading></Modal.Header>
       <Modal.Body className="space-y-4">{alert}{check}
-        {dialog?.kind === 'create' && <ConfigForm saved={savedForm?.target.kind === 'create' ? savedForm.draft : undefined} pending={pending} blocked={disabled} errors={failure?.fieldErrors ?? {}} retry={recovery?.phase === 'checked'} onEdit={saveDraft} onSubmit={(value) => { void submit(value); }} onCancel={close} />}
-        {dialog?.kind === 'detail' && <><ReadToast loading={!dialog.row && !dialog.error} title="加载详情中…" /><ReadToast title="配置详情不可用" error={dialog.error} blocked={readBlocked} retry={() => loadDetail(dialog.id)} retryLabel="重试详情" />{dialog.row && <><Facts row={dialog.row} />{canWrite && <ConfigForm key={dialog.id} initial={dialog.row} saved={savedForm?.target.kind === 'detail' && savedForm.target.id === dialog.id ? savedForm.draft : undefined} pending={pending} blocked={disabled} errors={failure?.fieldErrors ?? {}} retry={recovery?.phase === 'checked'} onEdit={saveDraft} onSubmit={(value) => { void submit(value); }} onCancel={close} />}</>}</>}
+        {dialog?.kind === 'create' && <ConfigForm saved={savedForm?.target.kind === 'create' ? savedForm.draft : undefined} pending={pending} blocked={disabled} errors={failure?.fieldErrors ?? {}} summary={failure?.message} retry={recovery?.phase === 'checked'} onEdit={saveDraft} onSubmit={(value) => { void submit(value); }} onCancel={close} />}
+        {dialog?.kind === 'detail' && <><ReadToast loading={!dialog.row && !dialog.error} title="加载详情中…" /><ReadToast title="配置详情不可用" error={dialog.error} blocked={readBlocked} retry={() => loadDetail(dialog.id)} retryLabel="重试详情" />{dialog.row && <><Facts row={dialog.row} />{canWrite && <ConfigForm key={dialog.id} initial={dialog.row} saved={savedForm?.target.kind === 'detail' && savedForm.target.id === dialog.id ? savedForm.draft : undefined} pending={pending} blocked={disabled} errors={failure?.fieldErrors ?? {}} summary={failure?.message} retry={recovery?.phase === 'checked'} onEdit={saveDraft} onSubmit={(value) => { void submit(value); }} onCancel={close} />}</>}</>}
         {dialog?.kind === 'import' && <form aria-label="导入表单" className="space-y-3" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
           <p>接受 JSON 数组或导出的 {'{ configs: [...] }'}；重复域名与 Endpoint 由服务端跳过。支持选择文件后编辑原文。</p>
           <div className="flex flex-wrap items-center gap-3"><input ref={filePicker} type="file" hidden aria-label="选择 JSON 文件" accept=".json,application/json" disabled={pending || fileReading} onChange={(event) => { const file = event.target.files?.[0]; if (!file) return; const version = ++fileVersion.current; setFileReading(true); void file.text().then((text) => { if (mounted.current && version === fileVersion.current) { setImportText(text); editField(); } }).catch(() => { if (mounted.current && version === fileVersion.current) setFailure({ message: '文件读取失败，原文已保留', fieldErrors: {}, uncertain: false, retryAfter: 0 }); }).finally(() => { if (mounted.current && version === fileVersion.current) setFileReading(false); }); }} /><Button type="button" variant="secondary" isDisabled={pending || fileReading} onPress={() => filePicker.current?.click()}>选择 JSON 文件</Button><ReadToast loading={fileReading} title="正在读取 JSON 文件…" /></div>

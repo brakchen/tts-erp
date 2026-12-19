@@ -98,7 +98,7 @@ export function RunHistory({ root, name, close }: { root: string; name: string; 
       <Modal.Header><Modal.Heading>批次记录 · {name}</Modal.Heading></Modal.Header>
       <Modal.Body>
         <p>停用周期调度只阻止后续定时提交，已排队批次仍会执行。</p>
-        {error && <p role="alert">{error}</p>}
+        <ReadToast title="批次记录不可用" error={error} />
         <ReadToast loading={!error && !page && !detail} title="正在读取批次…" />
         {page && <div className="divide-y divide-separator">
           {!page.items.length && <p>暂无批次</p>}

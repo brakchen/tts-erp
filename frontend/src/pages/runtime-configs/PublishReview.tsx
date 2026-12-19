@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Button, Disclosure, Input, Label, TextField } from '@heroui/react';
 import { diffLines } from 'diff';
 import type { Review } from './contracts';
+import { NoticeToast } from '../../shared/notice-toast';
 
 /** jsdiff 9.0.0, BSD-3-Clause: https://github.com/kpdecker/jsdiff.
  * Display-only text differences. Eligibility is Review.hasChanges from the server.
@@ -13,7 +14,7 @@ export default function PublishReview({ review, comment, disabled, changeComment
   return <section aria-label="发布检查" className="erp-panel runtime-config-workspace space-y-4 min-w-0">
     <h2 className="text-xl font-semibold">检查本次修改</h2>
     <p>{review.publishedVersion === null ? '首次发布' : `当前发布 v${review.publishedVersion}`} · 检查没有保存或发布任何内容。</p>
-    {!review.hasChanges && <p role="status">与当前发布内容一致，无需重复发布。</p>}
+    <NoticeToast source="runtime-no-changes" title={!review.hasChanges ? '与当前发布内容一致，无需重复发布。' : ''} tone="warning" timeout={0} />
     <section aria-label="内容变更" className="min-w-0">
       <h3 className="font-semibold">本次内容变更</h3>
       {changes ? <div className="rounded-lg bg-default p-3 text-sm" aria-label="增加和删除的内容">{changes.map((change, index) => {

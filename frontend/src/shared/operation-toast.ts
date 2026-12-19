@@ -20,7 +20,7 @@ export interface OperationToast {
  * 写操作反馈的统一入口（AppShell 已挂 Toast.Provider）。
  * 多次反馈各自独立展示并自动过期，组件卸载时关闭仍未消失的反馈。
  * 一次性操作结果用 success/failure/warning；请求等待状态用 pending（登录页已采用）。
- * 空结果、服务端冷却倒计时、结果核对流程等持续性页面状态仍保留内联。
+ * 结果核对所需的事实与操作保留在原工作区，提示文字统一使用 Toast。
  */
 export function useOperationToast(): OperationToast {
   const active = useRef<string | undefined>(undefined);

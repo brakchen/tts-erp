@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { Toast, toastQueue } from '@heroui/react';
 import DeviceControlDialog from './DeviceControlDialog';
 import { contentPoint } from './AgentStream';
 import { decodeDeviceControlSession, type AgentSession, type LegacySession } from './websocket-adb';
@@ -77,7 +78,7 @@ class Socket {
   close = vi.fn();
   constructor(readonly url: string) { Socket.all.push(this); }
 }
-afterEach(() => { Socket.all = []; vi.unstubAllGlobals(); });
+afterEach(() => { toastQueue.clear(); Socket.all = []; vi.unstubAllGlobals(); });
 
 it('映射正向画面，拒绝黑边及未知传输和查询票据', () => {
   expect(contentPoint(new DOMRect(0, 0, 400, 400), 100, 200, 99, 200)).toBeUndefined();
@@ -96,8 +97,8 @@ it('只在首帧发送票据，重连换票，强抢停止，卸载释放', asyn
     return new Response('{}');
   });
   vi.stubGlobal('fetch', fetcher);
-  const view = render(<DeviceControlDialog rootPath="/tts" open target={{ deviceSerial: 'TEST01' }}
-    sessionOverride={session} onClose={() => {}} />);
+  const view = render(<><DeviceControlDialog rootPath="/tts" open target={{ deviceSerial: 'TEST01' }}
+    sessionOverride={session} onClose={() => {}} /><Toast.Provider /></>);
   await waitFor(() => expect(Socket.all).toHaveLength(1));
   const first = Socket.all[0];
   expect(first.url).toBe(session.gatewayUrl);

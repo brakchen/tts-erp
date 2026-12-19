@@ -1,4 +1,5 @@
 import { useProgressToast } from '../../shared/read-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button, Input, Label, Modal, TextArea, TextField } from '@heroui/react';
 import { ApiError } from '../../shared/api/client';
@@ -150,7 +151,7 @@ export default function HumanEditor({ root, mode, human, onClose, onSaved }: {
             <Label>人设说明</Label><TextArea rows={3} maxLength={2000} />
           </TextField>}
           <ActionError message={action.error} />
-          {mode === 'create' && action.uncertain && writeStarted.current && <p>再次提交前，请先核对是否已创建同名档案。</p>}
+          <NoticeToast source="human-create-uncertain" title={mode === 'create' && action.uncertain && writeStarted.current ? '再次提交前，请先核对是否已创建同名档案。' : ''} tone="warning" timeout={0} />
           <div className="media-actions justify-end">
             <Button variant="secondary" isDisabled={action.pending} onPress={close}>取消</Button>
             <Button type="submit" isDisabled={!canSave} isPending={action.pending}>

@@ -1,10 +1,11 @@
-import { ReadToast } from '../../shared/read-toast';
+import { ReadCooldown, ReadToast } from '../../shared/read-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import { displayShopName } from '../../shared/shop-name';
 import OffsetPagination from '../../shared/OffsetPagination';
 import PageIntro from '../../shared/PageIntro';
 import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Chip, Input, Label, ListBox, Modal, Select, Table, TextField, buttonVariants } from '@heroui/react';
+import { Button, Chip, Input, Label, ListBox, Modal, Select, Table, TextField, buttonVariants } from '@heroui/react';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import { commandFailure, type CommandFailure } from '../../shared/api/command-errors';
 import type { PageProps } from '../../shared/contracts';
@@ -203,17 +204,19 @@ export default function Shops({ bootstrap }: PageProps) {
   }
   function feedback(key: string) {
     const failure = failures[key]; const recovery = recoveries[key];
+    const hasFieldErrors = Boolean(failure && Object.keys(failure.fieldErrors).length);
     if (!failure && !cooldown[key]) return null;
-    return <div className="space-y-2">
-      {failure && <Alert status="danger"><Alert.Content><Alert.Title>操作未完成</Alert.Title><Alert.Description>{failure.message}</Alert.Description></Alert.Content></Alert>}
-      {cooldown[key] && <p role="status">请求冷却中，请稍后再操作当前店铺。</p>}
+    return <>
+      <NoticeToast source={`shop-${key}-failure`} title={failure && !hasFieldErrors ? '操作未完成' : ''} description={failure?.message}
+        tone="danger" timeout={failure?.uncertain ? 0 : 6000} />
+      {cooldown[key] && <ReadCooldown message="请求冷却中，请稍后再操作当前店铺。" />}
       {recovery && <div className="space-y-2">
         <Button variant="secondary" size="sm" isDisabled={recovery.phase === 'checking' || readBlocked} onPress={() => { void verify(key); }}>读取当前记录核对</Button>
-        {recovery.message && <p role="status">{recovery.message}</p>}
+        <NoticeToast source={`shop-${key}-recovery`} title={recovery.message} tone={recovery.phase === 'failed' ? 'danger' : 'default'} timeout={0} />
         <p className="erp-table-meta">{recovery.attempt.appPair ? '读取结果不会显示密钥；再次保存会重新写入配置。' : recovery.attempt.kind === 'authorize' ? '重新获取会生成新的授权链接。' : '查询当前记录不能证明原请求的提交结果。'}</p>
         {recovery.snapshot && <p className="erp-table-meta">当前记录：{displayShopName(recovery.snapshot, recovery.snapshot.shop_id)} · {recovery.snapshot.opened_date ?? '未填开店日期'} · Service {recovery.snapshot.service_id ?? '未配置'}</p>}
       </div>}
-    </div>;
+    </>;
   }
   function updateFilter(field: keyof Filters, value: string) { setOffset(0); setFilters((previous) => ({ ...previous, [field]: value })); }
   const dialogKey = shopKey(dialog?.shop);
@@ -259,7 +262,7 @@ export default function Shops({ bootstrap }: PageProps) {
     </section>
     <Modal.Backdrop isOpen={dialog !== undefined} isDismissable={!dialogPending} isKeyboardDismissDisabled={dialogPending} onOpenChange={(isOpen) => { if (!isOpen) close(); }}><Modal.Container size="lg" scroll="inside"><Modal.Dialog>
       <Modal.CloseTrigger aria-label="关闭店铺表单" isDisabled={dialogPending} /><Modal.Header><Modal.Heading>{dialog?.kind === 'register' ? '手工补录店铺' : dialog?.kind === 'app' ? '配置当前店铺 App' : '编辑店铺信息'}</Modal.Heading></Modal.Header>
-      <Modal.Body className="space-y-4">{feedback(dialogKey)}{dialog && <ShopForm key={dialog.kind + '-' + dialogKey} kind={dialog.kind} shop={dialog.shop} pending={dialogPending} blocked={Boolean(cooldown[dialogKey] || !canWrite || (recoveries[dialogKey] && recoveries[dialogKey]?.phase !== 'checked'))} submitLabel={recoveries[dialogKey]?.phase === 'checked' ? '核对后重新保存' : '保存'} errors={failures[dialogKey]?.fieldErrors ?? {}} onFieldEdit={() => { dirty.current = true; setFailures((previous) => { const current = previous[dialogKey]; return current ? { ...previous, [dialogKey]: { ...current, fieldErrors: {} } } : previous; }); }} onSubmit={(draft) => { void save(draft); }} onCancel={close} />}</Modal.Body>
+      <Modal.Body className="space-y-4">{feedback(dialogKey)}{dialog && <ShopForm key={dialog.kind + '-' + dialogKey} kind={dialog.kind} shop={dialog.shop} pending={dialogPending} blocked={Boolean(cooldown[dialogKey] || !canWrite || (recoveries[dialogKey] && recoveries[dialogKey]?.phase !== 'checked'))} submitLabel={recoveries[dialogKey]?.phase === 'checked' ? '核对后重新保存' : '保存'} errors={failures[dialogKey]?.fieldErrors ?? {}} summary={failures[dialogKey]?.message} onFieldEdit={() => { dirty.current = true; setFailures((previous) => { const current = previous[dialogKey]; return current ? { ...previous, [dialogKey]: { ...current, fieldErrors: {} } } : previous; }); }} onSubmit={(draft) => { void save(draft); }} onCancel={close} />}</Modal.Body>
     </Modal.Dialog></Modal.Container></Modal.Backdrop>
     <Modal.Backdrop isOpen={discardOpen} onOpenChange={setDiscardOpen}><Modal.Container size="sm"><Modal.Dialog>
       <Modal.Header><Modal.Heading>放弃本次尚未保存的修改？</Modal.Heading></Modal.Header>

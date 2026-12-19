@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { Toast, toastQueue } from '@heroui/react';
 import { Inventory } from './Inventory';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
@@ -8,7 +9,7 @@ stubVirtualTableSizes();
 
 const view = { businessDate: '2026-12-15', batchId: null, startState: 'not_started', mode: 'inventory_v2',
   knownExpected: 0, unscanned: 1, updatedAt: '2026-12-15T12:00:00+08:00', shops: [] };
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); });
 
 it.each([['not_started', '未启动'], ['empty', '无素材'], ['failed', '清点失败'], ['verifying', '待核对'],
   ['legacy', '未记录']])('shows server state %s', async (state, label) => {
@@ -28,13 +29,13 @@ it('ignores late previous date and retains the latest successful read on error',
     .mockResolvedValueOnce(new Response(JSON.stringify({...view, businessDate: '2026-12-16', knownExpected: 19})))
     .mockResolvedValueOnce(new Response('{}', {status: 500}));
   vi.stubGlobal('fetch', get);
-  const {rerender} = render(<Inventory root="/tts" auto={false} visible revision={0} />);
+  const {rerender} = render(<><Inventory root="/tts" auto={false} visible revision={0} /><Toast.Provider /></>);
   fireEvent.change(screen.getByLabelText('业务日期'), {target: {value: '2026-12-16'}});
   expect(get).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', {name: '查询'}));
   expect(await screen.findByText(/已知应发 19/)).toBeVisible();
   await act(async () => complete(new Response(JSON.stringify(view))));
-  rerender(<Inventory root="/tts" auto={false} visible revision={1} />);
+  rerender(<><Inventory root="/tts" auto={false} visible revision={1} /><Toast.Provider /></>);
   expect(await screen.findByText(/数据可能过期/)).toBeVisible();
   expect(screen.getByText(/已知应发 19/)).toBeVisible();
 });

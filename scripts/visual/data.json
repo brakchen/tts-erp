@@ -191,7 +191,14 @@
       "ad_system_actual_roi": "3.00",
       "ad_system_breakeven_roi": "1.50",
       "effective_order_count": 6,
-      "effective_sales": "96.00"
+      "effective_sales": "96.00",
+      "forecast_quality": {
+        "total_count": 6,
+        "covered_count": 5,
+        "estimated_count": 0,
+        "missing_count": 1,
+        "coverage_rate": "0.8333"
+      }
     },
     "meta": {}
   },

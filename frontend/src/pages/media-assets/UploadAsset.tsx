@@ -1,11 +1,12 @@
 import { ReadToast, useProgressToast } from '../../shared/read-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
 import { Button, Input, Label, Modal, ProgressBar, TextField } from '@heroui/react';
 import { ApiError } from '../../shared/api/client';
 import type { FrontendBootstrap } from '../../shared/contracts';
 import { decodeDigitalHuman, type UploadTicket } from './contracts';
 import { UploadTags } from './TagEditor';
-import { ActionError, DiscardDialog, mediaError, mediaWrite, recordLink, uncertainResult, useLeaveGuard } from './media-ui';
+import { DiscardDialog, mediaError, mediaWrite, recordLink, uncertainResult, useLeaveGuard } from './media-ui';
 import { confirmUpload, imageTypes, requestUpload, transferMediaFile, videoTypes } from './media-upload';
 
 const acceptedTypes = (imageTypes + ',' + videoTypes).split(',');
@@ -24,7 +25,7 @@ function LocalFilePreview({ file }: { file: File }) {
   function failed() { setPreview((previous) => previous?.file === file ? { ...previous, failed: true } : previous); }
   return <section aria-label="上传前本地预览">
     {!current ? <ReadToast loading title="正在准备本地预览…" /> : current.failed || !current.url
-      ? <p role="status">暂时无法预览所选文件。你可以继续上传，或重新选择文件。</p>
+      ? <NoticeToast source="media-local-preview" title="暂时无法预览所选文件。你可以继续上传，或重新选择文件。" tone="warning" timeout={0} />
       : <div className="media-preview media-preview-upload">
           {file.type.startsWith('video/')
             ? <video src={current.url} aria-label={'本地视频预览 ' + file.name} controls preload="metadata" playsInline onError={failed} />
@@ -172,6 +173,15 @@ export default function UploadAsset({ bootstrap, target, onClose, onComplete }: 
   }
 
   const editable = phase === 'draft' || phase === 'prepare-error' || phase === 'restart';
+  const phaseTitle = phase === 'send-error' ? '文件传输结果尚未确认'
+    : phase === 'confirm-error' ? '已发送文件，入库状态待核对'
+      : phase === 'attach-error' ? `资产「${filename}」已入库，但尚未确认添加到「${target?.name}」` : '';
+  const phaseDescription = phase === 'send-error' ? '先检查原记录是否可以入库，也可重试同一个上传。'
+    : phase === 'confirm-error' ? '重试确认会继续处理原记录。'
+      : phase === 'attach-error' ? '重试只会添加这项资产。' : '';
+  const noticeDescription = [phaseDescription, phaseTitle && error,
+    phase === 'prepare-error' && prepareUncertain ? '上传准备结果未确认。再次开始前请在资产库核对同名记录。' : '',
+  ].filter(Boolean).join('；');
   return <>
     <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={pending || discard}
       onOpenChange={(open) => { if (!open) close(); }}>
@@ -210,11 +220,7 @@ export default function UploadAsset({ bootstrap, target, onClose, onComplete }: 
                   <ProgressBar.Output /><ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
                 </ProgressBar>
               </>}
-              {phase === 'send-error' && <p>文件传输结果尚未确认。先检查原记录是否可以入库，也可重试同一个上传。</p>}
-              {phase === 'confirm-error' && <p>已发送文件，入库状态待核对。重试确认会继续处理原记录。</p>}
-              {phase === 'attach-error' && <p role="status" className="[overflow-wrap:anywhere]">资产「{filename}」已入库，但尚未确认添加到「{target?.name}」。重试只会添加这项资产。</p>}
-              <ActionError message={error} />
-              {phase === 'prepare-error' && prepareUncertain && <p>上传准备结果未确认。再次开始前请在资产库核对同名记录。{href && <> <a className="underline" href={href} target="_blank" rel="noreferrer">在新标签页核对资产库</a></>}</p>}
+              <NoticeToast source="media-upload-feedback" title={phaseTitle || error} description={noticeDescription} tone="warning" timeout={0} />
             </form>
           </Modal.Body>
           <Modal.Footer className="flex-wrap">

@@ -167,7 +167,7 @@ describe('shops content', () => {
   it.each([422, 409, 403, 500])('retains App secrets and fields on HTTP %s without raw error rendering or replay', async (status) => {
     let commands = 0; api(async () => { commands++; return json({ detail: [{ loc: ['body', 'app_secret'], type: 'value_error', msg: 'TEST_ECHO_SECRET', input: 'TEST_ECHO_SECRET' }] }, status); });
     const user = userEvent.setup(); await mount(); const dialog = await openApp(user); await fillApp(user, dialog);
-    await user.click(save(dialog)); await within(dialog).findByText(status === 500 ? '服务出错了，请稍后重试' : ({403:'没有权限执行此操作',409:'数据已变化，请刷新后确认再提交',422:'请检查标红的字段',429:'操作太频繁'}[status] ?? new RegExp('HTTP ' + status)));
+    await user.click(save(dialog)); await screen.findByText(status === 500 ? '服务出错了，请稍后重试' : ({403:'没有权限执行此操作',409:'数据已变化，请刷新后确认再提交',422:'请检查标红的字段',429:'操作太频繁'}[status] ?? new RegExp('HTTP ' + status)));
     expect(within(dialog).getByLabelText('App Secret', { exact: true })).toHaveValue('TEST_secret');
     expect(within(dialog).getByLabelText('App Key', { exact: true })).toHaveValue('TEST_key');
     expect(document.body.textContent).not.toContain('TEST_ECHO_SECRET'); expect(commands).toBe(1);
@@ -186,12 +186,12 @@ describe('shops content', () => {
     const shopId = content.getByRole('textbox', { name: '店铺 ID' });
     const submit = save(dialog);
     await user.click(field); await user.paste('VN');
-    await user.click(submit); await content.findByText('请检查标红的字段'); expect(field).toBeInvalid();
+    await user.click(submit); await screen.findByText('请检查标红的字段'); expect(field).toBeInvalid();
     for (const value of ['TH', 'VN']) {
       await user.clear(field); await user.paste(value); expect(field).toBeValid();
       expect(shopId).toBeInTheDocument(); expect(shopId).toHaveValue(shop.shop_id);
       await user.click(submit);
-      if (writes < 3) { await content.findByText('请检查标红的字段'); expect(field).toBeInvalid(); }
+      if (writes < 3) { await screen.findByText('请检查标红的字段'); expect(field).toBeInvalid(); }
     }
     await screen.findByText('店铺信息已保存'); expect(writes).toBe(3);
     expect(regions).toEqual(['VN', 'TH', 'VN']);
@@ -269,7 +269,7 @@ describe('shops content', () => {
   it('keeps cancellation and App draft editing available during Retry-After without replaying', async () => {
     let commands = 0; api(async () => { commands++; return json({}, 429, { 'Retry-After': '600' }); });
     const user = userEvent.setup(); const view = await mount(); const dialog = await openApp(user); await fillApp(user, dialog);
-    await user.click(save(dialog)); await within(dialog).findByText(/操作太频繁/);
+    await user.click(save(dialog)); await screen.findByText(/操作太频繁/);
     expect(save(dialog)).toBeDisabled(); expect(within(dialog).getByRole('button', { name: '取消' })).toBeEnabled();
     expect(within(dialog).getByLabelText('App Secret', { exact: true })).toBeEnabled();
     expect(commands).toBe(1); view.unmount();
@@ -287,7 +287,8 @@ describe('shops content', () => {
     const user = userEvent.setup(); await mount(); const dialog = await openApp(user);
     const key = within(dialog).getByLabelText('App Key', { exact: true }); const secret = within(dialog).getByLabelText('App Secret', { exact: true });
     await user.type(key, 'TEST_half'); await user.click(save(dialog));
-    await within(dialog).findByText('请成对填写 App Key 和 App Secret'); expect(secret).toBeInvalid(); expect(commands).toHaveLength(0);
+    expect((await screen.findByText('请成对填写 App Key 和 App Secret')).closest('[data-slot="toast"]')).toHaveTextContent('请成对填写');
+    expect(secret).toBeInvalid(); expect(commands).toHaveLength(0);
     expect(key).toHaveValue('TEST_half');
     await user.clear(key); expect(secret).toBeValid();
     await user.click(save(dialog)); await screen.findByText(savedApp);
@@ -297,7 +298,7 @@ describe('shops content', () => {
   it.each(['network', 'malformed-success'])('retains App input and never replays an unknown %s result', async (mode) => {
     let commands = 0; api(async () => { commands++; if (mode === 'network') throw new TypeError('TEST_raw_secret'); return json({ shop: null }); });
     const user = userEvent.setup(); await mount(); const dialog = await openApp(user); await fillApp(user, dialog, 'TEST_keep');
-    await user.click(save(dialog)); await within(dialog).findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
+    await user.click(save(dialog)); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     expect(within(dialog).getByLabelText('App Secret', { exact: true })).toHaveValue('TEST_keep');
     expect(document.body.textContent).not.toContain('TEST_raw_secret'); expect(commands).toBe(1);
   });
@@ -305,7 +306,7 @@ describe('shops content', () => {
   it('requires an explicit draft-preserving GET check before another uncertain registration command', async () => {
     let writes = 0; const fetcher = api(async () => { writes++; return json({}, 500); });
     const user = userEvent.setup(); await mount(); const dialog = await openRegister(user); await fillRegister(user, dialog);
-    await user.click(save(dialog)); await within(dialog).findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
+    await user.click(save(dialog)); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     const name = within(dialog).getByLabelText('店铺名称', { exact: true }); await user.type(name, 'TEST_retained');
     expect(save(dialog)).toBeEnabled();
     expect(screen.queryByRole('button', { name: '读取当前记录核对' })).toBeNull();
@@ -318,7 +319,7 @@ describe('shops content', () => {
       writes++; return json({}, 500);
     });
     const user = userEvent.setup(); await mount(); const dialog = await openApp(user); await fillApp(user, dialog, 'TEST_preserve');
-    await user.click(save(dialog)); await within(dialog).findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
+    await user.click(save(dialog)); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     expect(screen.queryByRole('button', { name: '读取当前记录核对' })).toBeNull();
     expect(within(dialog).getByLabelText('App Secret', { exact: true })).toHaveValue('TEST_preserve');
     expect(writes).toBe(1); expect(checks).toBe(0);

@@ -8,6 +8,7 @@ import { resolveProducts } from './useFocusedSpus';
 import { decodeOptions, type Option } from './contracts';
 import { parseIds } from './query';
 import { useOperationToast } from '../../shared/operation-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 
 export default function Selection({ root, shopPk, blocked, fence, applied, onApply, keyword }: {
   root: string; shopPk: string; keyword?: string; blocked: boolean; fence: { current: number }; applied: string[];
@@ -107,7 +108,7 @@ export default function Selection({ root, shopPk, blocked, fence, applied, onApp
         const value = query.trim();
         if (!draft.length && /^\d+$/.test(value)) { setQuery(''); setDraft([value]); onApply([value]); }
         else onApply(draft, draft.length ? '' : value);
-      }}>查询</Button><Button id="btn-spu-clear" variant="secondary" isDisabled={!shopPk || cooldown || blocked} onPress={() => { cancelResolution(); setDraft([]); setQuery(''); setNotice(''); onApply([]); }}>清空</Button>{unapplied && <span className="erp-spu-pending">有未应用的 SPU 选择，点击查询生效</span>}</div>
+      }}>查询</Button><Button id="btn-spu-clear" variant="secondary" isDisabled={!shopPk || cooldown || blocked} onPress={() => { cancelResolution(); setDraft([]); setQuery(''); setNotice(''); onApply([]); }}>清空</Button><NoticeToast source="spu-selection-draft" title={unapplied ? '有未应用的 SPU 选择，点击查询生效' : ''} tone="warning" timeout={0} /></div>
     </div>
     {query.trim() && <fieldset id="filter-spu-ids" aria-label="批量选择 SPU" disabled={disabled} className="space-y-2"><legend className="sr-only">搜索结果</legend><div className="max-h-48 space-y-2 overflow-y-auto">{options.map((item) => <Checkbox key={item.spu_id} isSelected={draft.includes(item.spu_id)} isDisabled={disabled} onChange={(checked) => { void change(checked ? [...draft, item.spu_id] : draft.filter((id) => id !== item.spu_id)); }}><Checkbox.Content className="min-w-0 break-all"><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>{item.spu_id} · {item.title ?? '无标题'} · {item.status ?? '未知状态'}</Checkbox.Content></Checkbox>)}</div></fieldset>}
     <ReadToast loading={searching} title="正在搜索商品…" />

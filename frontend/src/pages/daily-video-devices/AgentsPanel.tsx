@@ -1,5 +1,6 @@
 import { AgentUpdates } from './AgentUpdates';
 import { ReadToast } from '../../shared/read-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import { Button, Input, Label, TextField } from '@heroui/react';
 import { useEffect, useRef, useState } from 'react';
 import { pathFor } from '../../shared/api/paths';
@@ -95,8 +96,9 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
       <Button variant="secondary" isDisabled={locked || loading} onPress={() => refresh(n => n + 1)}>刷新客户机</Button>
       {id && <Button variant="secondary" isDisabled={locked} onPress={() => setId('')}>返回列表</Button>}
     </div>
-    {error && <p role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
+    <ReadToast title="客户机操作未完成" error={error} />
+    <NoticeToast source="agents-notice" title={notice} tone={notice === '操作成功。' ? 'success' : notice.startsWith('状态冲突') ? 'warning' : 'default'}
+      timeout={notice === '操作成功。' ? 4000 : 0} />
     {action && <article tabIndex={-1} ref={prompt} className="space-y-3 rounded-xl border p-4">
       {action.kind === 'policy' ? <p>确认将 {host?.displayName} 指派到 {action.sourceKey}？实际生效以客户机回执为准。</p>
         : action.kind === 'revoke' ? <>

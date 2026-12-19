@@ -86,7 +86,7 @@ beforeEach(() => {
 afterEach(() => { toastQueue.clear(); cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function openDrawer(write = true) {
   componentScope.renderSummary = false;
-  render(<Page bootstrap={{ ...bootstrap, roleCapabilities:{readwrite:write,admin:false} }} />);
+  render(<><Page bootstrap={{ ...bootstrap, roleCapabilities:{readwrite:write,admin:false} }} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   fireEvent.click(screen.getByText('管理关注'));
   await screen.findByText('TEST 原商品');
@@ -287,7 +287,7 @@ it('discards late shop and focused results even after switching back to the same
     if (params.get('stage') === 'current') return original(input, init);
     return new Promise(resolve => pending.push(id => resolve(response(asReport(payload(id), params)))));
   });
-  render(<Page bootstrap={bootstrap} />);
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await waitFor(() => expect(pending).toHaveLength(1));
   fireEvent.click(screen.getByRole('button', {name: /重点关注/}));
   await waitFor(() => expect(pending).toHaveLength(2));
@@ -301,21 +301,21 @@ it('discards late shop and focused results even after switching back to the same
 
 it('remembers a personal view without exposing it to another account', async () => {
   componentScope.renderSummary = false;
-  const first = render(<Page bootstrap={bootstrap} />);
+  const first = render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   fireEvent.click(screen.getByRole('button', {name: /重点关注/}));
   await screen.findByText('TEST_RESULT');
   first.unmount();
   history.replaceState(null, '', '/v2/pages/spu-roi?shop_pk=7');
-  const second = render(<Page bootstrap={bootstrap} />);
+  const second = render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   expect(screen.getByRole('button', {name: /重点关注/})).toHaveAttribute('aria-pressed', 'true');
-  second.rerender(<Page bootstrap={{...bootstrap, preferenceSubject: 'other'}} />);
+  second.rerender(<><Page bootstrap={{...bootstrap, preferenceSubject: 'other'}} /><Toast.Provider /></>);
   expect(screen.getByRole('button', {name: '全店经营'})).toHaveAttribute('aria-pressed', 'true');
 });
 
 it('manages shared focus separately and undoes the exact committed version', async () => {
   const user = userEvent.setup();
-  render(<Page bootstrap={bootstrap} />);
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   await user.click(screen.getByRole('button', {name:'管理关注'}));
   await user.click(await screen.findByRole('button', {name:'取消关注 TEST 原商品'}));

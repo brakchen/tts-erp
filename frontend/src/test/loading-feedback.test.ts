@@ -15,3 +15,23 @@ it('keeps loading notices out of page content', () => {
   }
   expect(violations).toEqual([]);
 });
+
+it('keeps dynamic alerts and field errors out of page content', () => {
+  const sources = import.meta.glob<string>(['/src/**/*.tsx', '!/src/**/*.test.tsx'], {
+    query: '?raw', import: 'default', eager: true,
+  });
+  const allowedAlerts = new Set([
+    '/src/main.tsx',
+    '/src/pages/bi-cockpit/index.tsx',
+    '/src/pages/message/index.tsx',
+    '/src/pages/oauth-onboard/index.tsx',
+    '/src/pages/sync-jobs/index.tsx',
+    '/src/shared/device-control/DeviceControlDialog.tsx',
+  ]);
+  const violations: string[] = [];
+  for (const [file, source] of Object.entries(sources)) {
+    if (source.includes('<FieldError')) violations.push(file + ':FieldError');
+    if (/<Alert\b|role=["']alert["']/.test(source) && !allowedAlerts.has(file)) violations.push(file + ':inline alert');
+  }
+  expect(violations).toEqual([]);
+});

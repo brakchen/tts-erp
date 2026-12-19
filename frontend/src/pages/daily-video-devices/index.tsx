@@ -1,11 +1,12 @@
 import AgentsPanel from './AgentsPanel';
 import { ReadToast } from '../../shared/read-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import { displayShopName } from '../../shared/shop-name';
 import DeviceControlDialog from '../../shared/device-control/DeviceControlDialog';
 import PageIntro from '../../shared/PageIntro';
 import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Chip, FieldError, Input, Label, ListBox, Modal, Select, Table, TextField } from '@heroui/react';
+import { Button, Checkbox, Chip, Input, Label, ListBox, Modal, Select, Table, TextField } from '@heroui/react';
 import { ApiError, requestJson } from '../../shared/api/client';
 import { errorCopy, isNetworkError } from '../../shared/api/error-copy';
 import type { PageProps } from '../../shared/contracts';
@@ -126,7 +127,6 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
   const [control, setControl] = useState<{ deviceSerial: string; title: string }>();
   const [pending, setPending] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [dialogError, setDialogError] = useState<string>();
   const requestId = useRef('');
   const mounted = useRef(true);
   const notify = useOperationToast();
@@ -159,26 +159,22 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
     if (!canWrite || pending) return;
     requestId.current = crypto.randomUUID();
     setFieldErrors({});
-    setDialogError(undefined);
     setDialog({ kind: 'create' });
   }
   function openEdit(binding: DeviceBinding) {
     if (!canWrite || pending) return;
     requestId.current = crypto.randomUUID();
     setFieldErrors({});
-    setDialogError(undefined);
     setDialog({ kind: 'edit', binding });
   }
   function openToggle(binding: DeviceBinding) {
     if (!canWrite || pending) return;
     requestId.current = crypto.randomUUID();
-    setDialogError(undefined);
     setToggle(binding);
   }
   function openDelete(targets: DeviceBinding[]) {
     if (!canWrite || pending || targets.length === 0) return;
     requestId.current = crypto.randomUUID();
-    setDialogError(undefined);
     setDeleteTargets(targets);
   }
   function closeDialog() {
@@ -205,7 +201,6 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
 
   async function submit(path: string, body: Record<string, unknown>, successTitle: string) {
     setPending(true);
-    setDialogError(undefined);
     setFieldErrors({});
     try {
       await requestJson<unknown>(bootstrap.rootPath, path, { method: 'PUT', body: JSON.stringify(body) });
@@ -220,12 +215,9 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
       setFieldErrors(fields);
       const uncertain = isNetworkError(error) || (error instanceof ApiError && error.status >= 500);
       if (error instanceof ApiError && error.status === 409 && Object.keys(fields).length === 0) {
-        setDialogError(errorCopy(error));
         setRefresh((value) => value + 1);
-      } else if (Object.keys(fields).length === 0) {
-        setDialogError(errorCopy(error));
       }
-      notify.failure('操作未完成', errorCopy(error), { uncertain });
+      if (Object.keys(fields).length === 0) notify.failure('操作未完成', errorCopy(error), { uncertain });
     } finally {
       if (mounted.current) setPending(false);
     }
@@ -266,7 +258,6 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
     if (!deleteTargets || pending) return;
     const targets = deleteTargets;
     setPending(true);
-    setDialogError(undefined);
     try {
       await requestJson<unknown>(bootstrap.rootPath, '/v2/daily-video/device-bindings/batch-delete', {
         method: 'POST',
@@ -283,7 +274,6 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
     } catch (error: unknown) {
       if (!mounted.current) return;
       const uncertain = isNetworkError(error) || (error instanceof ApiError && error.status >= 500);
-      setDialogError(errorCopy(error));
       notify.failure('删除未完成', errorCopy(error), { uncertain });
       if (error instanceof ApiError && (error.status === 404 || error.status === 409)) {
         setRefresh((value) => value + 1);
@@ -375,7 +365,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
     <Modal.Backdrop isOpen={dialog !== undefined} isDismissable={!pending} isKeyboardDismissDisabled={pending} onOpenChange={(isOpen) => { if (!isOpen) closeDialog(); }}><Modal.Container size="lg" scroll="inside"><Modal.Dialog>
       <Modal.CloseTrigger aria-label="关闭绑定表单" isDisabled={pending} />
       <Modal.Header><Modal.Heading>{dialog?.kind === 'edit' ? '编辑设备绑定' : '新增设备绑定'}</Modal.Heading></Modal.Header>
-      <Modal.Body className="space-y-4">{dialog && <BindingForm key={dialog.kind === 'edit' ? dialog.binding.deviceSerial : 'create'} dialog={dialog} shops={shops.options ?? []} pending={pending} errors={fieldErrors} error={dialogError}
+      <Modal.Body className="space-y-4">{dialog && <BindingForm key={dialog.kind === 'edit' ? dialog.binding.deviceSerial : 'create'} dialog={dialog} shops={shops.options ?? []} pending={pending} errors={fieldErrors}
         onFieldEdit={(field) => setFieldErrors((previous) => { const next = { ...previous }; delete next[field]; return next; })}
         onSubmit={(draft) => { void save(draft); }} onCancel={closeDialog} />}</Modal.Body>
     </Modal.Dialog></Modal.Container></Modal.Backdrop>
@@ -386,7 +376,6 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
           ? `停用后，${shopName(toggle.shopPk)} 的每日发布任务不会再分发到 ${toggle.machineIndex} 号机（${toggle.machineLabel}）。绑定记录保留，可随时重新启用。`
           : `启用后，${shopName(toggle.shopPk)} 的每日发布任务可继续分发到 ${toggle.machineIndex} 号机（${toggle.machineLabel}）。`}</p>
         <p className="erp-table-meta">设备序列号 {toggle.deviceSerial}</p>
-        {dialogError && <Alert status="danger"><Alert.Content><Alert.Title>操作未完成</Alert.Title><Alert.Description>{dialogError}</Alert.Description></Alert.Content></Alert>}
       </>}</Modal.Body>
       <Modal.Footer>
         <Button variant="secondary" isDisabled={pending} onPress={closeDialog}>取消</Button>
@@ -400,7 +389,6 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
         <ul className="space-y-1 break-all">{deleteTargets.map((binding) => <li key={binding.deviceSerial}>
           {binding.machineIndex} 号机 · {binding.machineLabel} · {binding.deviceSerial} · {shopName(binding.shopPk)}
         </li>)}</ul>
-        {dialogError && <Alert status="danger"><Alert.Content><Alert.Title>删除未完成</Alert.Title><Alert.Description>{dialogError}</Alert.Description></Alert.Content></Alert>}
       </>}</Modal.Body>
       <Modal.Footer>
         <Button variant="secondary" isDisabled={pending} onPress={closeDialog}>取消</Button>
@@ -411,8 +399,8 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
   </div>;
 }
 
-function BindingForm({ dialog, shops, pending, errors, error, onSubmit, onCancel, onFieldEdit }: {
-  dialog: Dialog; shops: ShopOption[]; pending: boolean; errors: Record<string, string>; error?: string;
+function BindingForm({ dialog, shops, pending, errors, onSubmit, onCancel, onFieldEdit }: {
+  dialog: Dialog; shops: ShopOption[]; pending: boolean; errors: Record<string, string>;
   onSubmit: (draft: Draft) => void; onCancel: () => void; onFieldEdit: (field: FieldKey) => void;
 }) {
   const editing = dialog.kind === 'edit' ? dialog.binding : undefined;
@@ -429,28 +417,25 @@ function BindingForm({ dialog, shops, pending, errors, error, onSubmit, onCancel
     onFieldEdit(field);
     setDraft((previous) => ({ ...previous, [field]: value }));
   };
+  const errorText = Object.values(errors).filter(Boolean).join('；');
   return <form aria-label="设备绑定表单" className="erp-device-form space-y-4" onSubmit={(event) => { event.preventDefault(); if (!pending) onSubmit(draft); }}>
-    {error && <Alert status="danger"><Alert.Content><Alert.Title>操作未完成</Alert.Title><Alert.Description>{error}</Alert.Description></Alert.Content></Alert>}
+    <NoticeToast source="device-binding-validation" title={errorText ? '请检查设备绑定' : ''} description={errorText} tone="warning" timeout={0} />
     <TextField className="min-w-0" name="deviceSerial" value={draft.deviceSerial} isRequired isReadOnly={editing !== undefined} isDisabled={pending} isInvalid={Boolean(errors.deviceSerial)} onChange={(value) => edit('deviceSerial', value)}>
       <Label>{fieldLabels.deviceSerial}</Label>
       <Input fullWidth className="h-11" autoComplete="off" maxLength={64} placeholder="例如 73d44fe9" />
-      <FieldError>{errors.deviceSerial}</FieldError>
     </TextField>
     <Select fullWidth selectedKey={draft.shopPk || null} isDisabled={pending} isInvalid={Boolean(errors.shopPk)} onSelectionChange={(key) => edit('shopPk', key == null ? '' : String(key))}>
       <Label>{fieldLabels.shopPk}</Label>
       <Select.Trigger className="h-11"><Select.Value /><Select.Indicator /></Select.Trigger>
       <Select.Popover><ListBox>{options.map((shop) => <ListBox.Item key={shop.id} id={String(shop.id)} textValue={displayShopName(shop, `shopPk ${shop.id}`)}>{displayShopName(shop, `shopPk ${shop.id}`)}<ListBox.ItemIndicator /></ListBox.Item>)}</ListBox></Select.Popover>
-      <FieldError>{errors.shopPk}</FieldError>
     </Select>
     <TextField className="min-w-0" name="machineLabel" value={draft.machineLabel} isRequired isDisabled={pending} isInvalid={Boolean(errors.machineLabel)} onChange={(value) => edit('machineLabel', value)}>
       <Label>{fieldLabels.machineLabel}</Label>
       <Input fullWidth className="h-11" autoComplete="off" maxLength={100} placeholder="例如 4店-1号机" />
-      <FieldError>{errors.machineLabel}</FieldError>
     </TextField>
     <TextField className="min-w-0" name="machineIndex" value={draft.machineIndex} isRequired isDisabled={pending} isInvalid={Boolean(errors.machineIndex)} onChange={(value) => edit('machineIndex', value)}>
       <Label>{fieldLabels.machineIndex}</Label>
       <Input fullWidth className="h-11" autoComplete="off" inputMode="numeric" placeholder="同一店铺内唯一，从 1 开始" />
-      <FieldError>{errors.machineIndex}</FieldError>
     </TextField>
     {editing === undefined && <p className="erp-table-meta">新设备默认启用；序列号创建后只读。</p>}
     <div className="flex flex-wrap gap-3">

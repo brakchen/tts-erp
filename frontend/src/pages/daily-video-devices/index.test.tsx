@@ -104,7 +104,7 @@ describe('daily-video-devices batch soft delete', () => {
     await user.click(screen.getByRole('button', { name: '批量删除' }));
     const dialog = screen.getByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: '确认删除' }));
-    expect(await within(dialog).findByText('数据已变化，请刷新后确认再提交')).toBeVisible();
+    expect(await screen.findByText('数据已变化，请刷新后确认再提交')).toBeVisible();
     expect(calls).toHaveLength(1);
     expect(screen.getByRole('dialog')).toBeVisible();
   });

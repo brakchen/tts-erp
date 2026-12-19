@@ -86,7 +86,7 @@ beforeEach(() => {
 afterEach(() => { toastQueue.clear(); cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function openDrawer(write = true) {
   componentScope.renderSummary = false;
-  render(<Page bootstrap={{ ...bootstrap, roleCapabilities:{readwrite:write,admin:false} }} />);
+  render(<><Page bootstrap={{ ...bootstrap, roleCapabilities:{readwrite:write,admin:false} }} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   fireEvent.click(screen.getByText('管理关注'));
   await screen.findByText('TEST 原商品');
@@ -205,7 +205,7 @@ it('keeps a failed mixed bulk save separate from unmatched IDs', async () => {
 it('retains the selection Retry-After fence across shop changes', async () => {
   limitedFocusedShop = '7'; shopRows = [shop, {...shop,id:8,shop_id:'TEST_SHOP_EIGHT',account_name:'TEST 店铺八'}];
   componentScope.renderSummary = false;
-  render(<Page bootstrap={bootstrap} />);
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   fireEvent.click(screen.getByText('管理关注'));
   await screen.findByText(/重新读取关注事实/);
@@ -214,7 +214,7 @@ it('retains the selection Retry-After fence across shop changes', async () => {
   await user.click(screen.getByRole('button', {name:/TEST 店铺.*当前店铺/}));
   await user.click(await screen.findByRole('option', {name:/TEST 店铺八/}));
   fireEvent.click(screen.getByText('管理关注'));
-  expect(await screen.findByText(/服务端冷却中/)).toBeDisabled();
+  expect(await screen.findByRole('button', {name:'重新读取关注事实'})).toBeDisabled();
   expect(calls.some(c => c.url.includes('/focused-spus/8'))).toBe(false);
 });
 
@@ -309,7 +309,7 @@ it('keeps focus and dates when switching between one shop and all shops', async 
   componentScope.renderSummary = false;
   history.replaceState(null, '', '/v2/pages/spu-roi?shop_pk=7&scope=focused&w_start=2026-09-01&w_end=2026-09-30');
   const user = userEvent.setup();
-  render(<Page bootstrap={bootstrap} />);
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   const last = () => new URL(calls.filter(c => c.url.includes('/analytics/spu-roi?')).at(-1)!.url, location.origin).searchParams;
   await user.click(screen.getByRole('button', { name: /TEST 店铺.*当前店铺/ }));
@@ -336,7 +336,7 @@ it('manages a specific shop and undoes changes without leaving all shops', async
   shopRows = [shop, {...shop, id: 8, shop_id: 'TEST_EIGHT', account_name: 'TEST 店铺八'}];
   history.replaceState(null, '', '/v2/pages/spu-roi?scope=all&focus=only');
   const user = userEvent.setup();
-  render(<Page bootstrap={bootstrap} />);
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   await user.click(screen.getByRole('button', {name: '管理关注'}));
   await user.click(await screen.findByRole('button', {name: /管理店铺/}));
@@ -355,7 +355,7 @@ it('keeps a denied shop isolated from the other shop in the all-shops drawer', a
   shopRows = [shop, {...shop, id: 8, shop_id: 'TEST_EIGHT', account_name: 'TEST 店铺八'}];
   history.replaceState(null, '', '/v2/pages/spu-roi?scope=all');
   const user = userEvent.setup();
-  render(<Page bootstrap={bootstrap} />);
+  render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   await user.click(screen.getByRole('button', {name: '管理关注'}));
   const select = async (name: RegExp) => {

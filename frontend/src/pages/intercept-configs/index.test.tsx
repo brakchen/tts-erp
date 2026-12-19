@@ -80,7 +80,7 @@ describe('intercept-configs content', () => {
   it.each([403, 409, 422])('retains draft on known HTTP %s without raw error or replay', async (status) => {
     let writes = 0; api(async () => { writes++; return json({ detail: [{ loc: ['body', 'domain'], type: 'string_too_long', msg: 'TEST_RAW_SECRET', input: 'TEST_RAW_SECRET' }] }, status); });
     const user = userEvent.setup(); mount(<InterceptConfigs {...props} />); const dialog = await create(user); await user.click(within(dialog).getByRole('button', { name: '保存配置' }));
-    await within(dialog).findByText(({403:'没有权限执行此操作',409:'数据已变化，请刷新后确认再提交',422:'请检查标红的字段'} as Record<number, string>)[status]); expect(within(dialog).getByRole('textbox', { name: '域名' })).toHaveValue('TEST.new'); expect(document.body.textContent).not.toContain('TEST_RAW_SECRET'); expect(writes).toBe(1);
+    await screen.findByText(({403:'没有权限执行此操作',409:'数据已变化，请刷新后确认再提交',422:'请检查标红的字段'} as Record<number, string>)[status]); expect(within(dialog).getByRole('textbox', { name: '域名' })).toHaveValue('TEST.new'); expect(document.body.textContent).not.toContain('TEST_RAW_SECRET'); expect(writes).toBe(1);
     if (status === 422) { expect(within(dialog).getByRole('textbox', { name: '域名' })).toBeInvalid(); fireEvent.change(within(dialog).getByRole('textbox', { name: '域名' }), { target: { value: 'TEST.corrected' } }); expect(within(dialog).getByRole('textbox', { name: '域名' })).toBeValid(); }
   });
   it('edits fresh detail with PUT and preserves untouched nulls, booleans and comma-containing tags', async () => {
@@ -106,7 +106,7 @@ describe('intercept-configs content', () => {
   it('retains malformed import text, accepts array/envelope with defaults, and reports safe partial results', async () => {
     const calls: RequestInit[] = []; api(async (_url, init) => { calls.push(init); return json({ imported: 0, skipped: 1, errors: [{ index: 0, error: 'TEST_RAW_SECRET' }] }); });
     const user = userEvent.setup(); mount(<InterceptConfigs {...props} />); await screen.findByText(row.domain); await user.click(screen.getByRole('button', { name: '导入配置' })); const dialog = screen.getByRole('dialog'); const text = within(dialog).getByRole('textbox', { name: '导入 JSON' });
-    fireEvent.change(text, { target: { value: '{bad' } }); await user.click(within(dialog).getByRole('button', { name: '确认导入' })); await within(dialog).findByText(/导入格式无效/); expect(text).toHaveValue('{bad'); expect(calls).toHaveLength(0);
+    fireEvent.change(text, { target: { value: '{bad' } }); await user.click(within(dialog).getByRole('button', { name: '确认导入' })); await screen.findByText(/导入格式无效/); expect(text).toHaveValue('{bad'); expect(calls).toHaveLength(0);
     fireEvent.change(text, { target: { value: JSON.stringify({ configs: [{ id: '9007199254740993123', domain: 'TEST.import', endpoint: '/import' }] }) } }); await user.click(within(dialog).getByRole('button', { name: '确认导入' })); await screen.findByText(/成功 0 条，跳过 1 条，错误 1 条/);
     expect(JSON.parse(calls[0].body as string)).toEqual({ configs: [{ domain: 'TEST.import', endpoint: '/import', mode: 'whitelist', capture_headers: true, capture_body: true, description: null, tags: [], enabled: true }] }); expect(document.body.textContent).not.toContain('TEST_RAW_SECRET');
   });
@@ -116,14 +116,14 @@ describe('intercept-configs content', () => {
       if (init.method !== 'GET') { writes++; if (kind === 'network') throw new Error('TEST_RAW_SECRET'); if (kind === '204') return new Response(null, { status: 204 }); return json({}); }
       if (url.includes('domain=TEST.new')) { checks++; return json({ configs: [], total: 0 }); } return json({ configs: [row], total: 1 });
     }));
-    const user = userEvent.setup(); mount(<InterceptConfigs {...props} />); const dialog = await create(user); await user.click(within(dialog).getByRole('button', { name: '保存配置' })); await within(dialog).findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
+    const user = userEvent.setup(); mount(<InterceptConfigs {...props} />); const dialog = await create(user); await user.click(within(dialog).getByRole('button', { name: '保存配置' })); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     expect(within(dialog).getByRole('button', { name: '保存配置' })).toBeEnabled(); fireEvent.change(within(dialog).getByRole('textbox', { name: '域名' }), { target: { value: 'TEST.changed' } }); expect(within(dialog).getByRole('button', { name: '保存配置' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: '查询核对' })).toBeNull();
     return;
 });
   it('keeps unresolved recovery and draft accessible after cancel; 404 lookup allows explicit retry without claiming rollback', async () => {
     let writes = 0; api(async (_url, init) => { if (init.method === 'GET') return json({}, 404); writes++; return json({}, 500); });
-    const user = userEvent.setup(); mount(<InterceptConfigs {...props} />); await screen.findByText(row.domain); await user.click(screen.getByRole('button', { name: '删除配置' })); const dialog = screen.getByRole('dialog'); await user.click(within(dialog).getByRole('button', { name: '确认执行' })); await within(dialog).findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/); await user.click(within(dialog).getByRole('button', { name: '取消' }));
+    const user = userEvent.setup(); mount(<InterceptConfigs {...props} />); await screen.findByText(row.domain); await user.click(screen.getByRole('button', { name: '删除配置' })); const dialog = screen.getByRole('dialog'); await user.click(within(dialog).getByRole('button', { name: '确认执行' })); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/); await user.click(within(dialog).getByRole('button', { name: '取消' }));
     expect(screen.queryByRole('button', { name: '查询核对' })).toBeNull();
     return;
 });
@@ -156,7 +156,7 @@ describe('intercept-configs content', () => {
     const user = userEvent.setup(); mount(<InterceptConfigs {...props} />);
     const dialog = await create(user);
     await user.click(within(dialog).getByRole('button', { name: '保存配置' }));
-    await within(dialog).findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
+    await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     fireEvent.change(within(dialog).getByRole('textbox', { name: '域名' }), { target: { value: 'TEST.edited' } });
     expect(within(dialog).getByRole('button', { name: '保存配置' })).toBeEnabled();
     expect(writes).toBe(1);

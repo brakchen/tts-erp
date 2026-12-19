@@ -1,8 +1,9 @@
 import { ReadToast } from '../../shared/read-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import PageIntro from '../../shared/PageIntro';
 import OffsetPagination from '../../shared/OffsetPagination';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Modal, Table } from '@heroui/react';
+import { Button, Modal, Table } from '@heroui/react';
 import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { ApiError, requestJson, scheduleReadDelay } from '../../shared/api/client';
 import type { PageProps } from '../../shared/contracts';
@@ -204,7 +205,7 @@ export function Cases({ bootstrap,extra,revision=0 }: PageProps & {extra:string;
     </form>
     <ReadToast loading={state.loading} title="加载售后案例中…" />
     <ReadToast title="售后案例不可用" error={state.error} blocked={state.blocked} retry={() => setRefresh((value) => value + 1)} retryLabel="重试加载" />
-    {markError && <Alert status="danger"><Alert.Content><Alert.Title>处理状态更新失败</Alert.Title><Alert.Description>{markError}</Alert.Description></Alert.Content></Alert>}
+    <NoticeToast source="after-sales-mark" title={markError ? '处理状态更新失败' : ''} description={markError} tone="danger" timeout={0} />
     {rows && <section className="min-w-0 space-y-2">
       <h2>售后案例（共 {rows.total} 条）</h2>
       <VirtualizedTable variant="secondary" className="erp-table" aria-label="售后案例" contentClassName="erp-table-content min-w-[101rem]" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '数据表格横向滚动区域', tabIndex: 0 }}>

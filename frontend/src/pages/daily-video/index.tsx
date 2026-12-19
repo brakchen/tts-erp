@@ -1,6 +1,7 @@
 import { ReadCooldown, ReadToast } from '../../shared/read-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import { useEffect, useState } from 'react';
-import { Alert, Button, Label, ListBox, Modal, Select, Table, buttonVariants } from '@heroui/react';
+import { Button, Label, ListBox, Modal, Select, Table, buttonVariants } from '@heroui/react';
 import PageIntro from '../../shared/PageIntro';
 import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import DeviceControlDialog, { type DeviceControlTarget } from '../../shared/device-control/DeviceControlDialog';
@@ -104,9 +105,8 @@ function DailyVideoContent({ bootstrap }: PageProps) {
       <p className="text-sm text-muted">页面隐藏时暂停刷新。通知渠道在运行配置中管理。</p>
     </div>
     {readBlocked && <ReadCooldown message="读取暂时受限，请等待后再刷新。" />}
-    {command.failure && <Alert status="warning"><Alert.Content><Alert.Title>操作需要核对</Alert.Title><Alert.Description>{command.failure.message}</Alert.Description></Alert.Content></Alert>}
     {command.failure?.needsCheck && <section aria-label="核对原操作" className="erp-panel space-y-3"><p>{command.fact?.label}：查询当前状态后，再决定下一步。系统不会自动重新提交原操作。</p><Button isDisabled={command.pending || command.cooldown} onPress={() => { void checkFact(); }}>查询当前事实</Button></section>}
-    {command.cooldown && <p role="status">操作暂时受限，等待结束后也不会自动重试。</p>}
+    {command.cooldown && <ReadCooldown message="操作暂时受限，等待结束后也不会自动重试。" />}
 
     <Inventory root={root} revision={revision} auto={auto} visible={visible}
       control={canWrite ? (serial) => setControl({target: {deviceSerial: serial}, title: serial + ' 远程操控'}) : undefined} />
@@ -153,7 +153,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
     <Modal.Backdrop isOpen={selectedBatch !== null} onOpenChange={(open) => { if (!open) setSelectedBatch(null); }}><Modal.Container size="lg" scroll="inside"><Modal.Dialog>
       <Modal.CloseTrigger aria-label="关闭批次详情" /><Modal.Header><Modal.Heading>批次详情</Modal.Heading></Modal.Header><Modal.Body className="space-y-5">
         <ReadError name="批次详情" error={detail.error} /><ReadToast loading={detail.loading && !detail.background} title="正在读取批次…" />
-        {detail.data && detail.data.batchId !== selectedBatch && <p role="alert">批次身份不匹配，请重新查询。</p>}
+        <NoticeToast source="daily-batch-identity" title={detail.data && detail.data.batchId !== selectedBatch ? '批次身份不匹配，请重新查询。' : ''} tone="danger" timeout={0} />
         {detail.data && detail.data.batchId === selectedBatch && <><BatchFacts batch={detail.data} /><BatchActions batch={detail.data} />
           <p className="text-sm">暂停仅针对这个批次，已在途动作仍需完成取证；设备上的手工任务不会因此被强制停止。</p></>}
         <section aria-label="视频明细" className="space-y-3"><h3 className="text-lg font-semibold">视频明细</h3><ReadError name="视频明细" error={videos.error} />
@@ -170,13 +170,14 @@ function DailyVideoContent({ bootstrap }: PageProps) {
     <Modal.Backdrop isOpen={selectedHold !== null} onOpenChange={(open) => { if (!open) setSelectedHold(null); }}><Modal.Container size="lg" scroll="inside"><Modal.Dialog>
       <Modal.CloseTrigger aria-label="关闭人工待办" /><Modal.Header><Modal.Heading>人工待办详情</Modal.Heading></Modal.Header><Modal.Body className="space-y-4"><ReadError name="人工待办详情" error={holdDetail.error} />
         <ReadToast loading={holdDetail.loading && !holdDetail.background} title="正在读取人工待办…" />
-        {holdDetail.data && holdDetail.data.incidentId !== selectedHold && <p role="alert">待办身份不匹配，请重新查询。</p>}
+        <NoticeToast source="daily-hold-identity" title={holdDetail.data && holdDetail.data.incidentId !== selectedHold ? '待办身份不匹配，请重新查询。' : ''} tone="danger" timeout={0} />
         {holdDetail.data && holdDetail.data.incidentId === selectedHold && <HoldCard hold={holdDetail.data} disabled={!canWrite || command.blocked} onAction={chooseHoldAction} onDetail={() => refresh()} onControl={canWrite ? (row) => setControl({ target: { incidentId: row.incidentId }, title: `${row.deviceLabel} 远程操控` }) : undefined} />}
       </Modal.Body></Modal.Dialog></Modal.Container></Modal.Backdrop>
 
     <Modal.Backdrop isOpen={handoff !== undefined} onOpenChange={(open) => { if (!open && !command.pending) setHandoff(undefined); }}><Modal.Container size="sm"><Modal.Dialog>
       <Modal.Header><Modal.Heading>交还手机控制权</Modal.Heading></Modal.Header><Modal.Body className="space-y-3"><p>{handoff?.deviceLabel}：请确认已在手机完成操作，并停止手动操作手机。</p><p>提交后仅请求检查。检查通过前设备仍保持等待；没有执行者在线时需等下一次执行者检查。</p>
-        {command.failure?.needsCheck && <p role="status">本次请求结果待核对。关闭此窗口后，使用页面“查询当前事实”，不要重复提交。</p>}
+        <NoticeToast source="daily-handoff" title={command.failure?.needsCheck ? '本次请求结果待核对' : ''}
+          description="关闭此窗口后，使用页面“查询当前事实”，不要重复提交。" tone="warning" timeout={0} />
       </Modal.Body><Modal.Footer><Button variant="secondary" isDisabled={command.pending} onPress={() => setHandoff(undefined)}>暂不交还</Button><Button isDisabled={command.blocked || !canWrite} onPress={() => { if (handoff) void actHold(handoff, 'request_recheck'); }}>确认交还并请求检查</Button></Modal.Footer>
     </Modal.Dialog></Modal.Container></Modal.Backdrop>
     <DeviceControlDialog rootPath={root} open={control !== undefined} target={control?.target} title={control?.title} onClose={() => setControl(undefined)} />

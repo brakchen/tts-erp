@@ -409,7 +409,7 @@ it('keeps the detail and refreshes references when a concurrent association reje
   await waitFor(() => expect(confirmation.getByRole('button', { name: '确认删除' })).toBeEnabled());
   await user.click(confirmation.getByRole('button', { name: '确认删除' }));
   expect(await confirmation.findByText(/请解除关联后再删除/)).toBeVisible();
-  expect(confirmation.getByRole('alert')).toHaveTextContent('此素材仍被引用。请先解除全部引用，再从素材库删除。');
+  expect(screen.getByText('此素材仍被引用。请先解除全部引用，再从素材库删除。').closest('[data-slot="toast"]')).not.toBeNull();
   expect(confirmation.getByRole('button', { name: '确认删除' })).toBeDisabled();
   await user.click(confirmation.getByRole('button', { name: '取消' }));
   expect(screen.getByRole('heading', { name: asset.filename })).toBeVisible();

@@ -3,6 +3,7 @@ import { Button, Checkbox, Chip, Input, Label, Modal, TextArea, TextField } from
 import { ApiError } from '../../shared/api/client';
 import type { FrontendBootstrap, PageProps } from '../../shared/contracts';
 import { useOperationToast } from '../../shared/operation-toast';
+import { NoticeToast } from '../../shared/notice-toast';
 import { navigateTo } from '../../app/router';
 import AssetCard from './AssetCard';
 import AssetReferences from './AssetReferences';
@@ -191,10 +192,8 @@ export default function MediaAssets({ bootstrap }: PageProps) {
         <Button isDisabled={!picked.length} onPress={() => setPackAction('create')}>新建素材包</Button>
       </div>
     </div>}
-    {uploaded && <div className="media-status media-actions">
-      <p role="status">已入库「{uploaded.filename}」。</p>
-      <Button variant="secondary" size="sm" onPress={() => select(uploaded.id)}>查看刚上传的素材</Button>
-    </div>}
+    <NoticeToast source="media-uploaded" title={uploaded ? `已入库「${uploaded.filename}」。` : ''} tone="success"
+      action={uploaded ? { label: '查看刚上传的素材', onPress: () => select(uploaded.id) } : undefined} />
     <ReadStatus title="素材列表" loading={feed.loading} error={!feed.data ? feed.error : undefined} onRetry={feed.retry} />
     {feed.data && !assets.length && <p className="media-box">没有符合条件的素材。</p>}
     <ul className="media-grid" data-media-grid aria-label="素材列表">

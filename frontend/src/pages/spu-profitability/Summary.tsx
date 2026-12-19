@@ -4,7 +4,8 @@ import { coverageHint } from '../../shared/forecast-quality';
 import { optionalRecord, text, type Overview, type RecordValue } from './contracts';
 import { REPORTING_TIME_LABEL } from '../../shared/reporting-time';
 import { displayDecimal } from '../ad-daily/query';
-import { forecastSourceDetails } from '../../shared/ForecastSources';
+import { ForecastSources, forecastSourceDetails } from '../../shared/ForecastSources';
+import { NoticeToast } from '../../shared/notice-toast';
 
 export const modelProfitLabel = '预测净利润 · V15';
 export const modelProfitHint = `按订单创建日统计。已结算订单取实际贡献利润，未结清订单可按已确认的丢件等证据补估。使用模型时优先取今日盘中预测，暂无盘中批次时取越南昨日正式 V15 客观预测，正式批次未就绪时暂用昨日最后一次盘中预测。汇总扣除整店广告费，含未关联商品的消耗。明细按各 SPU 的销售额占比分摊同一订单的贡献利润，销售额缺失或为零时按件数分摊。商品广告费只扣一次。${coverageHint}订单均无法估值时显示 —。`;
@@ -296,9 +297,8 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
   const profitMeta = { ...meta, presentation: {
     ...presentation, summary_hints: { ...optionalRecord(presentation.summary_hints), ...(modelProfit ? hints : { projected_net_profit: focusedProfitHint(data) }) },
   } };
-  const { warnings, forecast, incomplete } = forecastSourceDetails(meta.sources, totals.forecast_quality);
-  const missingBatch = optionalRecord(meta.sources).basis === 'missing';
   return <section id="summaries" className="erp-overview" aria-label="经营概览" aria-live="polite">
+    <ForecastSources value={meta.sources} quality={totals.forecast_quality} />
     <header className="erp-overview-heading">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <h2 className="erp-section-heading">{focused ? `重点关注（${report.focusedCount} 个 SPU）` : report.kind === 'shop' ? '全店' : report.kind === 'all' ? '全部授权店铺' : ''}经营概览</h2>
@@ -342,10 +342,6 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
         </section>
       </div>
     </Card>
-    {(warnings || missingBatch) && <p className="text-sm font-medium text-danger">
-      <span>{[missingBatch && forecast, warnings].filter(Boolean).join(' · ')}</span>
-      {incomplete && <span className="block">{incomplete}</span>}
-    </p>}
         {/* 2026-12-13 统计投影下线（逻辑保留待恢复）：敞口指标块隐藏
         {!modelProfit && exposure} */}
         {/* 2026-12-13 统计投影下线（逻辑保留待恢复）：历史预测依据卡整体隐藏
@@ -368,12 +364,15 @@ export function FeeFacts({ fee, dismissed, onDismiss }: { fee: RecordValue; dism
   const labels: Record<string, string> = { shop_estimate: '实测', baseline: '基线', mixed: '混合' };
   const source = labels[String(fee.source)] ?? text(fee.source);
   const fallback = fee.degraded === true && fee.fallback_message ? text(fee.fallback_message) : '';
-  return <section id="fee-card" hidden={dismissed || !fee.source} data-source={text(fee.source)} aria-label="本次佣金率">
-    <div className="flex flex-wrap items-center">
-      <span>佣金率</span>
-      {fee.degraded === true && <span id="fee-card-fallback" className="text-danger">已回退基线</span>}
-      <Button id="fee-card-close" size="sm" variant="ghost" isIconOnly aria-label="关闭费率提示" onPress={onDismiss}>×</Button>
-      <span id="fee-card-rate"><HintValue label="佣金率" summary={[`本次佣金率采用${source}数据。`, fallback].filter(Boolean).join(' ')}>{displayPercent(fee.rate)}</HintValue></span>
-    </div>
-  </section>;
+  return <>
+    <NoticeToast source="spu-fee-fallback" title={!dismissed && fee.degraded === true ? '佣金率已回退基线' : ''}
+      description={fallback || undefined} tone="warning" timeout={0} />
+    <section id="fee-card" hidden={dismissed || !fee.source} data-source={text(fee.source)} aria-label="本次佣金率">
+      <div className="flex flex-wrap items-center">
+        <span>佣金率</span>
+        <Button id="fee-card-close" size="sm" variant="ghost" isIconOnly aria-label="关闭费率提示" onPress={onDismiss}>×</Button>
+        <span id="fee-card-rate"><HintValue label="佣金率" summary={[`本次佣金率采用${source}数据。`, fallback].filter(Boolean).join(' ')}>{displayPercent(fee.rate)}</HintValue></span>
+      </div>
+    </section>
+  </>;
 }

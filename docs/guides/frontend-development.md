@@ -176,7 +176,7 @@
 
 ### 提示信息反馈（Toast）
 
-**全站所有加载提示必须使用 Toast。** 新页面、旧页面和性能优化新增的中间阶段都遵守这条规则。页面、表格、卡片、抽屉和弹窗共用 AppShell 的 `Toast.Provider`，业务组件不得重复挂载。桌面端在底部展示，窄屏在顶部展示，避免遮挡抽屉底部操作。React 启动前的资源下载提示由服务端输出同位置的浮动提示。
+**全站所有动态提示必须使用 Toast。** 加载、读取失败、操作结果、采集与覆盖异常、冷却、输入校验和中间阶段都遵守这条规则。页面、表格、卡片、抽屉和弹窗共用 AppShell 的 `Toast.Provider`，业务组件不得重复挂载。桌面端在底部展示，窄屏在顶部展示，避免遮挡抽屉底部操作。React 启动前的资源下载提示由服务端输出同位置的浮动提示。
 
 #### 加载提示的实现与验收
 
@@ -189,7 +189,7 @@
 
 #### 操作结果与其他提示
 
-写操作的一次性结果反馈统一使用 `frontend/src/shared/operation-toast.ts` 的 `useOperationToast()`。成功 `success` 短时展示（4 秒），失败 `failure` 保留更久（6 秒），结果不确定（可能已生效、需要人工核对）时传 `uncertain` 不自动消失。流程阻断类提示用 `warning`。同一组件的新反馈会替换上一条，组件卸载时关闭未消失的反馈。
+写操作的一次性结果反馈统一使用 `frontend/src/shared/operation-toast.ts` 的 `useOperationToast()`。成功 `success` 短时展示（4 秒），失败 `failure` 保留更久（6 秒），结果不确定（可能已生效、需要人工核对）时传 `uncertain` 不自动消失。流程阻断类提示用 `warning`。同一组件的新反馈会替换上一条，组件卸载时关闭未消失的反馈。响应式状态提示复用 `frontend/src/shared/notice-toast.tsx` 的 `NoticeToast`：同一 `source` 原位更新，消息清空或组件卸载时关闭，不为同一结果叠加正文提示或额外 Toast。
 
 经营驾驶舱的预测批次、广告采集、覆盖率和部分汇总说明共用「预测与广告更新情况」Toast，10 秒自动关闭，不在正文重复渲染。店铺对比的逐行预测质量收在预测净利数值旁的可聚焦图标中，悬停/聚焦 Tooltip、点击弹窗展示同一 `forecast_quality` 文案。所有条目继续直接消费 `business.sources` 与 `forecast_quality`，不得另造采集状态。
 

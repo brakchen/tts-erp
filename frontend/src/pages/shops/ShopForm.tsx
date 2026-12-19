@@ -1,7 +1,8 @@
 import { displayShopName } from '../../shared/shop-name';
 import { openDatePicker } from '../../shared/date-input';
 import { useState } from 'react';
-import { Button, FieldError, Input, Label, TextField } from '@heroui/react';
+import { Button, Input, Label, TextField } from '@heroui/react';
+import { NoticeToast } from '../../shared/notice-toast';
 import type { Shop } from './contracts';
 
 export type ShopFormKind = 'register' | 'edit' | 'app';
@@ -14,8 +15,8 @@ export const fieldLabels: Record<keyof ShopDraft, string> = {
   service_id: 'Service ID', app_key: 'App Key', app_secret: 'App Secret',
 };
 
-export default function ShopForm({ kind, shop, pending, blocked, errors, submitLabel = '保存', onSubmit, onCancel, onFieldEdit }: {
-  kind: ShopFormKind; shop?: Shop; pending: boolean; blocked: boolean; errors: Record<string, string>; submitLabel?: string;
+export default function ShopForm({ kind, shop, pending, blocked, errors, summary, submitLabel = '保存', onSubmit, onCancel, onFieldEdit }: {
+  kind: ShopFormKind; shop?: Shop; pending: boolean; blocked: boolean; errors: Record<string, string>; summary?: string; submitLabel?: string;
   onSubmit: (draft: ShopDraft) => void; onCancel: () => void; onFieldEdit: (field: keyof ShopDraft) => void;
 }) {
   const [draft, setDraft] = useState<ShopDraft>({ shop_id: shop?.shop_id ?? '', account_name: shop?.account_name ?? '', shop_alias: shop?.shop_alias ?? '',
@@ -23,7 +24,9 @@ export default function ShopForm({ kind, shop, pending, blocked, errors, submitL
   const fields: (keyof ShopDraft)[] = kind === 'app' ? ['service_id', 'app_key', 'app_secret']
     : kind === 'edit' ? ['shop_alias', 'opened_date'] : ['shop_id', 'account_name', 'region', 'opened_date'];
   const needsPair = kind === 'app' && !shop?.app_credentials_configured;
+  const errorText = Object.values(errors).filter(Boolean).join('；');
   return <form aria-label="店铺表单" className="shops-form" onSubmit={(event) => { event.preventDefault(); if (!pending && !blocked) onSubmit(draft); }}>
+    <NoticeToast source="shop-form-validation" title={errorText ? summary || '请检查店铺资料' : ''} description={errorText} tone="warning" timeout={0} />
     {shop && <div className="rounded-xl border border-[var(--rule)] bg-[var(--paper-deep)] p-4">
       <p className="font-semibold break-words">{displayShopName(shop, '未取得店铺名称')}</p>
       <p className="erp-table-meta break-all">{shop.shop_id} · {shop.region ?? '区域待同步'}</p>
@@ -40,7 +43,6 @@ export default function ShopForm({ kind, shop, pending, blocked, errors, submitL
         autoComplete={key === 'app_secret' ? 'new-password' : 'off'} inputMode={key === 'shop_id' ? 'numeric' : undefined}
         onClick={key === 'opened_date' ? openDatePicker : undefined}
         maxLength={key === 'app_secret' ? 512 : key === 'app_key' ? 128 : key === 'account_name' || key === 'shop_alias' ? 200 : key === 'region' ? 16 : 64} />
-      <FieldError>{errors[key]}</FieldError>
     </TextField>)}</div>
     <div className="shops-form-actions"><Button type="button" variant="secondary" className="h-11" isDisabled={pending} onPress={onCancel}>取消</Button><Button type="submit" className="h-11" isDisabled={pending || blocked}>{submitLabel}</Button></div>
   </form>;
