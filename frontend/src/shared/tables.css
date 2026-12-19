@@ -25,6 +25,14 @@
 .erp-table-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 180px; }
 .erp-table-action { min-height: 34px; padding-inline: 10px; border-radius: 8px; font-size: 12px; font-weight: 500; white-space: nowrap; }
 .erp-table-empty { width: var(--erp-scroll-width, 100%); max-width: 100%; min-height: 120px; display: grid; place-items: center; padding: 32px 24px; color: var(--muted); font-size: 13px; text-align: center; }
+/* 虚拟化表格里行体高度由布局给出：表头容器通常是 48px，但窄屏宽表（有列被虚拟化卸载）会被算成 64px，
+ * 行体只剩 104px。空态块跟随行体高度，不再用固定 120px，否则底边会被行体裁掉 16px。
+ * 表格外单独使用的 .erp-table-empty（如 1688 无记录提示、设备绑定窄屏卡片）仍保留 120px 最小高度。 */
+[data-erp-virtual-table] .erp-table-empty { height: 100%; min-height: 0; }
+/* 表头容器高度由布局给出：有列被虚拟化卸载、或表格先隐藏后显示时，布局取 estimatedRowHeight（64px），
+ * 表头单元格却按内容只有 48px（紧凑表头 36–38px），表头与首行之间就留出一条空带。
+ * 单元格至少撑满容器即可消除空带；用 min-height 不用 height，内容更高时仍能撑开，不会被裁。 */
+[data-erp-virtual-table] [role="columnheader"] { min-height: 100%; }
 .erp-table-status { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid var(--rule); border-radius: 6px; color: var(--ink-soft); background: var(--table-heading); font-size: 12px; line-height: 1.6; white-space: nowrap; }
 .erp-table-status--active { color: var(--accent); background: var(--table-hover); }
 .erp-table-detail { background: var(--paper); }

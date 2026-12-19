@@ -77,6 +77,13 @@
   左对齐（`tests/frontend/test_source_contracts.py` 有源契约测试约束）。
   空态文字要在可见区域内居中：`VirtualizedTable` 把滚动区可见宽度发布为 `--erp-scroll-width`，
   `erp-table-empty` 用它作宽度；不要按整张表（可能比可见区域宽得多）的宽度居中，否则窄屏下文字会落到可见区域之外。
+  表头与首行之间可能出现空带：布局给出的表头容器高度有时是 `estimatedRowHeight`（64px），表头单元格按内容
+  只有 48px（紧凑表头 36–38px），窄屏宽表与先隐藏后显示的等价数据表都会出现。`tables.css` 用
+  `[data-erp-virtual-table] [role="columnheader"] { min-height: 100%; }` 让单元格至少撑满容器；不要改成 `height`，
+  内容更高时会被裁。
+  空态块在虚拟表格内的高度跟随行体（`[data-erp-virtual-table] .erp-table-empty { height: 100%; min-height: 0; }`），
+  不要再给它固定最小高度：窄屏宽表（有列被虚拟化卸载）表头容器会被算成 64px、行体只剩 104px，固定 120px 的
+  空态块会被裁掉底边 16px。表格外单独使用的 `erp-table-empty` 仍保留 120px 最小高度。
 - **测试**：React Aria 在测试环境会检测 `HTMLElement.prototype` 上的
   `clientWidth/clientHeight/scrollWidth/scrollHeight` 是否被 mock；未 mock 时按 Infinity 渲染全部行，
   虚拟化断言会失效。尺寸桩是按需安装的 `frontend/src/test/virtual-table-size-stub.ts`，由需要断言
