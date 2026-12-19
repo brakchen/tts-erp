@@ -73,6 +73,8 @@
 - **空表**：`TableLayout` 在 0 行时把行体高度取为视口高度，而空网格自身高度来自内容，两者会把
   高度算成 0，表头和空态都被裁掉；`tables.css` 对含空态行（`[role="rowheader"][aria-colspan]`）的
   虚拟化网格设 `min-height: 168px`，空态直接用 `renderEmptyState` 即可，页面不需要自己补高度。
+  空态内容必须包在 `<div className="erp-table-empty">` 里；直接返回字符串或 `<p>` 会没有留白并贴着表头
+  左对齐（`tests/frontend/test_source_contracts.py` 有源契约测试约束）。
 - **测试**：React Aria 在测试环境会检测 `HTMLElement.prototype` 上的
   `clientWidth/clientHeight/scrollWidth/scrollHeight` 是否被 mock；未 mock 时按 Infinity 渲染全部行，
   虚拟化断言会失效。尺寸桩是按需安装的 `frontend/src/test/virtual-table-size-stub.ts`，由需要断言

@@ -1,5 +1,12 @@
 # tts-erp CHANGELOG
 
+## 2026-12-19 — 虚拟化表格空态统一与每日视频设备区限高
+
+- 用户页与店铺清单进度的空态改为共享样式块 `<div className="erp-table-empty">…</div>`。原先直接返回字符串或 `<p>`，文字没有留白、贴着表头左对齐，与其他表的空态不一致。
+- 新增源契约测试 `tests/frontend/test_source_contracts.py::test_virtual_table_empty_states_use_shared_class`，要求 `frontend/src/pages` 下所有 `Table.Body` 的 `renderEmptyState` 都使用 `erp-table-empty`。
+- 每日视频「设备状态」卡片区加 `max-h-[70vh] overflow-y-auto`：接口不分页返回全部设备（144 台），页面高度在 390px 约 68,815px、1440px 约 20,810px；现在在卡片区内滚动。
+- `docs/guides/frontend-development.md` §2.3 补充空态写法约定。
+
 ## 2026-12-19 — 虚拟化表格第二轮修复：1688 单元格对齐、财务趋势表头与空表高度
 
 - 1688 退款核对：去掉 `.ar-panel .erp-table-cell` 的 `min-width: 6rem`。虚拟化后单元格宽度由列宽决定，`min-width` 把「同单」「操作」两列的数据格撑到 96px，比表头宽 12px/4px 并叠到相邻列。

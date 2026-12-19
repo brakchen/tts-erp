@@ -48,6 +48,23 @@ def test_dashboard_consumes_backend_owned_summary_fields():
     assert "value: total" in src
 
 
+def test_virtual_table_empty_states_use_shared_class() -> None:
+    """Every Table.Body empty state must use the shared erp-table-empty block."""
+    pages = Path(__file__).resolve().parents[2] / "frontend/src/pages"
+    offenders: list[str] = []
+    for path in pages.rglob("*.tsx"):
+        if path.name.endswith(".test.tsx"):
+            continue
+        parts = path.read_text(encoding="utf-8").split("renderEmptyState=")
+        for index in range(1, len(parts)):
+            if "<Table.Body" not in parts[index - 1][-200:]:
+                continue
+            head = parts[index][:400]
+            if "erp-table-empty" not in head:
+                offenders.append(f"{path.relative_to(pages)}: {head[:80]!r}")
+    assert not offenders, offenders
+
+
 def test_focus_manager_saves_independently_of_shop_filters() -> None:
     root = Path(__file__).resolve().parents[2] / "frontend/src/pages/spu-profitability"
     drawer = (root / "FocusManager.tsx").read_text(encoding="utf-8")
