@@ -10,7 +10,8 @@ import { displayPercent, displayValue, HintValue, modelProfitHint, modelProfitLa
 // 渲染器会把这些外壳渲染成 position: sticky，而行组外壳是 overflow: hidden，sticky 不生效，
 // profitability.css 把外壳改回绝对定位并按 --spu-scroll-x 平移，钉在表格左边缘。
 class PinnedColumnsLayout extends TableLayout<unknown> {
-  protected isStickyColumn(node: { key?: unknown; colIndex?: number; index?: number }): boolean {
+  // 参数类型与基类 GridNode<unknown> 兼容：colIndex 在库里是 number | null | undefined。
+  protected isStickyColumn(node: { key?: unknown; colIndex?: number | null; index?: number | null }): boolean {
     const index = node.colIndex ?? node.index;
     return node.key === 'pick' || node.key === 'spu_id' || index === 0 || index === 1;
   }
