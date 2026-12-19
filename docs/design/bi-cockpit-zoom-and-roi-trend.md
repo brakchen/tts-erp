@@ -4,7 +4,7 @@
 
 ## 曲线与缺失值
 
-- [每日趋势](../../frontend/src/pages/bi-cockpit/CockpitTrend.tsx)读取 `GET /v2/bi/business`。金额使用人民币，订单数使用独立纵轴。预测净利按订单创建日归集，部分覆盖时显示提示，全部无法估值时断线。检查 `forecast_quality` 和 `sources` 后再比较金额。
+- [利润趋势](../../frontend/src/pages/bi-cockpit/CockpitTrend.tsx)读取 `GET /v2/bi/business`。金额使用人民币，订单数使用独立纵轴。预测净利按订单创建日归集，部分覆盖时显示提示，全部无法估值时断线。检查 `forecast_quality` 和 `sources` 后再比较金额。
 - [四个 ROI](../../frontend/src/pages/bi-cockpit/roi-option.ts)读取 `GET /v2/bi/roi-daily`。四条线共用一个无量纲纵轴，广告系统保本 ROI 带估算标记。无解的比率保留 null。
 
 ## 按日计算

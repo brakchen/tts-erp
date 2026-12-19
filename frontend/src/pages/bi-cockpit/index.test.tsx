@@ -283,7 +283,7 @@ describe('business cockpit page', () => {
     render(<Cockpit {...props} />);
 
     await screen.findByRole('img', { name: '趋势图占位' });
-    expect(screen.getByText('四个 ROI 每日趋势')).toBeVisible();
+    expect(screen.getByText('ROI 趋势')).toBeVisible();
     expect(screen.getByRole('img', { name: 'ROI 趋势图占位：2026-11-01、2026-11-02' })).toBeVisible();
     expect(screen.queryByText('当前范围暂无每日数据')).toBeNull();
 
@@ -300,8 +300,8 @@ describe('business cockpit page', () => {
     render(<Cockpit {...props} />);
 
     await screen.findByRole('img', { name: '趋势图占位' });
-    const trend = screen.getByRole('heading', { name: '每日趋势' });
-    const roi = screen.getByRole('heading', { name: '四个 ROI 每日趋势' });
+    const trend = screen.getByRole('heading', { name: '利润趋势' });
+    const roi = screen.getByRole('heading', { name: 'ROI 趋势' });
 
     // Same container plus an immediate sibling: a swap or an inserted card fails.
     const container = commonContainer(trend, roi);

@@ -3,10 +3,10 @@ import { ReadToast } from '../../shared/read-toast';
 import { openDatePicker } from '../../shared/date-input';
 import { reportingDate, shiftDay } from '../../shared/reporting-time';
 import { Picker, Toggle } from './Views';
-import { Button, Input, Drawer } from '@heroui/react';
+import { Button, Input, Drawer, Modal, Tooltip } from '@heroui/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PageProps } from '../../shared/contracts';
-import type { Bootstrap, FinanceScope } from './contracts';
+import type { Bootstrap, FinanceScope, Meta } from './contracts';
 import { useFinance, shift, label, type Query } from './api';
 import {
   Overview,
@@ -350,18 +350,6 @@ function Center({
         <h2>财务中心</h2>
         <small>越南时间 · 最新出账 {b.latestBillDay || '—'}</small>
       </div>
-      <nav className="fc-box fc-row fc-scope" aria-label="当前财务范围">
-        <span>当前范围：{scope?.shop.label ? `${scope.shop.label} › ` : ''}<strong>{scopeTitle}</strong></span>
-        {scope && (
-          <Button
-            size="sm"
-            variant="secondary"
-            onPress={() => change({ ...screen, scope: null, cursors: [] })}
-          >
-            查看全部
-          </Button>
-        )}
-      </nav>
       <nav className="fc-row" aria-label="财务报表">
         {(Object.keys(tabs) as Tab[]).map((k) => (
           <Button
@@ -443,9 +431,18 @@ function Center({
           </Button>
         ))}
         {dirty && <b>筛选未应用</b>}
-        {scope && <small>查看全部后可修改店铺和币种</small>}
+        {scope && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onPress={() => change({ ...screen, scope: null, cursors: [] })}
+          >
+            查看全部
+          </Button>
+        )}
       </form>
-      <div className="fc-row fc-muted">
+      <div className="fc-row">
         {past.length > 0 && past.at(-1)?.tab !== 'overview' && (
           <Button
             size="sm"
@@ -457,28 +454,18 @@ function Center({
             返回{tabs[past.at(-1)!.tab]}
           </Button>
         )}
-        {data && <FxInfo meta={data.meta} />}
-        人民币 CNY · {dateTitle} {range.start ? range.start + ' — ' + range.end : '全部日期'}{' '}
-        {range.end === today ? '进行中' : ''}
-        {data && data.meta.coverage !== 'NO_ROWS' && (
-          <span>
-            {data.meta.coverage === 'PARTIAL' ? '仅展示已采集范围' : '已观察到数据'} · 店铺{' '}
-            {data.meta.observedShops}/{data.meta.selectedShops}{' '}
-            {data.meta.bills !== null && (
-              <>
-                {' '}
-                · 已核验 {data.meta.verifiedBills}/{data.meta.bills} 张{' '}
-                {data.meta.verifiedBills !== null && data.meta.verifiedBills < data.meta.bills &&
-                  !(tab === 'statements' && filters.check === 'UNVERIFIED') && (
-                    <button onClick={() => go('statements', { check: 'UNVERIFIED' })}>查看待核验</button>
-                  )}
-              </>
-            )}
-          </span>
-        )}
-        <small className="fc-end">
-          数据截点 {new Date(b.asOf).toLocaleString('zh-CN', { timeZone: 'Asia/Ho_Chi_Minh' })}
-        </small>
+        <FinanceInfo
+          meta={data?.meta}
+          asOf={b.asOf}
+          dateTitle={dateTitle}
+          range={range}
+          ongoing={range.end === today}
+          scopeLabel={`${scope?.shop.label ? `${scope.shop.label} › ` : ''}${scopeTitle}`}
+          onViewUnverified={data?.meta.verifiedBills !== null && data?.meta.verifiedBills !== undefined
+            && data.meta.bills !== null && data.meta.verifiedBills < data.meta.bills
+            && !(tab === 'statements' && filters.check === 'UNVERIFIED')
+            ? () => go('statements', { check: 'UNVERIFIED' }) : undefined}
+        />
       </div>
       {tab !== 'overview' && (
         <form
@@ -644,6 +631,56 @@ function Center({
       </Drawer.Backdrop>
     </>
   );
+}
+
+function FinanceInfo({ meta, asOf, dateTitle, range, ongoing, scopeLabel, onViewUnverified }: {
+  meta?: Meta;
+  asOf: string;
+  dateTitle: string;
+  range: Query;
+  ongoing: boolean;
+  scopeLabel: string;
+  onViewUnverified?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const content = <div className="grid gap-4 text-left text-sm leading-relaxed">
+    <section>
+      <h3 className="mb-1 text-sm font-semibold">汇率与币种</h3>
+      <p>人民币 CNY</p>
+      {meta && <FxInfo meta={meta} />}
+    </section>
+    <section>
+      <h3 className="mb-1 text-sm font-semibold">查询范围</h3>
+      <p>当前范围：{scopeLabel}</p>
+      <p>{dateTitle} {range.start ? `${range.start} — ${range.end}` : '全部日期'}{ongoing ? ' · 进行中' : ''}</p>
+    </section>
+    <section>
+      <h3 className="mb-1 text-sm font-semibold">数据覆盖</h3>
+      {meta?.coverage && meta.coverage !== 'NO_ROWS' && <>
+        <p>{meta.coverage === 'PARTIAL' ? '仅展示已采集范围' : '已观察到数据'} · 店铺 {meta.observedShops}/{meta.selectedShops}</p>
+        {meta.bills !== null && <p>已核验 {meta.verifiedBills}/{meta.bills} 张</p>}
+      </>}
+      <p>数据截点 {new Date(asOf).toLocaleString('zh-CN', { timeZone: 'Asia/Ho_Chi_Minh' })}</p>
+    </section>
+  </div>;
+  return <>
+    <Tooltip delay={240} closeDelay={100} isDisabled={open}>
+      <Button size="sm" variant="ghost" aria-haspopup="dialog" onPress={() => setOpen(true)}>数据说明</Button>
+      <Tooltip.Content placement="bottom" className="w-80 max-w-[calc(100vw-32px)] px-4 py-3 whitespace-normal">
+        {content}
+      </Tooltip.Content>
+    </Tooltip>
+    {open && <Modal.Backdrop isOpen onOpenChange={setOpen}>
+      <Modal.Container><Modal.Dialog>
+        <Modal.CloseTrigger aria-label="关闭数据说明" />
+        <Modal.Header><Modal.Heading>数据说明</Modal.Heading></Modal.Header>
+        <Modal.Body className="space-y-4">
+          {content}
+          {onViewUnverified && <Button variant="secondary" onPress={() => { setOpen(false); onViewUnverified(); }}>查看待核验</Button>}
+        </Modal.Body>
+      </Modal.Dialog></Modal.Container>
+    </Modal.Backdrop>}
+  </>;
 }
 
 function FxInfo({ meta }: { meta: import('./contracts').Meta }) {

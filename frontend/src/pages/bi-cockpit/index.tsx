@@ -261,7 +261,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
 
             <Card>
               <Card.Header>
-                <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">每日趋势</Card.Title>
+                <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">利润趋势</Card.Title>
               </Card.Header>
               <Card.Content><CockpitTrend rows={payload.series} /></Card.Content>
             </Card>
@@ -270,7 +270,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
           <Card>
             <Card.Header>
               <div className="flex items-center justify-between gap-3">
-                <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">四个 ROI 每日趋势</Card.Title>
+                <Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">ROI 趋势</Card.Title>
                 <Button size="sm" variant="ghost" isDisabled={retryBlocked || (!roi && !roiError)}
                   onPress={() => setRoiRetry(v => v + 1)}>刷新 ROI</Button>
               </div>

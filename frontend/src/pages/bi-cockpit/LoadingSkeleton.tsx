@@ -21,7 +21,7 @@ export function ComparisonSkeleton({ rowCount = 4, isLoading = true }: { rowCoun
 
 export function CockpitSkeleton() {
   return <div aria-hidden="true" data-cockpit-skeleton className="grid min-w-0 gap-6">
-    {['每日趋势', '四个 ROI 每日趋势'].map(title => <Card key={title}>
+    {['利润趋势', 'ROI 趋势'].map(title => <Card key={title}>
       <Card.Header>
         <Card.Title render={props => <h2 {...props} />} className="text-base font-semibold">{title}</Card.Title>
         <Skeleton className="h-5 w-3/4 motion-reduce:after:animate-none" />

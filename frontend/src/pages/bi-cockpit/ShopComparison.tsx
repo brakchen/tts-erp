@@ -6,7 +6,7 @@ import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import { coverageHint, decodeForecastQuality, displayForecastQuality, type ForecastQuality } from '../../shared/forecast-quality';
 import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { ComparisonSkeleton } from './LoadingSkeleton';
-import { forecastProfitNote, formatValue, metrics, valueOf, type Comparison, type ComparisonRow, type Metric, type Period } from './comparison';
+import { formatValue, metrics, valueOf, type Comparison, type ComparisonRow, type Metric, type Period } from './comparison';
 
 const columns = Object.keys(metrics) as Metric[];
 // 虚拟化表格按 1fr 均分列宽；金额与 ROI 不换行，需要最小宽度，避免压到相邻列。
@@ -142,8 +142,8 @@ export function ComparisonTable({ data, shopPk, loading, failed, rowCount = 4 }:
           scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '店铺经营对比表格滚动区域', tabIndex: 0 }}
         >
           <Table.Header className="bg-default/40 text-center">
-            <Table.Column isRowHeader minWidth={136} className="bg-surface px-2">店铺</Table.Column>
-            {columns.map(k => <Table.Column key={k} minWidth={metricMinWidths[k]} className="px-2 py-2">{metrics[k]}</Table.Column>)}
+            <Table.Column isRowHeader minWidth={136} className="bg-surface px-2 text-center">店铺</Table.Column>
+            {columns.map(k => <Table.Column key={k} minWidth={metricMinWidths[k]} className="px-2 py-2 text-center">{metrics[k]}</Table.Column>)}
           </Table.Header>
           <Table.Body>{rows.map(row => <Table.Row key={row.shopPk ?? 'all'} id={row.shopPk ?? 'all'} className={'border-t border-default ' + (row.shopPk === null ? 'bg-default/30 font-semibold' : '')}>
             {/* 单元格宽度跟随列布局：不设 max-w，否则列比它宽时单元格填不满，表头与数据格宽度不一致。 */}
@@ -158,11 +158,6 @@ export function ComparisonTable({ data, shopPk, loading, failed, rowCount = 4 }:
               </Table.Cell>;
             })}</Table.Row>)}</Table.Body>
         </VirtualizedTable>
-        <details className="text-sm text-muted"><summary className="cursor-pointer">查看指标口径</summary>
-          <p>{forecastProfitNote}</p>
-          <p>采购成本：出单件数 × 所属商品维护价，缺价按 {data.defaultPurchaseUnitCost} 元/件。</p>
-          <p>总成本：采购成本 + 取消全损货本 + 广告成本。</p>
-        </details>
         {notes.map(note => <p key={note} className="text-xs text-muted">{note}</p>)}
       </>}
     </div>
