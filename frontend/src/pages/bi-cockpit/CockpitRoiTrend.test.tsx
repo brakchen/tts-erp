@@ -60,7 +60,7 @@ describe('cockpit ROI trend chart', () => {
     expect(within(alternative).getByText('2026-11-01')).toBeInTheDocument();
     expect(within(alternative).getByText('3.75')).toBeInTheDocument();
     expect(within(alternative).getByText('1.95')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: /四个 ROI/ })).toHaveAttribute('aria-details', alternative.id);
+    expect(screen.getByRole('img', { name: /ROI 趋势/ })).toHaveAttribute('aria-details', alternative.id);
   });
 
   it('shows single-day ROI points without adding markers to multi-day trends', () => {

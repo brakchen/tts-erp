@@ -98,6 +98,13 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
     if slug == "bi-cockpit":
         targets = page.locator('main [role="img"] canvas')
         targets.nth(1).wait_for()
+        if not reference:
+            headers = page.locator('section[aria-label="店铺经营对比"] [role="columnheader"]')
+            assert headers.count() > 0
+            assert headers.evaluate_all("els=>els.every(el=>getComputedStyle(el).textAlign==='center')")
+            assert page.get_by_role("heading", name="利润趋势", exact=True).count() == 1
+            assert page.get_by_role("heading", name="ROI 趋势", exact=True).count() == 1
+            assert page.get_by_text("查看指标口径", exact=True).count() == 0
     elif (
         slug == "spu-roi"
         and reference

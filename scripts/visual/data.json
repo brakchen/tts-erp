@@ -2,7 +2,48 @@
   "/v2/bi/business": {
     "empty": false,
     "comparison": {
-      "rows": [],
+      "rows": [
+        {
+          "shopPk": null,
+          "name": "全部店铺",
+          "current": {
+            "gmv": "1000.0000",
+            "orders": "25",
+            "adRoi": "4.2000",
+            "breakeven": "2.1000",
+            "ads": "100.0000",
+            "procurement": "300.0000",
+            "cost": "400.0000",
+            "profit": "200.0000",
+            "forecast": "240.0000"
+          },
+          "defaultPriceLines": 0,
+          "missingSales": 0,
+          "unlinkedLines": 0,
+          "missingLossQuantities": 0,
+          "days": []
+        },
+        {
+          "shopPk": 1,
+          "name": "TEST_店铺",
+          "current": {
+            "gmv": "1000.0000",
+            "orders": "25",
+            "adRoi": "4.2000",
+            "breakeven": "2.1000",
+            "ads": "100.0000",
+            "procurement": "300.0000",
+            "cost": "400.0000",
+            "profit": "200.0000",
+            "forecast": "240.0000"
+          },
+          "defaultPriceLines": 0,
+          "missingSales": 0,
+          "unlinkedLines": 0,
+          "missingLossQuantities": 0,
+          "days": []
+        }
+      ],
       "rangeLabel": "按店铺当地日历",
       "defaultPurchaseUnitCost": "40"
     },
