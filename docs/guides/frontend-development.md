@@ -223,6 +223,8 @@ SPU ROI 已移除「临时佣金费率」「含无活动 SPU」及已无内容�
 
 单店价格列按服务端返回的能力显示。当前和 V15 预测净利润分别按 `current_net_profit`、`net_profit` 排序。未提供的汇总显示「—」，不得由分页行相加或反推。价格统计的数字表头与数值右对齐。
 
+商品经营明细的逐行 V15 覆盖信息仅在服务端 `forecast_quality.missing_count > 0` 时提供；预测净利润旁显示警示图标，通过原生 `interestfor` + `popover="hint"` toggletip 在悬停、聚焦或点击时展示覆盖率、补估和未计入单数，不在单元格常驻展示。完全覆盖时仅显示预测净利润。提示使用显式 `aria-expanded` 同步、Escape/轻关闭和桌面锚点翻转，触屏目标至少 44×44 CSS px 并改用底部提示层；缺失能力按特性检测加载 [`interestfor@1.0.14`](https://github.com/mfreed7/interestfor)、[`@oddbird/popover-polyfill@0.7.3`](https://github.com/oddbird/popover-polyfill) 与 [`@oddbird/css-anchor-positioning@0.11.0`](https://github.com/oddbird/css-anchor-positioning)，三者均为 BSD-3-Clause。
+
 两个视图的金额、ROI、百分比及其他小数统一四舍五入到两位，整数计数保留整数；价格仍保留估算标记。格式器直接消费服务端十进制字符串，仅改变概览、表格和明细的展示，不改变原值、排序、查询条件或后端计算精度。
 
 商品经营明细在「有效单量」后展示「单量有效率%」，消费服务端 `effective_order_rate`（有效单量 ÷ 总单量，ratio 保留 4 位），沿用服务端排序；总单量为 0 时显示「—」。页面的「严格全损单」「严格全损率」简写为「全损单」「全损率」，保留原有 `strict_full_loss_*` 字段和判定口径。

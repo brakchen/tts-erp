@@ -4,6 +4,7 @@ import { TableLayout, Virtualizer } from 'react-aria-components/Virtualizer';
 import { useOperationToast } from '../../shared/operation-toast';
 import { displayForecastQuality } from '../../shared/forecast-quality';
 import { optionalRecord, text, type ProfitRow, type RecordValue } from './contracts';
+import { ForecastCoverageHint } from './ForecastCoverageHint';
 import { displayPercent, displayValue, HintValue, modelProfitHint, modelProfitLabel, priceValue } from './Summary';
 
 // 勾选列与商品列必须常驻并压在数据列之上：布局把 isSticky 的列加入常驻集合（横向滚动不卸载）并给外壳 z-index 2。
@@ -70,13 +71,13 @@ function Metric({ row, field, modelProfit }: { row: ProfitRow; field: string; mo
   const value = row[field];
   const estimated = field === 'ad_system_breakeven_roi' && row.ad_system_breakeven_roi_status === 'estimated_known_costs' && value != null;
   const percent = ['refund_rate', 'effective_order_rate', 'cancel_rate', 'strict_full_loss_rate'].includes(field);
-  const quality = modelProfit && field === 'net_profit' ? displayForecastQuality(row.forecast_quality) : undefined;
+  const quality = modelProfit && field === 'net_profit' && row.forecast_quality?.missing_count
+    ? displayForecastQuality(row.forecast_quality) : undefined;
   const displayed = `${estimated ? '≈' : ''}${percent ? displayPercent(value) : displayValue(value)}`;
   const danger = (field === 'net_profit' && row.profit_status === 'loss') || (field === 'current_net_profit' && String(value).startsWith('-'));
   return <span className={danger ? 'text-danger' : undefined}>
-    {quality ? <HintValue label="预测净利润" summary={quality.detail} className={danger ? 'text-danger' : undefined}>{displayed}</HintValue> : displayed}
-    {quality && [quality.coverage, quality.estimated, quality.missing].map(line => line &&
-      <small key={line} className={'block whitespace-normal text-xs ' + (line === quality.missing ? 'font-semibold text-danger' : 'text-muted')}>{line}</small>)}
+    {displayed}
+    {quality && <ForecastCoverageHint quality={quality} />}
   </span>;
 }
 
