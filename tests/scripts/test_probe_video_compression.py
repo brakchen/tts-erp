@@ -103,6 +103,7 @@ def test_candidate_requires_complete_vmaf_coverage() -> None:
     ]
     assert script.choose_candidate(rows, 30)["profile"] == "complete_h264"
     assert script.choose_candidate(rows[:1], 30) is None
+    assert script.choose_candidate([{**rows[1], "ratio": 1.2}], 30) is None
 
 
 def test_result_mapping_requires_source_path_and_hash() -> None:

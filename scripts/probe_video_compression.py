@@ -512,6 +512,7 @@ def choose_candidate(rows: list[dict[str, Any]], required_vmaf_count: int) -> di
         row for row in rows
         if row["mean_ssim"] >= 0.97
         and (row["mean_vmaf"] or 0) >= 90
+        and row.get("ratio", 0) < 1
         and row["vmaf_count"] == required_vmaf_count
         and row["vmaf_ids_match"]
     ]
