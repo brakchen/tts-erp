@@ -137,3 +137,14 @@ def test_candidate_path_falls_back_to_archive(tmp_path: Path) -> None:
     archived.write_bytes(b"TEST_video")
     assert script.resolve_candidate_path(original, root) == archived
     assert script.resolve_candidate_path(archived, root) == archived
+
+
+def test_storage_profile_builds_scaled_low_bitrate_command(tmp_path: Path) -> None:
+    profile = script.STORAGE_PROFILES[-1]
+    command = script.encode_command(
+        Path("ffmpeg"), Path("TEST_input.mp4"), tmp_path / "TEST_output.mp4", profile,
+    )
+    assert "-vf" in command
+    assert "fps=15" in command
+    assert command[command.index("-b:a") + 1] == "48k"
+    assert command[command.index("-crf") + 1] == "38"

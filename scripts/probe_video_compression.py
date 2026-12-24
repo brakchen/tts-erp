@@ -29,6 +29,9 @@ class Profile:
     encoder: str
     crf: int
     preset: str
+    audio_bitrate: str = "128k"
+    max_short_edge: int | None = None
+    fps: int | None = None
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,15 @@ PROFILES = (
     Profile("av1_crf26", "libsvtav1", 26, "8"),
     Profile("av1_crf30", "libsvtav1", 30, "8"),
     Profile("av1_crf34", "libsvtav1", 34, "8"),
+)
+
+STORAGE_PROFILES = (
+    Profile("h265_crf30", "libx265", 30, "medium", "64k"),
+    Profile("h265_crf34", "libx265", 34, "medium", "64k"),
+    Profile("av1_crf36", "libsvtav1", 36, "8", "64k"),
+    Profile("av1_crf40", "libsvtav1", 40, "8", "64k"),
+    Profile("av1_540p15_crf34", "libsvtav1", 34, "8", "48k", 540, 15),
+    Profile("av1_540p15_crf38", "libsvtav1", 38, "8", "48k", 540, 15),
 )
 
 
@@ -348,13 +360,24 @@ def result_path(output_dir: Path, sample: VideoMeta, profile: Profile) -> Path:
 
 
 def encode_command(ffmpeg: Path, source: Path, destination: Path, profile: Profile) -> list[str]:
-    return [
+    command = [
         str(ffmpeg), "-hide_banner", "-nostdin", "-y", "-i", str(source),
-        "-map", "0:v:0", "-map", "0:a?", "-c:v", profile.encoder,
-        "-preset", profile.preset, "-crf", str(profile.crf), "-pix_fmt", "yuv420p",
-        "-fps_mode", "passthrough", "-c:a", "aac", "-b:a", "128k",
-        "-movflags", "+faststart", str(destination),
+        "-map", "0:v:0", "-map", "0:a?",
     ]
+    if profile.max_short_edge:
+        edge = profile.max_short_edge
+        command.extend([
+            "-vf",
+            f"scale='if(lte(iw,ih),min(iw,{edge}),-2)':'if(lte(iw,ih),-2,min(ih,{edge}))'"
+            + (f",fps={profile.fps}" if profile.fps else ""),
+        ])
+    command.extend([
+        "-c:v", profile.encoder,
+        "-preset", profile.preset, "-crf", str(profile.crf), "-pix_fmt", "yuv420p",
+        "-fps_mode", "passthrough", "-c:a", "aac", "-b:a", profile.audio_bitrate,
+        "-movflags", "+faststart", str(destination),
+    ])
+    return command
 
 
 def extract_score(output: str, pattern: str) -> float:
@@ -364,10 +387,16 @@ def extract_score(output: str, pattern: str) -> float:
     return float(matches[-1])
 
 
-def measure_ssim(ffmpeg: Path, source: Path, encoded: Path) -> float:
+def measure_ssim(
+    ffmpeg: Path,
+    source: Path,
+    encoded: Path,
+    reference_size: tuple[int, int],
+) -> float:
+    width, height = reference_size
     completed = run_command([
         str(ffmpeg), "-hide_banner", "-nostdin", "-i", str(encoded), "-i", str(source),
-        "-filter_complex", "[0:v:0]format=yuv420p[a];[1:v:0]format=yuv420p[b];[a][b]ssim",
+        "-filter_complex", f"[0:v:0]scale={width}:{height},format=yuv420p[a];[1:v:0]format=yuv420p[b];[a][b]ssim",
         "-an", "-f", "null", "-",
     ])
     if completed.returncode != 0:
@@ -375,10 +404,16 @@ def measure_ssim(ffmpeg: Path, source: Path, encoded: Path) -> float:
     return extract_score(completed.stderr, r"SSIM.*?All:([0-9.]+)")
 
 
-def measure_vmaf(ffmpeg: Path, source: Path, encoded: Path) -> float:
+def measure_vmaf(
+    ffmpeg: Path,
+    source: Path,
+    encoded: Path,
+    reference_size: tuple[int, int],
+) -> float:
+    width, height = reference_size
     completed = run_command([
         str(ffmpeg), "-hide_banner", "-nostdin", "-i", str(encoded), "-i", str(source),
-        "-filter_complex", "[0:v:0]format=yuv420p[a];[1:v:0]format=yuv420p[b];[a][b]libvmaf",
+        "-filter_complex", f"[0:v:0]scale={width}:{height},format=yuv420p[a];[1:v:0]format=yuv420p[b];[a][b]libvmaf",
         "-an", "-f", "null", "-",
     ])
     if completed.returncode != 0:
@@ -386,7 +421,13 @@ def measure_vmaf(ffmpeg: Path, source: Path, encoded: Path) -> float:
     return extract_score(completed.stderr, r"VMAF score:\s*([0-9.]+)")
 
 
-def verify_output(ffmpeg: Path, ffprobe: Path, source: VideoMeta, encoded: Path) -> dict[str, Any]:
+def verify_output(
+    ffmpeg: Path,
+    ffprobe: Path,
+    source: VideoMeta,
+    encoded: Path,
+    profile: Profile,
+) -> dict[str, Any]:
     completed = run_command([
         str(ffmpeg), "-v", "error", "-nostdin", "-i", str(encoded),
         "-map", "0:v:0", "-map", "0:a?", "-f", "null", "-",
@@ -399,8 +440,17 @@ def verify_output(ffmpeg: Path, ffprobe: Path, source: VideoMeta, encoded: Path)
     tolerance = max(0.25, source.duration_seconds * 0.005)
     if abs(duration - source.duration_seconds) > tolerance:
         raise RuntimeError(f"duration mismatch: source={source.duration_seconds}, output={duration}")
-    if int(video["width"]) != source.width or int(video["height"]) != source.height:
+    width, height = int(video["width"]), int(video["height"])
+    if profile.max_short_edge is None and (width != source.width or height != source.height):
         raise RuntimeError("resolution mismatch")
+    if profile.max_short_edge is not None:
+        source_aspect = source.width / source.height
+        output_aspect = width / height
+        if min(width, height) > profile.max_short_edge or abs(source_aspect - output_aspect) > 0.01:
+            raise RuntimeError("scaled resolution mismatch")
+    output_fps = parse_fraction(video.get("avg_frame_rate", "0/0"))
+    if profile.fps is not None and abs(output_fps - profile.fps) > 0.1:
+        raise RuntimeError(f"frame rate mismatch: expected={profile.fps}, output={output_fps}")
     return {
         "duration_seconds": duration,
         "bit_rate": int(probed["format"].get("bit_rate") or 0),
@@ -436,8 +486,8 @@ def run_one(
             raise RuntimeError(completed.stderr[-6000:])
         os.replace(temporary, destination)
         elapsed = time.monotonic() - started
-        verified = verify_output(ffmpeg, ffprobe, sample, destination)
-        ssim = measure_ssim(ffmpeg, Path(sample.path), destination)
+        verified = verify_output(ffmpeg, ffprobe, sample, destination, profile)
+        ssim = measure_ssim(ffmpeg, Path(sample.path), destination, (sample.width, sample.height))
         output_size = destination.stat().st_size
         if not retain_output:
             destination.unlink()
@@ -478,9 +528,13 @@ def load_results(output_dir: Path) -> list[dict[str, Any]]:
     return [load_json(path) for path in sorted((output_dir / "results").glob("*.json"))]
 
 
-def build_motion_review(results: list[dict[str, Any]], quality_ids: list[str]) -> list[dict[str, Any]]:
+def build_motion_review(
+    results: list[dict[str, Any]],
+    quality_ids: list[str],
+    profiles: tuple[Profile, ...] = PROFILES,
+) -> list[dict[str, Any]]:
     review = []
-    for profile in PROFILES:
+    for profile in profiles:
         candidates = [
             result for result in results
             if result["sample_id"] in quality_ids
@@ -505,13 +559,18 @@ def format_number(value: float | None, digits: int = 2) -> str:
     return "—" if value is None else f"{value:.{digits}f}"
 
 
-def choose_candidate(rows: list[dict[str, Any]], required_vmaf_count: int) -> dict[str, Any] | None:
+def choose_candidate(
+    rows: list[dict[str, Any]],
+    required_vmaf_count: int,
+    min_ssim: float = 0.97,
+    min_vmaf: float = 90,
+) -> dict[str, Any] | None:
     if required_vmaf_count <= 0:
         return None
     eligible = [
         row for row in rows
-        if row["mean_ssim"] >= 0.97
-        and (row["mean_vmaf"] or 0) >= 90
+        if row["mean_ssim"] >= min_ssim
+        and (row["mean_vmaf"] or 0) >= min_vmaf
         and row.get("ratio", 0) < 1
         and row["vmaf_count"] == required_vmaf_count
         and row["vmaf_ids_match"]
@@ -519,7 +578,12 @@ def choose_candidate(rows: list[dict[str, Any]], required_vmaf_count: int) -> di
     return min(eligible, key=lambda row: row["output_bytes"]) if eligible else None
 
 
-def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
+def summarize_report(
+    output_dir: Path,
+    ffmpeg: Path,
+    source_root: Path,
+    profiles: tuple[Profile, ...] = PROFILES,
+) -> None:
     samples = load_samples(output_dir)
     inventory_path = output_dir / "inventory.json"
     inventory = load_json(inventory_path) if inventory_path.exists() else {}
@@ -539,13 +603,13 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
     )
     common_ids = sorted({
         sample.sample_id for sample in samples
-        if all((sample.sample_id, profile.name) in successful for profile in PROFILES)
+        if all((sample.sample_id, profile.name) in successful for profile in profiles)
     })
     if not common_ids:
         raise RuntimeError("no sample has successful outputs for every profile")
     common_bytes = sum(by_id[sample_id].size_bytes for sample_id in common_ids)
     rows: list[dict[str, Any]] = []
-    for profile in PROFILES:
+    for profile in profiles:
         selected = [successful[(sample_id, profile.name)] for sample_id in common_ids]
         pairs = [(result["source_size_bytes"], result["output_size_bytes"]) for result in selected]
         ratio = weighted_ratio(pairs)
@@ -580,7 +644,7 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
 
     smallest = min(rows, key=lambda row: row["output_bytes"])
     capacity_advice = (
-        f"**最终建议：保留原始视频，不执行二次母版转码。** 7 个档位总体容量均增大；"
+        f"**最终建议：保留原始视频，不执行二次母版转码。** {len(profiles)} 个档位总体容量均增大；"
         f"最小的 {smallest['profile']} 仍增加 {smallest['ratio'] - 1:.1%}，"
         f"1 TB 外推为 {smallest['projected_tb']:.1f} GB。VMAF 合格只代表画质可保持，不代表有存储收益。"
         if all(row["ratio"] >= 1 for row in rows) else
@@ -595,7 +659,7 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
         "",
         "## 结论摘要",
         "",
-        f"样本共 {len(samples)} 个去重视频；{len(common_ids)} 个视频在全部 7 个档位成功。容量汇总统一使用这 {len(common_ids)} 个完整样本。",
+        f"样本共 {len(samples)} 个去重视频；{len(common_ids)} 个视频在全部 {len(profiles)} 个档位成功。容量汇总统一使用这 {len(common_ids)} 个完整样本。",
         "",
         "| 档位 | 样本原容量 GB | 输出容量 GB | 总体压缩比 | 节省空间 | 1 TB 外推 GB | 1 TiB 外推 GiB | 平均 SSIM | VMAF 均值（覆盖数） | 编码速度 |",
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
@@ -607,10 +671,11 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
             f"| {row['projected_tib']:.1f} | {row['mean_ssim']:.5f} "
             f"| {format_number(row['mean_vmaf'])}（{row['vmaf_count']}/{len(quality_ids)}） | {row['aggregate_speed']:.2f}x |"
         )
-    candidate = choose_candidate(rows, len(quality_ids))
+    min_ssim, min_vmaf = (0.90, 80) if profiles is STORAGE_PROFILES else (0.97, 90)
+    candidate = choose_candidate(rows, len(quality_ids), min_ssim, min_vmaf)
     candidate_text = (
         f"自动候选：**{candidate['profile']}**。所有档位均覆盖同一批 {len(quality_ids)} 个 VMAF 样本，"
-        "候选再按平均 SSIM ≥ 0.97、VMAF ≥ 90 取最小容量；最终推荐仍须结合最差运动画面验收。"
+        f"候选再按平均 SSIM ≥ {min_ssim}、VMAF ≥ {min_vmaf} 取最小容量；最终推荐仍须结合最差运动画面验收。"
         if candidate else
         "**不生成自动候选**：VMAF 未完整覆盖同一批样本，或没有档位达到 SSIM/VMAF 门槛。"
     )
@@ -622,7 +687,7 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
         "",
         "- 总体压缩比 = 样本原始总字节 ÷ 输出总字节，不是单文件压缩比的算术平均。",
         "- 1 TB 外推 GB = 1000 × 输出总字节 ÷ 原始总字节；1 TiB 外推 GiB 使用 1024。",
-        "- 音频统一 AAC 128 kbps，输出容量包含音频和容器开销。",
+        "- 音频按档位使用 AAC 48～128 kbps，输出容量包含音频和容器开销。",
         "- 外推假设完整视频库与本次样本具有相似的编码、时长、画面复杂度和重复内容比例。",
         "",
         "## 单文件分布与编码成本",
@@ -645,7 +710,7 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
         "| --- | ---: | ---: | ---: |",
     ])
     short_ids = [sample_id for sample_id in common_ids if by_id[sample_id].duration_seconds <= 600]
-    for row, profile in zip(rows, PROFILES, strict=True):
+    for row, profile in zip(rows, profiles, strict=True):
         if short_ids:
             pairs = [
                 (by_id[sample_id].size_bytes, successful[(sample_id, profile.name)]["output_size_bytes"])
@@ -660,14 +725,14 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
         "",
         "## 分时长结果（1 TB 外推 GB）",
         "",
-        "| 时长分组 | 视频数 | 原始容量 GB | " + " | ".join(profile.name for profile in PROFILES) + " |",
-        "| --- | ---: | ---: | " + " | ".join("---:" for _ in PROFILES) + " |",
+        "| 时长分组 | 视频数 | 原始容量 GB | " + " | ".join(profile.name for profile in profiles) + " |",
+        "| --- | ---: | ---: | " + " | ".join("---:" for _ in profiles) + " |",
     ])
     for bucket in sorted({duration_bucket(by_id[sample_id].duration_seconds) for sample_id in common_ids}):
         ids = [sample_id for sample_id in common_ids if duration_bucket(by_id[sample_id].duration_seconds) == bucket]
         source_size = sum(by_id[sample_id].size_bytes for sample_id in ids)
         projections = []
-        for profile in PROFILES:
+        for profile in profiles:
             pairs = [(by_id[item].size_bytes, successful[(item, profile.name)]["output_size_bytes"]) for item in ids]
             projections.append(f"{weighted_ratio(pairs) * 1000:.1f}")
         report.append(f"| {bucket} | {len(ids)} | {source_size / 1e9:.3f} | " + " | ".join(projections) + " |")
@@ -700,8 +765,11 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
         f"- 清单候选数：{inventory.get('candidate_count', '未知')}；实际哈希/探测候选数：{inventory.get('inspected_count', '未知')}；有效唯一候选数：{inventory.get('valid_count', '未知')}。",
         f"- FFmpeg：`{ffmpeg}`",
         f"- 系统：{platform.platform()}；处理器：{os.environ.get('PROCESSOR_IDENTIFIER', platform.processor())}",
-        "- 保持原分辨率和帧率；视频像素格式 yuv420p；音频 AAC 128 kbps；MP4 faststart。",
-        "- H.264/H.265 使用 medium；AV1 使用 SVT-AV1 preset 8。所有档位均为 CPU 编码。",
+        "- 视频像素格式 yuv420p；MP4 faststart；所有档位均为 CPU 编码。",
+        "- 档位参数：" + "；".join(
+            f"{profile.name}(audio={profile.audio_bitrate},max_short_edge={profile.max_short_edge},fps={profile.fps})"
+            for profile in profiles
+        ) + "。",
         "- 样本明细见 `sample.csv`，逐项结果见 `results.csv`，原始记录见 `results/*.json`。",
         f"- 实际保留输出数：{sum(result.get('output_retained') is not False for result in results if result['status'] == 'ok')}；其余成功输出仅保留测量记录。",
         "- 代表画面对比见 `contact_sheets/`。",
@@ -744,9 +812,10 @@ def create_contact_sheet(
     sample: VideoMeta,
     seek_fraction: float = 0.5,
     suffix: str = "",
+    profiles: tuple[Profile, ...] = PROFILES,
 ) -> Path:
     inputs = [("original", Path(sample.path))]
-    inputs.extend((profile.name, output_path(output_dir, sample, profile)) for profile in PROFILES)
+    inputs.extend((profile.name, output_path(output_dir, sample, profile)) for profile in profiles)
     command = [str(ffmpeg), "-hide_banner", "-nostdin", "-y"]
     seek = str(max(0.0, sample.duration_seconds * seek_fraction))
     for _, path in inputs:
@@ -759,8 +828,11 @@ def create_contact_sheet(
             f"drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='{label}':"
             f"x=6:y=6:fontsize=16:fontcolor=white:box=1:boxcolor=black@0.6[v{index}]"
         )
-    layout = "0_0|240_0|480_0|720_0|0_250|240_250|480_250|720_250"
-    filters.append("".join(f"[v{index}]" for index in range(8)) + f"xstack=inputs=8:layout={layout}[out]")
+    layout = "|".join(f"{240 * (index % 4)}_{250 * (index // 4)}" for index in range(len(inputs)))
+    filters.append(
+        "".join(f"[v{index}]" for index in range(len(inputs)))
+        + f"xstack=inputs={len(inputs)}:layout={layout}[out]"
+    )
     destination = output_dir / "contact_sheets" / f"{sample.sample_id}{suffix}.png"
     destination.parent.mkdir(parents=True, exist_ok=True)
     command.extend(["-filter_complex", ";".join(filters), "-map", "[out]", "-frames:v", "1", "-update", "1", str(destination)])
@@ -780,17 +852,19 @@ def main() -> None:
     parser.add_argument("--manifest-file", type=Path)
     parser.add_argument("--candidate-limit", type=int, default=600)
     parser.add_argument("--sample-size", type=int, default=150)
+    parser.add_argument("--profile-set", choices=("master", "storage"), default="master")
     parser.add_argument("--seed", type=int, default=20261224)
     parser.add_argument("--refresh-inventory", action="store_true")
     parser.add_argument("--retain-quality-only", action="store_true")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--report-only", action="store_true")
     args = parser.parse_args()
+    profiles = STORAGE_PROFILES if args.profile_set == "storage" else PROFILES
     output_dir = args.output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if args.report_only:
-        summarize_report(output_dir, args.ffmpeg, args.source_root.resolve())
+        summarize_report(output_dir, args.ffmpeg, args.source_root.resolve(), profiles)
         return
     inventory_path = args.inventory_file.resolve() if args.inventory_file else output_dir / "inventory.json"
     if args.inventory_file:
@@ -832,10 +906,10 @@ def main() -> None:
     if free < required_free:
         raise RuntimeError(f"insufficient output disk space: free={free}, conservative requirement={required_free}")
 
-    total = len(samples) * len(PROFILES)
+    total = len(samples) * len(profiles)
     completed_count = 0
     for sample in samples:
-        for profile in PROFILES:
+        for profile in profiles:
             completed_count += 1
             checkpoint = result_path(output_dir, sample, profile)
             destination = output_path(output_dir, sample, profile)
@@ -867,7 +941,7 @@ def main() -> None:
                 print(f"[{completed_count}/{total}] ERROR {sample.sample_id} {profile.name}: {result['error']}", flush=True)
 
     for index, sample in enumerate(quality_samples, 1):
-        for profile in PROFILES:
+        for profile in profiles:
             checkpoint = result_path(output_dir, sample, profile)
             if not checkpoint.exists():
                 continue
@@ -875,7 +949,12 @@ def main() -> None:
             if result["status"] != "ok" or result.get("vmaf") is not None:
                 continue
             try:
-                result["vmaf"] = measure_vmaf(args.ffmpeg, Path(sample.path), output_path(output_dir, sample, profile))
+                result["vmaf"] = measure_vmaf(
+                    args.ffmpeg,
+                    Path(sample.path),
+                    output_path(output_dir, sample, profile),
+                    (sample.width, sample.height),
+                )
                 result["vmaf_error"] = ""
             except RuntimeError as exc:
                 result["vmaf_error"] = str(exc)
@@ -883,16 +962,16 @@ def main() -> None:
             print(f"VMAF {index}/{len(quality_samples)} {sample.sample_id} {profile.name}: {result.get('vmaf')}", flush=True)
 
     quality_ids = [sample.sample_id for sample in quality_samples]
-    motion_review = build_motion_review(load_results(output_dir), quality_ids)
+    motion_review = build_motion_review(load_results(output_dir), quality_ids, profiles)
     write_json(output_dir / "motion_review.json", motion_review)
     motion_ids = {item["sample_id"] for item in motion_review}
 
     visual_errors = []
     for sample in visual_samples:
-        if not all(result_path(output_dir, sample, profile).exists() for profile in PROFILES):
+        if not all(result_path(output_dir, sample, profile).exists() for profile in profiles):
             continue
         try:
-            sheet = create_contact_sheet(args.ffmpeg, output_dir, sample)
+            sheet = create_contact_sheet(args.ffmpeg, output_dir, sample, profiles=profiles)
             print(f"Contact sheet: {sheet}", flush=True)
         except RuntimeError as exc:
             visual_errors.append({"sample_id": sample.sample_id, "error": str(exc)})
@@ -902,12 +981,12 @@ def main() -> None:
         for fraction in (0.25, 0.5, 0.75):
             suffix = f"_t{int(fraction * 100)}"
             try:
-                sheet = create_contact_sheet(args.ffmpeg, output_dir, sample, fraction, suffix)
+                sheet = create_contact_sheet(args.ffmpeg, output_dir, sample, fraction, suffix, profiles)
                 print(f"Motion review sheet: {sheet}", flush=True)
             except RuntimeError as exc:
                 visual_errors.append({"sample_id": sample.sample_id, "suffix": suffix, "error": str(exc)})
     write_json(output_dir / "contact_sheet_errors.json", visual_errors)
-    summarize_report(output_dir, args.ffmpeg, args.source_root.resolve())
+    summarize_report(output_dir, args.ffmpeg, args.source_root.resolve(), profiles)
     print(f"Report: {output_dir / 'report.md'}", flush=True)
 
 
