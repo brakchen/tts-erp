@@ -111,3 +111,18 @@ def test_result_mapping_requires_source_path_and_hash() -> None:
     assert script.result_matches_sample(result, sample)
     assert not script.result_matches_sample({**result, "source_sha256": "other"}, sample)
     assert not script.result_matches_sample({**result, "source_path": "other.mp4"}, sample)
+
+
+def test_manifest_candidate_selection_covers_authors() -> None:
+    root = Path("/TEST_library")
+    candidates = [
+        root / author / "post" / f"TEST_{index}.mp4"
+        for author in ("author_a", "author_b", "author_c")
+        for index in range(10)
+    ]
+    selected = script.select_candidate_paths(candidates, root, 9, 42)
+    assert len(selected) == 9
+    assert {path.relative_to(root).parts[0] for path in selected} == {
+        "author_a", "author_b", "author_c",
+    }
+    assert selected == script.select_candidate_paths(candidates, root, 9, 42)

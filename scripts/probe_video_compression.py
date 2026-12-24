@@ -134,19 +134,75 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def build_inventory(source_root: Path, ffprobe: Path, output_dir: Path) -> dict[str, Any]:
-    candidates = sorted(
-        path for path in source_root.rglob("*")
-        if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS
-    )
+def manifest_candidates(manifest_file: Path, source_root: Path) -> list[Path]:
+    candidates = []
+    seen = set()
+    with manifest_file.open(encoding="utf-8") as stream:
+        for line in stream:
+            record = json.loads(line)
+            if record.get("media_type") != "video":
+                continue
+            for relative in record.get("file_paths", []):
+                path = source_root / relative
+                if path.suffix.lower() not in VIDEO_EXTENSIONS:
+                    continue
+                key = str(path).casefold()
+                if key not in seen:
+                    seen.add(key)
+                    candidates.append(path)
+    return candidates
+
+
+def select_candidate_paths(
+    candidates: list[Path],
+    source_root: Path,
+    limit: int,
+    seed: int,
+) -> list[Path]:
+    groups: dict[str, list[Path]] = defaultdict(list)
+    for path in candidates:
+        groups[path.relative_to(source_root).parts[0]].append(path)
+    for paths in groups.values():
+        random.Random(f"{seed}:manifest").shuffle(paths)
+    selected = []
+    while len(selected) < min(limit, len(candidates)):
+        progressed = False
+        for group in sorted(groups):
+            if groups[group]:
+                selected.append(groups[group].pop())
+                progressed = True
+                if len(selected) == limit:
+                    break
+        if not progressed:
+            break
+    return selected
+
+
+def build_inventory(
+    source_root: Path,
+    ffprobe: Path,
+    output_dir: Path,
+    manifest_file: Path | None = None,
+    candidate_limit: int = 600,
+    seed: int = 20261224,
+) -> dict[str, Any]:
+    if manifest_file:
+        all_candidates = manifest_candidates(manifest_file, source_root)
+        candidates = select_candidate_paths(all_candidates, source_root, candidate_limit, seed)
+    else:
+        all_candidates = sorted(
+            path for path in source_root.rglob("*")
+            if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS
+        )
+        candidates = all_candidates
     unique: dict[str, Path] = {}
     errors: list[dict[str, str]] = []
     duplicate_count = 0
     for index, path in enumerate(candidates, 1):
-        if path.stat().st_size == 0:
-            errors.append({"path": str(path), "error": "empty file"})
-            continue
         try:
+            if path.stat().st_size == 0:
+                errors.append({"path": str(path), "error": "empty file"})
+                continue
             digest = file_sha256(path)
         except OSError as exc:
             errors.append({"path": str(path), "error": str(exc)})
@@ -177,7 +233,9 @@ def build_inventory(source_root: Path, ffprobe: Path, output_dir: Path) -> dict[
     inventory = {
         "generated_at": utc_now(),
         "source_root": str(source_root),
-        "candidate_count": len(candidates),
+        "candidate_count": len(all_candidates),
+        "inspected_count": len(candidates),
+        "manifest_file": str(manifest_file) if manifest_file else None,
         "unique_count": len(unique),
         "valid_count": len(records),
         "duplicate_count": duplicate_count,
@@ -447,6 +505,8 @@ def choose_candidate(rows: list[dict[str, Any]], required_vmaf_count: int) -> di
 
 def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
     samples = load_samples(output_dir)
+    inventory_path = output_dir / "inventory.json"
+    inventory = load_json(inventory_path) if inventory_path.exists() else {}
     by_id = {sample.sample_id: sample for sample in samples}
     results = load_results(output_dir)
     successful = {
@@ -611,6 +671,7 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
         "## 样本与环境",
         "",
         f"- 原视频目录：`{source_root}`",
+        f"- 清单候选数：{inventory.get('candidate_count', '未知')}；实际哈希/探测候选数：{inventory.get('inspected_count', '未知')}；有效唯一候选数：{inventory.get('valid_count', '未知')}。",
         f"- FFmpeg：`{ffmpeg}`",
         f"- 系统：{platform.platform()}；处理器：{os.environ.get('PROCESSOR_IDENTIFIER', platform.processor())}",
         "- 保持原分辨率和帧率；视频像素格式 yuv420p；音频 AAC 128 kbps；MP4 faststart。",
@@ -689,6 +750,8 @@ def main() -> None:
     parser.add_argument("--ffprobe", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--inventory-file", type=Path)
+    parser.add_argument("--manifest-file", type=Path)
+    parser.add_argument("--candidate-limit", type=int, default=600)
     parser.add_argument("--sample-size", type=int, default=150)
     parser.add_argument("--seed", type=int, default=20261224)
     parser.add_argument("--refresh-inventory", action="store_true")
@@ -705,7 +768,14 @@ def main() -> None:
     if args.inventory_file:
         inventory = load_json(inventory_path)
     elif args.refresh_inventory or not inventory_path.exists():
-        inventory = build_inventory(args.source_root.resolve(), args.ffprobe, output_dir)
+        inventory = build_inventory(
+            args.source_root.resolve(),
+            args.ffprobe,
+            output_dir,
+            args.manifest_file.resolve() if args.manifest_file else None,
+            args.candidate_limit,
+            args.seed,
+        )
     else:
         inventory = load_json(inventory_path)
     records = [VideoMeta(**value) for value in inventory["files"]]
