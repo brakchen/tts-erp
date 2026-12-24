@@ -578,10 +578,20 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
             "aggregate_speed": sum(by_id[sample_id].duration_seconds for sample_id in common_ids) / encode_seconds,
         })
 
+    smallest = min(rows, key=lambda row: row["output_bytes"])
+    capacity_advice = (
+        f"**最终建议：保留原始视频，不执行二次母版转码。** 7 个档位总体容量均增大；"
+        f"最小的 {smallest['profile']} 仍增加 {smallest['ratio'] - 1:.1%}，"
+        f"1 TB 外推为 {smallest['projected_tb']:.1f} GB。VMAF 合格只代表画质可保持，不代表有存储收益。"
+        if all(row["ratio"] >= 1 for row in rows) else
+        "**存在总体容量下降的档位。** 最终选择仍需同时满足统一 VMAF 覆盖和最差运动画面验收。"
+    )
     report = [
         "# 视频高质量母版压缩测试报告",
         "",
         f"生成时间：{utc_now()}",
+        "",
+        capacity_advice,
         "",
         "## 结论摘要",
         "",
