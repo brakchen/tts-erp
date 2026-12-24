@@ -799,6 +799,10 @@ def main() -> None:
     selected = select_samples(records, args.sample_size, args.seed)
     selected.sort(key=lambda item: (item.group, item.relative_path))
     samples = [replace(record, sample_id=f"V{index:04d}") for index, record in enumerate(selected, 1)]
+    samples = [
+        replace(sample, path=str(resolve_candidate_path(Path(sample.path), args.source_root.resolve())))
+        for sample in samples
+    ]
     write_json(output_dir / "sample.json", [asdict(sample) for sample in samples])
     quality_samples = select_samples(samples, min(30, len(samples)), args.seed + 101)
     write_json(output_dir / "quality_sample.json", [asdict(sample) for sample in quality_samples])
@@ -826,6 +830,15 @@ def main() -> None:
             destination = output_path(output_dir, sample, profile)
             if checkpoint.exists():
                 previous = load_json(checkpoint)
+                if (
+                    previous["status"] == "ok"
+                    and previous.get("source_path") != sample.path
+                    and previous.get("source_sha256") == sample.sha256
+                    and Path(sample.path).exists()
+                    and file_sha256(Path(sample.path)) == sample.sha256
+                ):
+                    previous["source_path"] = sample.path
+                    write_json(checkpoint, previous)
                 output_available = destination.exists() or previous.get("output_retained") is False
                 if previous["status"] == "ok" and result_matches_sample(previous, sample) and output_available:
                     print(f"[{completed_count}/{total}] skip {sample.sample_id} {profile.name}", flush=True)
