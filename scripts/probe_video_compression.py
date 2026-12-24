@@ -109,11 +109,13 @@ def metadata_for(ffprobe: Path, path: Path, source_root: Path, digest: str) -> V
     probed = ffprobe_metadata(ffprobe, path)
     video = next(stream for stream in probed["streams"] if stream.get("codec_type") == "video")
     relative = path.relative_to(source_root).as_posix()
+    relative_parts = relative.split("/")
+    group = relative_parts[1] if relative_parts[0] == "archive" and len(relative_parts) > 1 else relative_parts[0]
     return VideoMeta(
         sample_id="",
         path=str(path),
         relative_path=relative,
-        group=relative.split("/", 1)[0],
+        group=group,
         sha256=digest,
         size_bytes=path.stat().st_size,
         duration_seconds=float(probed["format"]["duration"]),
@@ -178,6 +180,13 @@ def select_candidate_paths(
     return selected
 
 
+def resolve_candidate_path(path: Path, source_root: Path) -> Path:
+    if path.exists():
+        return path
+    archived = source_root / "archive" / path.relative_to(source_root)
+    return archived if archived.exists() else path
+
+
 def build_inventory(
     source_root: Path,
     ffprobe: Path,
@@ -189,6 +198,7 @@ def build_inventory(
     if manifest_file:
         all_candidates = manifest_candidates(manifest_file, source_root)
         candidates = select_candidate_paths(all_candidates, source_root, candidate_limit, seed)
+        candidates = [resolve_candidate_path(path, source_root) for path in candidates]
     else:
         all_candidates = sorted(
             path for path in source_root.rglob("*")

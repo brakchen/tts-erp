@@ -126,3 +126,13 @@ def test_manifest_candidate_selection_covers_authors() -> None:
         "author_a", "author_b", "author_c",
     }
     assert selected == script.select_candidate_paths(candidates, root, 9, 42)
+
+
+def test_candidate_path_falls_back_to_archive(tmp_path: Path) -> None:
+    root = tmp_path / "TEST_library"
+    original = root / "author" / "post" / "TEST_video.mp4"
+    archived = root / "archive" / "author" / "post" / "TEST_video.mp4"
+    archived.parent.mkdir(parents=True)
+    archived.write_bytes(b"TEST_video")
+    assert script.resolve_candidate_path(original, root) == archived
+    assert script.resolve_candidate_path(archived, root) == archived
