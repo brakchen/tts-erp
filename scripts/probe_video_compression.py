@@ -414,6 +414,7 @@ def run_one(
     output_dir: Path,
     sample: VideoMeta,
     profile: Profile,
+    retain_output: bool = True,
 ) -> dict[str, Any]:
     started = time.monotonic()
     destination = output_path(output_dir, sample, profile)
@@ -437,10 +438,14 @@ def run_one(
         elapsed = time.monotonic() - started
         verified = verify_output(ffmpeg, ffprobe, sample, destination)
         ssim = measure_ssim(ffmpeg, Path(sample.path), destination)
+        output_size = destination.stat().st_size
+        if not retain_output:
+            destination.unlink()
         result.update({
             "status": "ok",
             "finished_at": utc_now(),
-            "output_size_bytes": destination.stat().st_size,
+            "output_retained": retain_output,
+            "output_size_bytes": output_size,
             "output_duration_seconds": verified["duration_seconds"],
             "output_bit_rate": verified["bit_rate"],
             "output_has_audio": verified["has_audio"],
@@ -687,6 +692,7 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
         "- 保持原分辨率和帧率；视频像素格式 yuv420p；音频 AAC 128 kbps；MP4 faststart。",
         "- H.264/H.265 使用 medium；AV1 使用 SVT-AV1 preset 8。所有档位均为 CPU 编码。",
         "- 样本明细见 `sample.csv`，逐项结果见 `results.csv`，原始记录见 `results/*.json`。",
+        f"- 实际保留输出数：{sum(result.get('output_retained') is not False for result in results if result['status'] == 'ok')}；其余成功输出仅保留测量记录。",
         "- 代表画面对比见 `contact_sheets/`。",
         "",
         "## 失败与限制",
@@ -765,6 +771,7 @@ def main() -> None:
     parser.add_argument("--sample-size", type=int, default=150)
     parser.add_argument("--seed", type=int, default=20261224)
     parser.add_argument("--refresh-inventory", action="store_true")
+    parser.add_argument("--retain-quality-only", action="store_true")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--report-only", action="store_true")
     args = parser.parse_args()
@@ -795,6 +802,8 @@ def main() -> None:
     write_json(output_dir / "sample.json", [asdict(sample) for sample in samples])
     quality_samples = select_samples(samples, min(30, len(samples)), args.seed + 101)
     write_json(output_dir / "quality_sample.json", [asdict(sample) for sample in quality_samples])
+    visual_samples = select_samples(samples, min(12, len(samples)), args.seed + 202)
+    retained_ids = {sample.sample_id for sample in [*quality_samples, *visual_samples]}
     print(
         f"Selected {len(samples)} from {len(records)} valid unique videos; "
         f"source bytes={sum(sample.size_bytes for sample in samples)}",
@@ -815,12 +824,14 @@ def main() -> None:
             completed_count += 1
             checkpoint = result_path(output_dir, sample, profile)
             destination = output_path(output_dir, sample, profile)
-            if checkpoint.exists() and destination.exists():
+            if checkpoint.exists():
                 previous = load_json(checkpoint)
-                if previous["status"] == "ok" and result_matches_sample(previous, sample):
+                output_available = destination.exists() or previous.get("output_retained") is False
+                if previous["status"] == "ok" and result_matches_sample(previous, sample) and output_available:
                     print(f"[{completed_count}/{total}] skip {sample.sample_id} {profile.name}", flush=True)
                     continue
-            result = run_one(args.ffmpeg, args.ffprobe, output_dir, sample, profile)
+            retain_output = not args.retain_quality_only or sample.sample_id in retained_ids
+            result = run_one(args.ffmpeg, args.ffprobe, output_dir, sample, profile, retain_output)
             if result["status"] == "ok":
                 print(
                     f"[{completed_count}/{total}] {sample.sample_id} {profile.name}: "
@@ -852,7 +863,6 @@ def main() -> None:
     write_json(output_dir / "motion_review.json", motion_review)
     motion_ids = {item["sample_id"] for item in motion_review}
 
-    visual_samples = select_samples(samples, min(12, len(samples)), args.seed + 202)
     visual_errors = []
     for sample in visual_samples:
         if not all(result_path(output_dir, sample, profile).exists() for profile in PROFILES):
