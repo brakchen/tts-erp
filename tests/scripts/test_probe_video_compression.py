@@ -80,3 +80,34 @@ def test_duration_bucket_boundaries() -> None:
     assert script.duration_bucket(30) == "01_30_to_120s"
     assert script.duration_bucket(120) == "02_2_to_10min"
     assert script.duration_bucket(600) == "03_over_10min"
+
+
+def test_candidate_requires_complete_vmaf_coverage() -> None:
+    rows = [
+        {
+            "profile": "partial_av1",
+            "mean_ssim": 0.99,
+            "mean_vmaf": 98,
+            "vmaf_count": 1,
+            "vmaf_ids_match": False,
+            "output_bytes": 100,
+        },
+        {
+            "profile": "complete_h264",
+            "mean_ssim": 0.98,
+            "mean_vmaf": 94,
+            "vmaf_count": 30,
+            "vmaf_ids_match": True,
+            "output_bytes": 200,
+        },
+    ]
+    assert script.choose_candidate(rows, 30)["profile"] == "complete_h264"
+    assert script.choose_candidate(rows[:1], 30) is None
+
+
+def test_result_mapping_requires_source_path_and_hash() -> None:
+    sample = make_video("TEST_mapping", 1)
+    result = {"source_path": sample.path, "source_sha256": sample.sha256}
+    assert script.result_matches_sample(result, sample)
+    assert not script.result_matches_sample({**result, "source_sha256": "other"}, sample)
+    assert not script.result_matches_sample({**result, "source_path": "other.mp4"}, sample)

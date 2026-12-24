@@ -354,6 +354,8 @@ def run_one(
     result: dict[str, Any] = {
         "sample_id": sample.sample_id,
         "profile": profile.name,
+        "source_path": sample.path,
+        "source_sha256": sample.sha256,
         "source_size_bytes": sample.size_bytes,
         "source_duration_seconds": sample.duration_seconds,
         "started_at": utc_now(),
@@ -388,6 +390,13 @@ def run_one(
     return result
 
 
+def result_matches_sample(result: dict[str, Any], sample: VideoMeta) -> bool:
+    return (
+        result.get("source_path") == sample.path
+        and result.get("source_sha256") == sample.sha256
+    )
+
+
 def load_samples(output_dir: Path) -> list[VideoMeta]:
     return [VideoMeta(**value) for value in load_json(output_dir / "sample.json")]
 
@@ -396,8 +405,44 @@ def load_results(output_dir: Path) -> list[dict[str, Any]]:
     return [load_json(path) for path in sorted((output_dir / "results").glob("*.json"))]
 
 
+def build_motion_review(results: list[dict[str, Any]], quality_ids: list[str]) -> list[dict[str, Any]]:
+    review = []
+    for profile in PROFILES:
+        candidates = [
+            result for result in results
+            if result["sample_id"] in quality_ids
+            and result["profile"] == profile.name
+            and result["status"] == "ok"
+            and result.get("vmaf") is not None
+        ]
+        candidates.sort(key=lambda result: (float(result["vmaf"]), result["sample_id"]))
+        for result in candidates[:3]:
+            review.append({
+                "sample_id": result["sample_id"],
+                "profile": profile.name,
+                "vmaf": result["vmaf"],
+                "ssim": result["ssim"],
+                "source_path": result["source_path"],
+                "review_status": "pending",
+            })
+    return review
+
+
 def format_number(value: float | None, digits: int = 2) -> str:
     return "—" if value is None else f"{value:.{digits}f}"
+
+
+def choose_candidate(rows: list[dict[str, Any]], required_vmaf_count: int) -> dict[str, Any] | None:
+    if required_vmaf_count <= 0:
+        return None
+    eligible = [
+        row for row in rows
+        if row["mean_ssim"] >= 0.97
+        and (row["mean_vmaf"] or 0) >= 90
+        and row["vmaf_count"] == required_vmaf_count
+        and row["vmaf_ids_match"]
+    ]
+    return min(eligible, key=lambda row: row["output_bytes"]) if eligible else None
 
 
 def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
@@ -406,8 +451,16 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
     results = load_results(output_dir)
     successful = {
         (result["sample_id"], result["profile"]): result
-        for result in results if result["status"] == "ok"
+        for result in results
+        if result["status"] == "ok"
+        and result["sample_id"] in by_id
+        and result_matches_sample(result, by_id[result["sample_id"]])
     }
+    quality_path = output_dir / "quality_sample.json"
+    quality_ids = (
+        [value["sample_id"] for value in load_json(quality_path)]
+        if quality_path.exists() else []
+    )
     common_ids = sorted({
         sample.sample_id for sample in samples
         if all((sample.sample_id, profile.name) in successful for profile in PROFILES)
@@ -422,7 +475,12 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
         ratio = weighted_ratio(pairs)
         ratios = [source / output for source, output in pairs]
         ssim_values = [float(result["ssim"]) for result in selected]
-        vmaf_values = [float(result["vmaf"]) for result in selected if result.get("vmaf") is not None]
+        vmaf_ids = {
+            sample_id for sample_id in quality_ids
+            if (sample_id, profile.name) in successful
+            and successful[(sample_id, profile.name)].get("vmaf") is not None
+        }
+        vmaf_values = [float(successful[(sample_id, profile.name)]["vmaf"]) for sample_id in sorted(vmaf_ids)]
         encode_seconds = sum(float(result["encode_seconds"]) for result in selected)
         rows.append({
             "profile": profile.name,
@@ -437,6 +495,7 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
             "mean_ssim": statistics.fmean(ssim_values),
             "min_ssim": min(ssim_values),
             "vmaf_count": len(vmaf_values),
+            "vmaf_ids_match": vmaf_ids == set(quality_ids) and bool(quality_ids),
             "mean_vmaf": statistics.fmean(vmaf_values) if vmaf_values else None,
             "min_vmaf": min(vmaf_values) if vmaf_values else None,
             "encode_hours": encode_seconds / 3600,
@@ -460,13 +519,18 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
             f"| {row['profile']} | {common_bytes / 1e9:.3f} | {row['output_bytes'] / 1e9:.3f} "
             f"| {row['compression']:.2f}:1 | {row['savings']:.1%} | {row['projected_tb']:.1f} "
             f"| {row['projected_tib']:.1f} | {row['mean_ssim']:.5f} "
-            f"| {format_number(row['mean_vmaf'])}（{row['vmaf_count']}） | {row['aggregate_speed']:.2f}x |"
+            f"| {format_number(row['mean_vmaf'])}（{row['vmaf_count']}/{len(quality_ids)}） | {row['aggregate_speed']:.2f}x |"
         )
-    eligible = [row for row in rows if row["mean_ssim"] >= 0.97 and (row["mean_vmaf"] or 0) >= 90]
-    candidate = min(eligible or rows, key=lambda row: row["output_bytes"])
+    candidate = choose_candidate(rows, len(quality_ids))
+    candidate_text = (
+        f"自动候选：**{candidate['profile']}**。所有档位均覆盖同一批 {len(quality_ids)} 个 VMAF 样本，"
+        "候选再按平均 SSIM ≥ 0.97、VMAF ≥ 90 取最小容量；最终推荐仍须结合最差运动画面验收。"
+        if candidate else
+        "**不生成自动候选**：VMAF 未完整覆盖同一批样本，或没有档位达到 SSIM/VMAF 门槛。"
+    )
     report.extend([
         "",
-        f"自动候选：**{candidate['profile']}**。该候选只按平均 SSIM ≥ 0.97、VMAF ≥ 90 后取最小容量生成，最终推荐须结合对比图和失败项复核。",
+        candidate_text,
         "",
         "## 容量计算口径",
         "",
@@ -522,6 +586,25 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
             projections.append(f"{weighted_ratio(pairs) * 1000:.1f}")
         report.append(f"| {bucket} | {len(ids)} | {source_size / 1e9:.3f} | " + " | ".join(projections) + " |")
 
+    motion_path = output_dir / "motion_review.json"
+    motion_review = load_json(motion_path) if motion_path.exists() else []
+    report.extend([
+        "",
+        "## 最差运动画面验收",
+        "",
+        "每个档位从统一 VMAF 样本中选出最低分的 3 段，生成 25%、50%、75% 时间点对比图。衣服图案、面料和手指需结合这些片段单独复核。",
+        "",
+        "| 档位 | 样本 | VMAF | SSIM | 人工验收状态 |",
+        "| --- | --- | ---: | ---: | --- |",
+    ])
+    for item in motion_review:
+        report.append(
+            f"| {item['profile']} | {item['sample_id']} | {float(item['vmaf']):.2f} "
+            f"| {float(item['ssim']):.5f} | {item['review_status']} |"
+        )
+    if not motion_review:
+        report.append("| — | — | — | — | 尚未生成 |")
+
     failures = [result for result in results if result["status"] != "ok"]
     report.extend([
         "",
@@ -560,14 +643,24 @@ def summarize_report(output_dir: Path, ffmpeg: Path, source_root: Path) -> None:
         writer = csv.DictWriter(stream, fieldnames=list(asdict(samples[0])))
         writer.writeheader()
         writer.writerows(asdict(sample) for sample in samples)
-    write_json(output_dir / "summary.json", {"common_ids": common_ids, "profiles": rows})
+    write_json(output_dir / "summary.json", {
+        "common_ids": common_ids,
+        "quality_ids": quality_ids,
+        "profiles": rows,
+    })
 
 
-def create_contact_sheet(ffmpeg: Path, output_dir: Path, sample: VideoMeta) -> Path:
+def create_contact_sheet(
+    ffmpeg: Path,
+    output_dir: Path,
+    sample: VideoMeta,
+    seek_fraction: float = 0.5,
+    suffix: str = "",
+) -> Path:
     inputs = [("original", Path(sample.path))]
     inputs.extend((profile.name, output_path(output_dir, sample, profile)) for profile in PROFILES)
     command = [str(ffmpeg), "-hide_banner", "-nostdin", "-y"]
-    seek = str(max(0.0, sample.duration_seconds / 2))
+    seek = str(max(0.0, sample.duration_seconds * seek_fraction))
     for _, path in inputs:
         command.extend(["-ss", seek, "-i", str(path)])
     filters = []
@@ -580,7 +673,7 @@ def create_contact_sheet(ffmpeg: Path, output_dir: Path, sample: VideoMeta) -> P
         )
     layout = "0_0|240_0|480_0|720_0|0_250|240_250|480_250|720_250"
     filters.append("".join(f"[v{index}]" for index in range(8)) + f"xstack=inputs=8:layout={layout}[out]")
-    destination = output_dir / "contact_sheets" / f"{sample.sample_id}.png"
+    destination = output_dir / "contact_sheets" / f"{sample.sample_id}{suffix}.png"
     destination.parent.mkdir(parents=True, exist_ok=True)
     command.extend(["-filter_complex", ";".join(filters), "-map", "[out]", "-frames:v", "1", "-update", "1", str(destination)])
     completed = run_command(command)
@@ -620,6 +713,8 @@ def main() -> None:
     selected.sort(key=lambda item: (item.group, item.relative_path))
     samples = [replace(record, sample_id=f"V{index:04d}") for index, record in enumerate(selected, 1)]
     write_json(output_dir / "sample.json", [asdict(sample) for sample in samples])
+    quality_samples = select_samples(samples, min(30, len(samples)), args.seed + 101)
+    write_json(output_dir / "quality_sample.json", [asdict(sample) for sample in quality_samples])
     print(
         f"Selected {len(samples)} from {len(records)} valid unique videos; "
         f"source bytes={sum(sample.size_bytes for sample in samples)}",
@@ -642,7 +737,7 @@ def main() -> None:
             destination = output_path(output_dir, sample, profile)
             if checkpoint.exists() and destination.exists():
                 previous = load_json(checkpoint)
-                if previous["status"] == "ok":
+                if previous["status"] == "ok" and result_matches_sample(previous, sample):
                     print(f"[{completed_count}/{total}] skip {sample.sample_id} {profile.name}", flush=True)
                     continue
             result = run_one(args.ffmpeg, args.ffprobe, output_dir, sample, profile)
@@ -656,7 +751,6 @@ def main() -> None:
             else:
                 print(f"[{completed_count}/{total}] ERROR {sample.sample_id} {profile.name}: {result['error']}", flush=True)
 
-    quality_samples = select_samples(samples, min(30, len(samples)), args.seed + 101)
     for index, sample in enumerate(quality_samples, 1):
         for profile in PROFILES:
             checkpoint = result_path(output_dir, sample, profile)
@@ -673,6 +767,11 @@ def main() -> None:
             write_json(checkpoint, result)
             print(f"VMAF {index}/{len(quality_samples)} {sample.sample_id} {profile.name}: {result.get('vmaf')}", flush=True)
 
+    quality_ids = [sample.sample_id for sample in quality_samples]
+    motion_review = build_motion_review(load_results(output_dir), quality_ids)
+    write_json(output_dir / "motion_review.json", motion_review)
+    motion_ids = {item["sample_id"] for item in motion_review}
+
     visual_samples = select_samples(samples, min(12, len(samples)), args.seed + 202)
     visual_errors = []
     for sample in visual_samples:
@@ -683,6 +782,16 @@ def main() -> None:
             print(f"Contact sheet: {sheet}", flush=True)
         except RuntimeError as exc:
             visual_errors.append({"sample_id": sample.sample_id, "error": str(exc)})
+    for sample in samples:
+        if sample.sample_id not in motion_ids:
+            continue
+        for fraction in (0.25, 0.5, 0.75):
+            suffix = f"_t{int(fraction * 100)}"
+            try:
+                sheet = create_contact_sheet(args.ffmpeg, output_dir, sample, fraction, suffix)
+                print(f"Motion review sheet: {sheet}", flush=True)
+            except RuntimeError as exc:
+                visual_errors.append({"sample_id": sample.sample_id, "suffix": suffix, "error": str(exc)})
     write_json(output_dir / "contact_sheet_errors.json", visual_errors)
     summarize_report(output_dir, args.ffmpeg, args.source_root.resolve())
     print(f"Report: {output_dir / 'report.md'}", flush=True)
