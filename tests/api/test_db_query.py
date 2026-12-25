@@ -11,7 +11,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, inspect, text
+from sqlalchemy.engine import Inspector
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
 
@@ -74,6 +75,28 @@ def seeded_shops(db_engine) -> Iterator[dict[str, object]]:
             {"shop_pk": shop_pk},
         )
     yield {"shop_pk": shop_pk}
+    _wipe_shops(db_engine)
+
+
+@pytest.fixture()
+def seeded_cursor_shops(db_engine) -> Iterator[None]:
+    _wipe_shops(db_engine)
+    with db_engine.begin() as conn:
+        for shop_id, opened_date in (
+            ("TEST_DBQ_null", None),
+            ("TEST_DBQ_first_a", "2026-01-01"),
+            ("TEST_DBQ_first_b", "2026-01-01"),
+            ("TEST_DBQ_last", "2026-02-01"),
+        ):
+            conn.execute(
+                text(
+                    "INSERT INTO commerce.shops "
+                    "(platform, shop_id, account_name, opened_date, plugin_metadata) "
+                    "VALUES ('tiktok', :shop_id, 'TEST_dbq_cursor', :opened_date, '{}')"
+                ),
+                {"shop_id": shop_id, "opened_date": opened_date},
+            )
+    yield
     _wipe_shops(db_engine)
 
 
@@ -317,3 +340,259 @@ def test_query_validates_pagination_order_and_filter_values(
     ):
         r = api_client.get(base, params=params, headers=headers)
         assert r.status_code == 422, (params, r.text)
+
+
+# ---------- 性能：可选总数、游标分页与反射 ----------
+
+
+def test_query_can_skip_total_count(
+    api_client, readonly_key, seeded_shops, db_engine
+) -> None:
+    count_statements: list[str] = []
+
+    def capture_count(_conn, _cursor, statement, _params, _context, _executemany):
+        normalized = " ".join(statement.lower().split())
+        if "count(" in normalized and "commerce.sales_orders" in normalized:
+            count_statements.append(normalized)
+
+    event.listen(db_engine, "before_cursor_execute", capture_count)
+    try:
+        r = api_client.get(
+            "/v2/db/query/commerce/sales_orders",
+            params={"order_id": "TEST_DBQ_order", "include_total": "false"},
+            headers=_auth(readonly_key),
+        )
+    finally:
+        event.remove(db_engine, "before_cursor_execute", capture_count)
+
+    assert r.status_code == 200, r.text
+    assert r.json()["total"] is None
+    assert count_statements == []
+
+
+@pytest.mark.parametrize(
+    ("direction", "expected"),
+    [
+        (
+            "asc",
+            [
+                "TEST_DBQ_first_a",
+                "TEST_DBQ_first_b",
+                "TEST_DBQ_last",
+                "TEST_DBQ_null",
+            ],
+        ),
+        (
+            "desc",
+            [
+                "TEST_DBQ_last",
+                "TEST_DBQ_first_b",
+                "TEST_DBQ_first_a",
+                "TEST_DBQ_null",
+            ],
+        ),
+    ],
+)
+def test_query_cursor_pages_duplicate_and_null_sort_values(
+    api_client, readonly_key, seeded_cursor_shops, direction, expected
+) -> None:
+    params = {
+        "account_name": "TEST_dbq_cursor",
+        "order_by": "opened_date",
+        "order": direction,
+        "limit": 2,
+        "include_total": "false",
+    }
+    shop_ids: list[str] = []
+    pages = 0
+    cursor = None
+    while True:
+        page_params = dict(params)
+        if cursor is not None:
+            page_params["cursor"] = cursor
+        r = api_client.get(
+            "/v2/db/query/commerce/shops",
+            params=page_params,
+            headers=_auth(readonly_key),
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["total"] is None
+        shop_ids.extend(item["shop_id"] for item in body["items"])
+        pages += 1
+        cursor = body["next_cursor"]
+        if cursor is None:
+            break
+
+    assert pages == 2
+    assert shop_ids == expected
+    assert len(set(shop_ids)) == 4
+
+
+def test_query_cursor_rejects_offset_and_changed_filters(
+    api_client, readonly_key, seeded_cursor_shops
+) -> None:
+    first = api_client.get(
+        "/v2/db/query/commerce/shops",
+        params={
+            "account_name": "TEST_dbq_cursor",
+            "order_by": "opened_date",
+            "limit": 1,
+        },
+        headers=_auth(readonly_key),
+    )
+    assert first.status_code == 200, first.text
+    cursor = first.json()["next_cursor"]
+    assert cursor is not None
+
+    with_offset = api_client.get(
+        "/v2/db/query/commerce/shops",
+        params={"cursor": cursor, "offset": 1},
+        headers=_auth(readonly_key),
+    )
+    changed_filter = api_client.get(
+        "/v2/db/query/commerce/shops",
+        params={"cursor": cursor, "account_name": "TEST_dbq_other"},
+        headers=_auth(readonly_key),
+    )
+    malformed = api_client.get(
+        "/v2/db/query/commerce/shops",
+        params={"cursor": "not-a-cursor"},
+        headers=_auth(readonly_key),
+    )
+
+    assert with_offset.status_code == 422
+    assert changed_filter.status_code == 422
+    assert malformed.status_code == 422
+
+
+def test_query_composite_primary_key_keeps_offset_pagination(
+    api_client, readonly_key, db_engine
+) -> None:
+    with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE commerce.test_dbq_composite ("
+                "id_a BIGINT NOT NULL, id_b BIGINT NOT NULL, "
+                "created_at TIMESTAMPTZ NOT NULL, "
+                "PRIMARY KEY (id_a, id_b))"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO commerce.test_dbq_composite (id_a, id_b, created_at) "
+                "VALUES (1, 1, '2026-01-01T00:00:00+00:00'), "
+                "(1, 2, '2026-01-01T00:00:00+00:00')"
+            )
+        )
+    try:
+        r = api_client.get(
+            "/v2/db/query/commerce/test_dbq_composite",
+            params={"order_by": "created_at", "limit": 1},
+            headers=_auth(readonly_key),
+        )
+        assert r.status_code == 200, r.text
+        assert len(r.json()["items"]) == 1
+        assert r.json()["next_cursor"] is None
+
+        cursor_response = api_client.get(
+            "/v2/db/query/commerce/test_dbq_composite",
+            params={"cursor": "unsupported"},
+            headers=_auth(readonly_key),
+        )
+        assert cursor_response.status_code == 422
+    finally:
+        with db_engine.begin() as conn:
+            conn.execute(text("DROP TABLE commerce.test_dbq_composite"))
+
+
+def test_query_uses_one_reflection_for_target_table(
+    api_client, readonly_key, seeded_shops, monkeypatch
+) -> None:
+    calls: list[str] = []
+    methods = (
+        "get_schema_names",
+        "get_table_names",
+        "get_columns",
+        "get_pk_constraint",
+    )
+    originals = {name: getattr(Inspector, name) for name in methods}
+
+    for name, original in originals.items():
+
+        def tracked(self, *args, _original=original, _name=name, **kwargs):
+            calls.append(_name)
+            return _original(self, *args, **kwargs)
+
+        monkeypatch.setattr(Inspector, name, tracked)
+
+    r = api_client.get(
+        "/v2/db/query/commerce/shops",
+        params={"shop_id": "TEST_DBQ_a"},
+        headers=_auth(readonly_key),
+    )
+
+    assert r.status_code == 200, r.text
+    assert len(calls) <= 2, calls
+
+
+def test_keyset_uses_tuple_comparison_for_nonnull_sort() -> None:
+    from datetime import UTC, datetime
+
+    from tts_erp_v2.api.v2.db_query import _keyset_clause
+    from tts_erp_v2.db.models.integration import SyncJob
+
+    table = SyncJob.__table__
+    clause = _keyset_clause(
+        table.c.started_at,
+        table.c.id,
+        sort_value=datetime.now(UTC),
+        pk_value=100,
+        order="desc",
+    )
+    compiled = str(clause)
+
+    assert "(integration.sync_jobs.started_at, integration.sync_jobs.id) <" in compiled
+    assert "started_at IS NULL" not in compiled
+
+
+def test_sync_jobs_cursor_index_is_declared(db_engine) -> None:
+    indexes = inspect(db_engine).get_indexes("sync_jobs", schema="integration")
+    index = next(
+        item
+        for item in indexes
+        if item["name"] == "ix_sync_jobs_name_status_started_id"
+    )
+    assert index["column_names"] == ["job_name", "status", "started_at", "id"]
+
+
+def test_tables_metadata_cache_expires_after_ttl(
+    api_client, readonly_key, monkeypatch
+) -> None:
+    from tts_erp_v2.api.v2 import db_query
+
+    now = [1000.0]
+    monkeypatch.setattr(db_query, "monotonic", lambda: now[0], raising=False)
+    monkeypatch.setattr(db_query, "_TABLES_METADATA_CACHE", None, raising=False)
+    calls = 0
+    original = Inspector.get_multi_columns
+
+    def tracked(self, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Inspector, "get_multi_columns", tracked)
+    counts = [0]
+    for _ in range(2):
+        r = api_client.get("/v2/db/tables", headers=_auth(readonly_key))
+        assert r.status_code == 200, r.text
+        counts.append(calls)
+    now[0] += 61
+    r = api_client.get("/v2/db/tables", headers=_auth(readonly_key))
+    assert r.status_code == 200, r.text
+    counts.append(calls)
+
+    assert counts[1] > 0
+    assert counts[2] == counts[1]
+    assert counts[3] == counts[1] * 2

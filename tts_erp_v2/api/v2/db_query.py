@@ -18,12 +18,16 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 import json
 import math
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, time
 from decimal import Decimal, InvalidOperation
+from time import monotonic
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -39,19 +43,27 @@ from sqlalchemy import (
     Table,
     Time,
     Uuid,
+    and_,
     func,
     inspect,
+    or_,
     select,
+    tuple_,
 )
 from sqlalchemy.engine import Inspector
+from sqlalchemy.exc import NoSuchTableError
 
 from tts_erp_v2.api.deps import SessionDep
 
 router = APIRouter(prefix="/v2/db", tags=["db"])
 
-_RESERVED_QUERY_PARAMS = frozenset({"limit", "offset", "order_by", "order"})
+_RESERVED_QUERY_PARAMS = frozenset(
+    {"limit", "offset", "order_by", "order", "cursor", "include_total"}
+)
 
 _EXCLUDED_SCHEMAS = frozenset({"information_schema", "public"})
+_METADATA_CACHE_TTL_SECONDS = 60.0
+_TABLES_METADATA_CACHE: tuple[float, dict[str, Any]] | None = None
 
 # 显式整表排除；表名命中敏感词时也会被 _is_table_queryable 一并排除。
 _DENIED_TABLES = frozenset(
@@ -197,9 +209,123 @@ def _coerce_filter_value(column: Any, raw: str) -> Any:
     return raw
 
 
+def _filter_fingerprint(filter_items: list[tuple[str, str]]) -> str:
+    serialized = json.dumps(
+        sorted(filter_items), ensure_ascii=False, separators=(",", ":")
+    )
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def _encode_cursor(
+    *,
+    schema: str,
+    table: str,
+    filter_items: list[tuple[str, str]],
+    order_by: str,
+    order: str,
+    sort_value: Any,
+    pk_value: Any,
+) -> str:
+    payload = {
+        "v": 1,
+        "schema": schema,
+        "table": table,
+        "filters": _filter_fingerprint(filter_items),
+        "order_by": order_by,
+        "order": order,
+        "values": [_json_safe(sort_value), _json_safe(pk_value)],
+    }
+    encoded = base64.urlsafe_b64encode(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    )
+    return encoded.decode("ascii").rstrip("=")
+
+
+def _decode_cursor(
+    cursor: str,
+    *,
+    schema: str,
+    table: str,
+    filter_items: list[tuple[str, str]],
+    order_by: str,
+    order: str,
+    sort_column: Any,
+    pk_column: Any,
+) -> tuple[Any, Any]:
+    try:
+        padded = cursor + "=" * (-len(cursor) % 4)
+        payload = json.loads(base64.b64decode(padded, altchars=b"-_", validate=True))
+        if not isinstance(payload, dict) or any(
+            payload.get(key) != value
+            for key, value in {
+                "v": 1,
+                "schema": schema,
+                "table": table,
+                "filters": _filter_fingerprint(filter_items),
+                "order_by": order_by,
+                "order": order,
+            }.items()
+        ):
+            raise ValueError("cursor context mismatch")
+        values = payload["values"]
+        if (
+            not isinstance(values, list)
+            or len(values) != 2
+            or values[1] is None
+            or (values[0] is None and not sort_column.nullable)
+        ):
+            raise ValueError("invalid cursor values")
+        sort_value = (
+            None
+            if values[0] is None
+            else _coerce_filter_value(sort_column, str(values[0]))
+        )
+        pk_value = _coerce_filter_value(pk_column, str(values[1]))
+        return sort_value, pk_value
+    except HTTPException:
+        raise
+    except (binascii.Error, KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="invalid cursor") from exc
+
+
+def _keyset_clause(
+    sort_column: Any,
+    pk_column: Any,
+    *,
+    sort_value: Any,
+    pk_value: Any,
+    order: str,
+) -> Any:
+    pk_comparison = pk_column < pk_value if order == "desc" else pk_column > pk_value
+    if sort_column is pk_column:
+        return pk_comparison
+    if not sort_column.nullable:
+        values = tuple_(sort_value, pk_value)
+        columns = tuple_(sort_column, pk_column)
+        return columns < values if order == "desc" else columns > values
+    sort_comparison = (
+        sort_column < sort_value if order == "desc" else sort_column > sort_value
+    )
+    if sort_value is None:
+        return and_(sort_column.is_(None), pk_comparison)
+    return or_(
+        sort_comparison,
+        and_(sort_column == sort_value, pk_comparison),
+        sort_column.is_(None),
+    )
+
+
 @router.get("/tables")
 def list_database_tables(session: SessionDep) -> dict[str, Any]:
     """列出可查询的用户 schema BASE TABLE 与可见列元数据。"""
+    global _TABLES_METADATA_CACHE
+    now = monotonic()
+    if (
+        _TABLES_METADATA_CACHE is not None
+        and now - _TABLES_METADATA_CACHE[0] < _METADATA_CACHE_TTL_SECONDS
+    ):
+        return _TABLES_METADATA_CACHE[1]
+
     inspector = inspect(session.connection())
     items: list[dict[str, Any]] = []
     for schema in _allowed_schemas(inspector):
@@ -218,7 +344,9 @@ def list_database_tables(session: SessionDep) -> dict[str, Any]:
             if not metadata:
                 continue
             items.append({"schema": schema, "table": table, "columns": metadata})
-    return {"items": items, "total": len(items)}
+    result = {"items": items, "total": len(items)}
+    _TABLES_METADATA_CACHE = (now, result)
+    return result
 
 
 @router.get("/query/{schema}/{table}")
@@ -231,35 +359,48 @@ def query_database_table(
     offset: Annotated[int, Query(ge=0)] = 0,
     order_by: Annotated[str | None, Query()] = None,
     order: Annotated[Literal["asc", "desc"], Query()] = "asc",
+    cursor: Annotated[str | None, Query()] = None,
+    include_total: Annotated[bool, Query()] = True,
 ) -> dict[str, Any]:
     """读取单表的白名单列，支持精确等值过滤、排序与分页。"""
     if not _is_table_queryable(schema, table):
         raise HTTPException(status_code=404, detail="table not found")
+    if cursor is not None and offset:
+        raise HTTPException(
+            status_code=422, detail="cursor cannot be combined with offset"
+        )
 
-    connection = session.connection()
-    inspector = inspect(connection)
-    if schema not in _allowed_schemas(inspector):
-        raise HTTPException(status_code=404, detail="table not found")
-    if table not in inspector.get_table_names(schema=schema):
-        raise HTTPException(status_code=404, detail="table not found")
+    try:
+        table_obj = Table(
+            table, MetaData(), schema=schema, autoload_with=session.connection()
+        )
+    except NoSuchTableError as exc:
+        raise HTTPException(status_code=404, detail="table not found") from exc
 
-    columns = inspector.get_columns(table, schema=schema)
-    pk_info = inspector.get_pk_constraint(table, schema=schema) or {}
-    pk_columns = set(pk_info.get("constrained_columns") or [])
-    metadata = _visible_columns(columns, pk_columns)
+    pk_columns = [column.name for column in table_obj.primary_key.columns]
+    columns = [
+        {
+            "name": column.name,
+            "type": column.type,
+            "nullable": column.nullable,
+            "primary_key": column.primary_key,
+        }
+        for column in table_obj.columns
+    ]
+    metadata = _visible_columns(columns, set(pk_columns))
     if not metadata:
         raise HTTPException(status_code=404, detail="table not found")
     visible_names = {column["name"] for column in metadata}
     visible_order = [column["name"] for column in metadata]
 
-    table_obj = Table(table, MetaData(), schema=schema, autoload_with=connection)
-
+    filter_items: list[tuple[str, str]] = []
     clauses = []
     for key, value in request.query_params.multi_items():
         if key in _RESERVED_QUERY_PARAMS:
             continue
         if key not in visible_names or key not in table_obj.c:
             raise HTTPException(status_code=422, detail=f"unknown filter column: {key}")
+        filter_items.append((key, value))
         clauses.append(
             table_obj.c[key] == _coerce_filter_value(table_obj.c[key], value)
         )
@@ -270,36 +411,92 @@ def query_database_table(
         raise HTTPException(
             status_code=422, detail=f"unknown order_by column: {order_by}"
         )
+    if cursor is not None and len(pk_columns) != 1:
+        raise HTTPException(
+            status_code=422, detail="cursor requires a single-column primary key"
+        )
 
-    total = int(
-        session.execute(
-            select(func.count()).select_from(table_obj).where(*clauses)
-        ).scalar_one()
+    total = (
+        int(
+            session.execute(
+                select(func.count()).select_from(table_obj).where(*clauses)
+            ).scalar_one()
+        )
+        if include_total
+        else None
     )
 
-    selected_columns = [table_obj.c[name] for name in visible_order]
-    statement = select(*selected_columns).where(*clauses)
-
-    if order_by is not None:
-        order_column = table_obj.c[order_by]
-        statement = statement.order_by(
-            order_column.desc() if order == "desc" else order_column.asc()
+    effective_order_by = order_by or (pk_columns[0] if len(pk_columns) == 1 else None)
+    effective_order = order if order_by is not None else "asc"
+    statement = select(*[table_obj.c[name] for name in visible_order]).where(*clauses)
+    sort_column = None
+    pk_column = None
+    if effective_order_by is not None:
+        sort_column = table_obj.c[effective_order_by]
+        pk_column = table_obj.c[pk_columns[0]] if len(pk_columns) == 1 else None
+        sort_expression = (
+            sort_column.desc() if effective_order == "desc" else sort_column.asc()
         )
-        tiebreakers = [
-            table_obj.c[name]
-            for name in visible_order
-            if name in pk_columns and name != order_by
-        ]
-        if tiebreakers:
-            statement = statement.order_by(*tiebreakers)
+        statement = statement.order_by(sort_expression.nulls_last())
+        if pk_column is not None and sort_column is not pk_column:
+            pk_expression = (
+                pk_column.desc() if effective_order == "desc" else pk_column.asc()
+            )
+            statement = statement.order_by(pk_expression)
+        elif pk_column is None:
+            statement = statement.order_by(
+                *[
+                    table_obj.c[name]
+                    for name in pk_columns
+                    if name != effective_order_by
+                ]
+            )
+        if cursor is not None:
+            sort_value, pk_value = _decode_cursor(
+                cursor,
+                schema=schema,
+                table=table,
+                filter_items=filter_items,
+                order_by=effective_order_by,
+                order=effective_order,
+                sort_column=sort_column,
+                pk_column=pk_column,
+            )
+            statement = statement.where(
+                _keyset_clause(
+                    sort_column,
+                    pk_column,
+                    sort_value=sort_value,
+                    pk_value=pk_value,
+                    order=effective_order,
+                )
+            )
     else:
-        pk_order = [table_obj.c[name] for name in visible_order if name in pk_columns]
-        if pk_order:
-            statement = statement.order_by(*pk_order)
+        statement = statement.order_by(
+            *[table_obj.c[name] for name in visible_order if name in pk_columns]
+        )
 
-    statement = statement.limit(limit).offset(offset)
-    rows = session.execute(statement).mappings().all()
-    items = [{key: _json_safe(value) for key, value in row.items()} for row in rows]
+    rows = list(
+        session.execute(statement.limit(limit + 1).offset(0 if cursor else offset))
+        .mappings()
+        .all()
+    )
+    page_rows = rows[:limit]
+    items = [
+        {key: _json_safe(value) for key, value in row.items()} for row in page_rows
+    ]
+    next_cursor = None
+    if len(rows) > limit and sort_column is not None and pk_column is not None:
+        last_row = page_rows[-1]
+        next_cursor = _encode_cursor(
+            schema=schema,
+            table=table,
+            filter_items=filter_items,
+            order_by=effective_order_by,
+            order=effective_order,
+            sort_value=last_row[effective_order_by],
+            pk_value=last_row[pk_columns[0]],
+        )
     return {
         "schema": schema,
         "table": table,
@@ -307,6 +504,7 @@ def query_database_table(
         "total": total,
         "limit": limit,
         "offset": offset,
+        "next_cursor": next_cursor,
     }
 
 

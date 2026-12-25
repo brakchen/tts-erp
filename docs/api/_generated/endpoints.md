@@ -2676,6 +2676,8 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | offset | query | 否 | integer | default=0, min=0 |
 | order_by | query | 否 | string nullable | — |
 | order | query | 否 | string enum[asc, desc] | default='asc' |
+| cursor | query | 否 | string nullable | — |
+| include_total | query | 否 | boolean | default=True |
 
 响应：
 

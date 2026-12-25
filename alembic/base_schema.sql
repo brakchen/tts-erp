@@ -8318,6 +8318,13 @@ CREATE INDEX ix_sync_jobs_name_started ON integration.sync_jobs USING btree (job
 
 
 --
+-- Name: ix_sync_jobs_name_status_started_id; Type: INDEX; Schema: integration; Owner: -
+--
+
+CREATE INDEX ix_sync_jobs_name_status_started_id ON integration.sync_jobs USING btree (job_name, status, started_at DESC, id DESC);
+
+
+--
 -- Name: ix_digital_human_assets_asset; Type: INDEX; Schema: media; Owner: -
 --
 
