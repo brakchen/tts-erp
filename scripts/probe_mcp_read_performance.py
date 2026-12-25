@@ -114,10 +114,9 @@ def seed(cur) -> None:
         "FROM generate_series(1, 100000) g",
         (shop_pk,),
     )
-    cur.execute(
-        "ANALYZE integration.sync_jobs; "
-        "ANALYZE commerce.sales_orders; ANALYZE commerce.products_spu"
-    )
+    cur.execute("ANALYZE integration.sync_jobs")
+    cur.execute("ANALYZE commerce.sales_orders")
+    cur.execute("ANALYZE commerce.products_spu")
 
 
 if __name__ == "__main__":

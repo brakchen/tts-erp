@@ -452,7 +452,30 @@ def test_query_cursor_rejects_offset_and_changed_filters(
     )
     changed_filter = api_client.get(
         "/v2/db/query/commerce/shops",
-        params={"cursor": cursor, "account_name": "TEST_dbq_other"},
+        params={
+            "cursor": cursor,
+            "account_name": "TEST_dbq_other",
+            "order_by": "opened_date",
+        },
+        headers=_auth(readonly_key),
+    )
+    changed_order = api_client.get(
+        "/v2/db/query/commerce/shops",
+        params={
+            "cursor": cursor,
+            "account_name": "TEST_dbq_cursor",
+            "order_by": "opened_date",
+            "order": "desc",
+        },
+        headers=_auth(readonly_key),
+    )
+    changed_order_by = api_client.get(
+        "/v2/db/query/commerce/shops",
+        params={
+            "cursor": cursor,
+            "account_name": "TEST_dbq_cursor",
+            "order_by": "shop_id",
+        },
         headers=_auth(readonly_key),
     )
     malformed = api_client.get(
@@ -463,6 +486,8 @@ def test_query_cursor_rejects_offset_and_changed_filters(
 
     assert with_offset.status_code == 422
     assert changed_filter.status_code == 422
+    assert changed_order.status_code == 422
+    assert changed_order_by.status_code == 422
     assert malformed.status_code == 422
 
 
@@ -536,6 +561,94 @@ def test_query_uses_one_reflection_for_target_table(
     assert len(calls) <= 2, calls
 
 
+def test_nonnull_desc_order_matches_cursor_index(
+    api_client, readonly_key, db_engine
+) -> None:
+    statements: list[str] = []
+
+    def capture_query(_conn, _cursor, statement, _params, _context, _executemany):
+        if "integration.sync_jobs" in statement and "ORDER BY" in statement:
+            statements.append(" ".join(statement.split()))
+
+    event.listen(db_engine, "before_cursor_execute", capture_query)
+    try:
+        r = api_client.get(
+            "/v2/db/query/integration/sync_jobs",
+            params={
+                "job_name": "TEST_DBQ_missing",
+                "order_by": "started_at",
+                "order": "desc",
+                "include_total": "false",
+            },
+            headers=_auth(readonly_key),
+        )
+    finally:
+        event.remove(db_engine, "before_cursor_execute", capture_query)
+
+    assert r.status_code == 200, r.text
+    assert len(statements) == 1
+    assert "started_at DESC," in statements[0]
+    assert "started_at DESC NULLS LAST" not in statements[0]
+
+
+def test_query_rejects_views(api_client, readonly_key, db_engine) -> None:
+    with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE VIEW reporting.test_dbq_view AS "
+                "SELECT id, job_name, started_at, status "
+                "FROM integration.sync_jobs"
+            )
+        )
+    try:
+        r = api_client.get(
+            "/v2/db/query/reporting/test_dbq_view",
+            headers=_auth(readonly_key),
+        )
+        assert r.status_code == 404
+    finally:
+        with db_engine.begin() as conn:
+            conn.execute(text("DROP VIEW reporting.test_dbq_view"))
+
+
+def test_query_json_sort_does_not_emit_unreadable_cursor(
+    api_client, readonly_key, db_engine
+) -> None:
+    with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE commerce.test_dbq_json_cursor ("
+                "id BIGINT PRIMARY KEY, payload JSONB NOT NULL)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO commerce.test_dbq_json_cursor (id, payload) "
+                "VALUES (1, CAST(:first AS jsonb)), (2, CAST(:second AS jsonb))"
+            ),
+            {"first": '{"a":1}', "second": '{"a":2}'},
+        )
+    try:
+        r = api_client.get(
+            "/v2/db/query/commerce/test_dbq_json_cursor",
+            params={"order_by": "payload", "limit": 1},
+            headers=_auth(readonly_key),
+        )
+        assert r.status_code == 200, r.text
+        assert len(r.json()["items"]) == 1
+        assert r.json()["next_cursor"] is None
+
+        cursor_response = api_client.get(
+            "/v2/db/query/commerce/test_dbq_json_cursor",
+            params={"order_by": "payload", "cursor": "unsupported"},
+            headers=_auth(readonly_key),
+        )
+        assert cursor_response.status_code == 422
+    finally:
+        with db_engine.begin() as conn:
+            conn.execute(text("DROP TABLE commerce.test_dbq_json_cursor"))
+
+
 def test_keyset_uses_tuple_comparison_for_nonnull_sort() -> None:
     from datetime import UTC, datetime
 
@@ -554,6 +667,41 @@ def test_keyset_uses_tuple_comparison_for_nonnull_sort() -> None:
 
     assert "(integration.sync_jobs.started_at, integration.sync_jobs.id) <" in compiled
     assert "started_at IS NULL" not in compiled
+
+
+def test_sync_jobs_cursor_query_uses_index_only_scan(db_engine) -> None:
+    with db_engine.begin() as connection:
+        connection.execute(text("SET LOCAL plan_cache_mode = force_generic_plan"))
+        connection.execute(text("SET LOCAL enable_seqscan = off"))
+        connection.execute(text("SET LOCAL enable_bitmapscan = off"))
+        connection.execute(
+            text(
+                "PREPARE TEST_mcp_cursor (text, text, timestamptz, bigint) AS "
+                "SELECT id FROM integration.sync_jobs "
+                "WHERE job_name=$1 AND status=$2 AND (started_at, id) < ($3, $4) "
+                "ORDER BY started_at DESC, id DESC LIMIT 100"
+            )
+        )
+        try:
+            plan = connection.execute(
+                text(
+                    "EXPLAIN (FORMAT JSON) EXECUTE TEST_mcp_cursor("
+                    "'TEST_JOB', 'succeeded', now(), 0)"
+                )
+            ).scalar_one()[0]["Plan"]
+        finally:
+            connection.execute(text("DEALLOCATE TEST_mcp_cursor"))
+
+    def nodes(node):
+        yield node
+        for child in node.get("Plans", []):
+            yield from nodes(child)
+
+    assert any(
+        node.get("Index Name") == "ix_sync_jobs_name_status_started_id"
+        and node["Node Type"] == "Index Only Scan"
+        for node in nodes(plan)
+    )
 
 
 def test_sync_jobs_cursor_index_is_declared(db_engine) -> None:

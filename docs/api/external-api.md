@@ -645,7 +645,7 @@ returns `text/markdown`; `?format=json` returns
 - 表名或列名含 `password`、`token`、`api_key`、`secret`、`credential`、`cipher`、`encrypted`、`cookie` 等敏感词的会被排除（大小写不敏感子串匹配）：敏感表整表不可见/不可查询；隐藏列同时从表元数据和查询结果中移除，也不能作为过滤或排序列（422）。
 - 不可查询或不存在表返回 404；未知/隐藏过滤列、未知 `order_by`、非法列值、非法分页或 `order` 返回 422。
 - `include_total=false` 跳过 `count(*)` 并返回 `total=null`，默认 `true` 保持原调用方契约。MCP 工具默认不统计总数。
-- 单列主键表可通过上一页 `next_cursor` 继续 keyset 分页；`cursor` 与非零 `offset` 互斥，游标绑定过滤和排序上下文。自定义排序以主键为 tie-breaker，NULL 排在最后。复合或缺少主键的表只支持 offset，显式使用游标返回 422。
+- 具有可见单列主键和可无损往返标量排序的表可通过上一页 `next_cursor` 继续 keyset 分页；`cursor` 与非零 `offset` 互斥，游标绑定过滤和排序上下文。自定义排序以主键为 tie-breaker，NULL 排在最后。复合或缺少主键、隐藏主键、JSON/数组/bytea 等排序只支持 offset，显式使用游标返回 422。
 - `/v2/llm-context` 的动态表目录使用同样的 60 秒进程内缓存，外部 `Cache-Control: no-cache` 不变。
 - 凭证访问仍只通过 `tts_erp_v2/proxy/token_service.py`；该端点不提供解密或读取凭证的旁路。
 - 金额（Decimal）沿用后端字符串格式，时间使用 ISO-8601 字符串；调用方不要在本地重算财务公式。

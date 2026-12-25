@@ -195,7 +195,7 @@ server {
 - MCP 工具 `query_database_table(schema, table, filters, order_by, order, limit, offset, cursor, include_total)` 中，`filters` 是 `列名 -> 值` 的等值条件字典；`filters` 里的分页、排序和总数参数会被忽略，以同名显式参数为准。
 - HTTP API 的 `include_total` 默认 `true`；设为 `false` 时不执行 `count(*)`，`total=null`。MCP 工具默认 `include_total=false`，需要总数时显式传 `true`。
 - 深分页把上一页返回的 `next_cursor` 原样作为 `cursor` 继续查询；`cursor` 不能与非零 `offset` 同用。游标绑定表、过滤条件、排序字段和方向，格式无效或更换条件复用返回 422。
-- 游标要求单列主键；自定义排序使用排序列加主键稳定去重，NULL 排在最后。复合或缺少主键的表继续使用 offset，`next_cursor=null`；显式对这类表使用游标返回 422。
+- 游标要求可见的单列主键和可无损往返的标量排序列；自定义排序使用排序列加主键稳定去重，NULL 排在最后。复合或缺少主键、隐藏主键、JSON/数组/bytea 等不支持游标的排序继续使用 offset，`next_cursor=null`；显式对这类查询使用游标返回 422。
 - 响应中的金额（Decimal）保持字符串格式，时间序列化为 ISO-8601 字符串，JSON 列保持结构化值；不在客户端转浮点重算。
 - `/v2/llm-context` 的动态表目录同样在进程内缓存 60 秒；外部 `Cache-Control: no-cache` 契约不变，部署重启会立即清空缓存。
 

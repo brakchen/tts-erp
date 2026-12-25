@@ -314,7 +314,8 @@ def _cached_introspect_schemas(session: Session) -> str:
     ):
         return _LLM_SCHEMA_CACHE[1]
     body = _introspect_schemas(session)
-    _LLM_SCHEMA_CACHE = (now, body)
+    if "Could not introspect PG catalog" not in body:
+        _LLM_SCHEMA_CACHE = (now, body)
     return body
 
 

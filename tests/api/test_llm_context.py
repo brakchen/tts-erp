@@ -244,6 +244,19 @@ def test_llm_context_section_count_at_least_eight(api_client, readonly_key):
     assert len(payload["sections"]) >= 8
 
 
+def test_llm_context_schema_cache_does_not_keep_failure_stub(monkeypatch):
+    from tts_erp_v2.api.v2 import llm_context
+
+    bodies = iter(["_⚠️  Could not introspect PG catalog", "live schema"])
+    monkeypatch.setattr(llm_context, "_LLM_SCHEMA_CACHE", None)
+    monkeypatch.setattr(
+        llm_context, "_introspect_schemas", lambda _session: next(bodies)
+    )
+
+    assert llm_context._cached_introspect_schemas(object()).startswith("_⚠️")
+    assert llm_context._cached_introspect_schemas(object()) == "live schema"
+
+
 def test_llm_context_dynamic_schema_cache_expires_after_ttl(
     api_client, readonly_key, db_engine, monkeypatch
 ):

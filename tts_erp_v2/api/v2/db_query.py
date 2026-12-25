@@ -40,6 +40,7 @@ from sqlalchemy import (
     Integer,
     MetaData,
     Numeric,
+    String,
     Table,
     Time,
     Uuid,
@@ -48,6 +49,7 @@ from sqlalchemy import (
     inspect,
     or_,
     select,
+    text,
     tuple_,
 )
 from sqlalchemy.engine import Inspector
@@ -209,6 +211,25 @@ def _coerce_filter_value(column: Any, raw: str) -> Any:
     return raw
 
 
+def _is_base_table(session: Any, schema: str, table: str) -> bool:
+    relkind = session.execute(
+        text(
+            "SELECT c.relkind FROM pg_catalog.pg_class c "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = :schema AND c.relname = :table"
+        ),
+        {"schema": schema, "table": table},
+    ).scalar_one_or_none()
+    return relkind in ("r", "p")
+
+
+def _cursor_type_supported(column: Any) -> bool:
+    return isinstance(
+        column.type,
+        (Boolean, Integer, Float, Numeric, DateTime, Date, Time, Uuid, String),
+    )
+
+
 def _filter_fingerprint(filter_items: list[tuple[str, str]]) -> str:
     serialized = json.dumps(
         sorted(filter_items), ensure_ascii=False, separators=(",", ":")
@@ -363,7 +384,9 @@ def query_database_table(
     include_total: Annotated[bool, Query()] = True,
 ) -> dict[str, Any]:
     """读取单表的白名单列，支持精确等值过滤、排序与分页。"""
-    if not _is_table_queryable(schema, table):
+    if not _is_table_queryable(schema, table) or not _is_base_table(
+        session, schema, table
+    ):
         raise HTTPException(status_code=404, detail="table not found")
     if cursor is not None and offset:
         raise HTTPException(
@@ -431,13 +454,26 @@ def query_database_table(
     statement = select(*[table_obj.c[name] for name in visible_order]).where(*clauses)
     sort_column = None
     pk_column = None
+    cursor_supported = False
     if effective_order_by is not None:
         sort_column = table_obj.c[effective_order_by]
         pk_column = table_obj.c[pk_columns[0]] if len(pk_columns) == 1 else None
+        cursor_supported = bool(
+            pk_column is not None
+            and pk_column.name in visible_names
+            and _cursor_type_supported(sort_column)
+            and _cursor_type_supported(pk_column)
+        )
+        if cursor is not None and not cursor_supported:
+            raise HTTPException(
+                status_code=422, detail="cursor is unsupported for this ordering"
+            )
         sort_expression = (
             sort_column.desc() if effective_order == "desc" else sort_column.asc()
         )
-        statement = statement.order_by(sort_expression.nulls_last())
+        if sort_column.nullable:
+            sort_expression = sort_expression.nulls_last()
+        statement = statement.order_by(sort_expression)
         if pk_column is not None and sort_column is not pk_column:
             pk_expression = (
                 pk_column.desc() if effective_order == "desc" else pk_column.asc()
@@ -486,7 +522,9 @@ def query_database_table(
         {key: _json_safe(value) for key, value in row.items()} for row in page_rows
     ]
     next_cursor = None
-    if len(rows) > limit and sort_column is not None and pk_column is not None:
+    if len(rows) > limit and cursor_supported:
+        assert sort_column is not None and pk_column is not None
+        assert effective_order_by is not None
         last_row = page_rows[-1]
         next_cursor = _encode_cursor(
             schema=schema,
