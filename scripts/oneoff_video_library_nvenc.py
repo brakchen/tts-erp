@@ -60,6 +60,13 @@ def checkpoint_key(destination: Path) -> str:
     return str(destination).casefold()
 
 
+def filesystem_path(path: Path) -> str:
+    value = str(path.resolve())
+    if os.name == "nt" and not value.startswith("\\\\?\\"):
+        return "\\\\?\\" + value
+    return value
+
+
 def checkpoint_matches(
     record: dict[str, Any],
     source_sha256: str,
@@ -109,7 +116,7 @@ def process_one(
             "destination": str(destination),
         })
         previous = checkpoints.get(key)
-        if destination.exists():
+        if os.path.exists(filesystem_path(destination)):
             if previous and checkpoint_matches(previous, source_sha256, destination, cq):
                 return {
                     **previous,
@@ -118,7 +125,7 @@ def process_one(
                     "encode_seconds": time.monotonic() - started,
                 }
             raise RuntimeError("existing output without matching checkpoint")
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        os.makedirs(filesystem_path(destination.parent), exist_ok=True)
         temporary = destination.with_name(f".{destination.stem}.tmp.mp4")
         completed = benchmark.run_command(nvenc_encode_command(ffmpeg, source, temporary, cq))
         if completed.returncode != 0:
@@ -131,12 +138,12 @@ def process_one(
             "64k",
         )
         verified = benchmark.verify_output(ffmpeg, ffprobe, metadata, temporary, profile)
-        os.replace(temporary, destination)
+        os.replace(filesystem_path(temporary), filesystem_path(destination))
         elapsed = time.monotonic() - started
         result.update({
             "status": "ok",
             "finished_at": benchmark.utc_now(),
-            "output_size_bytes": destination.stat().st_size,
+            "output_size_bytes": os.stat(filesystem_path(destination)).st_size,
             "output_duration_seconds": verified["duration_seconds"],
             "output_bit_rate": verified["bit_rate"],
             "output_has_audio": verified["has_audio"],
@@ -151,7 +158,10 @@ def process_one(
             "error": str(exc),
         })
         if temporary is not None:
-            temporary.unlink(missing_ok=True)
+            try:
+                os.unlink(filesystem_path(temporary))
+            except FileNotFoundError:
+                pass
     return result
 
 
@@ -179,7 +189,9 @@ def append_result(path: Path, result: dict[str, Any]) -> None:
         stream.flush()
 
 
-def video_candidates(source_root: Path) -> list[Path]:
+def video_candidates(source_root: Path, manifest_file: Path | None = None) -> list[Path]:
+    if manifest_file is not None:
+        return benchmark.manifest_candidates(manifest_file, source_root)
     candidates = []
     for directory, dirnames, filenames in os.walk(source_root):
         dirnames.sort()
@@ -227,6 +239,7 @@ def main() -> int:
     parser.add_argument("--log-dir", type=Path, required=True)
     parser.add_argument("--ffmpeg", type=Path, required=True)
     parser.add_argument("--ffprobe", type=Path, required=True)
+    parser.add_argument("--manifest-file", type=Path)
     parser.add_argument("--cq", type=int, default=34)
     parser.add_argument("--limit", type=int)
     parser.add_argument("--max-errors", type=int, default=100)
@@ -240,9 +253,10 @@ def main() -> int:
     if output_root == source_root or source_root in output_root.parents:
         raise ValueError("output root must be outside the source root")
     started = time.monotonic()
-    candidates = video_candidates(source_root)
-    source_bytes = sum(path.stat().st_size for path in candidates)
-    print(f"Discovered {len(candidates)} videos, source bytes={source_bytes}", flush=True)
+    manifest_file = args.manifest_file.resolve() if args.manifest_file else None
+    print(f"Loading candidates from {manifest_file or source_root}", flush=True)
+    candidates = video_candidates(source_root, manifest_file)
+    print(f"Discovered {len(candidates)} videos", flush=True)
     if args.dry_run:
         return 0
     selected = candidates[:args.limit] if args.limit is not None else candidates
