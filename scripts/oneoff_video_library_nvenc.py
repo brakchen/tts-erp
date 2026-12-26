@@ -60,9 +60,11 @@ def checkpoint_key(destination: Path) -> str:
     return str(destination).casefold()
 
 
-def filesystem_path(path: Path) -> str:
+def filesystem_path(path: Path, windows: bool | None = None) -> str:
     value = str(path.resolve())
-    if os.name == "nt" and not value.startswith("\\\\?\\"):
+    if windows is None:
+        windows = os.name == "nt"
+    if windows and not value.startswith("\\\\?\\"):
         return "\\\\?\\" + value
     return value
 

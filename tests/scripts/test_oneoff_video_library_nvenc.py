@@ -22,9 +22,8 @@ def test_destination_preserves_relative_directory_and_uses_source_hash(tmp_path:
     assert destination == output_root / "author" / "post" / f"{digest}.mp4"
 
 
-def test_filesystem_path_uses_windows_extended_length_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(script.os, "name", "nt")
-    assert script.filesystem_path(Path("TEST_long_path.mp4")).startswith("\\\\?\\")
+def test_filesystem_path_uses_windows_extended_length_prefix() -> None:
+    assert script.filesystem_path(Path("TEST_long_path.mp4"), windows=True).startswith("\\\\?\\")
 
 
 def test_nvenc_command_uses_gpu_and_preserves_source_timing(tmp_path: Path) -> None:
