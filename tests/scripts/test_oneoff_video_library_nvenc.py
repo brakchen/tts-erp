@@ -89,7 +89,11 @@ def test_process_one_writes_hash_output_and_resumes(
 
     monkeypatch.setattr(script.benchmark, "run_command", fake_run_command)
     monkeypatch.setattr(script.benchmark, "metadata_for", fake_metadata)
-    monkeypatch.setattr(script.benchmark, "verify_output", lambda *args: {"duration_seconds": 1.0})
+    monkeypatch.setattr(
+        script.benchmark,
+        "verify_output",
+        lambda *args: {"duration_seconds": 1.0, "bit_rate": 1, "has_audio": False},
+    )
     checkpoints = {}
     first = script.process_one(Path("ffmpeg"), Path("ffprobe"), source_root, output_root, source, checkpoints)
     second = script.process_one(Path("ffmpeg"), Path("ffprobe"), source_root, output_root, source, checkpoints)
