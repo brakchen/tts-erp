@@ -255,3 +255,47 @@ def test_backfill_advances_after_skipped_stale_raw_under_max_rows(
         second_rows[("TEST_PROGRESS_NEXT_PO", "TEST_PROGRESS_NEXT_TK")]["raw_record_id"]
         == next_raw_id
     )
+
+
+def test_backfill_archive_outage_does_not_advance_checkpoint(
+    db_session: Session, miaoshou_credentials_row: Any
+) -> None:
+    raw = MiaoshouPurchaseOrderRawRecord(
+        credential_id=miaoshou_credentials_row.id,
+        external_purchase_order_id="TEST_PROGRESS_ARCHIVE_OUTAGE_PO",
+        endpoint="TEST_miaoshou.purchase_record.search_list",
+        payload=None,
+        payload_hash="TEST_PROGRESS_ARCHIVE_OUTAGE_HASH",
+        captured_at=CAPTURE_BASE,
+        cold_object_key="TEST_PROGRESS_ARCHIVE_OUTAGE_KEY",
+    )
+    db_session.add(raw)
+    db_session.flush()
+
+    class UnavailableArchiveStore:
+        def stat(self, object_key: str) -> dict[str, Any]:
+            raise ConnectionError("TEST archive unavailable")
+
+        def get_bytes(self, object_key: str) -> bytes:
+            raise ConnectionError("TEST archive unavailable")
+
+    module = _job_module()
+    with pytest.raises(ConnectionError, match="TEST archive unavailable"):
+        invoke_seeded_job(
+            module.backfill_purchase_order_links,
+            db_session,
+            archive_store=UnavailableArchiveStore(),
+            batch_size=1,
+            max_rows=1,
+        )
+    db_session.rollback()
+
+    checkpoint = db_session.execute(
+        text(
+            "SELECT cursor_value FROM integration.sync_cursors "
+            "WHERE job_name = 'miaoshou.purchase_order_links.backfill' "
+            "AND scope = 'all'"
+        )
+    ).scalar_one_or_none()
+    assert checkpoint is None
+    assert _link_rows(db_session) == []

@@ -568,3 +568,31 @@ def test_explicit_non_normal_relation_is_inactive(
     assert len(rows) == 1
     assert rows[0]["active"] is False
     assert rows[0]["removed_at"] is not None
+
+
+def test_missing_platform_id_issue_resolves_after_upstream_repairs_it(
+    db_session: Session, fake_client: Any, miaoshou_credentials_row: Any
+) -> None:
+    missing = _purchase_order(
+        purchase_order_sn="TEST_PO_REPAIRED_ID",
+        packages=[_package(None)],
+    )
+    _install_list_client(fake_client, [missing])
+    _run_sync(db_session, fake_client)
+
+    repaired = _purchase_order(
+        purchase_order_sn="TEST_PO_REPAIRED_ID",
+        packages=[_package("TEST_TK_REPAIRED_ID")],
+    )
+    _install_list_client(fake_client, [repaired])
+    _run_sync(db_session, fake_client)
+
+    resolved = db_session.execute(
+        text(
+            "SELECT resolved_at FROM miaoshou.sync_issues "
+            "WHERE resource = 'purchase_order_links' "
+            "AND issue_type = 'ORDER_LINK_PLATFORM_ID_MISSING' "
+            "AND external_id = 'TEST_PO_REPAIRED_ID'"
+        )
+    ).scalar_one()
+    assert resolved is not None

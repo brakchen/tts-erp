@@ -302,3 +302,94 @@ def test_full_reconcile_stale_snapshot_does_not_deactivate_newer_link(
     assert row["active"] is True
     assert row["removed_at"] is None
     assert row["raw_record_id"] == newer_raw_id
+
+
+def test_reused_raw_payload_can_reactivate_on_a_new_observation(
+    db_session: Session,
+    fake_client: Any,
+    miaoshou_credentials_row: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime.now(UTC)
+    first_seen = now - timedelta(days=3)
+    cancelled_seen = now - timedelta(days=2)
+    reactivated_seen = now - timedelta(days=1)
+    normal_order = _purchase_order(
+        "TEST_FRESHNESS_REUSED_PO",
+        ["TEST_FRESHNESS_REUSED_TK"],
+        captured_at=first_seen,
+    )
+    _install_paged_orders(fake_client, [normal_order])
+    _freeze_sync_clock(monkeypatch, first_seen)
+    _run_sync(db_session, fake_client)
+
+    cancelled_order = _purchase_order(
+        "TEST_FRESHNESS_REUSED_PO",
+        ["TEST_FRESHNESS_REUSED_TK"],
+        captured_at=cancelled_seen,
+    )
+    cancelled_order["opOrderPackageList"][0]["relateStatus"] = "cancelled"
+    _install_paged_orders(fake_client, [cancelled_order])
+    _freeze_sync_clock(monkeypatch, cancelled_seen)
+    _run_sync(db_session, fake_client)
+    assert _link_rows(db_session)[0]["active"] is False
+
+    _install_paged_orders(fake_client, [normal_order])
+    _freeze_sync_clock(monkeypatch, reactivated_seen)
+    _run_sync(db_session, fake_client)
+
+    row = _link_rows(db_session)[0]
+    assert row["active"] is True
+    assert row["removed_at"] is None
+
+
+def test_full_reconcile_respects_last_seen_beyond_raw_capture(
+    db_session: Session,
+    fake_client: Any,
+    miaoshou_credentials_row: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime.now(UTC)
+    raw_capture = now - timedelta(days=3)
+    snapshot_seen = now - timedelta(days=2)
+    latest_seen = now - timedelta(days=1)
+    credential_id = miaoshou_credentials_row.id
+    raw_id = _seed_raw(
+        db_session,
+        credential_id=credential_id,
+        purchase_order_sn="TEST_FRESHNESS_LAST_SEEN_PO",
+        captured_at=raw_capture,
+    )
+    link_id = _seed_link(
+        db_session,
+        credential_id=credential_id,
+        raw_record_id=raw_id,
+        purchase_order_sn="TEST_FRESHNESS_LAST_SEEN_PO",
+        platform_order_sn="TEST_FRESHNESS_LAST_SEEN_TK",
+        active=True,
+        removed_at=None,
+    )
+    db_session.execute(
+        text(
+            "UPDATE miaoshou.tiktok_purchase_order_links "
+            "SET last_seen_at = :last_seen_at WHERE id = :link_id"
+        ),
+        {"last_seen_at": latest_seen, "link_id": link_id},
+    )
+    _install_paged_orders(
+        fake_client,
+        [
+            _purchase_order(
+                "TEST_FRESHNESS_LAST_SEEN_PO",
+                [],
+                captured_at=snapshot_seen,
+            )
+        ],
+    )
+    _freeze_sync_clock(monkeypatch, snapshot_seen)
+
+    _run_sync(db_session, fake_client, full_reconcile=True)
+
+    row = _link_rows(db_session)[0]
+    assert row["active"] is True
+    assert row["removed_at"] is None

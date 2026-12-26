@@ -379,7 +379,17 @@ def test_non_1688_orders_missing_target_fields_are_ignored(
             }
         ],
     }
-    orders = [minimal_non_target, package_without_target_fields, target]
+    non_target_without_order_id = {
+        "purchaseOrderStatus": "finished",
+        "purchasePlatformName": "taobao",
+        "gmtPurchaseOrderStart": _stamp(today),
+    }
+    orders = [
+        minimal_non_target,
+        package_without_target_fields,
+        non_target_without_order_id,
+        target,
+    ]
 
     def respond(
         *,
@@ -408,3 +418,12 @@ def test_non_1688_orders_missing_target_fields_are_ignored(
     assert _link_pairs(db_session) == {
         ("TEST_PO_NON_1688_TARGET", "TEST_TK_NON_1688_TARGET")
     }
+    assert (
+        db_session.execute(
+            text(
+                "SELECT count(*) FROM miaoshou.sync_issues "
+                "WHERE resource = 'purchase_order_links'"
+            )
+        ).scalar_one()
+        == 0
+    )
