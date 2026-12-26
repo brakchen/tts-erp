@@ -83,6 +83,27 @@ async def test_get_truncates_oversized_response():
 
 
 @pytest.mark.asyncio
+async def test_get_truncates_oversized_json_without_reparsing(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"items": [{"value": "x" * 100}]},
+            headers={"content-type": "application/json"},
+        )
+
+    def fail_json(self):
+        raise AssertionError("oversized JSON must not be reparsed")
+
+    monkeypatch.setattr(httpx.Response, "json", fail_json)
+    client = _client(handler, max_chars=20)
+    text = await client.get("/v2/demo")
+    await client.aclose()
+
+    assert len(text) > 20
+    assert "已截断" in text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status", "detail", "expected"),
     [

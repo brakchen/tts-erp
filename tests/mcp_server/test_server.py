@@ -92,6 +92,8 @@ async def test_tools_map_to_expected_v2_endpoints_and_params():
             "status": "TEST_status",
             "limit": "999",
             "order": "desc",
+            "include_total": "true",
+            "cursor": "ignored",
         },
         order_by="created_at",
         limit=10,
@@ -163,7 +165,31 @@ async def test_tools_map_to_expected_v2_endpoints_and_params():
         "order": "asc",
         "limit": "10",
         "offset": "5",
+        "include_total": "false",
     }
+
+
+@pytest.mark.asyncio
+async def test_query_database_table_forwards_cursor_and_total_option():
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.update(dict(request.url.params))
+        return httpx.Response(200, json={"items": [], "next_cursor": None})
+
+    client = _client(handler)
+    tools = _tools(client)
+    await tools["query_database_table"](
+        schema="integration",
+        table="sync_jobs",
+        cursor="TEST_cursor",
+        include_total=True,
+    )
+    await client.aclose()
+
+    assert captured["cursor"] == "TEST_cursor"
+    assert captured["include_total"] == "true"
+    assert captured["offset"] == "0"
 
 
 @pytest.mark.asyncio

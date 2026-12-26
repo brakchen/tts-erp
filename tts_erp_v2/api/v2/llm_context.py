@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
@@ -53,6 +54,9 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.api.deps import get_session
 
 router = APIRouter(prefix="/v2/llm-context", tags=["llm-context"])
+
+_LLM_SCHEMA_CACHE_TTL_SECONDS = 60.0
+_LLM_SCHEMA_CACHE: tuple[float, str] | None = None
 
 
 # ── Static guidance sections ────────────────────────────────────────
@@ -301,6 +305,20 @@ def _introspect_schemas(session: Session) -> str:
     return "\n".join(lines)
 
 
+def _cached_introspect_schemas(session: Session) -> str:
+    global _LLM_SCHEMA_CACHE
+    now = monotonic()
+    if (
+        _LLM_SCHEMA_CACHE is not None
+        and now - _LLM_SCHEMA_CACHE[0] < _LLM_SCHEMA_CACHE_TTL_SECONDS
+    ):
+        return _LLM_SCHEMA_CACHE[1]
+    body = _introspect_schemas(session)
+    if "Could not introspect PG catalog" not in body:
+        _LLM_SCHEMA_CACHE = (now, body)
+    return body
+
+
 def _introspect_endpoints() -> str:
     """Document the v2 API surface for the LLM.
 
@@ -498,7 +516,7 @@ def get_llm_context(
         {
             "id": "tables_live",
             "title": "Tables (live from PG)",
-            "body": _introspect_schemas(session),
+            "body": _cached_introspect_schemas(session),
         },
         {
             "id": "endpoints",

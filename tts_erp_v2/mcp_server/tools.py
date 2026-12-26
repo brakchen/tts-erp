@@ -333,18 +333,22 @@ def build_tools(client: ErpClient) -> list[Callable[..., Any]]:
         order: str = "asc",
         limit: int = 100,
         offset: int = 0,
+        cursor: str | None = None,
+        include_total: bool = False,
     ) -> str:
         """等值过滤查询数据库单表（GET /v2/db/query/{schema}/{table}）。
 
         仅只读读取；filters 为 列名 -> 值的等值过滤条件，会合并为查询参数。
-        limit 最大为 500；limit/offset/order_by/order 以显式参数为准，
-        filters 中同名键会被忽略。敏感凭证/密钥/会话表由后端排除；
-        不支持 raw SQL，表与列由后端白名单校验。
+        limit 最大为 500；分页与排序参数以显式参数为准，filters 中同名键会被忽略。
+        默认不执行总数统计，include_total=true 时返回 total；深分页传上一页
+        next_cursor 作为 cursor，cursor 不能与非零 offset 同用。
+        敏感凭证/密钥/会话表由后端排除；不支持 raw SQL，表与列由后端白名单校验。
         """
         params: dict[str, Any] = {
             key: value
             for key, value in (filters or {}).items()
-            if key not in {"limit", "offset", "order_by", "order"}
+            if key
+            not in {"limit", "offset", "order_by", "order", "cursor", "include_total"}
         }
         params.update(
             {
@@ -352,6 +356,8 @@ def build_tools(client: ErpClient) -> list[Callable[..., Any]]:
                 "order": order,
                 "limit": limit,
                 "offset": offset,
+                "cursor": cursor,
+                "include_total": include_total,
             }
         )
         return await _get(

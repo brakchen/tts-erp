@@ -185,15 +185,19 @@ server {
 
 | 端点 | 角色 | 说明 |
 | --- | --- | --- |
-| `GET /v2/db/tables` | readonly | 列出可查询的表及列元数据，返回 `{items: [{schema, table, columns: [{name, type, nullable, primary_key}]}], total}`。只返回白名单内且非敏感的表和列；没有可见列的表不列出。 |
-| `GET /v2/db/query/{schema}/{table}` | readonly | 查询单表，返回 `{schema, table, items, total, limit, offset}`。`limit` 默认 100（范围 1..500）、`offset` 默认 0（≥0）、`order_by`（可见列名）、`order` 默认 `asc`（`asc`/`desc`）；其余查询参数按列等值过滤。未指定 `order_by` 时按主键列排序。 |
+| `GET /v2/db/tables` | readonly | 列出可查询的表及列元数据，返回 `{items: [{schema, table, columns: [{name, type, nullable, primary_key}]}], total}`。只返回白名单内且非敏感的表和列；没有可见列的表不列出。安全元数据在进程内缓存 60 秒。 |
+| `GET /v2/db/query/{schema}/{table}` | readonly | 查询单表，返回 `{schema, table, items, total, limit, offset, next_cursor}`。`limit` 默认 100（范围 1..500）、`offset` 默认 0（≥0）、`order_by`（可见列名）、`order` 默认 `asc`（`asc`/`desc`）；其余查询参数按列等值过滤。未指定 `order_by` 时按主键列排序。 |
 
 约束：
 
 - 仅支持单表等值过滤、排序和分页，**不支持 raw SQL、表达式过滤或写操作**（无 INSERT/UPDATE/DELETE/DDL）。
 - 表名、列名由后端反射结果与白名单校验。不可查询、不存在、敏感表或排除 schema 返回 404；未知或隐藏的过滤列/排序列、非法过滤值、越界分页或非法 `order` 返回 422。
-- MCP 工具 `query_database_table(schema, table, filters, order_by, order, limit, offset)` 中，`filters` 是 `列名 -> 值` 的等值条件字典；若 `filters` 里出现 `limit`、`offset`、`order_by`、`order`，会被忽略，以同名显式参数为准。
+- MCP 工具 `query_database_table(schema, table, filters, order_by, order, limit, offset, cursor, include_total)` 中，`filters` 是 `列名 -> 值` 的等值条件字典；`filters` 里的分页、排序和总数参数会被忽略，以同名显式参数为准。
+- HTTP API 的 `include_total` 默认 `true`；设为 `false` 时不执行 `count(*)`，`total=null`。MCP 工具默认 `include_total=false`，需要总数时显式传 `true`。
+- 深分页把上一页返回的 `next_cursor` 原样作为 `cursor` 继续查询；`cursor` 不能与非零 `offset` 同用。游标绑定表、过滤条件、排序字段和方向，格式无效或更换条件复用返回 422。
+- 游标要求可见的单列主键和可无损往返的标量排序列；自定义排序使用排序列加主键稳定去重，NULL 排在最后。复合或缺少主键、隐藏主键、JSON/数组/bytea 等不支持游标的排序继续使用 offset，`next_cursor=null`；显式对这类查询使用游标返回 422。
 - 响应中的金额（Decimal）保持字符串格式，时间序列化为 ISO-8601 字符串，JSON 列保持结构化值；不在客户端转浮点重算。
+- `/v2/llm-context` 的动态表目录同样在进程内缓存 60 秒；外部 `Cache-Control: no-cache` 契约不变，部署重启会立即清空缓存。
 
 ### 安全排除清单
 
@@ -216,9 +220,13 @@ server {
 curl -sS -H "Authorization: Bearer $TTS_ERP_API_KEY" \
   "http://127.0.0.1:9877/v2/db/tables"
 
-# 按等值条件过滤 + 排序 + 分页
+# 按等值条件过滤 + 排序 + 分页；不需要总数时跳过 count(*)
 curl -sS -H "Authorization: Bearer $TTS_ERP_API_KEY" \
-  "http://127.0.0.1:9877/v2/db/query/integration/sync_jobs?job_name=tiktok.orders&status=succeeded&order_by=started_at&order=desc&limit=20&offset=0"
+  "http://127.0.0.1:9877/v2/db/query/integration/sync_jobs?job_name=tiktok.orders&status=succeeded&order_by=started_at&order=desc&limit=20&include_total=false"
+
+# 下一页：NEXT_CURSOR 取上一页响应的 next_cursor，过滤与排序保持不变
+curl -sS -H "Authorization: Bearer $TTS_ERP_API_KEY" \
+  "http://127.0.0.1:9877/v2/db/query/integration/sync_jobs?job_name=tiktok.orders&status=succeeded&order_by=started_at&order=desc&limit=20&include_total=false&cursor=$NEXT_CURSOR"
 
 # 店铺表：内部主键与平台等值过滤
 curl -sS -H "Authorization: Bearer $TTS_ERP_API_KEY" \
@@ -235,9 +243,12 @@ MCP 中等价的 `query_database_table` 调用参数示例：
   "order_by": "started_at",
   "order": "desc",
   "limit": 20,
-  "offset": 0
+  "offset": 0,
+  "include_total": false
 }
 ```
+
+后续页面移除 `offset`，添加 `"cursor": "<上一页 next_cursor>"`，其余过滤和排序参数保持不变。
 
 完整端点语义见 [`docs/api/external-api.md`](../api/external-api.md#通用只读表查询v2db)。
 
@@ -273,16 +284,16 @@ curl -sS -X POST http://127.0.0.1:9879/mcp \
 | 工具返回 429 | 触发 ERP API 限流，降低调用频率或检查共享同一 ERP key 的其他客户端。 |
 | 工具文本末尾提示「响应过长已截断」 | 单次响应超过 50,000 字符；缩小 `limit`、增加过滤条件或改用分页。 |
 | 查询表返回 404 | 表不存在、属于排除 schema/schema 不可见，或命中敏感表排除（如 `integration.credentials`）；先调用 `list_database_tables` 确认可查清单。 |
-| 查询表返回 422 | 过滤列或 `order_by` 不在可见列中（含敏感隐藏列）、列值类型不匹配、`limit`/`offset`/`order` 越界或非法。 |
+| 查询表返回 422 | 过滤列或 `order_by` 不在可见列中（含敏感隐藏列）、列值类型不匹配、分页参数非法、游标与 offset 同用、游标失效/上下文变化或表不支持游标。 |
 | stdio 客户端无法完成握手 | 确认 stdout 未被额外日志污染；启动错误在 stderr；确认 `cwd` 和 Python 路径正确。 |
 
 ## 测试说明
 
 测试位于 `tests/mcp_server/`：
 
-- `test_client.py`：ERP 客户端环境变量优先级（`TTS_ERP_API_KEY` 优先于 `TTS_ERP_SERVICE_KEY`）、默认 base URL、Bearer 注入、空参数过滤、JSON 压缩、超长截断、401/403/404/422/网络错误映射、非 JSON 文本透传。
-- `test_server.py`：21 个工具到 v2 端点的参数映射（含 `list_database_tables` / `query_database_table` 的 `filters` 合并与保留参数优先级）、工具 schema 不泄露密钥、后端错误转为 MCP `ToolError`、Bearer 中间件拒绝缺失/错误 token、缺少 API Key 或 MCP token 时退出码为 2、允许带 token 的 `--host 0.0.0.0` 外网绑定、stdio 握手与工具列表。
-- `tests/api/test_db_query.py`：`/v2/db/*` 端点契约，覆盖 readonly key 访问、元数据字段、敏感表/列排除、过滤/分页/排序、404/422 边界与类型序列化。
+- `test_mcp_client.py`：ERP 客户端环境变量优先级（`TTS_ERP_API_KEY` 优先于 `TTS_ERP_SERVICE_KEY`）、默认 base URL、Bearer 注入、空参数过滤、JSON 压缩、超长响应免重解析截断、401/403/404/422/网络错误映射、非 JSON 文本透传。
+- `test_server.py`：21 个工具到 v2 端点的参数映射（含 `list_database_tables` / `query_database_table` 的 `filters` 合并、游标和可选总数）、工具 schema 不泄露密钥、后端错误转为 MCP `ToolError`、Bearer 中间件拒绝缺失/错误 token、缺少 API Key 或 MCP token 时退出码为 2、允许带 token 的 `--host 0.0.0.0` 外网绑定、stdio 握手与工具列表。
+- `tests/api/test_db_query.py`：`/v2/db/*` 端点契约，覆盖 readonly key 访问、元数据字段与 TTL 缓存、敏感表/列排除、过滤/offset/游标分页、跳过总数、排序、索引、404/422 边界与类型序列化。
 
 按仓库测试规则，测试须通过隔离入口运行，不得直接调用裸 pytest，也不要对生产形态数据库运行：
 

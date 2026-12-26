@@ -242,3 +242,51 @@ def test_llm_context_section_count_at_least_eight(api_client, readonly_key):
     )
     payload = r.json()
     assert len(payload["sections"]) >= 8
+
+
+def test_llm_context_schema_cache_does_not_keep_failure_stub(monkeypatch):
+    from tts_erp_v2.api.v2 import llm_context
+
+    bodies = iter(["_⚠️  Could not introspect PG catalog", "live schema"])
+    monkeypatch.setattr(llm_context, "_LLM_SCHEMA_CACHE", None)
+    monkeypatch.setattr(
+        llm_context, "_introspect_schemas", lambda _session: next(bodies)
+    )
+
+    assert llm_context._cached_introspect_schemas(object()).startswith("_⚠️")
+    assert llm_context._cached_introspect_schemas(object()) == "live schema"
+
+
+def test_llm_context_dynamic_schema_cache_expires_after_ttl(
+    api_client, readonly_key, db_engine, monkeypatch
+):
+    from sqlalchemy import event
+
+    from tts_erp_v2.api.v2 import llm_context
+
+    now = [1000.0]
+    monkeypatch.setattr(llm_context, "monotonic", lambda: now[0], raising=False)
+    monkeypatch.setattr(llm_context, "_LLM_SCHEMA_CACHE", None, raising=False)
+    introspection_queries = 0
+
+    def capture_query(_conn, _cursor, statement, _params, _context, _executemany):
+        nonlocal introspection_queries
+        if (
+            "information_schema.tables" in statement
+            or "pg_stat_user_tables" in statement
+        ):
+            introspection_queries += 1
+
+    event.listen(db_engine, "before_cursor_execute", capture_query)
+    try:
+        headers = {"Authorization": f"Bearer {readonly_key}"}
+        for _ in range(2):
+            r = api_client.get("/v2/llm-context", headers=headers)
+            assert r.status_code == 200, r.text
+        now[0] += 61
+        r = api_client.get("/v2/llm-context", headers=headers)
+        assert r.status_code == 200, r.text
+    finally:
+        event.remove(db_engine, "before_cursor_execute", capture_query)
+
+    assert introspection_queries == 4

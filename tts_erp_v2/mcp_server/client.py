@@ -114,7 +114,7 @@ class ErpClient:
             raise ErpError(response.status_code, _format_error(response))
         text = response.text
         content_type = response.headers.get("content-type", "")
-        if "json" in content_type:
+        if "json" in content_type and len(text) <= self.max_chars:
             try:
                 text = json.dumps(
                     response.json(), ensure_ascii=False, separators=(",", ":")

@@ -154,6 +154,13 @@ class SyncJob(Base):
     __tablename__ = "sync_jobs"
     __table_args__ = (
         Index("ix_sync_jobs_name_started", "job_name", "started_at"),
+        Index(
+            "ix_sync_jobs_name_status_started_id",
+            "job_name",
+            "status",
+            text("started_at DESC"),
+            text("id DESC"),
+        ),
         {"schema": "integration"},
     )
 

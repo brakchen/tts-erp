@@ -126,8 +126,10 @@ Key gotchas (read these before writing code):
   `GET /v2/commerce/channel-accounts?platform=tiktok` →
   `shop_id`. Passing `?shop_id=` is **silently ignored**
   (FastAPI drops unknown query params) and you get an unfiltered list.
-- **Pagination is `limit` + `offset`** (no cursors in v2). `limit` is
-  1..500, default 100 (200 on `missing-cost-products`).
+- **Pagination is `limit` + `offset` by default.** `/v2/db/query/{schema}/{table}`
+  additionally supports `cursor` / `next_cursor` for keyset pagination on tables
+  with a single-column primary key. `limit` is 1..500, default 100 (200 on
+  `missing-cost-products`).
 - **Money is a string.** `numeric(20,4)` columns serialize as JSON strings
   (`"1187324.0000"`) to avoid float drift — parse with a decimal type.
 - **Timestamps are ISO-8601 UTC strings** (`timestamptz` in DB), e.g.
@@ -632,8 +634,8 @@ returns `text/markdown`; `?format=json` returns
 
 | Endpoint | Role | Notes |
 | --- | --- | --- |
-| `GET /v2/db/tables` | readonly | 列出可查询表的 schema、表名、列元数据：`{items: [{schema, table, columns: [{name, type, nullable, primary_key}]}], total}`。仅返回白名单表，已排除凭证/密钥/用户会话表并隐藏敏感列。 |
-| `GET /v2/db/query/{schema}/{table}` | readonly | 查询单表，返回 `{schema, table, items, total, limit, offset}`。`limit` 默认 100（范围 1..500），`offset` 默认 0（≥0）；支持 `order_by`（可见列名）、`order`（`asc` 默认 / `desc`）。其余查询参数为列值等值过滤；不指定 `order_by` 时按主键列排序。 |
+| `GET /v2/db/tables` | readonly | 列出可查询表的 schema、表名、列元数据：`{items: [{schema, table, columns: [{name, type, nullable, primary_key}]}], total}`。仅返回白名单表，已排除凭证/密钥/用户会话表并隐藏敏感列；安全元数据在进程内缓存 60 秒。 |
+| `GET /v2/db/query/{schema}/{table}` | readonly | 查询单表，返回 `{schema, table, items, total, limit, offset, next_cursor}`。`limit` 默认 100（范围 1..500），`offset` 默认 0（≥0）；支持 `order_by`（可见列名）、`order`（`asc` 默认 / `desc`）、`cursor` 和 `include_total`。其余查询参数为列值等值过滤；不指定 `order_by` 时按主键列排序。 |
 
 安全边界：
 
@@ -642,6 +644,9 @@ returns `text/markdown`; `?format=json` returns
 - 以下表被排除，不可列出或查询（返回 404）：`integration.credentials`、`integration.tiktok_app_credentials`、`security.api_keys`、`security.user_sessions`、`security.users`。
 - 表名或列名含 `password`、`token`、`api_key`、`secret`、`credential`、`cipher`、`encrypted`、`cookie` 等敏感词的会被排除（大小写不敏感子串匹配）：敏感表整表不可见/不可查询；隐藏列同时从表元数据和查询结果中移除，也不能作为过滤或排序列（422）。
 - 不可查询或不存在表返回 404；未知/隐藏过滤列、未知 `order_by`、非法列值、非法分页或 `order` 返回 422。
+- `include_total=false` 跳过 `count(*)` 并返回 `total=null`，默认 `true` 保持原调用方契约。MCP 工具默认不统计总数。
+- 具有可见单列主键和可无损往返标量排序的表可通过上一页 `next_cursor` 继续 keyset 分页；`cursor` 与非零 `offset` 互斥，游标绑定过滤和排序上下文。自定义排序以主键为 tie-breaker，NULL 排在最后。复合或缺少主键、隐藏主键、JSON/数组/bytea 等排序只支持 offset，显式使用游标返回 422。
+- `/v2/llm-context` 的动态表目录使用同样的 60 秒进程内缓存，外部 `Cache-Control: no-cache` 不变。
 - 凭证访问仍只通过 `tts_erp_v2/proxy/token_service.py`；该端点不提供解密或读取凭证的旁路。
 - 金额（Decimal）沿用后端字符串格式，时间使用 ISO-8601 字符串；调用方不要在本地重算财务公式。
 
@@ -650,7 +655,11 @@ curl -sS -H "Authorization: Bearer $TTS_ERP_RO_KEY" \
   "http://127.0.0.1:9877/v2/db/tables"
 
 curl -sS -H "Authorization: Bearer $TTS_ERP_RO_KEY" \
-  "http://127.0.0.1:9877/v2/db/query/integration/sync_jobs?job_name=tiktok.orders&status=succeeded&order_by=started_at&order=desc&limit=20&offset=0"
+  "http://127.0.0.1:9877/v2/db/query/integration/sync_jobs?job_name=tiktok.orders&status=succeeded&order_by=started_at&order=desc&limit=20&include_total=false"
+
+# 后续页使用上一页的 next_cursor，过滤和排序不变
+curl -sS -H "Authorization: Bearer $TTS_ERP_RO_KEY" \
+  "http://127.0.0.1:9877/v2/db/query/integration/sync_jobs?job_name=tiktok.orders&status=succeeded&order_by=started_at&order=desc&limit=20&include_total=false&cursor=$NEXT_CURSOR"
 ```
 
 ### TikTok Shop Partner API read-through (`/v2/tiktok-shop/*`)
