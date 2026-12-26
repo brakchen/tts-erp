@@ -92,7 +92,7 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 `tiktok_purchase_order_links`（1688 采购单 ↔ TikTok 订单关联）、`sync_cursors / sync_issues`。
 
 `tiktok_purchase_order_links` 保存多对多外部关联：`purchase_order_sn` 与 `platform_order_sn` 非空且全局唯一
-（跨妙手许可与 `miaoshou_web` 凭据共用一行），`platform_order_sn` 有反向查询索引，`active` 亦有索引；
+（跨妙手许可与 `miaoshou_web` 凭据共用一行），`platform_order_sn`、`raw_record_id` 与 `active` 有索引；
 `active` / `removed_at` 用于软失效，保留历史行，另有 `first_seen_at` / `last_seen_at` / `synced_at`
 与采购上下文快照列（`purchase_platform`、`purchase_order_status`、`relate_status`、`shop_name`、
 `source_purchase_at`、`source_endpoint`、`payload_hash`）。`credential_id`（可空）、`raw_record_id`（非空）、

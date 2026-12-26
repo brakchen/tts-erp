@@ -35,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     for key in sorted(summary):
         print(f"{key}={summary[key]}")
-    return 0
+    return 1 if int(summary.get("rows_failed", 0)) > 0 else 0
 
 
 if __name__ == "__main__":

@@ -106,6 +106,12 @@ def upgrade() -> None:
         schema="miaoshou",
     )
     op.create_index(
+        "ix_miaoshou_tiktok_purchase_order_links_raw_record_id",
+        "tiktok_purchase_order_links",
+        ["raw_record_id"],
+        schema="miaoshou",
+    )
+    op.create_index(
         "ix_miaoshou_tiktok_purchase_order_links_active",
         "tiktok_purchase_order_links",
         ["active"],

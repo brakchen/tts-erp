@@ -7,7 +7,7 @@ import json
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import func, inspect, select, tuple_, update
+from sqlalchemy import func, inspect, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -184,9 +184,7 @@ def record_issue(
     return row
 
 
-def _resolve_issues(
-    session: Session, *, credential_id: int, external_id: str
-) -> int:
+def _resolve_issues(session: Session, *, credential_id: int, external_id: str) -> int:
     rows = list(
         session.execute(
             select(MiaoshouSyncIssue)
@@ -316,11 +314,11 @@ def _load_package_shops(
     *,
     credential_id: int | None,
     refs: set[tuple[str, str]],
-) -> dict[tuple[str, str], set[str]]:
+) -> dict[tuple[str, str], set[tuple[str | None, str | None]]]:
     if credential_id is None or not refs:
         return {}
     ordered = sorted(refs)
-    shops: dict[tuple[str, str], set[str]] = {}
+    shops: dict[tuple[str, str], set[tuple[str | None, str | None]]] = {}
     for offset in range(0, len(ordered), 500):
         chunk = ordered[offset : offset + 500]
         stmt = (
@@ -328,6 +326,7 @@ def _load_package_shops(
                 MiaoshouPackage.platform_order_sn,
                 MiaoshouPackageItem.platform_product_id,
                 MiaoshouPackage.shop_id,
+                MiaoshouPackage.shop_name,
             )
             .join(
                 MiaoshouPackageItem,
@@ -343,10 +342,26 @@ def _load_package_shops(
                 ).in_(chunk),
             )
         )
-        for order_sn, spu_id, shop_id in session.execute(stmt):
+        for order_sn, spu_id, shop_id, shop_name in session.execute(stmt):
             if order_sn and spu_id:
-                shops.setdefault((order_sn, spu_id), set()).add(shop_id or "")
+                shops.setdefault((order_sn, spu_id), set()).add(
+                    (_clean_text(shop_id), _clean_text(shop_name))
+                )
     return shops
+
+
+def _channel_accounts_by_name(session: Session, name: str) -> list[int]:
+    return [
+        int(shop_pk)
+        for shop_pk in session.execute(
+            select(ChannelAccount.id).where(
+                ChannelAccount.platform == "tiktok",
+                func.lower(ChannelAccount.account_name) == name.lower(),
+            )
+        )
+        .scalars()
+        .all()
+    ]
 
 
 def _resolve_pair_mapping(
@@ -355,47 +370,58 @@ def _resolve_pair_mapping(
     credential_id: int | None,
     platform_order_sn: str,
     spu_ids: set[str],
-    package_shops: dict[tuple[str, str], set[str]],
+    package_shops: dict[tuple[str, str], set[tuple[str | None, str | None]]],
+    response_shop_name: str | None = None,
 ) -> tuple[int | None, int | None, str | None]:
     if credential_id is None:
         return None, None, "missing_credential"
     if not spu_ids:
         return None, None, "missing_package_spu"
-    candidate_shops: set[str] = set()
+    candidate_shop_ids: set[str] = set()
+    package_shop_names: set[str] = set()
     for spu_id in sorted(spu_ids):
         found = package_shops.get((platform_order_sn, spu_id), set())
         if not found:
             return None, None, "missing_package_shop"
-        if len(found) != 1 or "" in found:
+        shop_ids = {shop_id for shop_id, _ in found}
+        if len(shop_ids) != 1 or None in shop_ids:
             return None, None, "ambiguous_package_shop"
-        candidate_shops.update(found)
-    if len(candidate_shops) != 1:
+        candidate_shop_ids.update(shop_id for shop_id in shop_ids if shop_id)
+        for _, shop_name in found:
+            if shop_name:
+                package_shop_names.add(shop_name)
+    if len(candidate_shop_ids) != 1:
         return None, None, "ambiguous_package_shop"
-    miaoshou_shop_id = next(iter(candidate_shops))
-    account = session.execute(
-        select(ProcurementAccount)
-        .where(ProcurementAccount.provider == "miaoshou")
-        .where(ProcurementAccount.external_account_id == miaoshou_shop_id)
-    ).scalar_one_or_none()
-    if account is None:
-        return None, None, "unmatched_miaoshou_shop"
-    if not account.account_name:
-        return None, None, "miaoshou_shop_missing_name"
-    channel_shops = (
-        session.execute(
-            select(ChannelAccount.id).where(
-                ChannelAccount.platform == "tiktok",
-                func.lower(ChannelAccount.account_name) == account.account_name.lower(),
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if not channel_shops:
-        return None, None, "unmatched_database_shop"
-    if len(channel_shops) > 1:
+    miaoshou_shop_id = next(iter(candidate_shop_ids))
+    candidate_names: list[str] = []
+    for shop_name in sorted(package_shop_names):
+        if shop_name not in candidate_names:
+            candidate_names.append(shop_name)
+    if response_shop_name and response_shop_name not in candidate_names:
+        candidate_names.append(response_shop_name)
+
+    matched_shop_pks: set[int] = set()
+    for name in candidate_names:
+        matched_shop_pks.update(_channel_accounts_by_name(session, name))
+    if len(matched_shop_pks) > 1:
         return None, None, "ambiguous_database_shop"
-    shop_pk = int(channel_shops[0])
+    shop_pk = next(iter(matched_shop_pks), None)
+    if shop_pk is None:
+        account = session.execute(
+            select(ProcurementAccount)
+            .where(ProcurementAccount.provider == "miaoshou")
+            .where(ProcurementAccount.external_account_id == miaoshou_shop_id)
+        ).scalar_one_or_none()
+        if account is None:
+            return None, None, "unmatched_miaoshou_shop"
+        if not account.account_name:
+            return None, None, "miaoshou_shop_missing_name"
+        matched = _channel_accounts_by_name(session, account.account_name)
+        if not matched:
+            return None, None, "unmatched_database_shop"
+        if len(matched) > 1:
+            return None, None, "ambiguous_database_shop"
+        shop_pk = matched[0]
     orders = (
         session.execute(
             select(SalesOrder.id).where(
@@ -449,6 +475,14 @@ def persist_order(
         return counts
     order_sn = _clean_text(order.get("purchaseOrderSn"))
     if order_sn is None:
+        counts["issues"] += 1
+        record_issue(
+            session,
+            credential_id=credential_id,
+            issue_type="ORDER_LINK_PURCHASE_ID_MISSING",
+            external_id=None,
+            details={"reason": "missing_purchase_order_sn"},
+        )
         return counts
     endpoint = source_endpoint or ENDPOINT
     fallback_captured = (
@@ -479,6 +513,27 @@ def persist_order(
     if purchase_platform not in _CNY_PURCHASE_PLATFORMS:
         return counts
     purchase_order_status = _clean_text(order.get("purchaseOrderStatus"))
+    packages = order.get("opOrderPackageList")
+    if isinstance(packages, list):
+        for package in packages:
+            if not isinstance(package, dict):
+                continue
+            platform = _clean_text(package.get("platform"))
+            if platform is None or platform.lower() != "tiktok":
+                continue
+            if _clean_text(package.get("platformOrderSn")) is not None:
+                continue
+            counts["issues"] += 1
+            record_issue(
+                session,
+                credential_id=credential_id,
+                issue_type="ORDER_LINK_PLATFORM_ID_MISSING",
+                external_id=order_sn,
+                details={
+                    "purchase_order_sn": order_sn,
+                    "reason": "missing_platform_order_sn",
+                },
+            )
     source_purchase_at = _parse_purchase_time(order.get("gmtPurchaseOrderStart"))
     pairs = _extract_pairs(order)
     refs = {
@@ -486,9 +541,7 @@ def persist_order(
         for platform_order_sn, state in pairs.items()
         for spu_id in state["spu_ids"]
     }
-    package_shops = _load_package_shops(
-        session, credential_id=credential_id, refs=refs
-    )
+    package_shops = _load_package_shops(session, credential_id=credential_id, refs=refs)
     now = datetime.now(UTC)
     for platform_order_sn in sorted(pairs):
         state = pairs[platform_order_sn]
@@ -528,6 +581,7 @@ def persist_order(
             platform_order_sn=platform_order_sn,
             spu_ids=set(state["spu_ids"]),
             package_shops=package_shops,
+            response_shop_name=state["shop_name"],
         )
         external_id = f"{order_sn}:{platform_order_sn}"
         if failure is not None:
@@ -544,6 +598,9 @@ def persist_order(
                     "spu_ids": sorted(state["spu_ids"]),
                 },
             )
+            if existing_link is not None:
+                shop_pk = shop_pk if shop_pk is not None else existing_link.shop_pk
+                order_pk = order_pk if order_pk is not None else existing_link.order_pk
         elif credential_id is not None:
             counts["issues_resolved"] += _resolve_issues(
                 session, credential_id=credential_id, external_id=external_id
@@ -558,7 +615,7 @@ def persist_order(
         ):
             removed_at = _as_utc(existing_link.removed_at)
         else:
-            removed_at = None if active else now
+            removed_at = None if active else fallback_captured
         values = {
             "credential_id": credential_id,
             "raw_record_id": raw_id,
@@ -575,8 +632,8 @@ def persist_order(
             "payload_hash": payload_hash,
             "active": active,
             "removed_at": removed_at,
-            "first_seen_at": now,
-            "last_seen_at": now,
+            "first_seen_at": fallback_captured,
+            "last_seen_at": fallback_captured,
             "synced_at": now,
         }
         insert_stmt = pg_insert(MiaoshouTiktokPurchaseOrderLink).values(**values)
@@ -601,8 +658,7 @@ def persist_order(
             insert_stmt.on_conflict_do_update(
                 index_elements=["purchase_order_sn", "platform_order_sn"],
                 set_={
-                    column: insert_stmt.excluded[column]
-                    for column in update_columns
+                    column: insert_stmt.excluded[column] for column in update_columns
                 },
             )
         )
@@ -619,23 +675,59 @@ def reconcile_order_links(
     *,
     purchase_order_sn: str,
     current_platform_order_sns: set[str],
+    observed_at: datetime | None = None,
 ) -> int:
-    """Soft-deactivate pairs that disappeared from a returned purchase order."""
+    """Soft-deactivate stale pairs that disappeared from a returned purchase order."""
+    observed = _as_utc(observed_at) if observed_at is not None else datetime.now(UTC)
     now = datetime.now(UTC)
-    stmt = update(MiaoshouTiktokPurchaseOrderLink).where(
+    candidate_stmt = select(MiaoshouTiktokPurchaseOrderLink.platform_order_sn).where(
         MiaoshouTiktokPurchaseOrderLink.purchase_order_sn == purchase_order_sn,
         MiaoshouTiktokPurchaseOrderLink.active.is_(True),
     )
     if current_platform_order_sns:
-        stmt = stmt.where(
+        candidate_stmt = candidate_stmt.where(
             MiaoshouTiktokPurchaseOrderLink.platform_order_sn.not_in(
                 current_platform_order_sns
             )
         )
-    result = session.execute(
-        stmt.values(active=False, removed_at=now, synced_at=now)
-    )
-    return int(result.rowcount or 0)
+    candidate_sns = sorted(session.execute(candidate_stmt).scalars().all())
+    deactivated = 0
+    for platform_order_sn in candidate_sns:
+        lock_key = f"{RESOURCE}:{purchase_order_sn}:{platform_order_sn}"
+        session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended(lock_key, 0)))
+        )
+        found = session.execute(
+            select(
+                MiaoshouTiktokPurchaseOrderLink,
+                MiaoshouPurchaseOrderRawRecord.captured_at,
+            )
+            .join(
+                MiaoshouPurchaseOrderRawRecord,
+                MiaoshouPurchaseOrderRawRecord.id
+                == MiaoshouTiktokPurchaseOrderLink.raw_record_id,
+            )
+            .where(
+                MiaoshouTiktokPurchaseOrderLink.purchase_order_sn == purchase_order_sn
+            )
+            .where(
+                MiaoshouTiktokPurchaseOrderLink.platform_order_sn == platform_order_sn
+            )
+        ).first()
+        if found is None:
+            continue
+        link, captured_at = found
+        if not link.active:
+            continue
+        if captured_at is not None and _as_utc(captured_at) > observed:
+            continue
+        link.active = False
+        link.removed_at = observed
+        link.synced_at = now
+        deactivated += 1
+    if deactivated:
+        session.flush()
+    return deactivated
 
 
 __all__ = [

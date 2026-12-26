@@ -15,6 +15,7 @@ from tts_erp_v2.jobs.miaoshou._common import (
     resolve_miaoshou_context,
 )
 from tts_erp_v2.jobs.runner import finish_job, run_job
+from tts_erp_v2.proxy.errors import TransientProxyError
 from tts_erp_v2.proxy.miaoshou.client import MiaoshouApiError
 from tts_erp_v2.proxy.miaoshou.retry import (
     MiaoshouRetryExhausted,
@@ -71,9 +72,7 @@ class _WindowChanged(RuntimeError):
 def _retryable(error: BaseException) -> bool:
     return (
         is_retryable_miaoshou_error(error)
-        or isinstance(
-            error, (URLError, TimeoutError, ssl.SSLEOFError, BrokenPipeError)
-        )
+        or isinstance(error, (URLError, TimeoutError, ssl.SSLEOFError, BrokenPipeError))
         or (
             isinstance(error, MiaoshouApiError)
             and error.code in (429, 500, 502, 503, 504)
@@ -88,11 +87,7 @@ def _parse_total(value: Any) -> int | None:
         return value if value >= 0 else None
     if isinstance(value, str):
         stripped = value.strip()
-        if (
-            1 <= len(stripped) <= 20
-            and stripped.isascii()
-            and stripped.isdecimal()
-        ):
+        if 1 <= len(stripped) <= 20 and stripped.isascii() and stripped.isdecimal():
             return int(stripped)
     return None
 
@@ -104,26 +99,33 @@ def _parse_positive_int(value: Any) -> int | None:
         return value if value > 0 else None
     if isinstance(value, str):
         stripped = value.strip()
-        if (
-            1 <= len(stripped) <= 10
-            and stripped.isascii()
-            and stripped.isdecimal()
-        ):
+        if 1 <= len(stripped) <= 10 and stripped.isascii() and stripped.isdecimal():
             return int(stripped)
     return None
 
 
 def _validate_order(row: dict[str, Any]) -> None:
-    for key in ("purchaseItems", "opOrderPackageList"):
-        entries = row.get(key)
-        if not isinstance(entries, list) or any(
-            not isinstance(entry, dict) for entry in entries
-        ):
-            raise RuntimeError(f"invalid purchase record {key}")
-    for package in row["opOrderPackageList"]:
-        items = package.get("purchaseItems")
-        if not isinstance(items, list) or any(
-            not isinstance(item, dict) for item in items
+    purchase_platform = _clean_text(row.get("purchasePlatformName"))
+    if purchase_platform not in _CNY_PURCHASE_PLATFORMS:
+        return
+    items = row.get("purchaseItems")
+    if items is not None and (
+        not isinstance(items, list) or any(not isinstance(item, dict) for item in items)
+    ):
+        raise RuntimeError("invalid purchase record purchaseItems")
+    packages = row.get("opOrderPackageList")
+    if packages is None:
+        return
+    if not isinstance(packages, list) or any(
+        not isinstance(package, dict) for package in packages
+    ):
+        raise RuntimeError("invalid purchase record opOrderPackageList")
+    for package in packages:
+        package_items = package.get("purchaseItems")
+        if package_items is None:
+            continue
+        if not isinstance(package_items, list) or any(
+            not isinstance(item, dict) for item in package_items
         ):
             raise RuntimeError("invalid linked package purchaseItems")
 
@@ -139,8 +141,12 @@ def _validate_page(
         raise RuntimeError("invalid Miaoshou purchase API response")  # noqa: TRY004
     batch = data.get("list")
     total = _parse_total(data.get("total"))
-    returned_page = _parse_positive_int(data.get("page"))
-    returned_page_size = _parse_positive_int(data.get("pageSize"))
+    raw_page = data.get("page")
+    raw_page_size = data.get("pageSize")
+    returned_page = page if raw_page is None else _parse_positive_int(raw_page)
+    returned_page_size = (
+        PAGE_SIZE if raw_page_size is None else _parse_positive_int(raw_page_size)
+    )
     if (
         not isinstance(batch, list)
         or any(not isinstance(row, dict) for row in batch)
@@ -164,6 +170,22 @@ def _validate_page(
     return batch, total
 
 
+def _is_transient_error(error: BaseException) -> bool:
+    if isinstance(error, TransientProxyError):
+        return True
+    if isinstance(error, (URLError, TimeoutError, ssl.SSLEOFError, BrokenPipeError)):
+        return True
+    return isinstance(error, MiaoshouApiError) and error.code in (
+        0,
+        429,
+        500,
+        502,
+        503,
+        504,
+        "fail",
+    )
+
+
 def _call_page(
     client: _MiaoshouClientProto,
     *,
@@ -178,25 +200,23 @@ def _call_page(
         return payload
 
     try:
-        return call_with_retry(
-            _call, is_retryable=_retryable, max_retries=max_retries
-        )
+        return call_with_retry(_call, is_retryable=_retryable, max_retries=max_retries)
+    except MiaoshouRetryExhausted:
+        raise
     except (
         MiaoshouApiError,
-        MiaoshouRetryExhausted,
+        TransientProxyError,
         URLError,
         TimeoutError,
         ssl.SSLEOFError,
         BrokenPipeError,
     ) as exc:
-        error = (
-            exc.last_error if isinstance(exc, MiaoshouRetryExhausted) else exc
-        )
-        code = getattr(error, "code", None)
-        safe_code = code if isinstance(code, int) else type(error).__name__
-        raise RuntimeError(
-            f"Miaoshou purchase API failed on page {page}: {safe_code}"
-        ) from None
+        code = getattr(exc, "code", None)
+        safe_code = code if isinstance(code, int) else type(exc).__name__
+        message = f"Miaoshou purchase API failed on page {page}: {safe_code}"
+        if _is_transient_error(exc):
+            raise TransientProxyError(message) from None
+        raise RuntimeError(message) from None
 
 
 def _fetch_all_pages(
@@ -209,10 +229,10 @@ def _fetch_all_pages(
     pages_walked = 0
     root_advertised_total: int | None = None
     leaf_advertised_total = 0
-    first_day = _EARLIEST_DATE
-    end = stop_date
 
-    def scan_window(start: date, stop: date) -> dict[str, dict[str, Any]] | None:
+    def scan_window(
+        start: date, stop: date, *, is_root: bool
+    ) -> dict[str, dict[str, Any]] | None:
         nonlocal pages_walked, root_advertised_total, leaf_advertised_total
         rows: dict[str, dict[str, Any]] = {}
         seen_pages: set[tuple[str, ...]] = set()
@@ -227,16 +247,14 @@ def _fetch_all_pages(
                 "gmtRangeTo": f"{stop.isoformat()} 23:59:59",
                 "sortType": "gmtPurchaseOrderStartDesc",
             }
-            payload = _call_page(
-                client, page=page, body=body, max_retries=max_retries
-            )
+            payload = _call_page(client, page=page, body=body, max_retries=max_retries)
             pages_walked += 1
             batch, advertised = _validate_page(
                 payload, page=page, start_date=start, stop_date=stop
             )
             if total is None:
                 total = advertised
-                if start == first_day and stop == end and page == 1:
+                if is_root and page == 1:
                     root_advertised_total = advertised
                 page_count = max(1, math.ceil(total / PAGE_SIZE))
                 if page_count > MAX_WINDOW_PAGES and start < stop:
@@ -248,9 +266,7 @@ def _fetch_all_pages(
             expected = min(PAGE_SIZE, total - (page - 1) * PAGE_SIZE)
             if len(batch) != expected:
                 raise RuntimeError("purchase pagination incomplete")
-            fingerprints = tuple(
-                _fingerprint(_redact_secrets(row)) for row in batch
-            )
+            fingerprints = tuple(_fingerprint(_redact_secrets(row)) for row in batch)
             page_signature = tuple(sorted(fingerprints))
             if page_signature in seen_pages:
                 raise _WindowChanged("purchase pagination repeated a page")
@@ -258,15 +274,19 @@ def _fetch_all_pages(
             for fingerprint, row in zip(fingerprints, batch, strict=True):
                 rows[fingerprint] = row
             if page == page_count:
+                if len(rows) != total:
+                    raise _WindowChanged("purchase pagination repeated records")
                 leaf_advertised_total += total
                 return rows
         raise RuntimeError("purchase pagination exceeds safety cap")
 
-    def fetch_window(start: date, stop: date) -> dict[str, dict[str, Any]]:
+    def fetch_window(
+        start: date, stop: date, *, is_root: bool = False
+    ) -> dict[str, dict[str, Any]]:
         split = False
         for _ in range(WINDOW_RESTARTS + 1):
             try:
-                rows = scan_window(start, stop)
+                rows = scan_window(start, stop, is_root=is_root)
             except _WindowChanged:
                 split = True
                 continue
@@ -283,7 +303,7 @@ def _fetch_all_pages(
             return left
         raise RuntimeError("purchase total changed during pagination")
 
-    rows = fetch_window(start_date, stop_date)
+    rows = fetch_window(start_date, stop_date, is_root=True)
     if (
         root_advertised_total is not None
         and root_advertised_total != leaf_advertised_total
@@ -340,9 +360,7 @@ def sync_purchase_order_links(
                 reason = "miaoshou purchase_order_links migration not applied"
                 finish_job(session, job, status="skipped", extra={"reason": reason})
                 return _skipped_result(reason)
-        context = resolve_miaoshou_context(
-            session, license_id=external_account_id
-        )
+        context = resolve_miaoshou_context(session, license_id=external_account_id)
         if context is None:
             reason = "Miaoshou Open Platform credentials not configured"
             with session.begin():
@@ -368,12 +386,11 @@ def sync_purchase_order_links(
             if cursor_date is None:
                 start_date = _EARLIEST_DATE
             else:
-                start_date = max(
-                    _EARLIEST_DATE, cursor_date - timedelta(days=1)
-                )
+                start_date = max(_EARLIEST_DATE, cursor_date - timedelta(days=1))
         stop_date = today
         start_date = min(start_date, stop_date)
 
+        run_observed_at = datetime.now(UTC)
         orders, pages_walked, advertised_total = _fetch_all_pages(
             client,
             start_date=start_date,
@@ -394,9 +411,7 @@ def sync_purchase_order_links(
                 continue
             order_sn = _clean_text(order.get("purchaseOrderSn"))
             if order_sn is not None:
-                purchase_platform = _clean_text(
-                    order.get("purchasePlatformName")
-                )
+                purchase_platform = _clean_text(order.get("purchasePlatformName"))
                 if purchase_platform in _CNY_PURCHASE_PLATFORMS:
                     seen_pairs.setdefault(order_sn, set()).update(
                         _extract_pairs(order).keys()
@@ -406,6 +421,7 @@ def sync_purchase_order_links(
                     session,
                     order=order,
                     credential_id=credential_id,
+                    captured_at=run_observed_at,
                     source_endpoint=ENDPOINT,
                 )
             totals["links"] += counts["links"]
@@ -422,6 +438,7 @@ def sync_purchase_order_links(
                         session,
                         purchase_order_sn=order_sn,
                         current_platform_order_sns=seen_pairs[order_sn],
+                        observed_at=run_observed_at,
                     )
 
         with session.begin():

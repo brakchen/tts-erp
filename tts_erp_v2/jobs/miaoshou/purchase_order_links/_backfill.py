@@ -1,8 +1,10 @@
 """Backfill ``miaoshou.tiktok_purchase_order_links`` from historical raw records.
 
 Candidates are read in ``captured_at``/``id`` order and skipped once any link
-references them, so repeated runs with ``max_rows`` resume after the previous
-batch. Hot payloads go straight to the shared ``persist_order`` entry point;
+references them. The global backfill checkpoint lives in
+``integration.sync_cursors`` and advances in the same transaction as each
+batch's persisted outcomes, so repeated runs with ``max_rows`` resume after the
+previous batch. Hot payloads go straight to the shared ``persist_order`` entry point;
 cold rows are read from the raw archive (outside database transactions) and
 verified before anything is written.
 """
@@ -15,9 +17,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.db.models import SyncCursor
 from tts_erp_v2.db.models.miaoshou import MiaoshouPurchaseOrderRawRecord
 from tts_erp_v2.storage.raw_archive import (
     ARCHIVE_TABLES,
@@ -29,13 +32,18 @@ from tts_erp_v2.storage.raw_archive import (
     payload_column_hash,
     sha256_hex,
 )
+from tts_erp_v2.sync_worker import watermarks
 
 from ._persist import persist_order, record_issue
 
 _ARCHIVE_TABLE = ARCHIVE_TABLES["purchase_order_raw_records"]
 
+_BACKFILL_JOB_NAME = "miaoshou.purchase_order_links.backfill"
+
+_BACKFILL_SCOPE = "all"
+
 _CANDIDATE_SELECT = """
-SELECT r.id, r.credential_id, r.external_purchase_order_id, r.payload,
+SELECT r.id, r.credential_id, r.external_purchase_order_id, r.endpoint, r.payload,
        r.payload_hash, r.captured_at,
        r.cold_object_key, r.cold_etag, r.cold_bytes
 FROM miaoshou.purchase_order_raw_records AS r
@@ -70,6 +78,7 @@ class _RawSnapshot:
     id: int
     credential_id: int | None
     external_purchase_order_id: str | None
+    endpoint: str
     payload: Any
     payload_hash: str
     captured_at: datetime
@@ -99,6 +108,59 @@ def _to_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
+def _load_checkpoint(session: Session) -> tuple[datetime, int] | None:
+    row = session.execute(
+        select(SyncCursor.id, SyncCursor.cursor_value).where(
+            SyncCursor.job_name == _BACKFILL_JOB_NAME,
+            SyncCursor.scope == _BACKFILL_SCOPE,
+        )
+    ).first()
+    if row is None:
+        return None
+    raw_value = row.cursor_value
+    if not isinstance(raw_value, str) or not raw_value.strip():
+        raise ValueError("backfill cursor is missing")
+    try:
+        document = json.loads(raw_value)
+    except json.JSONDecodeError as exc:
+        raise ValueError("backfill cursor is not valid JSON") from exc
+    if not isinstance(document, dict):
+        raise TypeError("backfill cursor must be a JSON object")
+    captured_raw = document.get("captured_at")
+    record_id = document.get("id")
+    if not isinstance(captured_raw, str) or not captured_raw.strip():
+        raise ValueError("backfill cursor is missing captured_at")
+    try:
+        captured_at = datetime.fromisoformat(captured_raw)
+    except ValueError as exc:
+        raise ValueError("backfill cursor captured_at is invalid") from exc
+    if captured_at.tzinfo is None:
+        raise ValueError("backfill cursor captured_at must be timezone-aware")
+    if isinstance(record_id, bool) or not isinstance(record_id, int) or record_id <= 0:
+        raise ValueError("backfill cursor id is invalid")
+    return (_to_utc(captured_at), record_id)
+
+
+def _save_checkpoint(
+    session: Session,
+    *,
+    captured_at: datetime,
+    record_id: int,
+) -> None:
+    captured = _to_utc(captured_at)
+    watermarks.set_cursor(
+        session,
+        job_name=_BACKFILL_JOB_NAME,
+        scope=_BACKFILL_SCOPE,
+        cursor_value=json.dumps(
+            {"captured_at": captured.isoformat(), "id": record_id},
+            ensure_ascii=False,
+            sort_keys=True,
+        ),
+        cursor_epoch_ms=int(captured.timestamp() * 1000),
+    )
+
+
 def _snapshot(row: Mapping[str, Any]) -> _RawSnapshot:
     cold_bytes = row.get("cold_bytes")
     return _RawSnapshot(
@@ -107,6 +169,7 @@ def _snapshot(row: Mapping[str, Any]) -> _RawSnapshot:
             int(row["credential_id"]) if row.get("credential_id") is not None else None
         ),
         external_purchase_order_id=row.get("external_purchase_order_id"),
+        endpoint=str(row.get("endpoint") or ""),
         payload=row.get("payload"),
         payload_hash=str(row.get("payload_hash") or ""),
         captured_at=_to_utc(row["captured_at"]),
@@ -139,9 +202,7 @@ def _hot_payload(snapshot: _RawSnapshot) -> dict[str, Any]:
     return snapshot.payload
 
 
-def _cold_payload(
-    snapshot: _RawSnapshot, store: _ArchiveReader
-) -> dict[str, Any]:
+def _cold_payload(snapshot: _RawSnapshot, store: _ArchiveReader) -> dict[str, Any]:
     object_key = snapshot.cold_object_key
     if not object_key:
         raise _PayloadRejected(
@@ -258,7 +319,18 @@ def _resolve_outcome(
 
     store = archive_store
     if store is None:
-        store = MinioRawArchiveStore.from_env()
+        try:
+            store = MinioRawArchiveStore.from_env()
+        except Exception as exc:  # noqa: BLE001 — 单行归档初始化失败记录 issue 后继续
+            return (
+                _Outcome(
+                    snapshot,
+                    None,
+                    "backfill_archive_unreadable",
+                    f"archive store init failed: {type(exc).__name__}",
+                ),
+                None,
+            )
     try:
         payload = _cold_payload(snapshot, store)
     except _PayloadRejected as rejected:
@@ -294,6 +366,7 @@ def _persist_outcome(session: Session, outcome: _Outcome) -> bool:
                 credential_id=snapshot.credential_id,
                 raw_record=raw_record,
                 captured_at=snapshot.captured_at,
+                source_endpoint=snapshot.endpoint,
             )
     except Exception as exc:  # noqa: BLE001 — 单行失败记录 issue 后继续
         record_issue(
@@ -325,7 +398,6 @@ def backfill_purchase_order_links(
 
     store = archive_store
     remaining = max_rows
-    after: tuple[datetime, int] | None = None
     scanned = 0
     processed = 0
     failed = 0
@@ -333,7 +405,8 @@ def backfill_purchase_order_links(
     while remaining is None or remaining > 0:
         limit = batch_size if remaining is None else min(batch_size, remaining)
         with session.begin():
-            if after is None:
+            checkpoint = _load_checkpoint(session)
+            if checkpoint is None:
                 rows = (
                     session.execute(_CANDIDATE_FIRST_SQL, {"limit": limit})
                     .mappings()
@@ -345,8 +418,8 @@ def backfill_purchase_order_links(
                         _CANDIDATE_AFTER_SQL,
                         {
                             "limit": limit,
-                            "after_captured_at": after[0],
-                            "after_id": after[1],
+                            "after_captured_at": checkpoint[0],
+                            "after_id": checkpoint[1],
                         },
                     )
                     .mappings()
@@ -356,7 +429,6 @@ def backfill_purchase_order_links(
             break
 
         snapshots = [_snapshot(row) for row in rows]
-        after = (snapshots[-1].captured_at, snapshots[-1].id)
         scanned += len(snapshots)
         if remaining is not None:
             remaining -= len(snapshots)
@@ -372,6 +444,12 @@ def backfill_purchase_order_links(
                     processed += 1
                 else:
                     failed += 1
+            last = snapshots[-1]
+            _save_checkpoint(
+                session,
+                captured_at=last.captured_at,
+                record_id=last.id,
+            )
 
     return {
         "rows_scanned": scanned,

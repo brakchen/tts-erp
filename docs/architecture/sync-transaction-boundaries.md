@@ -42,8 +42,9 @@ SQLAlchemy Session；`sync_worker.execution` 使用 `with session_factory() as s
   不覆盖较新状态。全部页成功后才推进 `purchase_order_links` 游标与 `purchase_order_links_full`
   标记；任一分页/解析失败时游标与标记保持原值，已完整提交的订单单元保留。全量核对仅在完整分页
   成功后，对本次实际返回采购单中已移除的关联做软失效（`active=false`、`removed_at`），
-  不处理未返回的采购单；增量运行不软失效。历史回填（`backfill_purchase_order_links`）按批提交、
-  可重复执行，不新增 raw、不软失效；冷库对象下载与摘要校验在事务外，摘要不一致的对象跳过。
+  不处理未返回的采购单；明确的非 `normal` 最新证据也可软失效。同步和核对共用 pair 锁并按
+  抓取观测时间防止旧快照覆盖新状态。历史回填（`backfill_purchase_order_links`）按批提交并
+  持久化断点，不新增 raw、不因缺 pair 软失效；冷库对象下载与摘要校验在事务外。
 - 图片下载、对象上传在事务外；写回前校验源 URL，避免旧图覆盖新产品来源。
 - 采购价桥接与订单行关联按主键分批。旧成本快照/粗毛利日报任务已退役，不再重算。
 - 费率先读取聚合值，按店铺写入。

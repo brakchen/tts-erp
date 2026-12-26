@@ -63,9 +63,7 @@ class MiaoshouPackageRawRecord(Base):
     cold_object_key: Mapped[str | None] = mapped_column(Text)
     cold_etag: Mapped[str | None] = mapped_column(Text)
     cold_bytes: Mapped[int | None] = mapped_column(BigInteger)
-    cold_uploaded_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True)
-    )
+    cold_uploaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class MiaoshouPackage(Base):
@@ -293,9 +291,7 @@ class MiaoshouPurchaseOrderRawRecord(Base):
     cold_object_key: Mapped[str | None] = mapped_column(Text)
     cold_etag: Mapped[str | None] = mapped_column(Text)
     cold_bytes: Mapped[int | None] = mapped_column(BigInteger)
-    cold_uploaded_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True)
-    )
+    cold_uploaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class MiaoshouPurchasePrice(Base):
@@ -461,6 +457,10 @@ class MiaoshouTiktokPurchaseOrderLink(Base):
         Index(
             "ix_miaoshou_tiktok_purchase_order_links_platform_order_sn",
             "platform_order_sn",
+        ),
+        Index(
+            "ix_miaoshou_tiktok_purchase_order_links_raw_record_id",
+            "raw_record_id",
         ),
         Index("ix_miaoshou_tiktok_purchase_order_links_active", "active"),
         CheckConstraint(
