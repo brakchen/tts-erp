@@ -274,10 +274,13 @@ def allocate_counts(sizes: dict[str, int], count: int) -> dict[str, int]:
     total = sum(sizes.values())
     remaining = count - len(sizes)
     raw = {key: remaining * size / total for key, size in sizes.items()}
-    allocated = {key: 1 + math.floor(value) for key, value in raw.items()}
+    allocated = {key: min(sizes[key], 1 + math.floor(value)) for key, value in raw.items()}
     left = count - sum(allocated.values())
-    order = sorted(sizes, key=lambda key: (-(raw[key] % 1), key))
-    for key in order[:left]:
+    for _ in range(left):
+        candidates = [key for key in sizes if allocated[key] < sizes[key]]
+        if not candidates:
+            raise ValueError("sample count exceeds available records")
+        key = min(candidates, key=lambda item: (allocated[item] - 1 - raw[item], item))
         allocated[key] += 1
     return allocated
 
@@ -387,16 +390,32 @@ def extract_score(output: str, pattern: str) -> float:
     return float(matches[-1])
 
 
+def quality_filter(
+    metric: str,
+    reference_size: tuple[int, int],
+    fps: int | None,
+) -> str:
+    width, height = reference_size
+    if fps is None:
+        distorted = f"scale={width}:{height},format=yuv420p"
+        reference = "format=yuv420p"
+    else:
+        alignment = "settb=AVTB,setpts=PTS-STARTPTS"
+        distorted = f"fps={fps},scale={width}:{height},format=yuv420p,{alignment}"
+        reference = f"fps={fps},format=yuv420p,{alignment}"
+    return f"[0:v:0]{distorted}[a];[1:v:0]{reference}[b];[a][b]{metric}"
+
+
 def measure_ssim(
     ffmpeg: Path,
     source: Path,
     encoded: Path,
     reference_size: tuple[int, int],
+    fps: int | None = None,
 ) -> float:
-    width, height = reference_size
     completed = run_command([
         str(ffmpeg), "-hide_banner", "-nostdin", "-i", str(encoded), "-i", str(source),
-        "-filter_complex", f"[0:v:0]scale={width}:{height},format=yuv420p[a];[1:v:0]format=yuv420p[b];[a][b]ssim",
+        "-filter_complex", quality_filter("ssim", reference_size, fps),
         "-an", "-f", "null", "-",
     ])
     if completed.returncode != 0:
@@ -409,11 +428,11 @@ def measure_vmaf(
     source: Path,
     encoded: Path,
     reference_size: tuple[int, int],
+    fps: int | None = None,
 ) -> float:
-    width, height = reference_size
     completed = run_command([
         str(ffmpeg), "-hide_banner", "-nostdin", "-i", str(encoded), "-i", str(source),
-        "-filter_complex", f"[0:v:0]scale={width}:{height},format=yuv420p[a];[1:v:0]format=yuv420p[b];[a][b]libvmaf",
+        "-filter_complex", quality_filter("libvmaf", reference_size, fps),
         "-an", "-f", "null", "-",
     ])
     if completed.returncode != 0:
@@ -487,7 +506,13 @@ def run_one(
         os.replace(temporary, destination)
         elapsed = time.monotonic() - started
         verified = verify_output(ffmpeg, ffprobe, sample, destination, profile)
-        ssim = measure_ssim(ffmpeg, Path(sample.path), destination, (sample.width, sample.height))
+        ssim = measure_ssim(
+            ffmpeg,
+            Path(sample.path),
+            destination,
+            (sample.width, sample.height),
+            profile.fps,
+        )
         output_size = destination.stat().st_size
         if not retain_output:
             destination.unlink()
@@ -954,6 +979,7 @@ def main() -> None:
                     Path(sample.path),
                     output_path(output_dir, sample, profile),
                     (sample.width, sample.height),
+                    profile.fps,
                 )
                 result["vmaf_error"] = ""
             except RuntimeError as exc:
