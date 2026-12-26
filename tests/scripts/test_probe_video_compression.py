@@ -44,6 +44,11 @@ def test_allocate_counts_rejects_too_few_samples() -> None:
         script.allocate_counts({"a": 10, "b": 10}, 1)
 
 
+def test_allocate_counts_redistributes_when_small_stratum_is_full() -> None:
+    allocated = script.allocate_counts({"large": 149, "small": 1}, 150)
+    assert allocated == {"large": 149, "small": 1}
+
+
 def test_select_samples_is_deterministic_and_covers_every_group() -> None:
     records = [
         make_video(group, index, duration=20 if index % 2 else 90, width=576 if index % 3 else 1280)
@@ -145,6 +150,35 @@ def test_storage_profile_builds_scaled_low_bitrate_command(tmp_path: Path) -> No
         Path("ffmpeg"), Path("TEST_input.mp4"), tmp_path / "TEST_output.mp4", profile,
     )
     assert "-vf" in command
-    assert "fps=15" in command
+    video_filter = command[command.index("-vf") + 1]
+    assert "scale=" in video_filter
+    assert "fps=15" in video_filter
     assert command[command.index("-b:a") + 1] == "48k"
     assert command[command.index("-crf") + 1] == "38"
+
+
+@pytest.mark.parametrize(
+    ("metric_name", "output"),
+    [
+        ("measure_ssim", "SSIM Y:0.96 (14) All:0.970983 (15)"),
+        ("measure_vmaf", "VMAF score: 84.675888"),
+    ],
+)
+def test_quality_metrics_align_reduced_frame_rate(
+    monkeypatch: pytest.MonkeyPatch,
+    metric_name: str,
+    output: str,
+) -> None:
+    captured: list[str] = []
+
+    def fake_run_command(command: list[str]) -> object:
+        captured.extend(command)
+        return script.subprocess.CompletedProcess(command, 0, stdout="", stderr=output)
+
+    monkeypatch.setattr(script, "run_command", fake_run_command)
+    metric = getattr(script, metric_name)
+    metric(Path("ffmpeg"), Path("TEST_source.mp4"), Path("TEST_encoded.mp4"), (720, 1280), fps=15)
+    video_filter = captured[captured.index("-filter_complex") + 1]
+    assert video_filter.count("fps=15") == 2
+    assert video_filter.count("settb=AVTB") == 2
+    assert video_filter.count("setpts=PTS-STARTPTS") == 2
