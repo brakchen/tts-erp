@@ -93,6 +93,10 @@ Worker 在原 TikTok 池内每两秒尝试领取，子进程 execute_run 按批�
 `JobSpec.is_tiktok` 的任务进入 `tiktok` 池，`miaoshou.*` 进入 `miaoshou` 池，
 其余任务进入系统池（APScheduler 的 `default`）。图片镜像虽在 `jobs/tiktok/` 下，
 仍属于系统任务。每个任务保持 `max_instances=1`，不能改成调度进程内执行。
+`miaoshou.purchase_order_links` 同样走妙手池与 `scheduler → child_process → CLI → execution → jobs`
+路径，每小时运行，按妙手凭据维护增量游标与每日全量标记。
+历史回填是人工脚本 `scripts/oneoff_backfill_miaoshou_purchase_order_links.py`，不进入调度注册表。
+详见 [妙手采购单关联](../reference/miaoshou-platform.md)。
 生产发布时为 Worker 及全部子进程合计设置 `MemoryHigh=1536M`、`MemoryMax=2G`，
 适用于已扩容为 4 GiB 的生产机。独立 BI timer 和每日通知进程不消耗这三个池的槽位。
 非排队任务的手动 API 保持原来的执行环境，不强制变为子进程。`scheduler` 对原公开导出保留显式
@@ -124,7 +128,7 @@ Worker 在原 TikTok 池内每两秒尝试领取，子进程 execute_run 按批�
 
 - `publishing_daily.py`：每日发布模型。手工视频发布的 `video_publish_tasks / video_publish_attempts / video_publish_confirmations / worker_heartbeats` 四张表是历史遗留：2026-12-08 下线时删除了 `/v2/video-publish*` API 与发布 Worker，`publishing.py` 改写为 `publishing_legacy.py`，只保留这四张表的 ORM 映射（每日链路据此判断设备占用，并防止 alembic autogenerate 提议 drop），不再有 API 读写；
 - `media.py`：全局媒体资产库、素材包和数字人。素材包与档案通过关联表复用资产，浏览器凭预签名 URL 直传对象存储。见 [媒体资产方案](../design/media-asset-library.md)；
-- `miaoshou.py`：妙手 source-owned 包裹/采购价域 8 张表（package raw/header/item/gift、purchase raw/candidate、cursor、issue）；
+- `miaoshou.py`：妙手 source-owned 包裹/采购价/采购单关联域 9 张表（package raw/header/item/gift、purchase raw/prices、purchase order links、cursor、issue）；
 - `plugin` 域存放订单、广告、1688 与采集状态。T+0 广告完整快照写入 `plugin.ad_daily`，分片暂存和原始归档见[广告同步](../ops/analytics-sync.md)。
 - 财务中心使用 `finance_next`，盈利与费率读源按[财务契约](../api/external-api.md#财务中心)区分。
 

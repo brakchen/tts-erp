@@ -138,7 +138,43 @@ systemctl list-timers '*logrotate*'
 认证调用触发或重新启用返回 404。采购价唯一来源是人工维护的
 `procurement.manual_product_costs`，`miaoshou.purchase_prices` 只保留历史数据。
 Worker 发布后确认 `python -m tts_erp_v2.sync_worker.main list` 的输出不再包含该任务。
-历史采购数据保留，不再参与定价，也不新增数据库迁移。
+退役本身不删除历史采购数据、不新增数据库迁移；历史数据不再参与定价。
+
+### 妙手采购单关联
+
+新任务 `miaoshou.purchase_order_links` 每小时在妙手池运行一次，抓取妙手代发采购记录的
+1688 `purchaseOrderSn` 与 TikTok `platformOrderSn` 多对多关联，写入
+`miaoshou.tiktok_purchase_order_links`（新迁移建立，带 `active` / `removed_at` 软失效列）。
+它只维护关联与 ERP 映射，不参与定价或盈利计算，也不新增 API 或页面。
+
+- 增量游标：`miaoshou.sync_cursors` 中 `resource='purchase_order_links'`（Asia/Shanghai 自然日，
+  下次回退一个自然日重叠）；每日全量标记：`resource='purchase_order_links_full'`。
+  当天无标记时默认运行先全量扫描并在完整成功后写标记；同一天后续运行走增量。
+- 分页或解析失败时游标与全量标记都不推进。全量核对只在完整分页成功后，对本次返回采购单中
+  已移除的关联写 `active=false` / `removed_at`；响应中未出现的采购单保持原状。
+- 映射歧义或订单未同步时保留外部关联行，`shop_pk` / `order_pk` 为空，并在
+  `miaoshou.sync_issues` 记录 `resource='purchase_order_links'` 的未解决 issue。
+
+只读核对示例：
+
+```sql
+SELECT resource, count(*) FILTER (WHERE resolved_at IS NULL) AS open_issues
+FROM miaoshou.sync_issues WHERE resource = 'purchase_order_links' GROUP BY resource;
+
+SELECT credential_id, resource, cursor_value
+FROM miaoshou.sync_cursors WHERE resource IN ('purchase_order_links', 'purchase_order_links_full');
+
+SELECT count(*) AS total, count(*) FILTER (WHERE active) AS active,
+       count(*) FILTER (WHERE shop_pk IS NULL OR order_pk IS NULL) AS unmapped
+FROM miaoshou.tiktok_purchase_order_links;
+```
+
+历史 raw 补关联使用人工脚本 `scripts/oneoff_backfill_miaoshou_purchase_order_links.py`
+（复用 `backfill_purchase_order_links`），需在同时能访问数据库与 raw 冷库 MinIO 桶
+（`tts-erp-raw-archive`，由 `RAW_ARCHIVE_MINIO_BUCKET` 覆盖）的环境执行。脚本同时支持
+热库 `payload` 与冷库归档对象（校验 `fields_sha256` 与 `payload_hash`，不一致跳过），
+按批可重复执行，不新增 raw 行，不软失效已有关联。该脚本为人工入口，不注册定时任务。
+上线检查应以实际任务审计、游标、issue 与关联行计数为准，不在文档中预设生产结果。
 
 Worker 资源核验（2026-12-11）：生产机已扩容至 4 GiB，系统识别约 3.8 GiB，
 并有 2 GiB swap。调度器使用三个独立线程池，避免长任务阻塞其他类别。
@@ -147,7 +183,7 @@ Worker 资源核验（2026-12-11）：生产机已扩容至 4 GiB，系统识别
 | --- | --- | --- |
 | TK（`tiktok`） | 3 | 订单、订单详情、商品、物流、售后、财务 |
 | 系统（`default`） | 2 | Token 续期、汇率、图片镜像、店铺费率、利润预测、售后原因提醒、原文冷归档、供应商保留期清理 |
-| 妙手（`miaoshou`） | 2 | 采集箱、搬家记录、包裹 |
+| 妙手（`miaoshou`） | 2 | 采集箱、搬家记录、包裹、采购单关联 |
 
 合计最多 7 个一次性子进程，每个任务保持 `max_instances=1`、合并错过的触发和启动错峰。
 店铺仍在单次任务内顺序同步，原有上游限流重试保持生效。

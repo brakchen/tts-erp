@@ -76,6 +76,7 @@ def test_miaoshou_jobs_get_a_dedicated_executor() -> None:
         "miaoshou.collect_box",
         "miaoshou.move_collect",
         "miaoshou.packages",
+        "miaoshou.purchase_order_links",
     ):
         assert jobs[name].executor == "miaoshou"
     for name in ("tiktok.orders", "tiktok.products", "tiktok.logistics"):

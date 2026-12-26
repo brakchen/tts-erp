@@ -27,6 +27,11 @@ def test_jobs_registry_includes_miaoshou():
             "sync_packages",
             1800,
         ),
+        "miaoshou.purchase_order_links": (
+            "tts_erp_v2.jobs.miaoshou.purchase_order_links",
+            "sync_purchase_order_links",
+            3600,
+        ),
     }
     for name, (module_path, entrypoint, interval) in expected.items():
         spec = JOBS.get(name)
