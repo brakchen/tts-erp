@@ -38,6 +38,7 @@ def test_miaoshou_schema_contains_package_domain_tables(db_engine) -> None:
         "sync_issues",
         "purchase_order_raw_records",
         "purchase_prices",
+        "tiktok_purchase_order_links",
     }.issubset(set(inspector.get_table_names(schema="miaoshou")))
 
 

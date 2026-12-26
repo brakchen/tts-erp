@@ -30,6 +30,7 @@ EXPECTED_JOB_INTERVALS = {
     "miaoshou.collect_box": 1800,
     "miaoshou.move_collect": 1800,
     "miaoshou.packages": 1800,
+    "miaoshou.purchase_order_links": 3600,
     "spu.image_mirror": 1800,
     "fx.sync": 3600,
     "analytics.shop_fee_rate": 86400,
@@ -41,8 +42,8 @@ EXPECTED_JOB_INTERVALS = {
 
 
 def test_jobs_registry_has_expected_count() -> None:
-    """The registry contains 6 TikTok jobs and 11 system jobs."""
-    assert len(JOBS) == 17
+    """The registry contains 6 TikTok jobs and 12 system jobs."""
+    assert len(JOBS) == 18
 
 
 def test_legacy_threshold_alert_job_stays_unregistered() -> None:
@@ -88,6 +89,12 @@ def test_jobs_registry_includes_miaoshou_packages() -> None:
     assert spec.entrypoint == "sync_packages"
     assert spec.interval_seconds == 1800
     assert spec.is_tiktok is False
+
+    links_spec = JOBS["miaoshou.purchase_order_links"]
+    assert links_spec.module_path == "tts_erp_v2.jobs.miaoshou.purchase_order_links"
+    assert links_spec.entrypoint == "sync_purchase_order_links"
+    assert links_spec.interval_seconds == 3600
+    assert links_spec.is_tiktok is False
 
 
 # ─── build_scheduler wiring ───────────────────────────────────────
