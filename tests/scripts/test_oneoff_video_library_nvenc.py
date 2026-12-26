@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -122,3 +123,42 @@ def test_existing_output_without_matching_checkpoint_is_preserved(
     assert result["status"] == "error"
     assert "existing output" in result["error"]
     assert destination.read_bytes() == b"TEST_existing_output"
+
+
+def test_video_candidates_can_use_download_manifest(tmp_path: Path) -> None:
+    source_root = tmp_path / "TEST_source"
+    manifest = tmp_path / "TEST_manifest.jsonl"
+    records = [
+        {"media_type": "video", "file_paths": ["author/post/TEST_video.mp4", "author/post/TEST_video.mp4"]},
+        {"media_type": "image", "file_paths": ["author/post/TEST_image.mp4"]},
+        {"media_type": "video", "file_paths": ["author/post/TEST_image.jpg"]},
+    ]
+    manifest.write_text("\n".join(json.dumps(record) for record in records), encoding="utf-8")
+    assert script.video_candidates(source_root, manifest) == [source_root / "author/post/TEST_video.mp4"]
+
+
+def test_dry_run_tolerates_candidate_that_disappears(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_root = tmp_path / "TEST_source"
+    output_root = tmp_path / "TEST_output"
+    log_dir = tmp_path / "TEST_log"
+    source_root.mkdir()
+    monkeypatch.setattr(
+        script,
+        "video_candidates",
+        lambda *args, **kwargs: [source_root / "author/post/TEST_moved.mp4"],
+    )
+    monkeypatch.setattr("sys.argv", [
+        "oneoff_video_library_nvenc.py",
+        "--source-root", str(source_root),
+        "--output-root", str(output_root),
+        "--log-dir", str(log_dir),
+        "--ffmpeg", "ffmpeg",
+        "--ffprobe", "ffprobe",
+        "--dry-run",
+    ])
+    assert script.main() == 0
+    assert not output_root.exists()
+    assert not log_dir.exists()
