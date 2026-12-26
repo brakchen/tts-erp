@@ -102,6 +102,9 @@ class _PayloadRejected(Exception):
         self.detail = detail
 
 
+_ARCHIVE_INFRA_ERRORS = (ConnectionError, TimeoutError, OSError)
+
+
 def _to_utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)
@@ -211,7 +214,9 @@ def _cold_payload(snapshot: _RawSnapshot, store: _ArchiveReader) -> dict[str, An
         )
     try:
         info = store.stat(object_key)
-    except Exception as exc:  # 单行归档读取失败记录 issue 后继续
+    except _ARCHIVE_INFRA_ERRORS:
+        raise
+    except Exception as exc:  # 单行归档对象异常记录 issue 后继续
         raise _PayloadRejected(
             "backfill_archive_unreadable",
             f"archive stat failed: {type(exc).__name__}",
@@ -243,11 +248,20 @@ def _cold_payload(snapshot: _RawSnapshot, store: _ArchiveReader) -> dict[str, An
 
     try:
         blob = store.get_bytes(object_key)
-        document = json.loads(gunzip_bytes(blob).decode("utf-8"))
-    except Exception as exc:  # 单行归档读取失败记录 issue 后继续
+    except _ARCHIVE_INFRA_ERRORS:
+        raise
+    except Exception as exc:  # 单行归档对象异常记录 issue 后继续
         raise _PayloadRejected(
             "backfill_archive_unreadable",
             f"archive read failed: {type(exc).__name__}",
+        ) from exc
+
+    try:
+        document = json.loads(gunzip_bytes(blob).decode("utf-8"))
+    except Exception as exc:  # 单行归档解析失败记录 issue 后继续
+        raise _PayloadRejected(
+            "backfill_archive_unreadable",
+            f"archive parse failed: {type(exc).__name__}",
         ) from exc
 
     if not isinstance(document, dict):
@@ -317,20 +331,20 @@ def _resolve_outcome(
             )
         return _Outcome(snapshot, payload, None, None), archive_store
 
+    if not snapshot.cold_object_key:
+        return (
+            _Outcome(
+                snapshot,
+                None,
+                "backfill_payload_missing",
+                "raw record has neither hot nor cold payload",
+            ),
+            archive_store,
+        )
+
     store = archive_store
     if store is None:
-        try:
-            store = MinioRawArchiveStore.from_env()
-        except Exception as exc:  # noqa: BLE001 — 单行归档初始化失败记录 issue 后继续
-            return (
-                _Outcome(
-                    snapshot,
-                    None,
-                    "backfill_archive_unreadable",
-                    f"archive store init failed: {type(exc).__name__}",
-                ),
-                None,
-            )
+        store = MinioRawArchiveStore.from_env()
     try:
         payload = _cold_payload(snapshot, store)
     except _PayloadRejected as rejected:

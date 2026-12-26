@@ -205,8 +205,9 @@ TikTok 订单（`opOrderPackageList[].platformOrderSn`）之间的多对多关�
 - 最新明确证据的 `relateStatus` 为 `normal` 时关联有效；明确返回其他状态时写
   `active=false` 与 `removed_at`，包括增量与回填。新出现的 `normal` 关联可重新激活。
 - 对“采购单仍返回但某个 pair 消失”的软失效，只在完整成功的全量核对中执行；全量响应中
-  未出现的采购单不做处理。同步使用开始抓取时的观测时间，旧快照即使较晚写入，也不能覆盖或
-  软失效具有更新 `raw.captured_at` 的关联；写入与核对使用同一 pair 锁。
+  未出现的采购单不做处理。同步使用开始抓取时的观测时间；关系新鲜度取 `raw.captured_at`、
+  `last_seen_at`、`removed_at` 中最晚值，因此相同 payload 的新观测仍可重新激活，旧快照即使较晚
+  写入也不能覆盖或软失效新状态；写入与核对使用同一 pair 锁。
 - 同一对关联重放保持幂等。
 
 ### 8.5 Raw 留证与历史回填
@@ -225,8 +226,9 @@ TikTok 订单（`opOrderPackageList[].platformOrderSn`）之间的多对多关�
 - 回填按批读取与写入，支持 `--batch-size` 和 `--max-rows`。使用
   `integration.sync_cursors(job_name='miaoshou.purchase_order_links.backfill', scope='all')`
   持久化 `(captured_at, id)` 断点；无关联、stale 或校验失败的 raw 也会推进断点，避免下批原地重扫。
-  失败行记录 issue 并计入 `rows_failed`，脚本以非零退出。回填不新增 raw 行，也不因旧快照缺少
-  某个 pair 而软失效既有关系。冷库读写与上传/归档由既有 `raw.cold_archive` 负责。
+  行级校验失败记录 issue 并计入 `rows_failed`，脚本以非零退出；MinIO 初始化或连接故障则中止
+  当前批次且不推进断点，恢复后可重试。回填不新增 raw 行，也不因旧快照缺少某个 pair 而软失效
+  既有关系。冷库读写与上传/归档由既有 `raw.cold_archive` 负责。
 - 回填脚本为人工入口，不注册为定时任务；未运行回填不影响定时任务从当前游标开始积累关联。
   本仓库不据此声明生产已执行回填、已启用任务或已有实测结果。
 

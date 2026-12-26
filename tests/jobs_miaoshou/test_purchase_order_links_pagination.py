@@ -422,7 +422,8 @@ def test_non_1688_orders_missing_target_fields_are_ignored(
         db_session.execute(
             text(
                 "SELECT count(*) FROM miaoshou.sync_issues "
-                "WHERE resource = 'purchase_order_links'"
+                "WHERE resource = 'purchase_order_links' "
+                "AND issue_type = 'ORDER_LINK_PURCHASE_ID_MISSING'"
             )
         ).scalar_one()
         == 0

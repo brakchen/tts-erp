@@ -52,6 +52,11 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
+def _latest_seen_at(*values: datetime | None) -> datetime | None:
+    timestamps = [_as_utc(value) for value in values if value is not None]
+    return max(timestamps) if timestamps else None
+
+
 def _parse_purchase_time(value: Any) -> datetime | None:
     if not isinstance(value, str) or not value.strip():
         return None
@@ -383,16 +388,16 @@ def _resolve_pair_mapping(
         found = package_shops.get((platform_order_sn, spu_id), set())
         if not found:
             return None, None, "missing_package_shop"
-        shop_ids = {shop_id for shop_id, _ in found}
-        if len(shop_ids) != 1 or None in shop_ids:
+        shop_ids = {shop_id for shop_id, _ in found if shop_id}
+        if len(shop_ids) > 1:
             return None, None, "ambiguous_package_shop"
-        candidate_shop_ids.update(shop_id for shop_id in shop_ids if shop_id)
+        candidate_shop_ids.update(shop_ids)
         for _, shop_name in found:
             if shop_name:
                 package_shop_names.add(shop_name)
-    if len(candidate_shop_ids) != 1:
+    if len(candidate_shop_ids) > 1:
         return None, None, "ambiguous_package_shop"
-    miaoshou_shop_id = next(iter(candidate_shop_ids))
+    miaoshou_shop_id = next(iter(candidate_shop_ids), None)
     candidate_names: list[str] = []
     for shop_name in sorted(package_shop_names):
         if shop_name not in candidate_names:
@@ -407,6 +412,8 @@ def _resolve_pair_mapping(
         return None, None, "ambiguous_database_shop"
     shop_pk = next(iter(matched_shop_pks), None)
     if shop_pk is None:
+        if miaoshou_shop_id is None:
+            return None, None, "unmatched_miaoshou_shop"
         account = session.execute(
             select(ProcurementAccount)
             .where(ProcurementAccount.provider == "miaoshou")
@@ -473,23 +480,25 @@ def persist_order(
     counts = _empty_counts()
     if not isinstance(order, dict):
         return counts
+    purchase_platform = _clean_text(order.get("purchasePlatformName"))
     order_sn = _clean_text(order.get("purchaseOrderSn"))
     if order_sn is None:
-        counts["issues"] += 1
-        record_issue(
-            session,
-            credential_id=credential_id,
-            issue_type="ORDER_LINK_PURCHASE_ID_MISSING",
-            external_id=None,
-            details={"reason": "missing_purchase_order_sn"},
-        )
+        if purchase_platform in _CNY_PURCHASE_PLATFORMS:
+            counts["issues"] += 1
+            record_issue(
+                session,
+                credential_id=credential_id,
+                issue_type="ORDER_LINK_PURCHASE_ID_MISSING",
+                external_id=None,
+                details={"reason": "missing_purchase_order_sn"},
+            )
         return counts
     endpoint = source_endpoint or ENDPOINT
     fallback_captured = (
         _as_utc(captured_at) if captured_at is not None else datetime.now(UTC)
     )
     if raw_record is None:
-        raw_id, payload_hash, raw_captured, created = _ensure_raw_record(
+        raw_id, payload_hash, _, created = _ensure_raw_record(
             session,
             order=order,
             order_sn=order_sn,
@@ -502,18 +511,12 @@ def persist_order(
     else:
         raw_id = int(raw_record.id)
         payload_hash = str(raw_record.payload_hash)
-        if captured_at is not None:
-            raw_captured = _as_utc(captured_at)
-        elif raw_record.captured_at is not None:
-            raw_captured = _as_utc(raw_record.captured_at)
-        else:
-            raw_captured = fallback_captured
 
-    purchase_platform = _clean_text(order.get("purchasePlatformName"))
     if purchase_platform not in _CNY_PURCHASE_PLATFORMS:
         return counts
     purchase_order_status = _clean_text(order.get("purchaseOrderStatus"))
     packages = order.get("opOrderPackageList")
+    platform_id_missing = False
     if isinstance(packages, list):
         for package in packages:
             if not isinstance(package, dict):
@@ -523,6 +526,7 @@ def persist_order(
                 continue
             if _clean_text(package.get("platformOrderSn")) is not None:
                 continue
+            platform_id_missing = True
             counts["issues"] += 1
             record_issue(
                 session,
@@ -534,6 +538,10 @@ def persist_order(
                     "reason": "missing_platform_order_sn",
                 },
             )
+    if not platform_id_missing and credential_id is not None:
+        counts["issues_resolved"] += _resolve_issues(
+            session, credential_id=credential_id, external_id=order_sn
+        )
     source_purchase_at = _parse_purchase_time(order.get("gmtPurchaseOrderStart"))
     pairs = _extract_pairs(order)
     refs = {
@@ -566,9 +574,14 @@ def persist_order(
         ).first()
         if existing is not None:
             existing_link, existing_captured = existing
+            existing_freshness = _latest_seen_at(
+                existing_captured,
+                existing_link.last_seen_at,
+                existing_link.removed_at,
+            )
             if (
-                existing_captured is not None
-                and _as_utc(existing_captured) > raw_captured
+                existing_freshness is not None
+                and existing_freshness > fallback_captured
             ):
                 counts["links_skipped_stale"] += 1
                 continue
@@ -719,10 +732,16 @@ def reconcile_order_links(
         link, captured_at = found
         if not link.active:
             continue
-        if captured_at is not None and _as_utc(captured_at) > observed:
+        link_freshness = _latest_seen_at(
+            captured_at,
+            link.last_seen_at,
+            link.removed_at,
+        )
+        if link_freshness is not None and link_freshness > observed:
             continue
         link.active = False
         link.removed_at = observed
+        link.last_seen_at = observed
         link.synced_at = now
         deactivated += 1
     if deactivated:
