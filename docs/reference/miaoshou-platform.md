@@ -106,9 +106,9 @@ ALLOW_PROD_DESTRUCTIVE=1 bash scripts/oneoff_migrate_0045_miaoshou_package_schem
 认证调用触发或重新启用返回 404。采购价唯一来源是
 [采购价维护页面](../../prd/pages/manual-costs.md)和 `POST /v2/reporting/purchase-prices`
 写入的 `procurement.manual_product_costs`（`valid_to IS NULL` 为当前有效）。
-`miaoshou.purchase_prices`、`reporting.profit_forecast_purchase_versions` 和
-`miaoshou.purchase_order_raw_records` 仅保留历史数据，不再参与任何定价，
-本次不删除历史数据、不新增数据库迁移。
+`miaoshou.purchase_prices` 和 `reporting.profit_forecast_purchase_versions` 仅保留历史数据，
+不再参与任何定价。`miaoshou.purchase_order_raw_records` 作为历史原始报文保留，并被新采购单关联任务
+复用作 raw 留证（见 §8），同样不参与定价。上述退役本身不删除历史数据、不新增数据库迁移。
 
 此前任务每小时用现有妙手开放平台应用凭据调用采购记录列表；应用需具备
 「包裹 → 采购记录 → 采购记录列表」权限，凭据由 `token_service` 加载，
@@ -138,14 +138,101 @@ ALLOW_PROD_DESTRUCTIVE=1 bash scripts/oneoff_migrate_0045_miaoshou_package_schem
   与存档中的 `sourceItemId` 分组一致，其中 97 张含多个 SPU。这个核对覆盖历史样本，
   官方接口仍缺少货源行到 TikTok 商品行的直接关联键。
 
-## 8. 测试
+## 8. 采购单关联（1688 → TikTok）
+
+新任务 `miaoshou.purchase_order_links` 持久化妙手代发采购单（1688 `purchaseOrderSn`）与
+TikTok 订单（`opOrderPackageList[].platformOrderSn`）之间的多对多关系，供后续核对使用。
+本任务不参与任何定价或盈利计算，也不新增 API 或页面；采购价唯一来源仍是人工维护的
+`procurement.manual_product_costs`。
+
+### 8.1 表结构
+
+新迁移建立 `miaoshou.tiktok_purchase_order_links`：
+
+- 主键与关联列：`id`、`credential_id`（可空）、`raw_record_id`（非空）、`purchase_order_sn`、
+  `platform_order_sn`、`order_pk`、`shop_pk`、`purchase_platform`、`purchase_order_status`、
+  `relate_status`、`shop_name`、`source_purchase_at`、`source_endpoint`、`payload_hash`。
+- 状态与时间列：`active`（默认 `true`，非空）、`removed_at`（可空）、`first_seen_at`、
+  `last_seen_at`、`synced_at`、`created_at`、`updated_at`（均非空）。
+- 外键：`credential_id → integration.credentials.id`（可空，删除置空）、`raw_record_id →
+  miaoshou.purchase_order_raw_records.id`（非空，删除受限）、`order_pk →
+  commerce.sales_orders.id`（可空，删除置空）、`shop_pk → commerce.shops.id`（可空，删除置空）。
+- 约束：`purchase_order_sn` 与 `platform_order_sn` 均要求非空字符串；`(purchase_order_sn,
+  platform_order_sn)` 全局唯一，跨妙手许可与 `miaoshou_web` 凭据共用同一行；同一采购单可关联多个
+  TikTok 订单，同一 TikTok 订单也可关联多个采购单，不会折叠成一对一。重复包裹条目在单次响应内去重。
+- `platform_order_sn` 建有反向查询索引，`active` 亦有索引。软失效写入 `active=false` 与
+  `removed_at`，保留历史行与 id，不物理删除。
+- `shop_pk` / `order_pk` 是可选 ERP 映射：仅当店铺与订单唯一解析时写入，规则见 §8.3。
+
+### 8.2 抓取与调度
+
+- 调度：每小时一次（3600 秒），`JobSpec.is_tiktok=False`，在妙手专用执行槽运行。
+- 接口：`POST /open/v1/order/purchase_order/purchase_record/search_list`。请求不带
+  `purchaseOrderStatus` 筛选，使用 `gmtRangeType=gmtPurchaseOrderStart` 与
+  `gmtRangeFrom` / `gmtRangeTo`；`total` 按整数解析（字符串数字也接受），分页必须完整。
+- 增量与每日全量：
+  - 增量游标为 `miaoshou.sync_cursors` 中 `resource='purchase_order_links'`，保存
+    Asia/Shanghai 自然日；下次运行从该日回退一个自然日重叠查询，避免边界漏数。
+  - 每日全量标记为 `resource='purchase_order_links_full'`。当天无标记（或标记早于当天）时，
+    默认运行先做全量扫描（`gmtRangeFrom` 为 `1970-01-01`），完整成功后记录当天标记；
+    同一天后续运行只走增量。
+  - 手动传入 `full_reconcile=True` 强制全量并刷新当天标记。
+  - 任一页请求或解析失败时整次运行失败，游标与全量标记均不推进；
+    全量分页未完成时不执行软失效。
+- 关联提取：仅 `purchasePlatformName == "1688"` 且 `purchaseOrderSn`、包裹
+  `platform == "tiktok"`、`platformOrderSn` 均非空的记录产生关联；缺少字段、非 1688
+  采购单或非 TikTok 包裹忽略。采购行标题、规格、单价和数量不用于关系判定。
+
+### 8.3 ERP 店铺与订单映射
+
+对每条 `(purchase_order_sn, platform_order_sn)`：
+
+- 用 `platform_order_sn`、包裹 `shopName` 和 `platformItemId` 定位已同步的
+  `miaoshou.packages` / `miaoshou.package_items`，再经 `procurement.procurement_accounts`
+  （`external_account_id` 对应妙手 shopId、`account_name` 对应店铺名）与
+  `commerce.shops`（`platform='tiktok'`、`account_name`）解析店铺，最后用
+  `(shop_pk, order_id=platform_order_sn)` 查找 `commerce.sales_orders`。
+- 唯一命中时写入 `shop_pk` 与 `order_pk`。跨店歧义（同订单对应多个包裹店铺、重名店铺）或
+  订单尚未同步时，仍保留并激活该外部关联，仅将 `shop_pk` / `order_pk` 留空，并在
+  `miaoshou.sync_issues` 记录 `resource='purchase_order_links'` 的未解决 issue
+  （`credential_id`、`issue_type`、`external_id`、`details`）；唯一解析成功后不保留未解决 issue。
+
+### 8.4 软失效边界
+
+- 只有完整成功的全量核对才会软失效，且仅针对本次响应中实际返回的采购单：
+  该采购单本次返回的包裹订单列表中已不存在的旧关联标记 `active=false`、写入
+  `removed_at`；新出现的关联插入或恢复。
+- 全量响应中未出现的采购单不做任何处理（没有状态筛选时，上游缺省不代表关联被移除；
+  已取消采购单仍可能保留有效关联）。
+- 增量运行与 backfill 均不软失效。旧采集时间（`raw.captured_at` 更早）的数据不会覆盖
+  较新状态的关联（包括 `active` / `removed_at` 与 `raw_record_id`）；同一对关联重放保持幂等。
+
+### 8.5 Raw 留证与历史回填
+
+- 列表返回的每条采购单在关联写入前脱敏后落入既有 `miaoshou.purchase_order_raw_records`
+  （`credential_id`、`external_purchase_order_id=purchaseOrderSn`、`endpoint`、脱敏
+  `payload`、`payload_hash`、`captured_at`）。`autoLoginToken`、`cookie` 等敏感字段替换为
+  `***REDACTED***`；关联行的 `raw_record_id` 指向该留证，可追溯。
+- 较早采集的 raw 不覆盖较新关联；回填复用已有 raw 时不重复新增 raw 行。
+- 历史回填入口：`scripts/oneoff_backfill_miaoshou_purchase_order_links.py`，复用任务导出的
+  `backfill_purchase_order_links`。它读取 `miaoshou.purchase_order_raw_records`：
+  - 热库 `payload` 存在时直接解析；
+  - 热库正文已被冷库归档抽空（`payload` 为空且有冷库指针）时，从 MinIO raw 归档读取对象，
+    并校验归档元数据声明的 `fields_sha256` 与行 `payload_hash`；摘要不一致或被篡改的对象跳过，
+    不写入关联。
+- 回填按批读取与写入，支持批大小和最大行数上限，可重复执行；不新增 raw 行，不软失效任何已有关联。
+  冷库读写与上传/归档由既有 `raw.cold_archive` 负责，不回填任务不修改归档状态。
+- 回填脚本为人工入口，不注册为定时任务；未运行回填不影响定时任务从当前游标开始积累关联。
+  本仓库不据此声明生产已执行回填、已启用任务或已有实测结果。
+
+## 9. 测试
 
 ```bash
 # 妙手 jobs（每次使用独立 ephemeral test clone）
 bash scripts/test_isolated.sh miaoshou
 ```
 
-## 9. 注意事项
+## 10. 注意事项
 
 - **Miaoshou 已无任何 HTTP 面**：不要等它回来
 - **出站代理和回调端点未挂 v2**：实测 404

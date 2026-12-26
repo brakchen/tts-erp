@@ -448,6 +448,87 @@ class MiaoshouSyncIssue(Base):
     )
 
 
+class MiaoshouTiktokPurchaseOrderLink(Base):
+    """Long-lived relation between a Miaoshou purchase order and a TikTok order."""
+
+    __tablename__ = "tiktok_purchase_order_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "purchase_order_sn",
+            "platform_order_sn",
+            name="uq_miaoshou_tiktok_purchase_order_links_pair",
+        ),
+        Index(
+            "ix_miaoshou_tiktok_purchase_order_links_platform_order_sn",
+            "platform_order_sn",
+        ),
+        Index("ix_miaoshou_tiktok_purchase_order_links_active", "active"),
+        CheckConstraint(
+            "length(btrim(purchase_order_sn)) > 0",
+            name="ck_miaoshou_tiktok_po_links_purchase_sn_nonempty",
+        ),
+        CheckConstraint(
+            "length(btrim(platform_order_sn)) > 0",
+            name="ck_miaoshou_tiktok_po_links_platform_sn_nonempty",
+        ),
+        {"schema": "miaoshou"},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        server_default=text("generate_always_as_identity()"),
+    )
+    credential_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("integration.credentials.id", ondelete="SET NULL"),
+    )
+    raw_record_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("miaoshou.purchase_order_raw_records.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    purchase_order_sn: Mapped[str] = mapped_column(Text, nullable=False)
+    platform_order_sn: Mapped[str] = mapped_column(Text, nullable=False)
+    order_pk: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("commerce.sales_orders.id", ondelete="SET NULL"),
+    )
+    shop_pk: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("commerce.shops.id", ondelete="SET NULL"),
+    )
+    purchase_platform: Mapped[str | None] = mapped_column(Text)
+    purchase_order_status: Mapped[str | None] = mapped_column(Text)
+    relate_status: Mapped[str | None] = mapped_column(Text)
+    shop_name: Mapped[str | None] = mapped_column(Text)
+    source_purchase_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    source_endpoint: Mapped[str | None] = mapped_column(Text)
+    payload_hash: Mapped[str | None] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("true")
+    )
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    synced_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("now()"),
+        onupdate=text("now()"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
 __all__ = [
     "MiaoshouPackage",
     "MiaoshouPackageGiftItem",
@@ -457,4 +538,5 @@ __all__ = [
     "MiaoshouPurchasePrice",
     "MiaoshouSyncCursor",
     "MiaoshouSyncIssue",
+    "MiaoshouTiktokPurchaseOrderLink",
 ]

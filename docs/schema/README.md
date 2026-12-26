@@ -86,9 +86,22 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 `buy_assistant_suppliers / buy_assistant_supplier_logs` 保存采购助手供应商台账与变更记录，
 `ad_coverage_daily` 保存广告覆盖率的日级物化结果。
 
-### miaoshou —— 妙手采购采集（8 表）
-`packages / package_items / package_gift_items`（包裹）、`purchase_prices`（采购价）、
-`purchase_order_raw_records / package_raw_records`（原始报文）、`sync_cursors / sync_issues`。
+### miaoshou —— 妙手采购采集（9 表）
+`packages / package_items / package_gift_items`（包裹）、`purchase_prices`（采购价，历史保留，不参与定价）、
+`purchase_order_raw_records / package_raw_records`（原始报文，其中 `purchase_order_raw_records` 同时作为采购单关联任务的脱敏 raw 留证）、
+`tiktok_purchase_order_links`（1688 采购单 ↔ TikTok 订单关联）、`sync_cursors / sync_issues`。
+
+`tiktok_purchase_order_links` 保存多对多外部关联：`purchase_order_sn` 与 `platform_order_sn` 非空且全局唯一
+（跨妙手许可与 `miaoshou_web` 凭据共用一行），`platform_order_sn` 有反向查询索引，`active` 亦有索引；
+`active` / `removed_at` 用于软失效，保留历史行，另有 `first_seen_at` / `last_seen_at` / `synced_at`
+与采购上下文快照列（`purchase_platform`、`purchase_order_status`、`relate_status`、`shop_name`、
+`source_purchase_at`、`source_endpoint`、`payload_hash`）。`credential_id`（可空）、`raw_record_id`（非空）、
+`order_pk`（可空）、`shop_pk`（可空）分别外键引用 `integration.credentials`、
+`miaoshou.purchase_order_raw_records`、`commerce.sales_orders` 和 `commerce.shops`；
+`shop_pk` / `order_pk` 仅在店铺与订单唯一解析时写入，歧义或订单未同步时留空并在
+`miaoshou.sync_issues` 记录 `resource='purchase_order_links'` 的 issue。游标使用
+`sync_cursors` 的 `purchase_order_links`（增量日）与 `purchase_order_links_full`（每日全量标记）。
+契约与任务行为见 [妙手平台](../reference/miaoshou-platform.md)。
 
 ### procurement —— 采购与成本（4 表）
 `manual_product_costs`（页面维护及文件导入的采购价历史，`valid_to IS NULL` 为当前有效，是唯一采购价来源；缺价时回退 40 CNY）、

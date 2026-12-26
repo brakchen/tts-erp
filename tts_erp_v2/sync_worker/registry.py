@@ -107,6 +107,14 @@ JOBS: dict[str, JobSpec] = {
         is_tiktok=False,
         entrypoint="sync_packages",
     ),
+    "miaoshou.purchase_order_links": JobSpec(
+        job_name="miaoshou.purchase_order_links",
+        module_path="tts_erp_v2.jobs.miaoshou.purchase_order_links",
+        interval_seconds=3600,
+        is_tiktok=False,
+        entrypoint="sync_purchase_order_links",
+        queued=False,
+    ),
     # Mirrors source images to MinIO; source-URL hashes provide deduplication.
     "spu.image_mirror": JobSpec(
         job_name="spu.image_mirror",

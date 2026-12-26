@@ -76,6 +76,7 @@ from tts_erp_v2.db.models.miaoshou import (
     MiaoshouPurchasePrice,
     MiaoshouSyncCursor,
     MiaoshouSyncIssue,
+    MiaoshouTiktokPurchaseOrderLink,
 )
 from tts_erp_v2.db.models.monitor_health import MonitorHealth
 from tts_erp_v2.db.models.plugin import (
@@ -155,6 +156,7 @@ __all__ = [
     "MiaoshouPurchasePrice",
     "MiaoshouSyncCursor",
     "MiaoshouSyncIssue",
+    "MiaoshouTiktokPurchaseOrderLink",
     "MonitorHealth",
     "Payout",
     "PluginLog",

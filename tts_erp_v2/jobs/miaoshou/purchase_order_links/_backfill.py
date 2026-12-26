@@ -1,0 +1,380 @@
+"""Backfill ``miaoshou.tiktok_purchase_order_links`` from historical raw records.
+
+Candidates are read in ``captured_at``/``id`` order and skipped once any link
+references them, so repeated runs with ``max_rows`` resume after the previous
+batch. Hot payloads go straight to the shared ``persist_order`` entry point;
+cold rows are read from the raw archive (outside database transactions) and
+verified before anything is written.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Protocol
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from tts_erp_v2.db.models.miaoshou import MiaoshouPurchaseOrderRawRecord
+from tts_erp_v2.storage.raw_archive import (
+    ARCHIVE_TABLES,
+    MinioRawArchiveStore,
+    canonical_json,
+    gunzip_bytes,
+    normalize_etag,
+    normalize_metadata,
+    payload_column_hash,
+    sha256_hex,
+)
+
+from ._persist import persist_order, record_issue
+
+_ARCHIVE_TABLE = ARCHIVE_TABLES["purchase_order_raw_records"]
+
+_CANDIDATE_SELECT = """
+SELECT r.id, r.credential_id, r.external_purchase_order_id, r.payload,
+       r.payload_hash, r.captured_at,
+       r.cold_object_key, r.cold_etag, r.cold_bytes
+FROM miaoshou.purchase_order_raw_records AS r
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM miaoshou.tiktok_purchase_order_links AS l
+    WHERE l.raw_record_id = r.id
+)
+"""
+
+_CANDIDATE_ORDER = """
+ORDER BY r.captured_at, r.id
+LIMIT :limit
+"""
+
+_CANDIDATE_FIRST_SQL = text(_CANDIDATE_SELECT + _CANDIDATE_ORDER)
+_CANDIDATE_AFTER_SQL = text(
+    _CANDIDATE_SELECT
+    + "AND (r.captured_at, r.id) > (:after_captured_at, :after_id)\n"
+    + _CANDIDATE_ORDER
+)
+
+
+class _ArchiveReader(Protocol):
+    def get_bytes(self, object_key: str) -> bytes: ...
+
+    def stat(self, object_key: str) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class _RawSnapshot:
+    id: int
+    credential_id: int | None
+    external_purchase_order_id: str | None
+    payload: Any
+    payload_hash: str
+    captured_at: datetime
+    cold_object_key: str | None
+    cold_etag: str | None
+    cold_bytes: int | None
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    snapshot: _RawSnapshot
+    payload: dict[str, Any] | None
+    issue_type: str | None
+    issue_detail: str | None
+
+
+class _PayloadRejected(Exception):
+    def __init__(self, issue_type: str, detail: str) -> None:
+        super().__init__(detail)
+        self.issue_type = issue_type
+        self.detail = detail
+
+
+def _to_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _snapshot(row: Mapping[str, Any]) -> _RawSnapshot:
+    cold_bytes = row.get("cold_bytes")
+    return _RawSnapshot(
+        id=int(row["id"]),
+        credential_id=(
+            int(row["credential_id"]) if row.get("credential_id") is not None else None
+        ),
+        external_purchase_order_id=row.get("external_purchase_order_id"),
+        payload=row.get("payload"),
+        payload_hash=str(row.get("payload_hash") or ""),
+        captured_at=_to_utc(row["captured_at"]),
+        cold_object_key=row.get("cold_object_key"),
+        cold_etag=row.get("cold_etag"),
+        cold_bytes=int(cold_bytes) if cold_bytes is not None else None,
+    )
+
+
+def _verify_payload_hash(snapshot: _RawSnapshot, payload: dict[str, Any]) -> None:
+    if snapshot.payload_hash != payload_column_hash(payload):
+        raise _PayloadRejected(
+            "backfill_payload_hash_mismatch",
+            "raw payload_hash does not match payload",
+        )
+
+
+def _hot_payload(snapshot: _RawSnapshot) -> dict[str, Any]:
+    if snapshot.payload is None:
+        raise _PayloadRejected(
+            "backfill_payload_missing",
+            "raw record has neither hot nor cold payload",
+        )
+    if not isinstance(snapshot.payload, dict):
+        raise _PayloadRejected(
+            "backfill_payload_invalid",
+            "hot payload is not a JSON object",
+        )
+    _verify_payload_hash(snapshot, snapshot.payload)
+    return snapshot.payload
+
+
+def _cold_payload(
+    snapshot: _RawSnapshot, store: _ArchiveReader
+) -> dict[str, Any]:
+    object_key = snapshot.cold_object_key
+    if not object_key:
+        raise _PayloadRejected(
+            "backfill_payload_missing",
+            "raw record has neither hot nor cold payload",
+        )
+    try:
+        info = store.stat(object_key)
+    except Exception as exc:  # 单行归档读取失败记录 issue 后继续
+        raise _PayloadRejected(
+            "backfill_archive_unreadable",
+            f"archive stat failed: {type(exc).__name__}",
+        ) from exc
+
+    if snapshot.cold_bytes is not None:
+        size = info.get("size")
+        if isinstance(size, bool) or not isinstance(size, int):
+            raise _PayloadRejected(
+                "backfill_archive_size_mismatch",
+                "archive stat did not report an integer size",
+            )
+        if size != snapshot.cold_bytes:
+            raise _PayloadRejected(
+                "backfill_archive_size_mismatch",
+                "archive object size does not match cold_bytes",
+            )
+    if snapshot.cold_etag:
+        etag = normalize_etag(info.get("etag"))
+        if not etag or etag != normalize_etag(snapshot.cold_etag):
+            raise _PayloadRejected(
+                "backfill_archive_etag_mismatch",
+                "archive object etag does not match cold_etag",
+            )
+    raw_metadata = info.get("metadata")
+    metadata = normalize_metadata(
+        raw_metadata if isinstance(raw_metadata, Mapping) else None
+    )
+
+    try:
+        blob = store.get_bytes(object_key)
+        document = json.loads(gunzip_bytes(blob).decode("utf-8"))
+    except Exception as exc:  # 单行归档读取失败记录 issue 后继续
+        raise _PayloadRejected(
+            "backfill_archive_unreadable",
+            f"archive read failed: {type(exc).__name__}",
+        ) from exc
+
+    if not isinstance(document, dict):
+        raise _PayloadRejected(
+            "backfill_archive_invalid",
+            "archive document is not a JSON object",
+        )
+    if document.get("v") != 1:
+        raise _PayloadRejected(
+            "backfill_archive_invalid",
+            "archive document version mismatch",
+        )
+    if document.get("schema") != _ARCHIVE_TABLE.schema:
+        raise _PayloadRejected(
+            "backfill_archive_invalid",
+            "archive document schema mismatch",
+        )
+    if document.get("table") != _ARCHIVE_TABLE.table:
+        raise _PayloadRejected(
+            "backfill_archive_invalid",
+            "archive document table mismatch",
+        )
+    if document.get("id") != snapshot.id:
+        raise _PayloadRejected(
+            "backfill_archive_invalid",
+            "archive document id mismatch",
+        )
+    fields = document.get("fields")
+    if not isinstance(fields, dict):
+        raise _PayloadRejected(
+            "backfill_archive_invalid",
+            "archive document fields is not a JSON object",
+        )
+    declared_hash = document.get("fields_sha256")
+    recomputed_hash = sha256_hex(canonical_json(fields))
+    if not isinstance(declared_hash, str) or declared_hash != recomputed_hash:
+        raise _PayloadRejected(
+            "backfill_archive_fields_digest_mismatch",
+            "archive fields_sha256 does not match fields",
+        )
+    if metadata.get("fields-sha256") != declared_hash:
+        raise _PayloadRejected(
+            "backfill_archive_metadata_digest_mismatch",
+            "archive metadata digest does not match fields_sha256",
+        )
+    payload = fields.get("payload")
+    if not isinstance(payload, dict):
+        raise _PayloadRejected(
+            "backfill_archive_payload_invalid",
+            "archived payload is not a JSON object",
+        )
+    _verify_payload_hash(snapshot, payload)
+    return payload
+
+
+def _resolve_outcome(
+    snapshot: _RawSnapshot,
+    archive_store: _ArchiveReader | None,
+) -> tuple[_Outcome, _ArchiveReader | None]:
+    if snapshot.payload is not None:
+        try:
+            payload = _hot_payload(snapshot)
+        except _PayloadRejected as rejected:
+            return (
+                _Outcome(snapshot, None, rejected.issue_type, rejected.detail),
+                archive_store,
+            )
+        return _Outcome(snapshot, payload, None, None), archive_store
+
+    store = archive_store
+    if store is None:
+        store = MinioRawArchiveStore.from_env()
+    try:
+        payload = _cold_payload(snapshot, store)
+    except _PayloadRejected as rejected:
+        return (
+            _Outcome(snapshot, None, rejected.issue_type, rejected.detail),
+            store,
+        )
+    return _Outcome(snapshot, payload, None, None), store
+
+
+def _persist_outcome(session: Session, outcome: _Outcome) -> bool:
+    snapshot = outcome.snapshot
+    if outcome.payload is None:
+        record_issue(
+            session,
+            credential_id=snapshot.credential_id,
+            issue_type=outcome.issue_type or "backfill_payload_invalid",
+            external_id=snapshot.external_purchase_order_id,
+            details={
+                "raw_record_id": snapshot.id,
+                "reason": outcome.issue_detail,
+            },
+        )
+        return False
+    try:
+        with session.begin_nested():
+            raw_record = session.get(MiaoshouPurchaseOrderRawRecord, snapshot.id)
+            if raw_record is None:
+                raise LookupError("raw record no longer exists")
+            persist_order(
+                session,
+                order=outcome.payload,
+                credential_id=snapshot.credential_id,
+                raw_record=raw_record,
+                captured_at=snapshot.captured_at,
+            )
+    except Exception as exc:  # noqa: BLE001 — 单行失败记录 issue 后继续
+        record_issue(
+            session,
+            credential_id=snapshot.credential_id,
+            issue_type="backfill_persist_failed",
+            external_id=snapshot.external_purchase_order_id,
+            details={
+                "raw_record_id": snapshot.id,
+                "error": type(exc).__name__,
+            },
+        )
+        return False
+    return True
+
+
+def backfill_purchase_order_links(
+    session: Session,
+    *,
+    archive_store: _ArchiveReader | None = None,
+    batch_size: int = 100,
+    max_rows: int | None = None,
+) -> dict[str, int]:
+    """Populate links from existing purchase-order raw rows without soft deletes."""
+    if batch_size <= 0:
+        raise ValueError("batch_size must be positive")
+    if max_rows is not None and max_rows <= 0:
+        raise ValueError("max_rows must be positive")
+
+    store = archive_store
+    remaining = max_rows
+    after: tuple[datetime, int] | None = None
+    scanned = 0
+    processed = 0
+    failed = 0
+
+    while remaining is None or remaining > 0:
+        limit = batch_size if remaining is None else min(batch_size, remaining)
+        with session.begin():
+            if after is None:
+                rows = (
+                    session.execute(_CANDIDATE_FIRST_SQL, {"limit": limit})
+                    .mappings()
+                    .all()
+                )
+            else:
+                rows = (
+                    session.execute(
+                        _CANDIDATE_AFTER_SQL,
+                        {
+                            "limit": limit,
+                            "after_captured_at": after[0],
+                            "after_id": after[1],
+                        },
+                    )
+                    .mappings()
+                    .all()
+                )
+        if not rows:
+            break
+
+        snapshots = [_snapshot(row) for row in rows]
+        after = (snapshots[-1].captured_at, snapshots[-1].id)
+        scanned += len(snapshots)
+        if remaining is not None:
+            remaining -= len(snapshots)
+
+        outcomes: list[_Outcome] = []
+        for snapshot in snapshots:
+            outcome, store = _resolve_outcome(snapshot, store)
+            outcomes.append(outcome)
+
+        with session.begin():
+            for outcome in outcomes:
+                if _persist_outcome(session, outcome):
+                    processed += 1
+                else:
+                    failed += 1
+
+    return {
+        "rows_scanned": scanned,
+        "rows_processed": processed,
+        "rows_failed": failed,
+    }

@@ -381,6 +381,21 @@ def test_invalid_or_unrelated_records_are_ignored(
     _run_sync(db_session, fake_client)
 
     assert _link_rows(db_session) == []
+    if case in {"missing_purchase_order_sn", "missing_platform_order_sn"}:
+        issue_types = set(
+            db_session.execute(
+                text(
+                    "SELECT issue_type FROM miaoshou.sync_issues "
+                    "WHERE resource = 'purchase_order_links' "
+                    "AND resolved_at IS NULL"
+                )
+            ).scalars()
+        )
+        assert issue_types == {
+            "ORDER_LINK_PURCHASE_ID_MISSING"
+            if case == "missing_purchase_order_sn"
+            else "ORDER_LINK_PLATFORM_ID_MISSING"
+        }
 
 
 def test_replaying_same_response_is_idempotent(

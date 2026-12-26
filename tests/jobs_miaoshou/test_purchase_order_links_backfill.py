@@ -32,7 +32,7 @@ pytestmark = [pytest.mark.domain_miaoshou, pytest.mark.layer_integration]
 MODULE_PATH = "tts_erp_v2.jobs.miaoshou.purchase_order_links"
 LINK_TABLE_SQL = (
     "SELECT id, credential_id, raw_record_id, purchase_order_sn, platform_order_sn, "
-    "active, removed_at "
+    "source_endpoint, first_seen_at, last_seen_at, active, removed_at "
     "FROM miaoshou.tiktok_purchase_order_links "
     "ORDER BY purchase_order_sn, platform_order_sn"
 )
@@ -299,6 +299,9 @@ def test_backfill_links_from_hot_payload(
     for row in rows:
         assert row["credential_id"] == miaoshou_credentials_row.id
         assert row["raw_record_id"] == raw_id
+        assert row["source_endpoint"] == "TEST_miaoshou.purchase_record.search_list"
+        assert row["first_seen_at"] == CAPTURE_TIME
+        assert row["last_seen_at"] == CAPTURE_TIME
         assert row["active"] is True
         assert row["removed_at"] is None
 
