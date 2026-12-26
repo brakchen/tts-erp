@@ -34,8 +34,7 @@ def test_table_exists_in_miaoshou_schema(db_engine: Engine) -> None:
 def test_required_columns_exist(db_engine: Engine) -> None:
     inspector = _require_table(db_engine)
     columns = {
-        column["name"]: column
-        for column in inspector.get_columns(TABLE, schema=SCHEMA)
+        column["name"]: column for column in inspector.get_columns(TABLE, schema=SCHEMA)
     }
     required = {
         "id",
@@ -100,11 +99,19 @@ def test_platform_order_sn_has_reverse_lookup_index(db_engine: Engine) -> None:
     ), "expected an index starting with platform_order_sn for reverse lookups"
 
 
+def test_raw_record_id_has_lookup_index(db_engine: Engine) -> None:
+    inspector = _require_table(db_engine)
+    indexes = inspector.get_indexes(TABLE, schema=SCHEMA)
+    assert any(
+        index["column_names"] and index["column_names"][0] == "raw_record_id"
+        for index in indexes
+    ), "expected an index starting with raw_record_id for backfill and FK lookups"
+
+
 def test_active_soft_deactivate_columns(db_engine: Engine) -> None:
     inspector = _require_table(db_engine)
     columns = {
-        column["name"]: column
-        for column in inspector.get_columns(TABLE, schema=SCHEMA)
+        column["name"]: column for column in inspector.get_columns(TABLE, schema=SCHEMA)
     }
     active = columns["active"]
     assert isinstance(active["type"], Boolean)

@@ -22,6 +22,7 @@ from tts_erp_v2.db.models.miaoshou import (
     MiaoshouPackage,
     MiaoshouPackageItem,
     MiaoshouPackageRawRecord,
+    MiaoshouPurchaseOrderRawRecord,
 )
 from tts_erp_v2.db.models.procurement import ProcurementAccount
 
@@ -459,4 +460,110 @@ def test_missing_sales_order_keeps_external_links_and_records_issue(
     assert row["removed_at"] is None
     assert row["shop_pk"] is None
     assert row["order_pk"] is None
+    _assert_unresolved_resource_issue(db_session, credential_id=credential_id)
+
+
+def test_package_shop_name_resolves_without_legacy_procurement_account(
+    db_session: Session, fake_client: Any, miaoshou_credentials_row: Any
+) -> None:
+    credential_id = int(miaoshou_credentials_row.id)
+    _seed_package(
+        db_session,
+        credential_id=credential_id,
+        platform_order_sn="TEST_MAP_TK_DIRECT",
+        shop_id="TEST_MAP_MS_SHOP_DIRECT",
+        shop_name="TEST MAP STORE DIRECT",
+        platform_product_id="TEST_MAP_SPU_DIRECT",
+        suffix="DIRECT",
+    )
+    shop = ChannelAccount(
+        platform="tiktok",
+        shop_id="TEST_MAP_CH_SHOP_DIRECT",
+        account_name="TEST MAP STORE DIRECT",
+    )
+    db_session.add(shop)
+    db_session.flush()
+    order = SalesOrder(
+        shop_pk=shop.id,
+        order_id="TEST_MAP_TK_DIRECT",
+        currency="VND",
+    )
+    db_session.add(order)
+    db_session.flush()
+    _install_paged_orders(
+        fake_client,
+        [
+            _purchase_order(
+                "TEST_MAP_PO_DIRECT",
+                "TEST_MAP_TK_DIRECT",
+                platform_item_id="TEST_MAP_SPU_DIRECT",
+                shop_name="TEST MAP STORE DIRECT",
+            )
+        ],
+    )
+
+    _run_sync(db_session, fake_client)
+
+    row = _link_rows(db_session)[0]
+    assert row["shop_pk"] == shop.id
+    assert row["order_pk"] == order.id
+
+
+def test_temporary_mapping_failure_preserves_confirmed_internal_links(
+    db_session: Session, fake_client: Any, miaoshou_credentials_row: Any
+) -> None:
+    credential_id = int(miaoshou_credentials_row.id)
+    shop = ChannelAccount(
+        platform="tiktok",
+        shop_id="TEST_MAP_CH_SHOP_EXISTING",
+        account_name="TEST MAP STORE EXISTING",
+    )
+    db_session.add(shop)
+    db_session.flush()
+    order = SalesOrder(
+        shop_pk=shop.id,
+        order_id="TEST_MAP_TK_EXISTING",
+        currency="VND",
+    )
+    db_session.add(order)
+    raw = MiaoshouPurchaseOrderRawRecord(
+        credential_id=credential_id,
+        external_purchase_order_id="TEST_MAP_PO_EXISTING",
+        endpoint="TEST_existing",
+        payload={"TEST": "existing"},
+        payload_hash="TEST_MAP_EXISTING_HASH",
+    )
+    db_session.add_all([order, raw])
+    db_session.flush()
+    db_session.execute(
+        text(
+            "INSERT INTO miaoshou.tiktok_purchase_order_links "
+            "(credential_id, raw_record_id, purchase_order_sn, platform_order_sn, "
+            "shop_pk, order_pk) VALUES (:credential_id, :raw_record_id, "
+            "'TEST_MAP_PO_EXISTING', 'TEST_MAP_TK_EXISTING', :shop_pk, :order_pk)"
+        ),
+        {
+            "credential_id": credential_id,
+            "raw_record_id": raw.id,
+            "shop_pk": shop.id,
+            "order_pk": order.id,
+        },
+    )
+    _install_paged_orders(
+        fake_client,
+        [
+            _purchase_order(
+                "TEST_MAP_PO_EXISTING",
+                "TEST_MAP_TK_EXISTING",
+                platform_item_id="TEST_MAP_SPU_NOT_YET_SYNCED",
+                shop_name="TEST MAP STORE EXISTING",
+            )
+        ],
+    )
+
+    _run_sync(db_session, fake_client)
+
+    row = _link_rows(db_session)[0]
+    assert row["shop_pk"] == shop.id
+    assert row["order_pk"] == order.id
     _assert_unresolved_resource_issue(db_session, credential_id=credential_id)

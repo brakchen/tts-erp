@@ -121,9 +121,13 @@ def _filter_range(
     if not start and not stop:
         return rows
     range_type = body.get("gmtRangeType")
-    field = range_type if range_type in _RANGE_FIELDS else next(
-        (name for name in _RANGE_FIELDS if any(name in row for row in rows)),
-        None,
+    field = (
+        range_type
+        if range_type in _RANGE_FIELDS
+        else next(
+            (name for name in _RANGE_FIELDS if any(name in row for row in rows)),
+            None,
+        )
     )
     if field is None:
         return rows
@@ -371,9 +375,7 @@ def test_invalid_or_unrelated_records_are_ignored(
     elif case == "missing_package_platform":
         order = _purchase_order(packages=[_package("TEST_TK_1", platform=None)])
     elif case == "non_tiktok_package":
-        order = _purchase_order(
-            packages=[_package("TEST_TK_1", platform="shopee")]
-        )
+        order = _purchase_order(packages=[_package("TEST_TK_1", platform="shopee")])
     else:
         order = _purchase_order(platform_name="taobao")
     _install_list_client(fake_client, [order])
@@ -545,3 +547,24 @@ def test_raw_payload_is_redacted_and_traceable(
     serialized = json.dumps(raw.payload, ensure_ascii=False)
     assert "TEST_SECRET_TOKEN" not in serialized
     assert "TEST_SECRET_COOKIE" not in serialized
+
+
+def test_explicit_non_normal_relation_is_inactive(
+    db_session: Session, fake_client: Any, miaoshou_credentials_row: Any
+) -> None:
+    _install_list_client(
+        fake_client,
+        [
+            _purchase_order(
+                purchase_order_sn="TEST_PO_INACTIVE",
+                packages=[_package("TEST_TK_INACTIVE", relate_status="cancelled")],
+            )
+        ],
+    )
+
+    _run_sync(db_session, fake_client)
+
+    rows = _link_rows(db_session)
+    assert len(rows) == 1
+    assert rows[0]["active"] is False
+    assert rows[0]["removed_at"] is not None
