@@ -288,3 +288,15 @@ def test_legacy_null_timestamp_and_null_json_allow_refresh(
     assert _send(db_session, domain, AT, payload) == 1
     row = db_session.scalars(select(model).filter_by(account_id=ACCOUNT)).one()
     assert (row.raw_payload, row.captured_at) == (payload, AT)
+
+
+def test_incomplete_duplicate_does_not_erase_same_page_order(
+    db_session: Session,
+) -> None:
+    assert (
+        _send(db_session, LIST, AT, ORDER, {"idStr": ORDER_ID, "status": "success"})
+        == 1
+    )
+    row = db_session.scalars(select(AlibabaOrder).filter_by(account_id=ACCOUNT)).one()
+    assert row.raw_payload == ORDER
+    assert row.order_entries == ORDER["orderEntries"]
