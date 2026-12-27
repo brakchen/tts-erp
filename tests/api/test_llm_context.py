@@ -6,9 +6,9 @@ business rules. It must be:
 
 - Authenticated (no anonymous access).
 - Readonly (any role can see it; no leakage via role escalation).
-- Stable across deployments (same output for the same schema).
+- Scoped to the current caller even when the catalog is cached.
 - Secrets-free (no Fernet key, no app_secret, no api_key plaintext).
-- Helpful: must mention the 9 schemas, the cost priority chain, the
+- Helpful: must mention the business domains, the cost priority chain, the
   known pitfalls, and the v2 API surface.
 """
 
@@ -26,7 +26,7 @@ REQUIRED_PHRASES = [
     # Identity
     "tts-erp",
     "v2",  # matches both "tts-erp v2" and "tts-erp (v2)"
-    # Schemas — all 9
+    # Business domains
     "integration",
     "commerce",
     "procurement",
@@ -53,7 +53,7 @@ REQUIRED_PHRASES = [
     "readonly",
     "readwrite",
     "admin",
-    "api_key" if False else "Authorization",  # noqa: just for readability
+    "Authorization",
     # Endpoints — at least the v2 canonical ones
     "/v2/commerce/sales-orders",
     "/v2/commerce/channel-products",
@@ -178,15 +178,11 @@ def test_llm_context_json_format_returns_structured_envelope(api_client, readonl
     assert "tables_live" in section_ids
 
 
-def test_llm_context_includes_live_table_introspection(api_client, readonly_key):
-    """The dynamic §9 section must show real table names from PG.
-
-    This proves the endpoint actually queries information_schema
-    rather than hard-coding a stale list.
-    """
+def test_llm_context_includes_live_table_introspection(api_client, admin_key):
+    """The dynamic §9 section must show real, non-sensitive tables to admins."""
     r = api_client.get(
         "/v2/llm-context?format=json",
-        headers={"Authorization": f"Bearer {readonly_key}"},
+        headers={"Authorization": f"Bearer {admin_key}"},
     )
     payload = r.json()
     tables_section = next(s for s in payload["sections"] if s["id"] == "tables_live")
@@ -200,17 +196,78 @@ def test_llm_context_includes_live_table_introspection(api_client, readonly_key)
         "finance.settlement_components",
     ]:
         assert required in body, f"missing live table: {required}"
+    assert "security.users" not in body
+    assert "integration.credentials" not in body
+    assert "security.api_keys" not in body
 
 
-def test_llm_context_cache_header_present(api_client, readonly_key):
-    """No-cache header prevents stale LLM contexts after a schema change."""
+def test_cached_catalog_is_filtered_for_each_caller(
+    api_client, admin_key, readonly_key, monkeypatch
+):
+    from tts_erp_v2.access import Role, UserCredential, _access
+    from tts_erp_v2.api.v2 import llm_context
+
+    loads = 0
+
+    def load(_session):
+        nonlocal loads
+        loads += 1
+        return (
+            ("commerce", "shops", 123456),
+            ("integration", "TEST_secret", 24),
+            ("plugin", "ad_daily", 654321),
+            ("security", "roles", 18),
+            ("security", "users", 99),
+        )
+
+    monkeypatch.setattr(llm_context, "_LLM_SCHEMA_CACHE", None)
+    monkeypatch.setattr(llm_context, "_introspect_schemas", load)
+    viewer = UserCredential(
+        user_id=1,
+        username="TEST_viewer",
+        display_name="TEST_viewer",
+        role=Role.READONLY,
+        pages=frozenset({"page:dashboard"}),
+    )
+    monkeypatch.setattr(
+        _access, "authenticate_session_cookie", {"TEST_viewer": viewer}.get
+    )
+
+    def read(headers: dict[str, str]) -> str:
+        reply = api_client.get("/v2/llm-context?format=json", headers=headers)
+        assert reply.status_code == 200
+        payload = reply.json()
+        body = next(s["body"] for s in payload["sections"] if s["id"] == "tables_live")
+        assert body in payload["markdown"]
+        assert "security.users" not in reply.text
+        assert "TEST_secret" not in reply.text
+        return body
+
+    elevated = {"Authorization": f"Bearer {admin_key}"}
+    admin = read(elevated)
+    assert "security.roles" in admin and "123,456" in admin
+    limited = read({"Cookie": "tts_erp_session=TEST_viewer"})
+    assert "commerce.shops" in limited and "plugin.ad_daily" in limited
+    assert "security" not in limited and "integration" not in limited
+    assert "~rows" not in limited and "123,456" not in limited
+    plain = read({"X-API-Key": readonly_key})
+    assert "No tables are visible" in plain
+    assert "commerce.shops" not in plain and "security.roles" not in plain
+    assert read(elevated) == admin
+    assert loads == 1
+
+
+@pytest.mark.parametrize("output", ["md", "json"])
+def test_llm_context_cache_header_present(api_client, readonly_key, output):
+    """Personalized results must never be shared through HTTP caches."""
     r = api_client.get(
-        "/v2/llm-context",
+        f"/v2/llm-context?format={output}",
         headers={"Authorization": f"Bearer {readonly_key}"},
     )
-    assert "no-cache" in r.headers.get("cache-control", "").lower()
-    # Schema-version header helps LLM clients detect drift.
-    assert r.headers.get("x-llm-context-schema-version") == "v2-1"
+    directives = {p.strip() for p in r.headers["cache-control"].lower().split(",")}
+    assert {"private", "no-store", "no-cache"} <= directives
+    if output == "md":
+        assert r.headers.get("x-llm-context-schema-version") == "v2-1"
 
 
 def test_llm_context_invalid_format_rejected(api_client, readonly_key):
@@ -244,17 +301,30 @@ def test_llm_context_section_count_at_least_eight(api_client, readonly_key):
     assert len(payload["sections"]) >= 8
 
 
-def test_llm_context_schema_cache_does_not_keep_failure_stub(monkeypatch):
+def test_llm_context_schema_cache_does_not_keep_failure_stub(
+    api_client, admin_key, monkeypatch
+):
     from tts_erp_v2.api.v2 import llm_context
 
-    bodies = iter(["_⚠️  Could not introspect PG catalog", "live schema"])
-    monkeypatch.setattr(llm_context, "_LLM_SCHEMA_CACHE", None)
-    monkeypatch.setattr(
-        llm_context, "_introspect_schemas", lambda _session: next(bodies)
-    )
+    attempts = 0
 
-    assert llm_context._cached_introspect_schemas(object()).startswith("_⚠️")
-    assert llm_context._cached_introspect_schemas(object()) == "live schema"
+    def load(_session):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("TEST_private_database_detail")
+        return (("commerce", "shops", 100),)
+
+    monkeypatch.setattr(llm_context, "_LLM_SCHEMA_CACHE", None)
+    monkeypatch.setattr(llm_context, "_introspect_schemas", load)
+    headers = {"Authorization": f"Bearer {admin_key}"}
+    first = api_client.get("/v2/llm-context", headers=headers)
+    assert first.status_code == 200
+    assert "temporarily unavailable" in first.text
+    assert "TEST_private_database_detail" not in first.text
+    assert "RuntimeError" not in first.text
+    second = api_client.get("/v2/llm-context", headers=headers)
+    assert "commerce.shops" in second.text
 
 
 def test_llm_context_dynamic_schema_cache_expires_after_ttl(
@@ -271,10 +341,7 @@ def test_llm_context_dynamic_schema_cache_expires_after_ttl(
 
     def capture_query(_conn, _cursor, statement, _params, _context, _executemany):
         nonlocal introspection_queries
-        if (
-            "information_schema.tables" in statement
-            or "pg_stat_user_tables" in statement
-        ):
+        if "pg_stat_user_tables" in statement:
             introspection_queries += 1
 
     event.listen(db_engine, "before_cursor_execute", capture_query)
@@ -283,10 +350,11 @@ def test_llm_context_dynamic_schema_cache_expires_after_ttl(
         for _ in range(2):
             r = api_client.get("/v2/llm-context", headers=headers)
             assert r.status_code == 200, r.text
+        assert introspection_queries == 1
         now[0] += 61
         r = api_client.get("/v2/llm-context", headers=headers)
         assert r.status_code == 200, r.text
     finally:
         event.remove(db_engine, "before_cursor_execute", capture_query)
 
-    assert introspection_queries == 4
+    assert introspection_queries == 2

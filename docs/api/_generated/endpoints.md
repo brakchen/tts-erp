@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 249 |
-| 操作（method × path） | 274 |
+| 路径 | 250 |
+| 操作（method × path） | 275 |
 | 模型（components.schemas） | 161 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 115 / readwrite 140 / admin 12
+角色分布：公开 7 / readonly 116 / readwrite 140 / admin 12
 
 ## 端点
 
@@ -2697,16 +2697,53 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 - 角色：`readonly`
 - 标签：db
 
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| schema | query | 否 | string nullable | maxLength=63 |
+| q | query | 否 | string nullable | maxLength=127 |
+| limit | query | 否 | integer nullable | min=1, max=100 |
+| offset | query | 否 | integer nullable | min=0 |
+
 响应：
 
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 说明：
 
 ```text
-列出可查询的用户 schema BASE TABLE 与可见列元数据。
+按 schema 精确匹配、q 搜索表名或全名。裸 GET 保留旧版含列的完整响应。
+```
+
+### `GET /v2/db/tables/{schema}/{table}` — Describe Database Table
+
+- 角色：`readonly`
+- 标签：db
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| schema | path | 是 | string | — |
+| table | path | 是 | string | — |
+| limit | query | 否 | integer | default=100, min=1, max=100 |
+| offset | query | 否 | integer | default=0, min=0 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+分页查看单表可读字段、类型、可空性和主键标记。
 ```
 
 ### `GET /v2/device-agents` — Hosts
@@ -3624,16 +3661,7 @@ refetched yet — clients should treat stale data as approximate.
 说明：
 
 ```text
-Return the LLM-facing system + data dictionary.
-
-The content is built from:
-- 12 hand-curated static sections (overview, roles, schemas, cost
-  rules, query patterns, pitfalls, business rules, secrets).
-- 1 dynamic section (live ``information_schema`` introspection
-  of table names + estimated row counts + table comments).
-
-The output is **stable across deployments**: re-fetching gives you
-the same content unless the schema changes.
+Return the business guide and a table directory for the current caller.
 ```
 
 ### `GET /v2/media/assets` — List Assets

@@ -318,12 +318,33 @@ def build_tools(client: ErpReader) -> list[Callable[..., Any]]:
         """查询单个店铺的同步新鲜度（GET /v2/sync/freshness?shop_pk=...）。"""
         return await _get(client, "/v2/sync/freshness", {"shop_pk": shop_pk})
 
-    async def list_database_tables() -> str:
-        """列出可查询的数据库表及其列元数据（GET /v2/db/tables）。
+    async def list_database_tables(
+        schema: str | None = None,
+        q: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> str:
+        """搜索当前账号可查的表，返回 schema、表名和可见字段数。
 
-        返回后端白名单内的表名、schema 与列信息，供 query_database_table 使用。
+        schema 精确匹配，q 按表名或 schema.table 包含匹配，均忽略大小写。
+        每页最多 100 张表，将 next_offset 作为下一页 offset，null 表示末页。
+        用 describe_database_table 查看列，再用 query_database_table 读取数据。
         """
-        return await _get(client, "/v2/db/tables")
+        return await _get(
+            client,
+            "/v2/db/tables",
+            {"schema": schema, "q": q, "limit": limit, "offset": offset},
+        )
+
+    async def describe_database_table(
+        schema: str, table: str, limit: int = 100, offset: int = 0
+    ) -> str:
+        """查看允许查询的列名、类型、可空性和主键标记。每页最多 100 列，按 next_offset 翻页。"""
+        return await _get(
+            client,
+            f"/v2/db/tables/{quote(schema, safe='')}/{quote(table, safe='')}",
+            {"limit": limit, "offset": offset},
+        )
 
     async def query_database_table(
         schema: str,
@@ -387,5 +408,6 @@ def build_tools(client: ErpReader) -> list[Callable[..., Any]]:
         sync_freshness_overview,
         sync_freshness,
         list_database_tables,
+        describe_database_table,
         query_database_table,
     ]

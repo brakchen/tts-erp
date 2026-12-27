@@ -171,6 +171,7 @@ def authenticate_session_token(
         role=ApiRole(context.api_tier),
         pages=context.pages,
         session_id=row.id,
+        is_builtin_admin="admin" in context.roles,
     )
 
 
