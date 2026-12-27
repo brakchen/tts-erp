@@ -284,6 +284,10 @@ def test_viewer_table_access_and_role_removal_in_same_session(
     assert "shop_id" in columns
     assert columns.isdisjoint({"credential_id", "plugin_metadata"})
 
+    business_path = "/v2/commerce/channel-accounts?q=TEST_MCP"
+    business = api_client.get(business_path)
+    assert business.status_code == 200
+    assert [row["shop_id"] for row in business.json()] == ["TEST_MCP_ACTIVE"]
     rows = _query_rows(api_client, "commerce", "shops", **filters)
     assert rows["total"] == 1
     assert [row["shop_id"] for row in rows["items"]] == ["TEST_MCP_ACTIVE"]
@@ -294,6 +298,7 @@ def test_viewer_table_access_and_role_removal_in_same_session(
         service.set_user_roles(db, user_id=viewer.user_id, roles=[])
     me = api_client.get("/v2/auth/me").json()
     assert me["authenticated"] and me["pages"] == []
+    assert api_client.get(business_path).status_code == 403
     _assert_table_hidden(api_client, "commerce", "shops")
 
 
@@ -302,6 +307,11 @@ def test_admin_catalog_does_not_expose_unmapped_tables_to_viewer(
 ):
     admin = ua_user_factory("TEST_ua_mcp_admin", roles=("admin",))
     _login(api_client, admin)
+    first = _matching_get(
+        api_client, "/v2/db/tables", "list_database_tables", params={"limit": 50}
+    )
+    assert first["limit"] == len(first["items"]) == first["next_offset"] == 50
+    assert all("columns" not in item for item in first["items"])
     assert _catalog_item(api_client, "security", "roles") is not None
     rows = _query_rows(api_client, "security", "roles", code="viewer")
     assert [row["code"] for row in rows["items"]] == ["viewer"]

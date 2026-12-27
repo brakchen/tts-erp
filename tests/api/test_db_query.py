@@ -88,6 +88,7 @@ def seeded_cursor_shops(db_engine) -> Iterator[None]:
     with db_engine.begin() as conn:
         for shop_id, opened_date in (
             ("TEST_DBQ_null", None),
+            ("TEST_DBQ_null_b", None),
             ("TEST_DBQ_first_a", "2026-01-01"),
             ("TEST_DBQ_first_b", "2026-01-01"),
             ("TEST_DBQ_last", "2026-02-01"),
@@ -467,6 +468,7 @@ def test_query_can_skip_total_count(
                 "TEST_DBQ_first_b",
                 "TEST_DBQ_last",
                 "TEST_DBQ_null",
+                "TEST_DBQ_null_b",
             ],
         ),
         (
@@ -475,6 +477,7 @@ def test_query_can_skip_total_count(
                 "TEST_DBQ_last",
                 "TEST_DBQ_first_b",
                 "TEST_DBQ_first_a",
+                "TEST_DBQ_null_b",
                 "TEST_DBQ_null",
             ],
         ),
@@ -511,9 +514,9 @@ def test_query_cursor_pages_duplicate_and_null_sort_values(
         if cursor is None:
             break
 
-    assert pages == 2
+    assert pages == 3
     assert shop_ids == expected
-    assert len(set(shop_ids)) == 4
+    assert len(set(shop_ids)) == 5
 
 
 def test_query_cursor_rejects_offset_and_changed_filters(

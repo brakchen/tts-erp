@@ -332,11 +332,11 @@ def _keyset_clause(
         values = tuple_(sort_value, pk_value)
         columns = tuple_(sort_column, pk_column)
         return columns < values if order == "desc" else columns > values
+    if sort_value is None:
+        return and_(sort_column.is_(None), pk_comparison)
     sort_comparison = (
         sort_column < sort_value if order == "desc" else sort_column > sort_value
     )
-    if sort_value is None:
-        return and_(sort_column.is_(None), pk_comparison)
     return or_(
         sort_comparison,
         and_(sort_column == sort_value, pk_comparison),
