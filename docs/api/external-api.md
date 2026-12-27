@@ -34,7 +34,8 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | Auto-generated schema | `GET /openapi.json`, `/docs`, `/redoc` | Exempt from ERP key checks. HTTP Basic Auth applies when both documentation credentials are configured. |
 | LLM-oriented system + data dictionary | `GET /v2/llm-context` | readonly |
 | MCP Streamable HTTP | `POST /mcp` | readonly — [ERP 会话或 API Key，按目标 GET 重新检查权限](../guides/mcp-server.md) |
-| List queryable database tables | `GET /v2/db/tables` | readonly — 白名单表与列元数据，敏感表和敏感列已排除；见[通用只读表查询](#通用只读表查询v2db)与 [MCP 服务器](../guides/mcp-server.md) |
+| List queryable database tables | `GET /v2/db/tables` | readonly + 逐表授权，目录可搜索、分页；见[通用只读表查询](#通用只读表查询v2db)与 [MCP 服务器](../guides/mcp-server.md) |
+| Describe one database table | `GET /v2/db/tables/{schema}/{table}` | readonly + 逐表授权，分页查看可读列 |
 | Query one database table | `GET /v2/db/query/{schema}/{table}` | readonly — 单表等值过滤、排序、分页（默认 100 / 最大 500）；不支持 raw SQL 或写操作；见[通用只读表查询](#通用只读表查询v2db) |
 | Register an Android device agent or list eligible shops | `POST /v2/device-agents/register`, `GET /v2/device-agents/register/shops` | **readwrite** or admin API key only. Existing seller scope applies. Agent administration still requires an admin session and device page access. |
 | List shops (→ internal `shop_pk`) | `GET /v2/commerce/channel-accounts` | readonly |
@@ -630,11 +631,12 @@ returns `text/markdown`; `?format=json` returns
 
 ### 通用只读表查询（`/v2/db/*`）
 
-供 ERP 内置 MCP 服务（`tts_erp_v2/mcp_server`）及 readonly 客户端按白名单浏览和查询数据库表。详细说明、MCP 工具、部署与客户端配置见 [`docs/guides/mcp-server.md`](../guides/mcp-server.md)。
+目录、字段详情与直接查询按同一规则授权。内置 admin 和管理员 Key 可读非敏感业务表。普通会话按 [TABLE_RULES](../../tts_erp_v2/accounts/table_access.py) 对应的 ERP 页面权限、列清单和行条件读取。新表和未登记的表默认仅管理员可读。普通 Key 无个人页面权限，目录为空，查列和查询返回 404。权限过滤先于分页与计数。详细说明、MCP 工具、部署与客户端配置见 [`docs/guides/mcp-server.md`](../guides/mcp-server.md)。
 
 | Endpoint | Role | Notes |
 | --- | --- | --- |
-| `GET /v2/db/tables` | readonly | 列出可查询表的 schema、表名、列元数据：`{items: [{schema, table, columns: [{name, type, nullable, primary_key}]}], total}`。仅返回白名单表，已排除凭证/密钥/用户会话表并隐藏敏感列；安全元数据在进程内缓存 60 秒。 |
+| `GET /v2/db/tables` | readonly | `schema` 精确匹配，`q` 搜索表名或全名，均忽略大小写。按 schema、表名排序。`limit` 默认 50（1–100），`offset` 默认 0。返回 `{items: [{schema, table, column_count}], total, limit, offset, next_offset}`，最后一页 `next_offset=null`。MCP 始终分页。HTTP 完全不带参数时兼容旧版，返回所有可见表与可见列 `{items: [{schema, table, columns}], total}`。 |
+| `GET /v2/db/tables/{schema}/{table}` | readonly | 字段详情 `{schema, table, columns: [{name, type, nullable, primary_key}], total, limit, offset, next_offset}`。默认每页 100 列，上限 100。 |
 | `GET /v2/db/query/{schema}/{table}` | readonly | 查询单表，返回 `{schema, table, items, total, limit, offset, next_cursor}`。`limit` 默认 100（范围 1..500），`offset` 默认 0（≥0）；支持 `order_by`（可见列名）、`order`（`asc` 默认 / `desc`）、`cursor` 和 `include_total`。其余查询参数为列值等值过滤；不指定 `order_by` 时按主键列排序。 |
 
 安全边界：
@@ -646,19 +648,19 @@ returns `text/markdown`; `?format=json` returns
 - 不可查询或不存在表返回 404；未知/隐藏过滤列、未知 `order_by`、非法列值、非法分页或 `order` 返回 422。
 - `include_total=false` 跳过 `count(*)` 并返回 `total=null`，默认 `true` 保持原调用方契约。MCP 工具默认不统计总数。
 - 具有可见单列主键和可无损往返标量排序的表可通过上一页 `next_cursor` 继续 keyset 分页；`cursor` 与非零 `offset` 互斥，游标绑定过滤和排序上下文。自定义排序以主键为 tie-breaker，NULL 排在最后。复合或缺少主键、隐藏主键、JSON/数组/bytea 等排序只支持 offset，显式使用游标返回 422。
-- `/v2/llm-context` 的动态表目录使用同样的 60 秒进程内缓存，外部 `Cache-Control: no-cache` 不变。
+- 元数据缓存 60 秒，每次请求重新检查权限。`/v2/llm-context` 的动态表目录只给管理员显示估算行数，响应为 `private, no-store, no-cache`。
 - 凭证访问仍只通过 `tts_erp_v2/proxy/token_service.py`；该端点不提供解密或读取凭证的旁路。
 - 金额（Decimal）沿用后端字符串格式，时间使用 ISO-8601 字符串；调用方不要在本地重算财务公式。
 
 ```bash
-curl -sS -H "Authorization: Bearer $TTS_ERP_RO_KEY" \
-  "http://127.0.0.1:9877/v2/db/tables"
+curl -sS -H "Authorization: Bearer $TTS_ERP_ADMIN_KEY" \
+  "http://127.0.0.1:9877/v2/db/tables?schema=integration&q=sync&limit=10"
 
-curl -sS -H "Authorization: Bearer $TTS_ERP_RO_KEY" \
+curl -sS -H "Authorization: Bearer $TTS_ERP_ADMIN_KEY" \
   "http://127.0.0.1:9877/v2/db/query/integration/sync_jobs?job_name=tiktok.orders&status=succeeded&order_by=started_at&order=desc&limit=20&include_total=false"
 
 # 后续页使用上一页的 next_cursor，过滤和排序不变
-curl -sS -H "Authorization: Bearer $TTS_ERP_RO_KEY" \
+curl -sS -H "Authorization: Bearer $TTS_ERP_ADMIN_KEY" \
   "http://127.0.0.1:9877/v2/db/query/integration/sync_jobs?job_name=tiktok.orders&status=succeeded&order_by=started_at&order=desc&limit=20&include_total=false&cursor=$NEXT_CURSOR"
 ```
 
@@ -1366,7 +1368,7 @@ Stable external endpoints (safe to build dashboards / agents on):
 | `GET /v2/analytics/spu-roi` | readonly | stable 只读；实现/接口见 [`../design/spu-profitability-technical-design.md`](../design/spu-profitability-technical-design.md)，业务公式/日期口径见 [`../business/spu-profitability.md`](../business/spu-profitability.md) |
 | `GET /v2/spu-images`, upload/confirm/delete | readonly / readwrite | v2 |
 | `GET /v2/llm-context` | readonly | v2 (content evolves with the schema) |
-| `GET /v2/db/tables`, `GET /v2/db/query/{schema}/{table}` | readonly | v2 — 通用只读表查询；白名单表/列、等值过滤与分页，敏感表列排除，无 raw SQL/写操作；详见 [`docs/guides/mcp-server.md`](../guides/mcp-server.md) |
+| `GET /v2/db/tables`, `GET /v2/db/tables/{schema}/{table}`, `GET /v2/db/query/{schema}/{table}` | readonly + 逐表授权 | v2 — 通用只读表查询；白名单表/列、等值过滤与分页，敏感表列排除，无 raw SQL/写操作；详见 [`docs/guides/mcp-server.md`](../guides/mcp-server.md) |
 | `GET\|POST /v2/auth/*` | public / session user | v2 — 用户名+密码 + 会话 cookie `tts_erp_session`（浏览器 API key 登录已移除） |
 | `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | readwrite + `page:users` | v2 |
 | `POST /v2/analytics/sync/dumps`, `POST /v2/analytics/sync/today-runs[/{snapshotId}/complete]`, `GET /v2/analytics/sync/coverage` | readwrite + scope | analytics（自有 envelope，frozen） |

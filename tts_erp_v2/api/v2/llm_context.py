@@ -1,6 +1,6 @@
 """v2/llm-context — self-describing system + data dictionary for LLM agents.
 
-Auth: readonly (any authenticated key). GET only.
+Auth: readonly. Live table metadata is restricted by the caller's ERP grant.
 
 Purpose
 -------
@@ -8,8 +8,7 @@ LLM agents (Claude, ChatGPT, in-house copilots) need a single canonical
 document that tells them:
 
 1. **What this system is** and what business questions it can answer.
-2. **How data is shaped** — every schema, every table, every important
-   column, with type, nullability, and FK relationships.
+2. **How data is shaped** — business domains and visible tables.
 3. **How to call the v2 API** — which endpoints exist, what role they
    need, what query params they accept.
 4. **The cost & profit semantics** — which is the highest-priority cost
@@ -27,7 +26,7 @@ Endpoint contract
 - ``GET /v2/llm-context``              → text/markdown (default for LLMs)
 - ``GET /v2/llm-context?format=md``   → same as above
 - ``GET /v2/llm-context?format=json`` → ``{schema_version, generated_at,
-                                       key_role, markdown, sections: [...]}``
+                                       host, markdown, sections: [...]}``
 
 What this endpoint does NOT include (secrets, noise)
 ---------------------------------------------------
@@ -46,17 +45,22 @@ from datetime import UTC, datetime
 from time import monotonic
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.access import AccessGrant
+from tts_erp_v2.accounts.table_access import can_read_table, is_table_admin
 from tts_erp_v2.api.deps import get_session
+from tts_erp_v2.api.v2.db_query import _is_table_queryable
 
 router = APIRouter(prefix="/v2/llm-context", tags=["llm-context"])
 
 _LLM_SCHEMA_CACHE_TTL_SECONDS = 60.0
-_LLM_SCHEMA_CACHE: tuple[float, str] | None = None
+_TableMetadata = tuple[tuple[str, str, int | None], ...]
+_LLM_SCHEMA_CACHE: tuple[float, _TableMetadata] | None = None
+_CACHE_CONTROL = "private, no-store, no-cache"
 
 
 # ── Static guidance sections ────────────────────────────────────────
@@ -73,7 +77,7 @@ _OVERVIEW_MD = """\
 `tts-erp` is a **read-only analytics service** for a TikTok Shop seller
 that also purchases from 妙手 (Wanshifu, the Chinese SaaS for cross-border
 sourcing). It pulls data from two upstream APIs and joins them in a single
-PostgreSQL database (9 schemas, 35 tables) so that the seller can answer:
+PostgreSQL database so that the seller can answer:
 
 - "How much profit did I make on product X last month?"
 - "Which of my active TikTok SKUs have no procurement cost recorded?"
@@ -82,7 +86,7 @@ PostgreSQL database (9 schemas, 35 tables) so that the seller can answer:
 
 ## 2. Architecture in one sentence
 
-FastAPI on :9877 (`tts_erp_v2.app`) reads from a 9-schema PostgreSQL
+FastAPI on :9877 (`tts_erp_v2.app`) reads from a PostgreSQL
 database. A separate `sync-worker` process (APScheduler) runs on a timer
 to keep the database fresh. The two upstream APIs (TikTok Shop Open API
 and Miaoshou openapi.wanshifu.com) are reached via process-internal
@@ -93,34 +97,15 @@ to know the upstream contracts.**
 
 ## 3. Roles and auth
 
-Three roles, hierarchical (readonly < readwrite < admin). write and
-operational endpoints require only ``readwrite``; ``admin`` currently
-grants no additional API access beyond ``readwrite``:
+ERP checks the role (readonly < readwrite < admin) and any required page
+permissions for the current identity. Supported endpoints accept an ERP
+session or an API key via ``Authorization: Bearer <key>`` or ``X-API-Key``.
+Non-admin keys have no table grants. See §9 for the caller's visible tables.
 
-| role       | can call                                                 |
-| ---------- | -------------------------------------------------------- |
-| readonly   | all ``GET /v2/*`` endpoints                              |
-| readwrite  | readonly + all write / operational endpoints             |
-| admin      | same as readwrite                                        |
+## 4. Business domains
 
-All endpoints (except ``/healthz``, ``/endpoints``, ``/openapi.json``)
-require ``Authorization: Bearer <key>`` (or ``X-API-Key: <key>``). The
-key role is taken from ``security.api_keys.role``. Keys are stored as
-SHA-256 hashes only; the plaintext is shown ONCE on creation via
-``python3 api_keys.py create --role <role> --name <name>``.
-
-## 4. The 9 schemas
-
-| schema       | domain                                    | representative tables                                 |
-| ------------ | ----------------------------------------- | ----------------------------------------------------- |
-| integration  | 集成 / 同步运行时                          | credentials, shops, raw_records, sync_jobs |
-| commerce     | TikTok 销售（订单 / 商品）                 | sales_orders, sales_order_lines, products_spu     |
-| procurement  | 妙手采购 + 采购价                        | procurement_accounts, procurement_products, manual_product_costs |
-| fulfillment  | 物流                                       | shipments, tracking_events                            |
-| after_sales  | 退货 / 取消                                | cases, case_lines                                     |
-| finance      | 对账 / 打款                                | payouts, settlement_statements, settlement_transactions, settlement_components |
-| reporting    | 店铺费率 / 关注商品                         | shop_fee_rate_estimates, focused_spus                 |
-| security     | API key                                    | api_keys                                              |
+The examples below explain business rules. Check ``GET /v2/db/tables``
+for the tables and columns available to the current caller.
 
 > **DO NOT** read ``public.*`` tables. The legacy V1 tables were archived
 > and dropped on 2026-09-05; ``public`` holds no business tables. It keeps
@@ -192,131 +177,82 @@ reporting tables. Physical table presence does not imply an active data contract
 
 
 # ── Schema introspection (live from PG) ──────────────────────────────
-# The list of expected schemas and their one-line domain descriptions.
-# Adding a new schema? Update this AND add the model in
-# ``tts_erp_v2/db/models/<domain>.py``.
-
-_SCHEMAS: list[tuple[str, str]] = [
-    (
-        "integration",
-        "credentials, shops, raw_records, sync_jobs, sync_cursors, sync_issues",
-    ),
-    (
-        "commerce",
-        "TikTok sales: sales_orders, sales_order_lines, products_spu, products_sku",
-    ),
-    (
-        "procurement",
-        "Unified purchase prices and retained transaction history: procurement_accounts/products, manual_product_costs",
-    ),
-    ("fulfillment", "Logistics: shipments, tracking_events"),
-    ("after_sales", "Returns/cancellations: cases, case_lines"),
-    (
-        "finance",
-        "Statements/transactions: payouts, settlement_statements, settlement_transactions, settlement_components",
-    ),
-    (
-        "reporting",
-        "Measured shop fees and focused scope: shop_fee_rate_estimates, focused_spus",
-    ),
-    (
-        "fx",
-        "Cached exchange rates: exchange_rate_snapshots + exchange_rates (USD-base snapshot, local currency conversion — read-only, upstream quota-billed)",
-    ),
-    ("security", "API keys: api_keys"),
-    (
-        "media",
-        "Global media asset library + digital humans: media_assets, digital_humans, digital_human_assets",
-    ),
+# Static business domains do not advertise specific tables or row counts.
+_SCHEMAS = [
+    ("integration", "Integration and synchronization"),
+    ("commerce", "TikTok sales and products"),
+    ("procurement", "Purchase prices and transaction history"),
+    ("fulfillment", "Logistics"),
+    ("after_sales", "Returns and cancellations"),
+    ("finance", "Statements and payouts"),
+    ("reporting", "Shop fees and focused products"),
+    ("fx", "Cached exchange rates"),
+    ("security", "Access control"),
+    ("media", "Media assets and digital humans"),
 ]
 
 
-def _introspect_schemas(session: Session) -> str:
-    """Build the dynamic schema table of contents from live PG.
-
-    Returns a Markdown section listing every table in every schema with
-    a short description (from the table comment if available, else the
-    row count). If ``information_schema`` is unreachable, returns a
-    stub so the LLM still gets the rest of the document.
-    """
-    lines: list[str] = ["## 9. Tables (live from PG)", ""]
-    try:
-        # Two simple queries that work under any role with USAGE on
-        # information_schema. We avoid pg_catalog functions (like
-        # obj_description) that require special privileges.
-        # pi-lens-ignore opengrep.sqlalchemy.sql-injection: text() with literal schema names only, no user input
-        table_rows = session.execute(
-            text(
-                "SELECT table_schema, table_name "
-                "FROM information_schema.tables "
-                "WHERE table_schema IN ("
-                "  'integration','commerce','procurement','fulfillment',"
-                "  'after_sales','finance','reporting','security','fx','media'"
-                ") AND table_type = 'BASE TABLE' "
-                "ORDER BY table_schema, table_name"
-            )
-        ).all()
-        # pi-lens-ignore opengrep.sqlalchemy.sql-injection: text() with literal schema names only, no user input
-        rows_rows = session.execute(
-            text(
-                "SELECT schemaname, relname, n_live_tup "
-                "FROM pg_stat_user_tables "
-                "WHERE schemaname IN ("
-                "  'integration','commerce','procurement','fulfillment',"
-                "  'after_sales','finance','reporting','security','fx','media'"
-                ")"
-            )
-        ).all()
-        row_est_map: dict[tuple[str, str], int] = {
-            (r[0], r[1]): r[2] for r in rows_rows
-        }
-    except Exception as e:  # noqa: BLE001 — never 500 the LLM context
-        lines.append(
-            f"_⚠️  Could not introspect PG catalog ({type(e).__name__}): "
-            f"{str(e)[:200]}; showing static schema list only._\n"
+def _introspect_schemas(session: Session) -> _TableMetadata:
+    """Read ordinary and partitioned tables in one catalog query."""
+    rows = session.execute(
+        text(
+            "SELECT n.nspname, c.relname, s.n_live_tup "
+            "FROM pg_catalog.pg_class c "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+            "LEFT JOIN pg_catalog.pg_stat_user_tables s ON s.relid = c.oid "
+            "WHERE c.relkind IN ('r', 'p') "
+            "AND pg_catalog.has_table_privilege(c.oid, 'SELECT') "
+            "ORDER BY n.nspname, c.relname"
         )
-        for schema, dom in _SCHEMAS:
-            lines.append(f"### {schema}")
-            lines.append(dom)
-            lines.append("")
-        return "\n".join(lines)
-
-    by_schema: dict[str, list[tuple[str, int | None]]] = {}
-    for schema, table in table_rows:
-        row_est = row_est_map.get((schema, table))
-        by_schema.setdefault(schema, []).append((table, row_est))
-
-    for schema, dom in _SCHEMAS:
-        lines.append(f"### {schema}")
-        lines.append(dom)
-        lines.append("")
-        tables = by_schema.get(schema, [])
-        if not tables:
-            lines.append("_(no tables — schema may be empty)_")
-            lines.append("")
-            continue
-        # Render as a compact table: | table | ~rows |
-        lines.append("| table | ~rows |")
-        lines.append("| --- | ---: |")
-        for table, row_est in tables:
-            rows_str = f"{row_est:,}" if row_est is not None else "—"
-            lines.append(f"| `{schema}.{table}` | {rows_str} |")
-        lines.append("")
-    return "\n".join(lines)
+    )
+    return tuple((schema, table, count) for schema, table, count in rows)
 
 
-def _cached_introspect_schemas(session: Session) -> str:
+def _cached_introspect_schemas(session: Session) -> _TableMetadata:
+    """Cache only immutable metadata. A failed lookup never replaces the cache."""
     global _LLM_SCHEMA_CACHE
     now = monotonic()
-    if (
-        _LLM_SCHEMA_CACHE is not None
-        and now - _LLM_SCHEMA_CACHE[0] < _LLM_SCHEMA_CACHE_TTL_SECONDS
-    ):
-        return _LLM_SCHEMA_CACHE[1]
-    body = _introspect_schemas(session)
-    if "Could not introspect PG catalog" not in body:
-        _LLM_SCHEMA_CACHE = (now, body)
-    return body
+    cached = _LLM_SCHEMA_CACHE
+    if cached is not None and now - cached[0] < _LLM_SCHEMA_CACHE_TTL_SECONDS:
+        return cached[1]
+    rows = tuple(
+        (schema, table, count)
+        for schema, table, count in _introspect_schemas(session)
+        if _is_table_queryable(schema, table)
+    )
+    _LLM_SCHEMA_CACHE = (now, rows)
+    return rows
+
+
+def _visible_tables(session: Session, grant: AccessGrant) -> str:
+    """Apply the current grant on every request, including cache hits."""
+    heading = "## 9. Visible tables"
+    try:
+        rows = _cached_introspect_schemas(session)
+    except Exception:  # noqa: BLE001 — preserve the guide without database diagnostics
+        return f"{heading}\n\n_Table catalog temporarily unavailable._"
+
+    show_counts = is_table_admin(grant)
+    lines = [heading, ""]
+    previous_schema = None
+    for schema, table, count in rows:
+        if not can_read_table(grant, schema, table):
+            continue
+        if schema != previous_schema:
+            if previous_schema is not None:
+                lines.append("")
+            previous_schema = schema
+            lines.extend([f"### {schema}", ""])
+            if show_counts:
+                lines.extend(["| table | ~rows |", "| --- | ---: |"])
+        if show_counts:
+            estimate = f"{count:,}" if count is not None else "—"
+            lines.append(f"| `{schema}.{table}` | {estimate} |")
+        else:
+            lines.append(f"- `{schema}.{table}`")
+    if previous_schema is None:
+        lines.append("_No tables are visible to this caller._")
+    return "\n".join(lines)
 
 
 def _introspect_endpoints() -> str:
@@ -329,10 +265,8 @@ def _introspect_endpoints() -> str:
     return """\
 ## 10. v2 API surface (hand-curated)
 
-All paths require `Authorization: Bearer <key>`. Default query params
-are shown; `?shop_id=...` is REQUIRED for any endpoint that touches a
-single shop's data. Pagination uses `limit` (1..500, default 50) +
-opaque `next_cursor` where applicable.
+Use the endpoint's required credentials and shop identifier. Pagination
+uses `limit` and `offset` or an opaque `next_cursor` where supported.
 
 ### 10.1 Commerce (sales + products) — readonly
 
@@ -371,6 +305,9 @@ opaque `next_cursor` where applicable.
 | GET | `/healthz` | **public** | `{status, service, auth_mode}` — `service` is `"tts-erp-v2"` when v2 is live |
 | GET | `/endpoints` | **public** | full route dump (path + method + name) |
 | GET | `/v2/llm-context` | readonly | **this document** |
+| GET | `/v2/db/tables` | readonly + table permission | search by schema, q, limit and offset |
+| GET | `/v2/db/tables/{schema}/{table}` | same | visible columns, types and primary keys |
+| GET | `/v2/db/query/{schema}/{table}` | same | read visible rows using equality filters |
 | GET | `/openapi.json` / `/docs` | **public** | OpenAPI schema |
 """
 
@@ -422,17 +359,13 @@ def _introspect_secrets() -> str:
     return """\
 ## 12. What you must NEVER include in answers
 
-- The ``Fernet`` key in ``.env`` (``TTS_ERP_FERNET_KEY``). This key
-  encrypts ``integration.credentials.ciphertext``; leaking it is
-  total credential compromise.
+- The ``Fernet`` key in ``.env`` (``TTS_ERP_FERNET_KEY``). It protects
+  stored integration credentials.
 - The TikTok app secret (``TIKTOK_APP_SECRET``). HMAC-signed, never
   queryable.
 - The Miaoshou company secret (``MIAOSHOU_COMPANY_SECRET``). MD5-signed.
-- Any ``api_key`` plaintext. The system only stores
-  ``security.api_keys.key_hash``; the plaintext is shown once at
-  creation and never recoverable.
-- Any row from ``integration.credentials`` (it contains the
-  encrypted token ciphertext).
+- Any ``api_key`` plaintext. The system only stores its hash.
+- Any stored credential, including encrypted token ciphertext.
 - Any decrypted access_token or shop_cipher. These are operational
   secrets that never need to be surfaced to a human.
 
@@ -447,6 +380,7 @@ issue a new restricted key.
 
 @router.get("", summary="Self-describing system + data dictionary for LLM agents")
 def get_llm_context(
+    request: Request,
     format: str = Query(
         default="md",
         description="Output format. `md` (default, text/markdown) or `json` "
@@ -456,25 +390,15 @@ def get_llm_context(
     *,
     session: Annotated[Session, Depends(get_session)],
 ) -> Any:
-    """Return the LLM-facing system + data dictionary.
-
-    The content is built from:
-    - 12 hand-curated static sections (overview, roles, schemas, cost
-      rules, query patterns, pitfalls, business rules, secrets).
-    - 1 dynamic section (live ``information_schema`` introspection
-      of table names + estimated row counts + table comments).
-
-    The output is **stable across deployments**: re-fetching gives you
-    the same content unless the schema changes.
-    """
+    """Return the business guide and a table directory for the current caller."""
     sections: list[dict[str, str]] = [
         {"id": "overview", "title": "System overview", "body": _OVERVIEW_MD},
         {
             "id": "schemas_overview",
-            "title": "9 schemas",
+            "title": "Business domains",
             "body": "\n".join(
                 [
-                    "## 4. The 9 schemas (overview)",
+                    "## Business domains",
                     "",
                     "| schema       | domain                                                       |",
                     "| ------------ | ------------------------------------------------------------ |",
@@ -482,7 +406,7 @@ def get_llm_context(
                 + [f"| `{s}` | {dom} |" for s, dom in _SCHEMAS]
                 + [
                     "",
-                    "**Table list per schema with row counts and comments**: see §9 below.",
+                    "See §9 for the tables visible to this caller.",
                     "",
                 ]
             ),
@@ -515,8 +439,8 @@ def get_llm_context(
         },
         {
             "id": "tables_live",
-            "title": "Tables (live from PG)",
-            "body": _cached_introspect_schemas(session),
+            "title": "Visible tables",
+            "body": _visible_tables(session, request.scope["access_grant"]),
         },
         {
             "id": "endpoints",
@@ -556,7 +480,7 @@ def get_llm_context(
             content=markdown,
             media_type="text/markdown; charset=utf-8",
             headers={
-                "Cache-Control": "no-cache",
+                "Cache-Control": _CACHE_CONTROL,
                 "X-LLM-Context-Schema-Version": "v2-1",
             },
         )
@@ -575,7 +499,7 @@ def get_llm_context(
             ],
             "markdown": markdown,
         },
-        headers={"Cache-Control": "no-cache"},
+        headers={"Cache-Control": _CACHE_CONTROL},
     )
 
 
