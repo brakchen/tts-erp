@@ -68,9 +68,9 @@ function controlError(error: unknown): string {
       case 'DEVICE_BUSY':
         return '设备正在执行自动任务，请等任务结束后再操控。';
       case 'DEVICE_NOT_BOUND':
-        return '设备未绑定到店铺，请先在设备绑定管理中登记。';
+        return '未找到可用的远控连接，请确认设备助手已接入手机，再刷新设备列表。';
       case 'DEVICE_DISABLED':
-        return '设备已停用，请先在设备绑定管理中启用。';
+        return '当前设备无法远控，请在设备助手中检查手机状态和远控开关。';
       case 'DEVICE_CONTROL_NOT_AVAILABLE':
         return '该人工待办已处理，或当前设备不允许远程操控。';
       case 'DEVICE_SERIAL_INVALID':

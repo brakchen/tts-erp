@@ -100,7 +100,20 @@ def test_token_registration(db_session, role):
     )
     del auto["shopPks"]
     auth.update(api_key_scopes=("seller:other",))
-    assert client.post(url, json=auto).status_code == 403
+    standalone = dict(
+        auto,
+        requestId=str(uuid4()),
+        installationId=str(uuid4()),
+        tokenHash=secrets.token_hex(32),
+    )
+    phone_host = client.post(url, json=standalone)
+    assert phone_host.status_code == 201
+    assert client.post(url, json=standalone).json() == phone_host.json()
+    assert not db.scalar(
+        select(DeviceAgentShop.shop_pk).where(
+            DeviceAgentShop.agent_id == UUID(phone_host.json()["agentId"])
+        )
+    )
     auth.update(api_key_scopes=("seller:TEST_reg208",))
     assert client.post(url, json=auto | {"shopPks": [second]}).status_code == 403
     auth.update(api_key_scopes=("seller:TEST_reg208", "seller:TEST_reg212"))

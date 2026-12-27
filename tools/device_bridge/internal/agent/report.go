@@ -113,7 +113,7 @@ func (r *Reporter) acceptReport(selected map[string]bool) {
 	} else if r.trace != nil {
 		msg := fmt.Sprintf("ERP 已确认 %d 台", len(selected))
 		if r.routes != nil {
-			msg += fmt.Sprintf("，已归属本机 %d 台，未确认绑定或店铺授权 %d 台", active, unconfirmed)
+			msg += fmt.Sprintf("，已归属本机 %d 台，未确认归属 %d 台", active, unconfirmed)
 		}
 		r.trace("设备上报", msg)
 	}

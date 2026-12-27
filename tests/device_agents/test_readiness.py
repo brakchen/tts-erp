@@ -19,6 +19,7 @@ from tts_erp_v2.db.models.device_routes import (
     DeviceRoute,
 )
 from tts_erp_v2.db.models.publishing_daily import DailyDeviceBinding
+from tts_erp_v2.device_agents.readiness import control_status
 from tts_erp_v2.publishing.daily.device_control import issue_session
 from tts_erp_v2.publishing.daily.domain import DailyError
 from tts_erp_v2.publishing.daily.service import list_device_bindings
@@ -44,6 +45,7 @@ def seed_ready(db_session: Session, monkeypatch):
         agent_version="1",
         os="linux",
         epoch=2,
+        last_seq=1,
         scan_state="ok",
         last_heartbeat_at=old,
         local_remote_allowed=True,
@@ -167,7 +169,6 @@ def test_readiness(db_session: Session, monkeypatch):
         (node, "last_heartbeat_at", now - timedelta(seconds=90), "HOST_OFFLINE"),
         (node, "channel_seen_at", now - timedelta(seconds=30), "CHANNEL_OFFLINE"),
         (node, "scan_state", "error", "SCAN_FAILED"),
-        (binding, "enabled", False, "BINDING_DISABLED"),
         (route, "state", "blocked", "ROUTE_PENDING"),
         (phone, "adb_state", "unauthorized", "DEVICE_UNAUTHORIZED"),
         (phone, "epoch", 1, "DEVICE_OFFLINE"),
@@ -185,6 +186,13 @@ def test_readiness(db_session: Session, monkeypatch):
         )
         setattr(row, key, before)
 
+    # Disabling or changing a publishing binding doesn't pause the host.
+    binding.enabled = False
+    binding.version += 1
+    assert items()[0]["canControl"]
+    route.state = "legacy"
+    assert items()[0]["controlReason"] == "BINDING_DISABLED"
+    route.state = "active"
     node.last_heartbeat_at = now - timedelta(seconds=90)
     monkeypatch.setenv("TTS_ERP_DEVICE_BRIDGE_URL", "https://bridge.invalid")
     monkeypatch.setenv("TTS_ERP_DEVICE_BRIDGE_SECRET", "TEST_" + "x" * 32)
@@ -321,24 +329,28 @@ def test_inventory_uses_registered_route_and_never_falls_back_to_legacy(
     assert not inventory_presence(db, [binding], now)[serial]
 
 
+def test_control_without_shop_never_grants_inventory(db_session, monkeypatch):
+    from tts_erp_v2.publishing.daily.inventory_probes import inventory_presence
+
+    db = db_session
+    now, shop, node, _ = seed_ready(db, monkeypatch)
+    serial = "TESTPHONE0"
+    binding = db.get(DailyDeviceBinding, serial)
+    db.delete(db.get(DeviceAgentShop, (node.id, shop)))
+    db.flush()
+    assert control_status(db, [serial], now, True)[serial]["canControl"]
+    assert not inventory_presence(db, [binding], now)[serial]
+
+
 def test_auto_control_on_connect(db_session, monkeypatch):
     from fastapi import HTTPException
 
     from tts_erp_v2.device_agents.routes import _assign_route, auto_candidates
 
     db = db_session
-    now, shop, node, policy = seed_ready(db, monkeypatch)
+    now, _, node, policy = seed_ready(db, monkeypatch)
     serial = "TESTPHONE100"
-    binding = DailyDeviceBinding(
-        device_serial=serial,
-        shop_pk=shop,
-        machine_label=serial,
-        machine_index=101,
-        version=1,
-        enabled=True,
-        created_by="TEST",
-        updated_by="TEST",
-    )
+    node.last_seq = 1
     phone = DeviceAgentObservation(
         agent_id=node.id,
         device_serial=serial,
@@ -350,8 +362,12 @@ def test_auto_control_on_connect(db_session, monkeypatch):
         observed_at=now,
     )
     node.last_heartbeat_at = node.channel_seen_at = now
-    db.add_all([binding, phone])
+    db.add(phone)
     db.flush()
+    assert db.get(DailyDeviceBinding, serial) is None
+    pending = control_status(db, [serial], now, True)[serial]
+    assert pending["transport"] == "agent-stream-v1"
+    assert pending["controlReason"] == "ROUTE_PENDING" and not pending["canForce"]
 
     def connect():
         return _assign_route(db, "TEST_auto", node.id, serial, None)
@@ -362,7 +378,6 @@ def test_auto_control_on_connect(db_session, monkeypatch):
         (node, "local_remote_allowed", False),
         (node, "channel_id", None),
         (policy, "applied_version", 0),
-        (binding, "enabled", False),
     ):
         old = getattr(obj, attr)
         setattr(obj, attr, value)
@@ -388,9 +403,34 @@ def test_auto_control_on_connect(db_session, monkeypatch):
     assert not auto_candidates(db, node.id, [serial])
     route = db.get(DeviceRoute, serial)
     assert route.agent_id == node.id and route.state == "active"
+    assert route.shop_pk is None and route.binding_version is None
+    assert control_status(db, [serial], now, True)[serial]["canControl"]
+    devices = list_device_bindings(db, "TEST_actor", {"mayControl": True})
+    standalone = next(
+        row for row in devices["unboundDevices"] if row["deviceSerial"] == serial
+    )
+    assert standalone["canControl"] and standalone["shopPk"] is None
+    assert not standalone["publishAuthorized"] and not standalone["canPublish"]
+    assert all(row["deviceSerial"] != serial for row in devices["items"])
+    assert not list_device_bindings(db, "TEST_reader", {})["unboundDevices"]
+    assert not list_device_bindings(
+        db, "TEST_actor", {"mayControl": True, "shopPk": 1}
+    )["unboundDevices"]
+    node.last_seq += 1
+    db.flush()
+    assert not list_device_bindings(db, "TEST_actor", {"mayControl": True})[
+        "unboundDevices"
+    ]
+    node.last_seq -= 1
+    db.flush()
+    assert (
+        control_status(db, [serial], now, False)[serial]["controlReason"]
+        == "NO_PERMISSION"
+    )
     for state in ("blocked", "legacy"):
         route.state = state
         db.flush()
+        assert not control_status(db, [serial], now, True)[serial]["canControl"]
         assert not auto_candidates(db, node.id, [serial])
         with pytest.raises(HTTPException):
             connect()

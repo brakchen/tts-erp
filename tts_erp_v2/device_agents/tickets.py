@@ -10,7 +10,6 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import select
 
-from tts_erp_v2.commerce.shop_access import require_authorized_shop
 from tts_erp_v2.db.models.device_agents import DeviceAgent
 from tts_erp_v2.db.models.device_routes import (
     DeviceAgentCredential,
@@ -18,11 +17,8 @@ from tts_erp_v2.db.models.device_routes import (
     DeviceAgentTicket,
     DeviceRoute,
 )
-from tts_erp_v2.db.models.publishing_daily import (
-    DailyDeviceBinding,
-    DailyDeviceControlLease,
-)
-from tts_erp_v2.device_agents.readiness import binding_status
+from tts_erp_v2.db.models.publishing_daily import DailyDeviceControlLease
+from tts_erp_v2.device_agents.readiness import control_status
 from tts_erp_v2.publishing.daily.domain import DailyError
 from tts_erp_v2.publishing.daily.repository import database_now
 from tts_erp_v2.publishing.device_lock import _lock_device_slot
@@ -50,14 +46,10 @@ def gateway_url():
 
 
 def resolve(db, serial, now, *, ongoing=False):
-    binding = db.get(DailyDeviceBinding, serial, populate_existing=True)
-    if not binding or binding.deleted_at or not binding.enabled:
-        raise DailyError("DEVICE_NOT_BOUND", 409)
-    require_authorized_shop(db, shop_pk=binding.shop_pk)
     route = db.get(DeviceRoute, serial, populate_existing=True)
     if not route or route.state == "legacy":
         raise DailyError("ROUTE_PENDING", 409)
-    state = binding_status(db, [binding], now, True, ongoing=ongoing)[serial]
+    state = control_status(db, [serial], now, True, ongoing=ongoing)[serial]
     if not state["canControl"] and not state["canForce"]:
         raise DailyError(state["controlReason"], 409)
     node = db.get(DeviceAgent, route.agent_id, populate_existing=True)

@@ -217,6 +217,6 @@ it.each([
   show();
   const area = within(await screen.findByRole('region', { name: region }));
   await user.click(await area.findByRole('button', { name: '远程操控' }));
-  await screen.findByText('设备已停用，请先在设备绑定管理中启用。');
+  await screen.findByText('当前设备无法远控，请在设备助手中检查手机状态和远控开关。');
   expect(writes).toEqual([['/tts/v2/daily-video/device-control/session', { ...target, force: false }]]);
 });

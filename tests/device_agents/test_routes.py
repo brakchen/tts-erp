@@ -10,6 +10,72 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.db.base import Base
 
 
+def test_auto_route_without_platform_credentials_or_host_shop_scope(
+    db_session: Session, monkeypatch
+) -> None:
+    from tests.device_agents.test_readiness import seed_ready
+    from tts_erp_v2.db.models.device_agents import (
+        DeviceAgentObservation,
+        DeviceAgentShop,
+    )
+    from tts_erp_v2.db.models.device_routes import DeviceRoute
+    from tts_erp_v2.db.models.publishing_daily import DailyDeviceBinding
+    from tts_erp_v2.device_agents.routes import (
+        _assign_route,
+        auto_candidates,
+        read_hosts,
+    )
+
+    db = db_session
+    now, _, node, _ = seed_ready(db, monkeypatch)
+    node.last_heartbeat_at = node.channel_seen_at = now
+    serial = "TESTUSBREMOTE"
+    shop = db.scalar(
+        text(
+            "INSERT INTO commerce.shops (platform,shop_id) VALUES ('tiktok','TEST_no_app') RETURNING id"
+        )
+    )
+    binding = DailyDeviceBinding(
+        device_serial=serial,
+        shop_pk=shop,
+        machine_label="TEST_slot",
+        machine_index=1,
+        version=1,
+        enabled=True,
+        created_by="TEST",
+        updated_by="TEST",
+    )
+    phone = DeviceAgentObservation(
+        agent_id=node.id,
+        device_serial=serial,
+        epoch=node.epoch,
+        seq=1,
+        present=True,
+        adb_state="device",
+        remote_allowed=True,
+        observed_at=now,
+    )
+    db.add_all([binding, phone])
+    db.flush()
+    assert auto_candidates(db, node.id, [serial]) == [serial]
+    assert _assign_route(db, "TEST_auto", node.id, serial, None)["routeGeneration"] == 1
+    db.flush()
+    assert db.get(DeviceAgentShop, (node.id, shop)) is None
+    assert binding.version == 1 and binding.enabled
+    route = db.get(DeviceRoute, serial)
+    assert route.shop_pk is None and route.binding_version is None
+    for disabled in (False, True):
+        if disabled:
+            binding.enabled = False
+            binding.version += 1
+            db.flush()
+        assert not auto_candidates(db, node.id, [serial])
+        host = read_hosts(db, 1, 0, node.id)
+        device = next(d for d in host["devices"] if d["deviceSerial"] == serial)
+        assert device["routeState"] == "active" and device["routeGeneration"] == 1
+        assert device["shopPk"] is None and device["bindingVersion"] == 0
+
+
 def test_route_history_and_legacy(db_session: Session) -> None:
     tables = Base.metadata.tables
     leases = tables["publishing.daily_device_control_leases"]

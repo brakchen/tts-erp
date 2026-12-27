@@ -90,7 +90,7 @@ def test_move(db_session: Session):
                 agent_id=agent,
                 device_serial=SERIAL,
                 adb_state="device",
-                present=True,
+                present=agent == a,
                 remote_allowed=True,
                 observed_at=now,
                 epoch=1,
@@ -105,7 +105,7 @@ def test_move(db_session: Session):
             f"{ROOT}/{agent}/routes/{SERIAL}",
             json={
                 "requestId": str(uuid4()),
-                "expectedBindingVersion": 4,
+                "expectedBindingVersion": 4 if agent == a else 0,
                 "expectedGeneration": generation,
                 "reason": "TEST_MOVE",
             },
@@ -113,11 +113,18 @@ def test_move(db_session: Session):
 
     assert client.get(ROOT + "?limit=101").status_code == 422
     assert len(client.get(ROOT + "?limit=1").json()["items"]) == 1
-    assert client.get(f"{ROOT}/{b}").json()["devices"] == []
-    assert approve(b, 0).status_code == 403
+    unscoped = client.get(f"{ROOT}/{b}").json()
+    assert unscoped["onlineCount"] == 0
+    assert unscoped["devices"][0]["shopPk"] is None
+    assert unscoped["devices"][0]["bindingVersion"] == 0
+    assert approve(b, 0).json()["detail"]["code"] == "ROUTE_CONFLICT"
     assert approve(a, 0).json()["routeGeneration"] == 1
-    db.add(DeviceAgentShop(agent_id=b, shop_pk=shop))
+    route = db.get(DeviceRoute, SERIAL)
+    assert route.shop_pk is None and route.binding_version is None
+    duplicate = db.get(DeviceAgentObservation, (b, SERIAL))
+    duplicate.present = True
     db.commit()
+    assert client.get(f"{ROOT}/{b}").json()["onlineCount"] == 1
     assert client.get(f"{ROOT}/{a}").json()["devices"][0]["routeState"] == "conflict"
     assert approve(b, 1).status_code == 409
     assert db.get(DeviceRoute, SERIAL).agent_id == a
@@ -125,7 +132,6 @@ def test_move(db_session: Session):
     db.flush()
     assert db.get(DeviceRoute, SERIAL).state == "conflict"
     assert not client.get(f"{ROOT}/{a}").json()["devices"][0]["canReapprove"]
-    duplicate = db.get(DeviceAgentObservation, (b, SERIAL))
     duplicate.present = False
     db.commit()
     device = client.get(f"{ROOT}/{a}").json()["devices"][0]
@@ -147,5 +153,7 @@ def test_move(db_session: Session):
     assert approve(b, 0).status_code == 409
     assert approve(b, 1).json()["routeGeneration"] == 2
     assert db.get(DeviceRoute, SERIAL).agent_id == b
+    assert db.get(DeviceAgentShop, (b, shop)) is None
+    assert db.get(DailyDeviceBinding, SERIAL).version == 4
     identity["user_pages"] = set()
     assert client.get(f"{ROOT}/{b}").status_code == 403

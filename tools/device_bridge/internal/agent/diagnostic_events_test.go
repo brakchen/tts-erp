@@ -87,7 +87,7 @@ func TestHeartbeatRoutesFollowCurrentSnapshot(t *testing.T) {
 		t.Fatal("unknown route escaped")
 	}
 	text := readLog(t, &Controller{Dir: c.Dir})
-	for _, want := range []string{"归属本机 1 台", "待核对绑定或店铺授权 1 台", "接入 1 台，移除 1 台", "未返回设备归属", "请求超时", "扫描失败", "扫描恢复"} {
+	for _, want := range []string{"归属本机 1 台", "待核对归属 1 台", "接入 1 台，移除 1 台", "未返回设备归属", "请求超时", "扫描失败", "扫描恢复"} {
 		if !strings.Contains(text, want) {
 			t.Fatal(want, text)
 		}

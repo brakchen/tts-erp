@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.commerce import ChannelAccount
+from tts_erp_v2.db.models.device_agents import DeviceAgent, DeviceAgentObservation
 from tts_erp_v2.db.models.publishing_daily import (
     DailyAction,
     DailyBatch,
@@ -17,7 +19,7 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyResourceLease,
     DailyShopRun,
 )
-from tts_erp_v2.device_agents.readiness import binding_status
+from tts_erp_v2.device_agents.readiness import binding_status, control_status
 from tts_erp_v2.publishing.daily.device_presence import report as presence_report
 from tts_erp_v2.publishing.daily.domain import (
     DailyError,
@@ -54,6 +56,28 @@ def _binding_wire(row: DailyDeviceBinding, shop_alias: str | None = None) -> dic
     }
 
 
+def _unbound_serials(session: Session, now: datetime) -> list[str]:
+    """Only fresh observations, never placeholders in the publishing ledger."""
+    phone = DeviceAgentObservation
+    node = DeviceAgent
+    cutoff = now - timedelta(seconds=90)
+    return list(session.scalars(
+        select(phone.device_serial).distinct()
+        .join(node, node.id == phone.agent_id)
+        .where(
+            node.status == "active", node.epoch > 0, node.scan_state == "ok",
+            node.last_heartbeat_at > cutoff, node.last_heartbeat_at <= now,
+            phone.epoch == node.epoch, phone.seq == node.last_seq,
+            phone.present.is_(True), phone.observed_at > cutoff, phone.observed_at <= now,
+            ~select(DailyDeviceBinding.device_serial).where(
+                DailyDeviceBinding.device_serial == phone.device_serial,
+                DailyDeviceBinding.deleted_at.is_(None),
+            ).exists(),
+        )
+        .order_by(phone.device_serial)
+    ))
+
+
 def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
     query = select(DailyDeviceBinding).where(
         DailyDeviceBinding.deleted_at.is_(None),
@@ -66,7 +90,11 @@ def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
     rows = list(session.scalars(query))
     aliases = _shop_aliases(session, {row.shop_pk for row in rows})
     now = database_now(session)
-    statuses = binding_status(session, rows, now, params.get("mayControl") is True)
+    allowed = params.get("mayControl") is True
+    standalone = _unbound_serials(session, now) if shop is None and allowed else []
+    serials = [r.device_serial for r in rows] + standalone
+    statuses = (control_status(session, serials, now, allowed) if standalone
+                else binding_status(session, rows, now, allowed))
     from tts_erp_v2.db.models.publishing_daily import DailyDeviceControlLease
 
     from .device_control import _config
@@ -76,7 +104,6 @@ def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
         bridge = True
     except DailyError:
         bridge = False
-    serials = [r.device_serial for r in rows]
     controlled = set(session.scalars(select(DailyDeviceControlLease.device_serial).where(
         DailyDeviceControlLease.device_serial.in_(serials), DailyDeviceControlLease.expires_at > now)))
     leases = {r.resource_key: (r.state, operation, mode) for r, operation, mode in session.execute(
@@ -102,7 +129,23 @@ def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
                     resourceState="remote" if row.device_serial in controlled else state,
                     publishReason="UNAUTHORIZED" if not granted else "PRECHECK_REQUIRED")
         items.append(item)
-    return {"items": items, "serverTime": iso(now)}
+    unbound = []
+    for serial in standalone:
+        item = statuses[serial].copy()
+        state, operation, mode = leases.get("device:" + serial, ("idle", None, None))
+        if item["transport"] != "agent-stream-v1":
+            continue
+        if mode == "inventory_v2" and state != "idle":
+            item.update(canControl=False, canForce=False, controlReason="INVENTORY_BUSY")
+        item.update(
+            deviceSerial=serial, shopPk=None, shopAlias=None, machineLabel=None,
+            machineIndex=None, enabled=False, rowVersion=0, updatedAt=None,
+            connectionHost=item.get("agentName"), currentOperation=operation,
+            resourceState="remote" if serial in controlled else state,
+            canPublish=False, publishAuthorized=False, publishReason="DEVICE_NOT_BOUND",
+        )
+        unbound.append(item)
+    return {"items": items, "unboundDevices": unbound, "serverTime": iso(now)}
 
 
 def report_device_presence(session: Session, actor: str, params: dict) -> dict:

@@ -85,12 +85,14 @@ class DeviceRoute(Base):
         sa.ForeignKey("publishing.device_agents.id", ondelete="RESTRICT"),
         nullable=False,
     )
+    # Historical publishing metadata only. Ownership follows the physical
+    # device and its enrolled host, including phones with no publishing setup.
     shop_pk = mapped_column(
         sa.BigInteger(),
         sa.ForeignKey("commerce.shops.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
     )
-    binding_version = mapped_column(sa.BigInteger(), nullable=False)
+    binding_version = mapped_column(sa.BigInteger(), nullable=True)
     generation = mapped_column(sa.BigInteger(), nullable=False)
     state = mapped_column(sa.Text(), nullable=False)
     changed_by = mapped_column(sa.Text(), nullable=False)

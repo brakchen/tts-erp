@@ -146,8 +146,16 @@ def test_matrix(db_session, monkeypatch):
             return web, stream, result
 
         bw, bs, _ = start("TESTPHONE2", cb, headers_b)
+
+        # A change to publishing should not close this long-lived control stream.
+        def disable_publishing(db):
+            binding = db.get(DailyDeviceBinding, "TESTPHONE2")
+            binding.enabled = False
+            binding.version += 1
+
+        command(disable_publishing)
         for seq, cause in enumerate(
-            ["pause", "disable", "unplug", "binding", "force", "revoke"], 1
+            ["pause", "disable", "unplug", "route", "force", "revoke"], 1
         ):
             aw, stream, old = start("TESTPHONE0", ca, headers_a)
             event = {"type": "key", "key": "back", "seq": 1}
@@ -168,8 +176,8 @@ def test_matrix(db_session, monkeypatch):
                     )
                 if cause == "pause":
                     a.local_remote_allowed = False
-                if cause == "binding":
-                    db.get(DailyDeviceBinding, "TESTPHONE0").enabled = False
+                if cause == "route":
+                    db.get(DeviceRoute, "TESTPHONE0").state = "blocked"
                 phone = db.get(DeviceAgentObservation, (a.id, "TESTPHONE0"))
                 if cause == "disable":
                     phone.remote_allowed = False
@@ -192,7 +200,7 @@ def test_matrix(db_session, monkeypatch):
 
             def reset(db):
                 a.local_remote_allowed = True
-                db.get(DailyDeviceBinding, "TESTPHONE0").enabled = True
+                db.get(DeviceRoute, "TESTPHONE0").state = "active"
                 phone = db.get(DeviceAgentObservation, (a.id, "TESTPHONE0"))
                 phone.present = phone.remote_allowed = True
                 for spare in ("TESTPHONE0", "TESTPHONE1", "TESTPHONE3"):
