@@ -17,6 +17,7 @@
 | 用户管理 | `users` | 管理用户、角色及页面授权。 |
 | 拦截监控 | `intercept-stats` | 查看统计和请求记录。合并入口保留分区授权。 |
 | 1688 退款核对 | `alibaba-refunds` | 核对采购账号的退款、明细和日志。 |
+| GitHub 下载 | `github-download` | 管理员下载公开文件、复制 Git 拉取命令、管理自己的只读令牌。 |
 | 每日发布 | `daily-video` | 查看发布任务与历史内容。 |
 | 设备绑定 | `daily-video-devices` | 管理执行设备与发布资格。 |
 | 资产管理 | `media-assets` | 管理媒体与素材包。 |

@@ -6,6 +6,7 @@ const loaders: Record<string, () => Promise<{ default: ComponentType<PageProps> 
   'spu-roi': () => import('../pages/spu-profitability'),
   'focused-spus': () => import('../pages/spu-profitability'),
   finance: () => import('../pages/finance'),
+  'github-download': () => import('../pages/github-download'),
   'bi-cockpit': () => import('../pages/bi-cockpit'),
   'intercept-stats': () => import('../pages/intercept-stats'),
   'alibaba-refunds': () => import('../pages/alibaba-refunds'),

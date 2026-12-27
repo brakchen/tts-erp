@@ -8,6 +8,7 @@ ordering live in :mod:`tts_erp_v2.access`.
 
 from __future__ import annotations
 
+import base64
 import json
 import sys
 from urllib.parse import parse_qsl
@@ -54,6 +55,17 @@ def lookup_role(key: str) -> tuple[int, tuple[str, ...]] | None:
     if credential is None:
         return None
     return credential.role.level, credential.scopes
+
+
+def _git_token(scope: dict) -> str | None:
+    for name, value in scope.get("headers", []):
+        if name.lower() == b"authorization" and value[:6].lower() == b"basic ":
+            try:
+                user, _, token = base64.b64decode(value[6:], validate=True).partition(b":")
+                return token.decode("ascii") if user == b"git" else None
+            except ValueError:
+                return None
+    return None
 
 
 def _extract_keys(scope: dict) -> tuple[str | None, str | None]:
@@ -152,14 +164,16 @@ class AuthMiddleware:
 
         from tts_erp_v2.middleware import rate_limit, session_auth
 
-        bearer_key, api_key = _extract_keys(scope)
+        git = canonical.route_path.startswith("/v2/github-git/")
+        bearer_key, api_key = (None, None) if git else _extract_keys(scope)
         client = str((scope.get("client") or ("?",))[0])
         request = AccessRequest(
             method=scope["method"],
             route_path=canonical.route_path,
-            accepts_html=_accept_text_html(scope),
+            accepts_html=not git and _accept_text_html(scope),
             client_ip=client,
-            session_cookie=_extract_cookie(scope, session_auth.SESSION_COOKIE_NAME),
+            session_cookie=None if git else _extract_cookie(scope, session_auth.SESSION_COOKIE_NAME),
+            git_token=_git_token(scope) if git else None,
             bearer_key=bearer_key,
             api_key=api_key,
             query=_query_params(scope),
@@ -248,6 +262,10 @@ class AuthMiddleware:
         response_status, headers, body = _deny_response(
             status, detail, accepts_html=_accept_text_html(scope), root_path=canonical.root_path
         )
+        if git and status == 401:
+            headers = [(b"www-authenticate", b'Basic realm="ERP Git"'),
+                       (b"content-type", b"text/plain")]
+            body = b"Git read token required"
         await send(
             {
                 "type": "http.response.start",

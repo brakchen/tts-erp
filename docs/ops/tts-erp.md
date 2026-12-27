@@ -15,6 +15,20 @@
 
 财务双写、读源切换与历史账单核实见[财务设计](../design/finance-direct.md)和[上线观察清单](rollout-followups.md)。不要从某个版本已合并推断旧财务链路已停写。
 
+### GitHub 下载
+
+沿用 API 服务与现有 `/tts/` 反代。部署流水线自动应用 `0137_github_download`。
+检查代理保留 Authorization、Git-Protocol、Range，关闭响应缓冲。元数据走 api.github.com，
+文件经 GitHub 和限定的 CDN 域名，服务端处理跳转。令牌及下载票据不得写入排障记录。
+下载票据依赖现有 ERP Fernet 配置。每进程最多同时转发一个文件和两个 Git 请求。
+大仓库可选浅克隆。浏览器退出不吊销 Git 令牌，设备遗失可从下载页吊销。
+
+移植自 [prettyleaf/gh-proxy v0.6.12](https://github.com/prettyleaf/gh-proxy/tree/5d1d137e3c56ce834fc32a355110cda71abaf972)
+（[MIT](../../tts_erp_v2/proxy/github/LICENSE)）。`internal/ghurl/ghurl.go` 的路径分类对应 `proxy/github/urls.py`，
+`internal/proxy/redirect.go` 和 `proxy.go` 的跳转、请求改写、响应过滤对应 `transport.py`。
+沿用现有 HTTPX 传输。仅开放公开文件和 Git 读取，移除匿名模式、上游凭据、写入与超限直跳。
+ERP 页面、会话、令牌和 Release 清单由项目接入层提供。
+
 ### MCP 接入检查
 
 ERP API 启动时加载只读 [MCP 服务](../guides/mcp-server.md)。发布前在 API 虚拟环境核对 `mcp>=2.3,<3`，默认发布不会同步依赖。确认反向代理保留原始 Host、Origin 和授权头。发布后用 readonly Key 在 `/tts/mcp` 验证 `initialize` 和 `tools/list`。只检查 `/healthz` 无法确认 MCP 是否可用。原独立进程的迁移见接入指南。

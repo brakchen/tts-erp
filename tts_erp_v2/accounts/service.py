@@ -144,6 +144,16 @@ def authenticate_session_cookie(raw_cookie: str | None):
         return authenticate_session_token(session, raw_cookie)
 
 
+def authenticate_git_token(token: str):
+    """Git sessions share expiration/revocation with web sessions, never their scope."""
+    from tts_erp_v2.db.base import get_session_factory
+
+    if not token.startswith("git.") or len(token) != 47:
+        return None
+    with get_session_factory()() as session:
+        return _session_principal(session, token, git=True)
+
+
 def authenticate_session_token(
     session: Session, raw_cookie: str | None
 ):
@@ -151,14 +161,18 @@ def authenticate_session_token(
 
     旧格式/无效格式/已吊销/已过期/用户禁用 → None（fail closed）。
     """
-    from tts_erp_v2.access._types import Role as ApiRole
-    from tts_erp_v2.access._types import UserCredential
-
     token = sessions.parse_token(raw_cookie)
     if token is None:
         return None
+    return _session_principal(session, token, git=False)
+
+
+def _session_principal(session: Session, token: str, *, git: bool):
+    from tts_erp_v2.access._types import Role as ApiRole
+    from tts_erp_v2.access._types import UserCredential
+
     row = sessions.get_session_row(session, token)
-    if row is None:
+    if row is None or row.is_git != git:
         return None
     context = load_user_context(session, row.user_id)
     if context is None:  # 用户不存在/被禁用
@@ -169,7 +183,9 @@ def authenticate_session_token(
         username=context.username,
         display_name=context.display_name,
         role=ApiRole(context.api_tier),
-        pages=context.pages,
+        # This tool follows the effective admin tier, including custom admin roles.
+        pages=(context.pages | {"page:github-download"} if context.api_tier == "admin"
+               else context.pages - {"page:github-download"}),
         session_id=row.id,
         is_builtin_admin="admin" in context.roles,
     )
