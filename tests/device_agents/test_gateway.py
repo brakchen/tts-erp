@@ -93,6 +93,7 @@ def test_channel(db_session):
                 assert peer.receive_json()["type"] == "ready"
                 new.send_json(HELLO)
                 ready = new.receive_json()
+                assert ready["directVideo"] == "rtc-v1"
                 assert first.receive()["code"] == 4001
                 clear(db, node.id, stale)
                 db.commit()
@@ -296,6 +297,7 @@ def test_relay(db_session, monkeypatch, caplog):
                 phone.send_json(bind)
                 meta = {
                     "type": "meta",
+                    "directVideo": "rtc-v1",
                     "codec": "avc1.64001e",
                     "width": 640,
                     "height": 360,
@@ -316,6 +318,16 @@ def test_relay(db_session, monkeypatch, caplog):
                 browser.send_json(probe | {"displayVersion": 2})
                 browser.send_json(probe)
                 assert browser.receive_json() == probe | {"type": "videoCurrent"}
+                browser.send_json(OFFER)
+                assert phone.receive_json() == OFFER
+                phone.send_json(ANSWER)
+                assert browser.receive_json() == ANSWER
+                # Extra negotiation packets are ignored in both directions.
+                browser.send_json(OFFER)
+                phone.send_json(ANSWER)
+                phone.send_bytes(DELTA)
+                assert browser.receive_bytes() == DELTA
+                browser.send_json({"type": "videoAck", "count": 2})
                 # ACKs and probes are local to this viewer and do not use input seq.
                 key = {"type": "key", "key": "back", "seq": 1}
                 browser.send_json(key)
@@ -368,6 +380,8 @@ def test_relay(db_session, monkeypatch, caplog):
         bind["sid"],
         bind["channelId"],
         bind["streamId"],
+        "TEST_PRIVATE_SDP",
+        "192.168.10.12",
         text["text"],
         origin["origin"],
         "testserver",
@@ -446,6 +460,150 @@ def test_relay_diagnostics_budget_and_exit_reason(monkeypatch, caplog):
 CONFIG = b"\1" + bytes(8) + b"\0\0\0\1\x67"
 KEY = b"\2" + bytes(8) + b"\0\0\0\1\x65"
 DELTA = b"\3" + bytes(8) + b"\0\0\0\1\x41"
+MEDIA = (
+    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+    "c=IN IP4 0.0.0.0\r\na=sctp-port:5000\r\na=ice-ufrag:TEST_PRIVATE_SDP\r\n"
+)
+HOST = "a=candidate:123 1 udp 1234567 192.168.10.12 50000 typ host ufrag test generation 0\r\n"
+OFFER = {"type": "rtcOffer", "sdp": "v=0\r\n" + MEDIA}
+ANSWER = {"type": "rtcAnswer", "sdp": "v=0\r\na=ice-lite\r\n" + MEDIA + HOST}
+
+
+def test_direct_signaling_data_only_and_private_candidates():
+    from tts_erp_v2.device_agents.relay import _valid_signal, valid_meta
+
+    meta = {
+        "type": "meta",
+        "width": 640,
+        "height": 360,
+        "codec": "avc1.64001e",
+        "displayVersion": 1,
+        "rotation": 0,
+    }
+    assert valid_meta(meta) and valid_meta(meta | {"directVideo": "rtc-v1"})
+    assert not valid_meta(meta | {"directVideo": "rtc-v2"})
+    assert not valid_meta(meta | {"directVideo": "rtc-v1", "extra": True})
+    for msg, answer in ((OFFER, False), (ANSWER, True)):
+        assert _valid_signal(msg, answer=answer)
+        assert not _valid_signal(msg | {"seq": 1}, answer=answer)
+        for bad in (
+            None,
+            [],
+            "",
+            "v=0\r\n",
+            msg["sdp"] + MEDIA,
+            msg["sdp"] + "m=video\r\n",
+            msg["sdp"] + "a=" + "x" * 4096,
+        ):
+            assert not _valid_signal(msg | {"sdp": bad}, answer=answer)
+    for line in (
+        HOST,
+        HOST.upper(),
+        "a=remote-candidates:1 192.168.1.2 80",
+        "a=ice-lite",
+    ):
+        assert not _valid_signal(OFFER | {"sdp": OFFER["sdp"] + line})
+    for bad in (
+        "8.8.8.8",
+        "169.254.1.2",
+        "127.0.0.1",
+        "172.32.1.2",
+        "test.local",
+        "::1",
+    ):
+        sdp = ANSWER["sdp"] + HOST.replace("192.168.10.12", bad)
+        assert not _valid_signal(ANSWER | {"sdp": sdp}, answer=True)
+    for bad in (
+        "",
+        HOST.replace("udp", "tcp"),
+        HOST.replace("host", "relay"),
+        HOST.replace("50000", "65536"),
+    ):
+        assert not _valid_signal(
+            ANSWER | {"sdp": ANSWER["sdp"].replace(HOST, bad)}, answer=True
+        )
+
+
+def test_direct_offer_accepts_one_canonical_lan_candidate_at_the_end():
+    from tts_erp_v2.device_agents.relay import _valid_signal
+
+    host = "a=candidate:1 1 UDP 2130706431 192.168.10.12 32768 typ host\r\n"
+    for ip in ("192.168.10.12", "172.16.0.2", "172.31.0.2", "10.0.0.1"):
+        for port in ("32768", "65535"):
+            line = host.replace("192.168.10.12", ip).replace("32768", port)
+            assert _valid_signal(OFFER | {"sdp": OFFER["sdp"] + line})
+    assert _valid_signal(
+        ANSWER | {"sdp": ANSWER["sdp"].replace("a=ice-lite\r\n", "")}, answer=True
+    )
+    for line in (
+        host + host,
+        host + "a=end-of-candidates\r\n",
+        host.replace("\r\n", "\n"),
+        host.replace("UDP", "udp"),
+        host.replace("2130706431", "42"),
+        host.replace("1 1", "1 2"),
+        host.replace("host", "host generation 0"),
+        host.replace("32768", "32767"),
+        host.replace("32768", "65536"),
+        *(
+            host.replace("192.168.10.12", ip)
+            for ip in (
+                "192.168.10.0",
+                "192.168.10.255",
+                "192.168.01.2",
+                "127.0.0.1",
+                "8.8.8.8",
+                "169.254.1.2",
+                "172.32.1.2",
+                "test.local",
+                "::1",
+            )
+        ),
+    ):
+        assert not _valid_signal(OFFER | {"sdp": OFFER["sdp"] + line})
+
+
+def test_direct_offer_needs_negotiation_and_does_not_consume_input_sequence():
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from tts_erp_v2.device_agents.relay import Frames, inputs
+
+    async def run():
+        frames = Frames()
+        stream = SimpleNamespace(ready=asyncio.Event(), outbound=asyncio.Queue())
+        packets = asyncio.Queue()
+        ws = SimpleNamespace(receive=packets.get)
+        reader = asyncio.create_task(inputs(ws, stream, frames))
+
+        def send(msg):
+            packets.put_nowait({"type": "websocket.receive", "text": json.dumps(msg)})
+
+        async def verify_input(seq):
+            key = {"type": "key", "key": "home", "seq": seq}
+            send(key)
+            assert await asyncio.wait_for(stream.outbound.get(), 1) == key
+
+        try:
+            stream.ready.set()
+            send(OFFER)  # Old assistant, no negotiated capability.
+            await verify_input(1)
+            frames.direct = "available"
+            send(OFFER | {"sdp": "invalid"})
+            await verify_input(2)
+            send(OFFER)
+            assert await asyncio.wait_for(stream.outbound.get(), 1) == OFFER
+            send(OFFER)
+            await verify_input(3)
+            send(OFFER)
+            with pytest.raises(ValueError):
+                await asyncio.wait_for(reader, 1)
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+
+    asyncio.run(run())
 
 
 def test_viewer_ack_legacy_and_strict_credit():

@@ -13,6 +13,7 @@ export class StreamMetrics {
   private display = '';
   private extraDelayMs?: number;
   private flowControl?: boolean;
+  private direct = false;
   private rtt?: number;
   private retries = 0;
   heartbeatFailed = false;
@@ -23,10 +24,12 @@ export class StreamMetrics {
   }
 
   onDisplay = (width: number, height: number, flowControl = false) => {
+    this.direct = false;
     this.display = width + ' × ' + height;
     this.flowControl = flowControl;
     this.extraDelayMs = this.lastFrame = undefined;
   };
+  onDirect = () => { this.direct = true; };
   onBytes = (size: number) => { this.bytes += size; };
   onInput = () => { this.pending ??= this.now(); };
   onFrame = (extraDelayMs?: number) => {
@@ -44,6 +47,7 @@ export class StreamMetrics {
   }
 
   reconnect() {
+    this.direct = false;
     this.retries++;
     this.pending = this.lastFrame = undefined;
     this.nextFrameMs = undefined;
@@ -65,7 +69,7 @@ export class StreamMetrics {
       rate: kbps >= 1000 ? (kbps / 1000).toFixed(2) + ' Mbps' : Math.round(kbps) + ' kbps',
       age: this.lastFrame === undefined ? undefined : Math.floor((now - this.lastFrame) / 1000),
       display: this.display, firstMs: this.firstMs, retries: this.retries, nextFrameMs: this.nextFrameMs,
-      extraDelayMs: this.extraDelayMs, flowControl: this.flowControl,
+      extraDelayMs: this.extraDelayMs, flowControl: this.flowControl, direct: this.direct,
       rtt: this.heartbeatFailed ? undefined : this.rtt,
       warning: this.heartbeatFailed ? 'ERP 心跳失败，正在重试' :
         this.pending !== undefined && now - this.pending >= 2000 ? '操作后画面未更新，若无响应可重连' : '',

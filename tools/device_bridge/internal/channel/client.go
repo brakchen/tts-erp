@@ -19,6 +19,7 @@ import (
 )
 
 type Client struct {
+	directVideo         bool
 	denied              func(openRequest)
 	network             func(openRequest, func() bool)
 	serverTime, helloAt time.Time
@@ -123,6 +124,7 @@ func (c Client) connect(ctx context.Context) error {
 		ServerTime      time.Time
 		Type, ChannelID string
 		Epoch           int64
+		DirectVideo     string
 	}
 	raw, e := read(ws)
 	if e != nil || json.Unmarshal(raw, &reply) != nil || reply.Type != "ready" || !uuid.MatchString(reply.ChannelID) || reply.Epoch != c.Epoch {
@@ -130,6 +132,7 @@ func (c Client) connect(ctx context.Context) error {
 		return invalid
 	}
 	c.serverTime = reply.ServerTime
+	c.directVideo = reply.DirectVideo == "rtc-v1"
 	c.State(reply.ChannelID)
 	active := streams{active: map[string]running{}}
 	defer active.stop()

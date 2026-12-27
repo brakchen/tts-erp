@@ -69,7 +69,8 @@ function ConnectionStatus({ meter, retry, streaming }: { meter: StreamMetrics; r
         <dt>操作后首帧</dt><dd>{data?.nextFrameMs == null ? '—' : data.nextFrameMs + ' ms'}</dd>
         <dt>上次画面更新</dt><dd>{!streaming || data?.age == null ? '—' : data.age + ' 秒前'}</dd>
         <dt>自动重连</dt><dd>{data?.retries ?? 0} 次</dd>
-        <dt>视频流控</dt><dd>{data?.flowControl == null ? '—' : data.flowControl ? '已启用' : '兼容模式'}</dd>
+        <dt>视频通道</dt><dd>{data?.flowControl == null ? '—' : data.direct ? '局域网直连' : '网关中转'}</dd>
+        <dt>视频流控</dt><dd>{data?.flowControl == null ? '—' : data.direct ? '直连传输' : data.flowControl ? '已启用' : '兼容模式'}</dd>
         <dt>画面额外延迟</dt><dd>{data?.extraDelayMs == null ? '—' : '最近帧 ' + data.extraDelayMs + ' ms'}</dd>
       </dl>
       <p>额外延迟以本段视频中最快的一帧为基准，无法反映端到端总耗时。静止时帧率和速率可降至零。</p>

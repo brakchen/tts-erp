@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Toast, toastQueue } from '@heroui/react';
 import DeviceControlDialog from './DeviceControlDialog';
 import { AgentStream, contentPoint } from './AgentStream';
+import { DirectVideo } from './DirectVideo';
 import { decodeDeviceControlSession, type AgentSession, type LegacySession } from './websocket-adb';
 
 const legacyMocks = vi.hoisted(() => ({
@@ -117,12 +118,13 @@ function openStream(firstTimestamp = 0, flowControl?: string, frameSync?: string
   vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 800));
   const stream = new AgentStream();
   const host = document.createElement('div');
-  const events = { onFrame: vi.fn(), onInput: vi.fn(), onBytes: vi.fn(), onDisplay: vi.fn(), onLag: vi.fn() };
+  const events = { onFrame: vi.fn(), onInput: vi.fn(), onBytes: vi.fn(), onDisplay: vi.fn(), onLag: vi.fn(), onDirect: vi.fn() };
   const started = vi.fn();
   const result = stream.run(session, host, started, events);
   const socket = Socket.all[0];
   socket.onopen?.();
   const display = (displayVersion: number, mode = flowControl) => socket.onmessage?.({ data: JSON.stringify({
+    directVideo: displayVersion === 1 && frameSync === 'test-direct' ? 'rtc-v1' : undefined,
     type: 'meta', width: 400, height: 800, displayVersion, codec: 'avc1.42c01e', rotation: 0, flowControl: mode, frameSync,
   }) });
   const packet = (type: number, timestamp = 0, payloadSize = 4) => {
@@ -137,6 +139,44 @@ function openStream(firstTimestamp = 0, flowControl?: string, frameSync?: string
   packet(2, firstTimestamp);
   return { stream, host, result, events, started, socket, decoders, display, packet, drawImage };
 }
+
+it('直连在关键帧边界接管，旧中转包只回执，转屏回到中转并忽略旧通道', async () => {
+  let peer!: DirectVideo;
+  vi.spyOn(DirectVideo.prototype, 'start').mockImplementation(function(this: DirectVideo) { peer = this; });
+  const { stream, events, result, decoders, socket, packet, display } = openStream(0, 'ack-v1', 'test-direct');
+  decoders[0].paint();
+  const part = (type: number) => {
+    const data = new Uint8Array(13);
+    data[0] = type;
+    data.set([0, 0, 1, 5], 9);
+    peer['packet'](data);
+  };
+  part(1);
+  expect(events.onDirect).not.toHaveBeenCalled();
+  part(2);
+  part(3);
+  expect(events.onDirect).toHaveBeenCalledOnce();
+  expect(decoders[1].decode).toHaveBeenCalledTimes(2);
+  packet(3);
+  expect(decoders[1].decode).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(socket.send.mock.calls.at(-1)![0])).toEqual({ type: 'videoAck', count: 2 });
+  display(2);
+  peer['lost']();
+  part(3);
+  packet(1);
+  packet(2);
+  expect(decoders[2].decode).toHaveBeenCalledOnce();
+  stream.close();
+  expect(await result).toBe(1000);
+});
+
+it('已建立的直连异常退出后通过原租约恢复', async () => {
+  let peer!: DirectVideo;
+  vi.spyOn(DirectVideo.prototype, 'start').mockImplementation(function(this: DirectVideo) { peer = this; });
+  const { result } = openStream(0, 'ack-v1', 'test-direct');
+  peer['lost']();
+  expect(await result).toBe(1006);
+});
 
 it('只统计有效视频包、已绘制帧和已发送输入，静止画面保持连接', async () => {
   const { stream, host, result, events, started, socket, decoders, packet } = openStream();

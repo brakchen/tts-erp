@@ -1,12 +1,15 @@
 import type { AgentSession } from './websocket-adb';
 import { textChunks, type AgentKey } from './keyboard';
 import { AgentVideo, type Display } from './AgentVideo';
+import { DirectVideo } from './DirectVideo';
 
 export interface AgentStreamEvents {
   onDisplay?: (width: number, height: number, flowControl: boolean) => void;
   onBytes?: (bytes: number) => void;
   onFrame?: (extraDelayMs?: number) => void;
   onLag?: () => void;
+  allowDirect?: boolean;
+  onDirect?: () => void;
   onInput?: () => void;
 }
 
@@ -46,6 +49,8 @@ export class AgentStream {
     window.addEventListener('blur', this.cancel);
     return new Promise(resolve => {
       let video: AgentVideo | undefined;
+      let peer: DirectVideo | undefined;
+      let direct = false;
       let receivedFrames = 0;
       let probeId = 0;
       let nextProbe = 0;
@@ -62,6 +67,8 @@ export class AgentStream {
         this.finish = undefined;
         clearTimeout(timer);
         stopProbes();
+        peer?.close();
+        peer = undefined;
         window.removeEventListener('blur', this.cancel);
         this.onInput = undefined;
         this.cancel();
@@ -84,6 +91,10 @@ export class AgentStream {
           if (typeof event.data === 'string') {
             if (event.data.length > 8192) throw new Error();
             const message = JSON.parse(event.data);
+            if (message.type === 'rtcAnswer') {
+              if (typeof message.sdp === 'string') peer?.answer(message.sdp);
+              return;
+            }
             if (message.type === 'videoCurrent') {
               acceptCurrent?.(message);
               return;
@@ -97,6 +108,9 @@ export class AgentStream {
             // Never send a queued move or cancel to the retired display.
             this.clearPointer();
             stopProbes();
+            peer?.close();
+            peer = undefined;
+            direct = false;
             if (this.meta) {
               clearTimeout(timer);
               timer = setTimeout(timeout, 6000);
@@ -146,7 +160,7 @@ export class AgentStream {
               };
               probeTimer = setTimeout(probe, 500);
             };
-            video = new AgentVideo(meta, context, timestamp => {
+            const decoder = () => new AgentVideo(meta, context, timestamp => {
               acceptCurrent = undefined;
               let lag: number | undefined;
               if (Number.isSafeInteger(timestamp) && timestamp >= 0 && timestamp !== previous) {
@@ -167,20 +181,54 @@ export class AgentStream {
                   this.visible = false;
                   syncing = true;
                   events.onLag?.();
-                  timer = setTimeout(timeout, canProbe ? 4500 : 1500);
+                  timer = setTimeout(timeout, canProbe && !direct ? 4500 : 1500);
                 }
                 if (lag < 1000) syncing = false;
               }
-              if (syncing && canProbe && probeTimer === undefined) probe();
+              if (syncing && canProbe && !direct && probeTimer === undefined) probe();
               if (!this.visible && !syncing) resume();
             }, code => this.finish?.(code));
+            video = decoder();
             events.onDisplay?.(meta.width, meta.height, meta.flowControl === 'ack-v1');
+            if (meta.directVideo === 'rtc-v1' && meta.displayVersion === 1 && events.allowDirect !== false) {
+              let config: Uint8Array<ArrayBuffer> | undefined;
+              peer = new DirectVideo(
+                sdp => { if (this.meta === meta) ws.send(JSON.stringify({ type: 'rtcOffer', sdp })); },
+                packet => {
+                  if (this.meta !== meta || !video) return;
+                  if (packet.length < 13 || ![1, 2, 3].includes(packet[0])) throw new Error();
+                  if (!direct) {
+                    if (packet[0] === 1) { config = packet; return; }
+                    if (packet[0] !== 2 || !config) throw new Error();
+                    // A complete independent chain can supersede all relayed
+                    // frames. Invalidate pending decoder callbacks and probes.
+                    direct = true;
+                    video.close();
+                    stopProbes();
+                    syncing = false;
+                    baseline = Infinity;
+                    previous = -1;
+                    video = decoder();
+                    video.push(config);
+                    events.onBytes?.(config.length);
+                    events.onDirect?.();
+                  }
+                  events.onBytes?.(packet.length);
+                  video.push(packet);
+                },
+                () => { if (this.meta === meta) this.finish?.(1006); },
+              );
+              peer.start();
+            }
             return;
           }
           const b = new Uint8Array(event.data as ArrayBuffer);
           if (!video || b.length < 13 || b.length > 4194304 || ![1, 2, 3].includes(b[0])) throw new Error();
-          events.onBytes?.(b.length);
-          video.push(b);
+          // ACK late WSS packets without replaying them over direct video.
+          if (!direct) {
+            events.onBytes?.(b.length);
+            video.push(b);
+          }
           // Receipt is independent of rendering, input sequence and rotation.
           // A legacy gateway rejects any message other than an input command.
           if (b[0] !== 1 && this.meta?.flowControl === 'ack-v1') {

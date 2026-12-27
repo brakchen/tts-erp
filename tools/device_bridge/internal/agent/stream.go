@@ -134,6 +134,9 @@ func (c *Controller) OpenStream(parent context.Context, id control.Identity, act
 		if session != nil {
 			session.Close()
 			if ready {
+				if sent := session.DirectKiB(); sent > 0 {
+					c.eventLocked("stream.direct", attempt, sent)
+				}
 				if skipped := session.SkippedPackets(); skipped > 0 {
 					c.eventLocked("stream.skipped", attempt, skipped)
 				}

@@ -144,6 +144,7 @@ export function useControlSession(rootPath: string, open: boolean, target?: Devi
     let stable: ReturnType<typeof setTimeout> | undefined;
     let delay: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
+    let allowDirect = true;
     let autoRetryUntil = 0;
     const force = attempt.key === key && attempt.force;
     setPhase('authorizing');
@@ -264,6 +265,11 @@ export function useControlSession(rootPath: string, open: boolean, target?: Devi
           if (current.transport === 'agent-stream-v1') {
             const stream = agent.current = new AgentStream();
             const code = await stream.run(current, host, ready, {
+              allowDirect,
+              onDirect() {
+                allowDirect = false; // After peer loss, reconnect via the gateway.
+                stats.onDirect();
+              },
               onDisplay(width, height, flowControl) {
                 stats.onDisplay(width, height, flowControl);
                 if (!abort.signal.aborted) setPhase('connecting');
