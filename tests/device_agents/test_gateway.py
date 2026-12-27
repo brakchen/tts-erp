@@ -131,7 +131,11 @@ def test_relay(db_session, monkeypatch, caplog):
     from tests.device_agents.test_readiness import seed_ready
     from tts_erp_v2.db.models.config import RuntimeConfigRevision
     from tts_erp_v2.db.models.device_agents import DeviceAgentObservation
-    from tts_erp_v2.db.models.publishing_daily import DailyDeviceControlLease
+    from tts_erp_v2.db.models.device_routes import DeviceRoute
+    from tts_erp_v2.db.models.publishing_daily import (
+        DailyDeviceBinding,
+        DailyDeviceControlLease,
+    )
     from tts_erp_v2.device_agents import relay
     from tts_erp_v2.publishing.daily.device_control import issue_session
 
@@ -144,8 +148,29 @@ def test_relay(db_session, monkeypatch, caplog):
     token = secrets.token_urlsafe(32)
     headers = {"Authorization": "Bearer " + token}
     node.last_heartbeat_at = now
-    serial = "TESTPHONE0"
-    db.get(DeviceAgentObservation, (node.id, serial)).observed_at = now
+    # The WebSocket exchange below must work without any publishing binding.
+    serial = "TESTUNBOUND"
+    db.add(
+        DeviceAgentObservation(
+            agent_id=node.id,
+            device_serial=serial,
+            epoch=node.epoch,
+            seq=1,
+            present=True,
+            adb_state="device",
+            remote_allowed=True,
+            observed_at=now,
+        )
+    )
+    db.add(
+        DeviceRoute(
+            device_serial=serial,
+            agent_id=node.id,
+            generation=1,
+            state="active",
+            changed_by="TEST",
+        )
+    )
     db.add(
         DeviceAgentCredential(
             agent_id=node.id,
@@ -185,6 +210,7 @@ def test_relay(db_session, monkeypatch, caplog):
                 key_hash=key_hash, key_prefix="TEST", role="readwrite", status="active"
             )
         )
+        assert db.get(DailyDeviceBinding, serial) is None
         result = issue_session(db, "key:" + key_hash, {"deviceSerial": serial})
         db.commit()
         from sqlalchemy import text
@@ -199,6 +225,23 @@ def test_relay(db_session, monkeypatch, caplog):
                 text("UPDATE commerce.shops SET platform='tiktok' WHERE id=:shop"),
                 {"shop": shop},
             )
+            binding = DailyDeviceBinding(
+                device_serial=serial,
+                shop_pk=shop,
+                machine_label=serial,
+                machine_index=101,
+                enabled=False,
+                created_by="TEST",
+                updated_by="TEST",
+            )
+            db.add(binding)
+            db.flush()
+            assert review(db, [active])[active.id] == active.until
+            binding.deleted_at = now
+            db.flush()
+            assert review(db, [active])[active.id] == active.until
+            db.get(DeviceAgentObservation, (node.id, serial)).remote_allowed = False
+            db.flush()
             assert review(db, [active])[active.id] == 4003
             probe.rollback()
         with (

@@ -7,7 +7,7 @@ import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
-// 表格只在 md 及以上显示；把网格视口压到旧的下限 736px（小于各列最小宽度合计 1204px），让列 minWidth 成为约束。
+// 表格只在 md 及以上显示；把网格视口压到旧的下限 736px（小于各列最小宽度合计 971px），让列 minWidth 成为约束。
 for (const name of ['clientWidth', 'scrollWidth'] as const) {
   Object.defineProperty(HTMLElement.prototype, name, {
     configurable: true,
@@ -21,7 +21,7 @@ const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200
 
 afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it('设备绑定的操作列保留最小宽度，窄屏平板下按钮不溢出到最近更新列', async () => {
+it('设备绑定的操作列保留最小宽度，窄屏平板下按钮不溢出到发布绑定列', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (String(url).startsWith('/tts/v2/daily-video/device-bindings')) return json({ items: [binding], serverTime: '2026-12-06T10:00:00+08:00' });
     if (String(url).startsWith('/tts/v2/commerce/channel-accounts')) return json([{ id: 4, shop_id: 'TEST', shop_alias: 'TEST店铺', account_name: null }]);

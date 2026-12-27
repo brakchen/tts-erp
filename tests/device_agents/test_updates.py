@@ -73,6 +73,15 @@ def test_release_and_withdrawal(db_session, monkeypatch, tmp_path):
         )
     )
     db.add(
+        DeviceRoute(
+            device_serial="TESTunbound",
+            agent_id=node.id,
+            generation=1,
+            state="active",
+            changed_by="TEST",
+        )
+    )
+    db.add(
         DeviceAgentObservation(
             agent_id=node.id,
             device_serial="TESTunscoped",
@@ -130,10 +139,12 @@ def test_release_and_withdrawal(db_session, monkeypatch, tmp_path):
     body = {"requestId": str(uuid4()), "generation": generation, "version": "2.0.19"}
     assert client.post(url + "/prepare", json=body).json()["allowed"]
     assert maintenance(db, serial)
+    assert maintenance(db, "TESTunbound")
     assert not maintenance(db, "TESTunscoped")
     for _ in range(2):
         assert client.post(url + "/events", json={**body, "stage": "已回退"}).is_success
     assert not maintenance(db, serial)
+    assert not maintenance(db, "TESTunbound")
     assert (
         db.scalar(
             text(

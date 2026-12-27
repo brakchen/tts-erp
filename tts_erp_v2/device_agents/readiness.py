@@ -1,4 +1,4 @@
-"""Batch status for ERP device bindings. Never combine the two transport clocks."""
+"""Physical remote-control readiness, independent of the publishing workflow."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.db.models.config import RuntimeConfigItem as Source
 from tts_erp_v2.db.models.device_agents import DeviceAgent as Agent
 from tts_erp_v2.db.models.device_agents import DeviceAgentObservation as Phone
-from tts_erp_v2.db.models.device_agents import DeviceAgentShop as Scope
 from tts_erp_v2.db.models.device_routes import DeviceAgentPolicy as Policy
 from tts_erp_v2.db.models.device_routes import DeviceAgentRevision as Revision
 from tts_erp_v2.db.models.device_routes import DeviceRoute as Route
@@ -66,20 +65,30 @@ def binding_status(
     *,
     ongoing: bool = False,
 ) -> dict[str, dict]:
-    if not rows:
+    return control_status(
+        session, [b.device_serial for b in rows], now, allowed, ongoing=ongoing
+    )
+
+
+def control_status(
+    session: Session,
+    serials: list[str],
+    now: datetime,
+    allowed: bool,
+    *,
+    ongoing: bool = False,
+) -> dict[str, dict]:
+    """Use the host's physical route. Only the legacy bridge requires a binding."""
+    if not serials:
         return {}
-    serials = [b.device_serial for b in rows]
     joined = session.execute(
-        select(Route, Agent, Phone, Scope, Policy, Revision, Source.published_version)
+        select(Route, Agent, Phone, Policy, Revision, Source.published_version)
         .join(Agent, Agent.id == Route.agent_id)
         .outerjoin(
             Phone,
             and_(
                 Phone.agent_id == Agent.id, Phone.device_serial == Route.device_serial
             ),
-        )
-        .outerjoin(
-            Scope, and_(Scope.agent_id == Agent.id, Scope.shop_pk == Route.shop_pk)
         )
         .outerjoin(Policy, Policy.agent_id == Agent.id)
         .outerjoin(
@@ -95,27 +104,47 @@ def binding_status(
         .where(Route.device_serial.in_(serials))
     )
     routes = {row[0].device_serial: row for row in joined}
-    conflicts = reporters(session, list(routes), now)
-    legacy = presence_for(
-        session,
-        [s for s in serials if s not in routes or routes[s][0].state == "legacy"],
-    )
+    sources = reporters(session, serials, now)
+    old = [s for s in serials if s not in routes or routes[s][0].state == "legacy"]
+    legacy = presence_for(session, old)
+    bindings = {}
+    if old:
+        bindings = dict(
+            session.execute(
+                select(Binding.device_serial, Binding.enabled).where(
+                    Binding.device_serial.in_(old), Binding.deleted_at.is_(None)
+                )
+            ).all()
+        )
     busy = occupancy(session, serials, now)
     results = {}
-    for binding in rows:
-        serial = binding.device_serial
-        reason = None
-        if not allowed:
-            reason = "NO_PERMISSION"
-        elif not binding.enabled:
-            reason = "BINDING_DISABLED"
+    for serial in serials:
+        reason = None if allowed else "NO_PERMISSION"
         data = routes.get(serial)
         if not data or data[0].state == "legacy":
             item = presence_wire(legacy.get(serial), now=now)
-            item.update(transport="legacy", routeState="legacy")
+            # A fresh host may be waiting for post-heartbeat arbitration. Don't
+            # present stale legacy presence as its live state or grant a lease.
+            if not data and (
+                serial not in bindings or (sources[serial] and not item["online"])
+            ):
+                conflict = len(sources[serial]) > 1
+                item = {
+                    "transport": "agent-stream-v1",
+                    "routeState": "conflict" if conflict else "pending",
+                    "online": False,
+                    "adbState": None,
+                    "lastSeenAt": None,
+                }
+                reason = reason or ("ROUTE_CONFLICT" if conflict else "ROUTE_PENDING")
+            else:
+                item.update(transport="legacy", routeState="legacy")
+                if serial not in bindings:
+                    reason = reason or "DEVICE_NOT_BOUND"
+                elif not bindings[serial]:
+                    reason = reason or "BINDING_DISABLED"
         else:
-            route, node, phone, scope, policy, revision, published = data
-            authorized = scope is not None and route.shop_pk == binding.shop_pk
+            route, node, phone, policy, revision, published = data
             host = online(node, now)
             channel = gateway(node, now)
             connected = bool(
@@ -126,16 +155,14 @@ def binding_status(
                 and phone.epoch == node.epoch
                 and fresh(now, phone.observed_at, 90)
             )
-            conflict = len(conflicts[serial]) > 1 or route.state == "conflict"
+            conflict = len(sources[serial]) > 1 or route.state == "conflict"
             item = {
                 "transport": "agent-stream-v1",
                 "online": False,
                 "adbState": None,
                 "lastSeenAt": None,
             }
-            if not allowed or not authorized:
-                reason = reason or "ROUTE_PENDING"
-            else:
+            if allowed:
                 item.update(
                     agentId=str(node.id),
                     agentName=node.display_name,
@@ -150,9 +177,7 @@ def binding_status(
                 )
                 if conflict:
                     reason = reason or "ROUTE_CONFLICT"
-                elif (
-                    route.state != "active" or route.binding_version != binding.version
-                ):
+                elif route.state != "active":
                     reason = reason or "ROUTE_PENDING"
                 elif not host:
                     reason = reason or "HOST_OFFLINE"

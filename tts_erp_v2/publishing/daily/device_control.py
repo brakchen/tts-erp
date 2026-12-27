@@ -1,9 +1,7 @@
-"""Short-lived browser control sessions for bound Android devices.
+"""Short-lived browser control sessions for Android devices.
 
-The ERP authorizes one device, records a TTL-bound human control lease, and
-signs a short-lived token. The host-side ADB bridge verifies that token and
-closes superseded sessions on force takeover. ADB and scrcpy traffic never
-pass through the ERP server. See ``tools/device_bridge/README.md``.
+An agent route authorizes the physical connection via a one-use viewer ticket.
+Only legacy ADB bridges need a shop binding and a signed bridge token.
 """
 
 from __future__ import annotations
@@ -179,7 +177,7 @@ def issue_session(session: Session, actor: str, params: dict) -> dict:
     agent = route is not None and route.state != "legacy"
     if not agent:
         base, secret = _config()
-    _binding(session, serial)
+        _binding(session, serial)
     now = database_now(session)
     connection = tickets.resolve(session, serial, now) if agent else (None, None, None, None)
     if agent:

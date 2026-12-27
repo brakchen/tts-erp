@@ -20,15 +20,15 @@ POST /v2/device-agents/me/heartbeat 需要有效节点 Bearer。提交 requestId
 
 响应包含 epoch、acceptedSeq、serverTime、targetVersion、syncRequired。重试保留原正文，完全相同的最后一笔返回原响应。STALE_EPOCH 需停止旧实例，STALE_SEQ 和 SEQ_CONFLICT 不得覆盖既有状态。心跳的 appliedVersion 仅作同步提示依据，不能充当配置回执。
 
-新版网关在 scan 为 ok 时返回可选的 `deviceRoutes`，键只包含本次快照中的设备序列号，空快照返回空对象。扫描失败或旧网关可省略此字段，此时助手不沿用旧归属。值为 active（已归属本机）、pending（等待归属或绑定版本更新）、legacy（登记为旧桥接）、conflict（归属冲突）、disabled（绑定或归属已停用）、other_host（已归属其他主机）或 unconfirmed（未确认绑定或店铺授权）。未授权、已删除、未绑定均返回 unconfirmed，不返回其他主机或店铺信息。归属按本次提交时的记录判断，提交后的自动分配结果在后续心跳确认。active 只表示归属，发起远控仍须实时校验策略、设备状态、权限和占用。
+网关在 scan 为 ok 时返回可选的 `deviceRoutes`，键只包含本次快照的设备序列号，空快照返回空对象。值为 active（已归属本机）、pending（等待归属）、legacy（旧桥接）、conflict（归属冲突）、disabled（远控停用）或 other_host（归属其他主机）。心跳提交后执行首次分配，下一次回执确认归属。发起远控仍校验策略、设备状态、权限和占用。
 
 ## 自动归属与移机
 
-心跳提交后自动建立首个远控归属。要求唯一在线来源、有效店铺绑定及授权范围、已生效的远控策略、本机和手机均允许、设备空闲且无在线旧桥接。已有归属不能由另一台主机自动接管。管理员在设备绑定页面权限下 GET /v2/device-agents（limit 1–100，默认 50，offset 从 0 开始）及 /{agentId}。仅返回本节点范围内已绑定设备的观测，按硬件串号匹配。PUT /{agentId}/routes/{serial} 携带 requestId、expectedBindingVersion、expectedGeneration、reason。首次代次为 0，成功后递增。移机先停止旧机纳管并释放占用，重新读取版本再审批。
+心跳提交后自动建立首个远控归属。要求唯一在线来源、已生效的远控策略、本机和手机均允许、设备空闲且无在线旧桥接。已注册助手的远控与店铺、发视频绑定及平台授权无关。已有归属不能由另一台主机自动接管。停用或移除发布绑定不影响远控。
 
-管理员查看单台客户机详情时，`shopGrantCandidates` 单独列出该机缺少店铺授权的在线手机。仅返回串号、店铺主键和绑定版本。要求该机最近 90 秒内成功扫描、手机出现在当前完整快照且 ADB 已授权、绑定已启用、店铺具备有效的平台授权。候选不计入已授权设备数。
+管理员在设备绑定页面通过 GET /v2/device-agents（limit 1–100，默认 50，offset 从 0 开始）及 /{agentId} 查看本机手机。无发布信息时 shopPk 为空，bindingVersion 为 0。PUT /{agentId}/routes/{serial} 接受 requestId、expectedBindingVersion、expectedGeneration、reason。保留绑定版本字段兼容旧客户端。审批通过归属代次检查并发变更，首次代次为 0。
 
-确认店铺和客户机后，管理员通过带 CSRF 请求头的 ERP 会话调用 `PUT /v2/device-agents/{agentId}/shop-grants/{serial}`，提交 `requestId`、`expectedShopPk` 和 `expectedBindingVersion`。该操作只增加一家店铺的授权，覆盖这台客户机上的该店其他手机。提交时再次核对在线状态和绑定，状态已变须刷新。实际新增时记录 `shop_granted` 审计事件，返回 `added: true`。同一请求重试返回原结果，新请求遇到已有授权返回 `added: false`。绑定和已有归属保持不变，下一次心跳按常规条件判断能否建立归属。
+ERP 设备列表保留 items 发布绑定列表。未指定 shopPk 且有远控操作权限时，unboundDevices 返回最近 90 秒完整上报中未绑定的手机。该数组不创建发布绑定，不增加店铺、自动发布或库存权限。店铺筛选结果不含未绑定手机。
 
 已有旧机迁入前由受控运维登记 blocked 状态。冲突不按最近心跳选择归属，保留原代次并禁控，仅原主机继续上报且满足接入条件时自动恢复。回退先禁新会话，停止流与租约，核实旧桥接、店铺、绑定和权限，再经独立审批登记 legacy、操作者、代次和审计事件。不得删除路由或将失败当作回退授权。
 
@@ -41,4 +41,4 @@ POST /v2/device-agents/me/heartbeat 需要有效节点 Bearer。提交 requestId
 GET /v2/device-agents/me/config 仅返回 items 下的 device.agent.v1，包含 version 和 payload。鉴权与源校验通过后，匹配本节点 ETag 的 If-None-Match 返回空 304，未发布或归档返回 404。POST /v2/device-agents/me/config-acks 提交 requestId、targetVersion、appliedVersion、result。applied 要求版本相等，rejected 附 reasonCode 并保留旧版本。仅在实际运行参数切换完成后发送成功。200 表示收到回执。管理数据 lastAppliedAt 记录当前已应用版本的首次成功时间。
 
 ### 2.0.12 首次连接
-客户端一次调用 POST /v2/device-agents/register，使用有效的 ERP API Token（Bearer，最低权限为 `readwrite`，`admin` 也可使用）。只读 Token 和登录会话不能注册。注册请求发送 requestId、installationId、displayName、os、agentVersion、tokenHash。服务端取当前 Token 的 seller 授权与 ERP 可用店铺的交集，保存为该主机的授权范围。没有可用店铺时返回 403。手机与店铺绑定只在 ERP 后台管理。首次授权以注册时为准，后续不保存 ERP API Token，也不会在重试时自动扩大授权。旧客户端仍可使用 GET /v2/device-agents/register/shops（同样要求读写或管理员 API Token），并在 POST 中传入非空 shopPks 子集。201 返回 agentId、displayName、credentialExpiresAt。同账号同请求相同内容可重试，冲突或已撤销返回 409。节点独立令牌由客户端生成，只上传摘要。新路径不发注册码，旧 /enroll 与 /enrollments 保留兼容。反向代理将 register 及子路径交给 ERP 管理服务。
+客户端一次调用 POST /v2/device-agents/register，使用有效的 ERP API Token（Bearer，最低权限为 `readwrite`，`admin` 也可使用）。只读 Token 和登录会话不能注册。注册请求发送 requestId、installationId、displayName、os、agentVersion、tokenHash。服务端取当前 Token 的 seller 授权与 ERP 可用店铺的交集，仅用于原有发布范围，不影响手机远控。没有可用店铺也可以注册并远控，不会获得任何店铺权限。手机与店铺绑定只在 ERP 后台管理。首次授权以注册时为准，后续不保存 ERP API Token，也不会在重试时自动扩大授权。旧客户端仍可使用 GET /v2/device-agents/register/shops（同样要求读写或管理员 API Token），并在 POST 中传入非空 shopPks 子集。201 返回 agentId、displayName、credentialExpiresAt。同账号同请求相同内容可重试，冲突或已撤销返回 409。节点独立令牌由客户端生成，只上传摘要。新路径不发注册码，旧 /enroll 与 /enrollments 保留兼容。反向代理将 register 及子路径交给 ERP 管理服务。

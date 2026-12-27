@@ -11,7 +11,6 @@ from pydantic import Field
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.commerce.shop_access import require_authorized_shop
 from tts_erp_v2.db.models.config import RuntimeConfigItem
 from tts_erp_v2.db.models.device_agents import DeviceAgent as Agent
 from tts_erp_v2.db.models.device_agents import DeviceAgentObservation as Observation
@@ -60,20 +59,6 @@ def gateway(node: Agent, now: datetime) -> bool:
     )
 
 
-def visible():
-    return (
-        select(Observation, Binding)
-        .join(Binding, Binding.device_serial == Observation.device_serial)
-        .join(
-            Scope,
-            and_(
-                Scope.agent_id == Observation.agent_id, Scope.shop_pk == Binding.shop_pk
-            ),
-        )
-        .where(Binding.deleted_at.is_(None))
-    )
-
-
 def reporters(
     session: Session, serials: list[str], now: datetime
 ) -> dict[str, set[UUID]]:
@@ -82,7 +67,7 @@ def reporters(
         return result
     cutoff = now - timedelta(seconds=90)
     rows = session.execute(
-        visible()
+        select(Observation.device_serial, Observation.agent_id)
         .join(Agent, Agent.id == Observation.agent_id)
         .where(
             Observation.device_serial.in_(serials),
@@ -97,8 +82,8 @@ def reporters(
             Observation.observed_at <= now,
         )
     )
-    for phone, _ in rows:
-        result[phone.device_serial].add(phone.agent_id)
+    for serial, agent_id in rows:
+        result[serial].add(agent_id)
     return result
 
 
@@ -148,19 +133,34 @@ def read_hosts(
     nodes = {node.id: node for node, _ in rows}
     counts = defaultdict(int)
     devices = []
+    # List physical observations even when a publishing slot is absent or
+    # inaccessible. Only disclose publishing metadata in the existing scope.
     phones = session.execute(
-        visible()
+        select(Observation, Route, Scope.shop_pk, Binding.version)
+        .select_from(Observation)
         .outerjoin(Route, Route.device_serial == Observation.device_serial)
-        .add_columns(Route)
+        .outerjoin(
+            Binding,
+            and_(
+                Binding.device_serial == Observation.device_serial,
+                Binding.deleted_at.is_(None),
+            ),
+        )
+        .outerjoin(
+            Scope,
+            and_(
+                Scope.agent_id == Observation.agent_id, Scope.shop_pk == Binding.shop_pk
+            ),
+        )
         .where(Observation.agent_id.in_(nodes.keys()))
         .order_by(Observation.device_serial)
     ).all()
     sources = (
-        reporters(session, [p.device_serial for p, _, _ in phones], now)
+        reporters(session, [p.device_serial for p, *_ in phones], now)
         if agent_id
         else {}
     )
-    for phone, binding, route in phones:
+    for phone, route, shop_pk, version in phones:
         node = nodes[phone.agent_id]
         if (
             phone.present
@@ -174,14 +174,8 @@ def read_hosts(
         state = "pending"
         if len(sources[phone.device_serial]) > 1:
             state = "conflict"
-        elif route and route.agent_id == agent_id:
-            state = (
-                route.state
-                if binding.enabled
-                and route.binding_version == binding.version
-                and route.shop_pk == binding.shop_pk
-                else "blocked"
-            )
+        elif route:
+            state = route.state if route.agent_id == agent_id else "other_host"
         devices.append(
             {
                 "deviceSerial": phone.device_serial,
@@ -189,8 +183,8 @@ def read_hosts(
                 "remoteAllowed": phone.remote_allowed,
                 "present": phone.present,
                 "observedAt": phone.observed_at,
-                "shopPk": binding.shop_pk,
-                "bindingVersion": binding.version,
+                "shopPk": shop_pk,
+                "bindingVersion": version if shop_pk is not None else 0,
                 "routeState": state,
                 "canReapprove": state == "conflict"
                 and sources[phone.device_serial] == {agent_id}
@@ -252,8 +246,9 @@ def read_hosts(
 
 class Approval(Command):
     expected_generation: int = Field(alias="expectedGeneration", strict=True, ge=0)
+    # Retained for existing clients. Only route generation guards ownership.
     expected_binding_version: int = Field(
-        alias="expectedBindingVersion", strict=True, gt=0
+        alias="expectedBindingVersion", strict=True, ge=0
     )
     reason: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,63}$")
 
@@ -314,25 +309,13 @@ def _assign_route(
 ) -> dict:
     _lock_device_slot(session, serial)
     advisory_lock(session, f"device-binding:{serial}")
-    binding = session.get(Binding, serial)
-    if (
-        not binding
-        or binding.deleted_at
-        or not binding.enabled
-        or not session.get(Scope, (agent_id, binding.shop_pk))
-    ):
-        raise HTTPException(403, {"code": "FORBIDDEN"})
-    require_authorized_shop(session, shop_pk=binding.shop_pk)
     # All hosts with a matching observation are locked in the same order.
     ids = select(Observation.agent_id).where(Observation.device_serial == serial)
     session.scalars(
         select(Agent).where(Agent.id.in_(ids)).order_by(Agent.id).with_for_update()
     ).all()
     route = session.get(Route, serial, with_for_update=True)
-    if body and (
-        body.expected_generation != (route.generation if route else 0)
-        or binding.version != body.expected_binding_version
-    ):
+    if body and body.expected_generation != (route.generation if route else 0):
         raise HTTPException(409, {"code": "VERSION_CONFLICT"})
     now = database_now(session)
     owners = reporters(session, [serial], now)[serial]
@@ -342,12 +325,7 @@ def _assign_route(
     if body is None:
         # A new reporter cannot move an existing route, override a block,
         # or replace a live legacy bridge. Recheck after the device locks.
-        if route and (
-            route.agent_id != agent_id
-            or route.shop_pk != binding.shop_pk
-            or route.state not in {"active", "conflict"}
-            or (route.state == "active" and route.binding_version == binding.version)
-        ):
+        if route and (route.agent_id != agent_id or route.state != "conflict"):
             raise HTTPException(409, {"code": "ROUTE_RESERVED"})
         legacy = presence_for(session, [serial]).get(serial) if not route else None
         if legacy and legacy.reported_at > now - PRESENCE_TTL:
@@ -378,8 +356,8 @@ def _assign_route(
         route = Route(device_serial=serial)
         session.add(route)
     route.agent_id = agent_id
-    route.shop_pk = binding.shop_pk
-    route.binding_version = binding.version
+    route.shop_pk = None
+    route.binding_version = None
     route.generation = (route.generation or 0) + 1
     route.state = "active"
     route.changed_by = actor
@@ -403,7 +381,7 @@ def _assign_route(
 
 
 def mark_conflicts(session: Session, serials: list[str]) -> None:
-    """Persist a live, in-scope collision. Only the original owner may recover automatically."""
+    """Persist a live collision. Only the original owner may recover automatically."""
     candidates = reporters(session, serials, database_now(session))
     for serial in sorted(
         serial for serial, agents in candidates.items() if len(agents) > 1
@@ -433,7 +411,7 @@ def auto_candidates(session: Session, agent_id: UUID, serials: list[str]) -> lis
     # Filter in one query. Only transitions need per-phone transaction locks.
     return list(
         session.scalars(
-            visible()
+            select(Observation.device_serial)
             .outerjoin(Route, Route.device_serial == Observation.device_serial)
             .where(
                 Observation.agent_id == agent_id,
@@ -441,21 +419,9 @@ def auto_candidates(session: Session, agent_id: UUID, serials: list[str]) -> lis
                 Observation.present.is_(True),
                 Observation.remote_allowed.is_(True),
                 Observation.adb_state == "device",
-                Binding.enabled.is_(True),
                 (Route.device_serial.is_(None))
-                | (
-                    (Route.agent_id == agent_id)
-                    & (Route.shop_pk == Binding.shop_pk)
-                    & (
-                        (Route.state == "conflict")
-                        | (
-                            (Route.state == "active")
-                            & (Route.binding_version != Binding.version)
-                        )
-                    )
-                ),
+                | ((Route.agent_id == agent_id) & (Route.state == "conflict")),
             )
-            .with_only_columns(Observation.device_serial, maintain_column_froms=True)
         )
     )
 
@@ -476,4 +442,4 @@ def reconcile(agent_id: UUID, serials: list[str]) -> None:
         except HTTPException as exc:
             if exc.status_code not in (403, 404, 409):
                 raise
-            # Busy, out of scope or conflicting. Retry on the next heartbeat.
+            # Busy, disabled or conflicting. Retry on the next heartbeat.
