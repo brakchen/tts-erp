@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Toast, toastQueue } from '@heroui/react';
 import DeviceControlDialog from './DeviceControlDialog';
-import { contentPoint } from './AgentStream';
+import { AgentStream, contentPoint } from './AgentStream';
 import { decodeDeviceControlSession, type AgentSession, type LegacySession } from './websocket-adb';
 
 const legacyMocks = vi.hoisted(() => ({
@@ -37,13 +37,16 @@ vi.mock('@yume-chan/adb-scrcpy', () => ({
 vi.mock('@yume-chan/scrcpy-decoder-webcodecs', () => ({
   WebCodecsVideoDecoder: class {
     static isSupported = true;
+    constructor({ renderer }: { renderer: { draw: (frame: object) => void } }) {
+      setTimeout(() => renderer.draw({}), 0);
+    }
     writable = {};
     dispose() {}
   },
   WebGLVideoFrameRenderer: class {
     static isSupported = false;
   },
-  BitmapVideoFrameRenderer: class {},
+  BitmapVideoFrameRenderer: class { draw() {} setSize() {} },
 }));
 
 vi.mock('./websocket-adb', async (importOriginal) => {
@@ -74,11 +77,141 @@ class Socket {
   readyState = 1;
   onopen?: () => void;
   onclose?: (event: {code: number}) => void;
+  onmessage?: (event: {data: string | ArrayBuffer}) => void;
   send = vi.fn();
   close = vi.fn();
   constructor(readonly url: string) { Socket.all.push(this); }
 }
-afterEach(() => { toastQueue.clear(); Socket.all = []; vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); toastQueue.clear(); Socket.all = []; vi.unstubAllGlobals(); });
+
+function openStream() {
+  vi.useFakeTimers();
+  vi.stubGlobal('WebSocket', Socket);
+  const decoders: Decoder[] = [];
+  class Decoder {
+    constructor(readonly callbacks: VideoDecoderInit) { decoders.push(this); }
+    configure = vi.fn();
+    decodeQueueSize = 0;
+    decode = vi.fn();
+    close = vi.fn();
+    paint() {
+      const close = vi.fn();
+      this.callbacks.output({ close } as unknown as VideoFrame);
+      expect(close).toHaveBeenCalledOnce();
+    }
+  }
+  vi.stubGlobal('VideoDecoder', Decoder);
+  vi.stubGlobal('EncodedVideoChunk', class {
+    constructor(readonly chunk: EncodedVideoChunkInit) {}
+  });
+  const drawImage = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 800));
+  const stream = new AgentStream();
+  const host = document.createElement('div');
+  const events = { onFrame: vi.fn(), onInput: vi.fn(), onBytes: vi.fn(), onDisplay: vi.fn() };
+  const started = vi.fn();
+  const result = stream.run(session, host, started, events);
+  const socket = Socket.all[0];
+  socket.onopen?.();
+  const display = (displayVersion: number) => socket.onmessage?.({ data: JSON.stringify({
+    type: 'meta', width: 400, height: 800, displayVersion, codec: 'avc1.42c01e', rotation: 0,
+  }) });
+  const packet = (type: number) => socket.onmessage?.({
+    data: new Uint8Array([type, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 5]).buffer,
+  });
+  display(1);
+  packet(1);
+  packet(2);
+  return { stream, host, result, events, started, socket, decoders, display, packet, drawImage };
+}
+
+it('只统计有效视频包、已绘制帧和已发送输入，静止画面保持连接', async () => {
+  const { stream, host, result, events, started, socket, decoders, packet } = openStream();
+  expect(events.onDisplay).toHaveBeenCalledWith(400, 800);
+  expect(events.onBytes.mock.calls).toEqual([[13], [13]]);
+  expect(events.onFrame).not.toHaveBeenCalled();
+  expect(stream.text('尚未就绪')).toBe(false);
+  decoders[0].paint();
+  packet(3);
+  decoders[0].paint();
+  expect(events.onFrame).toHaveBeenCalledTimes(2);
+  expect(started).toHaveBeenCalledOnce();
+  expect(stream.text('测试')).toBe(true);
+  stream.key('home');
+  expect(events.onInput).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(90_000);
+  expect(socket.close).not.toHaveBeenCalled();
+  stream.close();
+  expect(await result).toBe(1000);
+  expect(host.childElementCount).toBe(0);
+  expect(stream.text('已关闭')).toBe(false);
+  decoders[0].paint();
+  expect(events.onFrame).toHaveBeenCalledTimes(2);
+});
+
+it('旋转后拒绝旧帧与旧手势，未收到新首帧时交给重连流程', async () => {
+  const { stream, result, events, decoders, display, socket } = openStream();
+  decoders[0].paint();
+  stream.touch('down', 1, 100, 100);
+  display(2);
+  decoders[0].paint();
+  stream.touch('up', 1, 100, 100);
+  expect(events.onFrame).toHaveBeenCalledOnce();
+  expect(stream.text('等待画面')).toBe(false);
+  expect(socket.send).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(16_000);
+  expect(socket.close).toHaveBeenCalledOnce();
+  expect(await result).toBe(1006);
+});
+
+it('已收到后续压缩帧但解码器停止输出时自动重连', async () => {
+  const { result, decoders, packet, socket } = openStream();
+  decoders[0].paint();
+  for (let i = 0; i < 6; i++) {
+    packet(3);
+    vi.advanceTimersByTime(1000);
+  }
+  expect(socket.close).toHaveBeenCalledOnce();
+  expect(await result).toBe(1006);
+});
+
+it('首帧解码异常只尝试一次软件解码并补回关键帧，忽略旧解码器回调', async () => {
+  const { stream, result, decoders, packet, events } = openStream();
+  packet(3);
+  decoders[0].callbacks.error(new DOMException());
+  expect(decoders[1].configure).toHaveBeenCalledWith(expect.objectContaining({ hardwareAcceleration: 'prefer-software' }));
+  expect(decoders[1].decode.mock.calls).toEqual(decoders[0].decode.mock.calls);
+  decoders[0].paint();
+  decoders[0].callbacks.error(new DOMException());
+  expect(events.onFrame).not.toHaveBeenCalled();
+  decoders[1].paint();
+  expect(events.onFrame).toHaveBeenCalledOnce();
+  stream.close();
+  expect(await result).toBe(1000);
+});
+
+it('高刷屏移动合并，保留最后坐标和抬手，取消后不补发旧坐标', () => {
+  const { stream, socket, decoders } = openStream();
+  decoders[0].paint();
+  stream.touch('down', 1, 50, 10);
+  for (let i = 1; i <= 240; i++) {
+    stream.touch('move', 1, 50, 10 + i);
+    vi.advanceTimersByTime(4);
+  }
+  stream.touch('up', 1, 50, 250);
+  const messages = socket.send.mock.calls.slice(1).map(([raw]) => JSON.parse(raw));
+  expect(messages.length).toBeLessThan(80);
+  expect(messages[0].phase).toEqual('down');
+  expect(messages.at(-1)).toMatchObject({ phase: 'up', y: 250 / 800, seq: messages.length });
+  stream.touch('down', 2, 50, 50);
+  stream.touch('move', 2, 50, 60);
+  stream.touch('move', 2, 50, 70);
+  stream.cancel();
+  vi.advanceTimersByTime(100);
+  expect(JSON.parse(socket.send.mock.calls.at(-1)![0]).phase).toBe('cancel');
+  stream.close();
+});
 
 it('映射正向画面，拒绝黑边及未知传输和查询票据', () => {
   expect(contentPoint(new DOMRect(0, 0, 400, 400), 100, 200, 99, 200)).toBeUndefined();
@@ -118,6 +251,65 @@ it('只在首帧发送票据，重连换票，强抢停止，卸载释放', asyn
   expect(second.close).toHaveBeenCalled();
 });
 
+it('终止错误立即释放租约，用户重试仅普通申请，不复用上次强抢', async () => {
+  vi.stubGlobal('WebSocket', Socket);
+  vi.stubGlobal('VideoDecoder', class {});
+  const events: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/session')) {
+      events.push(JSON.parse(String(init.body)).force ? 'forced' : 'open');
+      if (events.length === 1) return Response.json({ detail: { code: 'DEVICE_CONTROL_OCCUPIED' } }, { status: 409 });
+      return Response.json(session);
+    }
+    events.push(url.split('/').pop()!);
+    return Response.json({});
+  }));
+  const view = render(<DeviceControlDialog rootPath="" open target={{ deviceSerial: 'TEST01' }} onClose={() => {}} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: '强行抢占' }));
+  await waitFor(() => expect(Socket.all).toHaveLength(1));
+  await act(async () => Socket.all[0].onclose?.({ code: 4004 }));
+  expect(events).toEqual(['open', 'forced', 'release']);
+  await user.click(await screen.findByRole('button', { name: '重新连接' }));
+  await waitFor(() => expect(Socket.all).toHaveLength(2));
+  expect(events).toEqual(['open', 'forced', 'release', 'open']);
+  view.unmount();
+  expect(events).toEqual(['open', 'forced', 'release', 'open', 'release']);
+});
+
+it('等待操控授权时关闭，迟到的授权仍会释放且不会连接设备', async () => {
+  let grant!: (response: Response) => void;
+  const fetcher = vi.fn((url: string) => url.endsWith('/session')
+    ? new Promise<Response>(resolve => { grant = resolve; }) : Promise.resolve(Response.json({})));
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubGlobal('WebSocket', Socket);
+  const view = render(<DeviceControlDialog rootPath="" open target={{ deviceSerial: 'TEST01' }} onClose={() => {}} />);
+  await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  view.unmount();
+  await act(async () => grant(Response.json(session)));
+  await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toMatch(/\/release$/));
+  expect(Socket.all).toHaveLength(0);
+});
+
+it('页面缓存恢复后不能继续显示可操控，普通重新申请前旧连接已关闭', async () => {
+  vi.stubGlobal('WebSocket', Socket);
+  vi.stubGlobal('VideoDecoder', class {});
+  const fetcher = vi.fn(async () => Response.json({}));
+  vi.stubGlobal('fetch', fetcher);
+  const view = render(<DeviceControlDialog rootPath="" open target={{ deviceSerial: 'TEST01' }}
+    sessionOverride={session} onClose={() => {}} />);
+  await waitFor(() => expect(Socket.all).toHaveLength(1));
+  act(() => {
+    window.dispatchEvent(new Event('pagehide'));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  await screen.findByText('页面恢复后需要重新连接。');
+  expect(Socket.all[0].close).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: '主页' })).toBeDisabled();
+  view.unmount();
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
 async function openLegacy() {
   const videoDone = new Promise<void>(() => {});
   legacyMocks.createAdb.mockResolvedValue({ close: vi.fn(async () => {}) });
@@ -135,7 +327,9 @@ async function openLegacy() {
   }));
   render(<DeviceControlDialog rootPath="/tts" open target={{ deviceSerial: 'TEST01' }}
     sessionOverride={legacySession} onClose={() => {}} />);
-  await waitFor(() => expect(screen.getByLabelText('手机键盘输入')).toBeEnabled());
+  // A read-only input is still enabled. Do not type before the first paint.
+  await screen.findByText('已连接');
+  expect(screen.getByLabelText('手机键盘输入')).not.toHaveAttribute('readonly');
   return screen.getByLabelText('手机键盘输入');
 }
 

@@ -2,7 +2,34 @@
 
 每日发布页面提供“远程操控”。它让操作者在浏览器里看到手机画面并直接触控，用于处理验证码、登录和人工接管，不替代发布台账。
 
-## 架构
+## 远程操控与连接诊断
+
+从「数据工具 → 设备绑定」或「每日发布」进入。读写用户可在获授权的任一页面发起普通连接，设备可用性和抢占资格以服务端为准。控制一台设备时，先确认机号，再点画面操作。关闭、退出页面、授权失效和不可恢复的错误都会关闭连接并尝试释放租约。手动重连总是普通申请。
+
+| 控制端 | 操作 |
+| --- | --- |
+| Android Chrome | 点击、单指拖动和长按，点「文字」展开输入栏，点「收起」还原画面。横屏时导航移到右边。 |
+| 桌面 Chrome 或 Edge | 点击画面聚焦后输入或粘贴。滚轮滑动，右键返回，中键回主页。Alt+B、Alt+H、Alt+R 对应返回、主页、最近任务。 |
+| 两端 | 点顶栏速率查看详情、重连或切换全屏。全屏依赖浏览器许可。需安全上下文和可用的 H.264 WebCodecs 解码器。 |
+
+| 指标 | 含义与排查 |
+| --- | --- |
+| ↓ kbps / Mbps | 最近采样周期接收字节数按实际耗时折算。设备助手统计视频二进制包，旧桥接包含 ADB 下行开销。 |
+| FPS | 画到画布上的帧率。scrcpy 在静屏时可以停发，0 FPS 本身不触发重连。 |
+| ERP ms | 最近一次申请、换票或心跳的 HTTP 往返时间，包含服务器处理时间。无法由它推算手机 Wi-Fi 信号。 |
+| 首次出画 | 从发起本次会话到画布完成首次绘制。 |
+| 操作后首帧 | 从有待响应的第一次输入到下一次绘制的时间。动画中的下一帧也可能是旧画面，不能证明 Android 已执行操作。 |
+| 画面未更新 | 发送操作后两秒仍无绘制，在下次采样时提示。先确认所点位置应该有变化，再检查设备或重连。 |
+
+如多台手机同时掉线，先在设备主机检查 `adb devices -l`。Windows 事件查看器中 `Microsoft-Windows-Kernel-PnP/Device Management` 的 1010 事件与 ADB 设备消失同时出现时，优先排查 USB 线、端口、供电和驱动。看到 `unauthorized` 应在手机上核对并确认 USB 调试授权。不要反复强抢。
+
+## 设备助手架构与技术选择
+
+已迁移设备由 ERP 签发单次票据，浏览器经 WSS 网关接到 Go 设备助手，助手固定 ADB 传输并运行 scrcpy，浏览器用 WebCodecs 解码 H.264。高频移动按约 16 ms 合并，抬手前提交末次移动，避免高刷屏冲击网关 120 次/秒限制。切屏后等待新首帧，首帧解码出错可尝试一次软件解码。网关对短暂中断保留约 15 秒换票窗口。设备断开、抢占和租约失效由用户重新申请。
+
+当前保留 [scrcpy 3.3.3](https://github.com/Genymobile/scrcpy/blob/v3.3.3/doc/video.md) 及既有 [Tango](https://github.com/yume-chan/ya-webadb) 兼容路径。此次定位到的输入法转换、指针事件过密、连接生命周期和 USB 枚举异常均可独立处理。浏览器 [WebSocket](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket) 没有接收背压，后续若弱网下持续出现排队，应在相同机型、负载和网络下对比首帧、动作到画面变化的 P95、断线恢复率和中继成本，再评估 [Pion WebRTC](https://github.com/pion/webrtc) 及 [TURN](https://webrtc.org/getting-started/turn-server)。不为本次改动新增传输依赖。
+
+## 旧版桥接架构
 
 ```
 ERP 页面（每日发布 / 设备绑定）
@@ -407,4 +434,6 @@ ERP 在签发令牌前先获取一把按设备维度的人工控制租约（TTL 
 
 见[运行基线、监控、测试与回退](device-agent-pilot.md)和[接口索引](../../api/device-agents.md)。未迁移设备保留旧桥接，已迁移设备断线时拒绝申请，恢复旧路由必须显式审批。
 
-新链路在采集前先通过机队已授权的 `su` 通道发送 `KEYCODE_WAKEUP` 并退出 keyguard，会话绑定后再发送 scrcpy `SET_DISPLAY_POWER(true)` 恢复物理显示。系统唤醒与显示电源分开处理，避免 MIUI 拦截 shell 按键注入后持续回传黑帧。scrcpy 服务端仍以普通 shell（uid 2000）启动：Android 9 `ClipboardService` 会校验调用方 uid 是否拥有 `com.android.shell` 包，以 root（uid 0）启动时剪贴板读写会抛出 `SecurityException` 并导致控制线程退出。Unicode 文本（中文、emoji、混合文本）通过 scrcpy `SET_CLIPBOARD` + 回读校验 + `KEYCODE_PASTE` 注入，ASCII 仍走 `INJECT_TEXT`。若仍显示黑帧，检查客户机版本、Magisk 的 Shell 授权和手机实际电源状态；旧桥接继续使用 scrcpy 默认的启动唤醒。
+新链路在采集前先通过机队已授权的 `su` 通道发送 `KEYCODE_WAKEUP` 并退出 keyguard，会话绑定后再发送 scrcpy `SET_DISPLAY_POWER(true)` 恢复物理显示。系统唤醒与显示电源分开处理，避免 MIUI 拦截 shell 按键注入后持续回传黑帧。scrcpy 服务端仍以普通 shell（uid 2000）启动：Android 9 `ClipboardService` 会校验调用方 uid 是否拥有 `com.android.shell` 包，以 root（uid 0）启动时剪贴板读写会抛出 `SecurityException` 并导致控制线程退出。非 ASCII 或含英文字母的多字符文本通过 scrcpy `SET_CLIPBOARD` + 回读校验 + `KEYCODE_PASTE` 注入，逐键输入的 ASCII 和纯数字仍走 `INJECT_TEXT`。若仍显示黑帧，检查客户机版本、Magisk 的 Shell 授权和手机实际电源状态；旧桥接继续使用 scrcpy 默认的启动唤醒。
+
+发送整段文字时，手机键盘可能记录剪贴板历史。即使助手尝试恢复原剪贴板，仍应避免发送密码等敏感值。单个英文按键由手机输入法解释，必要时切换到英文模式。旧版本助手仍会将纯英文整段作为按键发送，须按[发布规范](../../guides/device-agent-release.md)升级助手才能获得此修复。

@@ -1,7 +1,14 @@
 import type { AgentSession } from './websocket-adb';
 import { textChunks, type AgentKey } from './keyboard';
+import { AgentVideo, type Display } from './AgentVideo';
 
-interface Meta { type: 'meta'; width: number; height: number; rotation: number; codec: string; displayVersion: number }
+export interface AgentStreamEvents {
+  onDisplay?: (width: number, height: number) => void;
+  onBytes?: (bytes: number) => void;
+  onFrame?: () => void;
+  onInput?: () => void;
+}
+
 type Point = { x: number; y: number };
 export function contentPoint(box: DOMRect, w: number, h: number, x: number, y: number): Point | undefined {
   const scale = Math.min(box.width / w, box.height / h);
@@ -12,108 +19,134 @@ export function contentPoint(box: DOMRect, w: number, h: number, x: number, y: n
 }
 
 export const terminal: Record<number, string> = {
-  4001: '设备已被其他会话接管', 4003: '会话授权失效', 4004: '设备连接已断开', 4008: '操控租约已到期',
-  4010: '无法解码设备画面，请检查浏览器 WebCodecs 支持。',
+  4001: '设备已被其他会话接管', 4003: '会话授权失效', 4008: '操控租约已到期',
+  4004: '设备连接已断开。请检查手机 USB 或无线调试连接和设备助手，再重新连接。',
+  4010: '无法解码设备画面，请使用支持 WebCodecs 的新版 Chrome 或 Edge 打开 HTTPS 页面。',
 };
 
 export class AgentStream {
   private socket?: WebSocket;
-  private decoder?: VideoDecoder;
-  private meta?: Meta;
-  private config?: Uint8Array;
+  private meta?: Display;
+  private onInput?: () => void;
   private seq = 0;
   private pointer?: { id: number; point: Point };
+  private pendingMove?: ReturnType<typeof setTimeout>;
   private finish?: (code: number) => void;
   private canvas = document.createElement('canvas');
   private visible = false;
 
-  run(session: AgentSession, node: HTMLElement, started: () => void): Promise<number> {
+  run(session: AgentSession, node: HTMLElement, started: () => void, events: AgentStreamEvents = {}): Promise<number> {
     if (typeof VideoDecoder === 'undefined') return Promise.resolve(4010);
     const ws = this.socket = new WebSocket(session.gatewayUrl);
+    this.onInput = events.onInput;
     ws.binaryType = 'arraybuffer';
     this.canvas.style.cssText = 'width:100%;height:100%;object-fit:contain;display:block;pointer-events:none';
     node.replaceChildren(this.canvas);
     window.addEventListener('blur', this.cancel);
     return new Promise(resolve => {
-      const timer = setTimeout(() => this.finish?.(1006), 16000);
+      let video: AgentVideo | undefined;
+      const timeout = () => this.finish?.(1006);
+      let timer = setTimeout(timeout, 16000);
       this.finish = code => {
         this.finish = undefined;
         clearTimeout(timer);
         window.removeEventListener('blur', this.cancel);
+        this.onInput = undefined;
         this.cancel();
-        ws.onmessage = ws.onopen = ws.onclose = null;
+        this.visible = false;
+        this.meta = undefined;
+        this.socket = undefined;
+        ws.onmessage = ws.onopen = ws.onclose = ws.onerror = null;
         ws.close();
-        if (this.decoder && this.decoder.state !== 'closed') this.decoder.close();
+        video?.close();
         this.canvas.remove();
         resolve(code);
       };
-      ws.onopen = () => ws.send(JSON.stringify({ type: 'attach', ticket: session.ticket }));
+      ws.onopen = () => {
+        try { ws.send(JSON.stringify({ type: 'attach', ticket: session.ticket })); }
+        catch { this.finish?.(1006); }
+      };
       ws.onclose = event => this.finish?.(event.code);
       ws.onmessage = event => {
         try {
           if (typeof event.data === 'string') {
             if (event.data.length > 8192) throw new Error();
-            const meta: Meta = JSON.parse(event.data);
+            const meta: Display = JSON.parse(event.data);
             if (meta.type !== 'meta' || !/^avc1\.[0-9a-f]{6}$/i.test(meta.codec)
               || ![meta.width, meta.height].every(v => Number.isInteger(v) && v > 0 && v <= 1024)
               || ![0, 90, 180, 270].includes(meta.rotation) || !Number.isSafeInteger(meta.displayVersion)
               || meta.displayVersion <= (this.meta?.displayVersion ?? 0)) throw new Error();
-            this.cancel();
+            // The agent released the old touch before changing displayVersion.
+            // Never send a queued move or cancel to the retired display.
+            this.clearPointer();
+            if (this.visible) {
+              clearTimeout(timer);
+              timer = setTimeout(timeout, 6000);
+            }
             this.visible = false;
-            this.decoder?.close();
+            video?.close();
             this.meta = meta;
-            this.config = undefined;
             this.canvas.width = meta.width;
             this.canvas.height = meta.height;
             const context = this.canvas.getContext('2d');
             if (!context) throw new Error();
-            const decoder = this.decoder = new VideoDecoder({
-              error: () => { if (this.meta === meta) this.finish?.(4010); },
-              output: frame => {
-                try {
-                  if (this.meta !== meta || !this.finish) return;
-                  context.drawImage(frame, 0, 0, meta.width, meta.height);
-                  if (!this.visible) { this.visible = true; clearTimeout(timer); started(); }
-                } finally { frame.close(); }
-              },
-            });
-            decoder.configure({ codec: meta.codec, optimizeForLatency: true });
+            video = new AgentVideo(meta, context, () => {
+              if (!this.visible) { this.visible = true; clearTimeout(timer); started(); }
+              events.onFrame?.();
+            }, code => this.finish?.(code));
+            events.onDisplay?.(meta.width, meta.height);
             return;
           }
           const b = new Uint8Array(event.data as ArrayBuffer);
-          if (!this.decoder || b.length < 13 || b.length > 4194304 || ![1, 2, 3].includes(b[0])) throw new Error();
-          const timestamp = Number(new DataView(b.buffer).getBigUint64(1));
-          if (!Number.isSafeInteger(timestamp)) throw new Error();
-          if (b[0] === 1) { this.config = b.slice(9); return; }
-          if (this.decoder.decodeQueueSize > 30) { this.finish?.(1006); return; }
-          const key = b[0] === 2;
-          if (!this.config) throw new Error();
-          const data = key ? new Uint8Array(this.config.length + b.length - 9) : b.subarray(9);
-          if (key) { data.set(this.config); data.set(b.subarray(9), this.config.length); }
-          this.decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp, data }));
+          if (!video || b.length < 13 || b.length > 4194304 || ![1, 2, 3].includes(b[0])) throw new Error();
+          events.onBytes?.(b.length);
+          video.push(b);
         } catch { this.finish?.(4010); }
       };
     });
   }
   close() { this.finish?.(1000); }
   private send(msg: object) {
-    if (this.socket?.readyState === WebSocket.OPEN && this.visible) {
-      this.socket.send(JSON.stringify({ ...msg, seq: ++this.seq }));
-    }
+    if (this.socket?.readyState !== WebSocket.OPEN || !this.visible) return false;
+    try { this.socket.send(JSON.stringify({ ...msg, seq: ++this.seq })); }
+    catch { this.finish?.(1006); return false; }
+    this.onInput?.();
+    return true;
   }
   key(key: AgentKey) { this.send({ type: 'key', key }); }
-  text(text: string) {
-    for (const chunk of textChunks(text)) this.send({ type: 'text', text: chunk });
+  text(text: string): boolean {
+    // The relay ends the session on malformed UTF-16, NUL or queue overflow.
+    if (!text || /[\u0000\uD800-\uDFFF]/u.test(text)) return false;
+    const chunks = textChunks(text);
+    return chunks.length < 64 && chunks.every(chunk => this.send({ type: 'text', text: chunk }));
+  }
+  private clearPointer() {
+    clearTimeout(this.pendingMove);
+    this.pendingMove = undefined;
+    this.pointer = undefined;
   }
   cancel = () => {
-    if (this.pointer) this.send({ type: 'touch', phase: 'cancel', ...this.pointer.point, displayVersion: this.meta?.displayVersion });
-    this.pointer = undefined;
+    const pointer = this.pointer;
+    this.clearPointer();
+    if (pointer) this.send({ type: 'touch', phase: 'cancel', ...pointer.point, displayVersion: this.meta?.displayVersion });
+  };
+  private flushMove = () => {
+    clearTimeout(this.pendingMove);
+    this.pendingMove = undefined;
+    if (this.pointer) this.send({ type: 'touch', phase: 'move', ...this.pointer.point, displayVersion: this.meta?.displayVersion });
   };
   touch(phase: 'down' | 'move' | 'up', id: number, x: number, y: number) {
     const m = this.meta;
     if (!m || !this.visible || (phase === 'down' ? !!this.pointer : this.pointer?.id !== id)) return;
     const point = contentPoint(this.canvas.getBoundingClientRect(), m.width, m.height, x, y);
     if (!point) { if (phase === 'up') this.cancel(); return; }
+    if (phase === 'move') {
+      // 120+ Hz touchscreens can exceed the relay's 120 input/s limit.
+      this.pointer = { id, point };
+      this.pendingMove ??= setTimeout(this.flushMove, 16);
+      return;
+    }
+    if (this.pendingMove !== undefined) this.flushMove();
     this.pointer = phase === 'up' ? undefined : { id, point };
     this.send({ type: 'touch', phase, ...point, displayVersion: m.displayVersion });
   }

@@ -43,6 +43,7 @@ function Readiness({binding}: {binding: DeviceBinding}) {
 }
 
 const reasons: Record<string, string> = {
+  OFFLINE: '旧版桥接未检测到在线手机', DEVICE_BRIDGE_NOT_CONFIGURED: '旧版桥接未配置',
   INVENTORY_BUSY: '每日发布占用，等待安全交还', DEVICE_BUSY: '自动任务占用，可申请强抢', DEVICE_CONTROL_OCCUPIED: '有人操控，可申请强抢',
   NO_PERMISSION: '无远控权限', BINDING_DISABLED: '绑定已停用', ROUTE_PENDING: '等待设备归属同步',
   ROUTE_CONFLICT: '归属冲突', HOST_OFFLINE: '主机离线', SCAN_FAILED: '扫描失败',
@@ -69,8 +70,13 @@ function validate(draft: Draft, editing: boolean): Record<string, string> {
   return errors;
 }
 
-function DeviceBindingCard({ binding, canWrite, canControl, pending, selected, shopName, onSelect, onControl, onEdit, onToggle, onDelete }: {
-  binding: DeviceBinding; canWrite: boolean; canControl: boolean; pending: boolean; selected: boolean;
+// The control API accepts either page. The device list supplies the current binding's capabilities.
+function controlDisabled(binding: DeviceBinding, canWrite: boolean, pending: boolean) {
+  return !canWrite || pending || !binding.enabled || (!binding.canControl && !binding.canForce);
+}
+
+function DeviceBindingCard({ binding, canWrite, pending, selected, shopName, onSelect, onControl, onEdit, onToggle, onDelete }: {
+  binding: DeviceBinding; canWrite: boolean; pending: boolean; selected: boolean;
   shopName: (shopPk: number) => string;
   onSelect: (selected: boolean) => void;
   onControl: (binding: DeviceBinding) => void;
@@ -101,7 +107,7 @@ function DeviceBindingCard({ binding, canWrite, canControl, pending, selected, s
       <div><dt className="text-xs text-muted">当前能力</dt><dd><Readiness binding={binding} /></dd></div>
     </dl>
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-      <Button variant="secondary" className="h-11 w-full" isDisabled={!canWrite || !canControl || pending || !binding.enabled || (!binding.canControl && !binding.canForce)} onPress={() => onControl(binding)}>远程操控</Button>
+      <Button variant="secondary" className="h-11 w-full" isDisabled={controlDisabled(binding, canWrite, pending)} onPress={() => onControl(binding)}>远程操控</Button>
       <Button variant="secondary" className="h-11 w-full" isDisabled={!canWrite || pending} onPress={() => onEdit(binding)}>编辑</Button>
       <Button variant={binding.enabled ? 'danger' : 'secondary'} className="h-11 w-full" isDisabled={!canWrite || pending} onPress={() => onToggle(binding)}>{binding.enabled ? '停用解绑' : '重新启用'}</Button>
       <Button variant="danger" className="h-11 w-full" isDisabled={!canWrite || pending} onPress={() => onDelete(binding)}>删除</Button>
@@ -112,7 +118,6 @@ function DeviceBindingCard({ binding, canWrite, canControl, pending, selected, s
 export default function DailyVideoDevices({ bootstrap }: PageProps) {
   const [agentsOpen, showAgents] = useState(false);
   const canWrite = bootstrap.roleCapabilities?.readwrite === true;
-  const canControl = bootstrap.navigation.some((item) => item.id === 'daily-video');
   const [refresh, setRefresh] = useState(0);
   const list = useRealtimeRead<DeviceBinding[]>({
     root: bootstrap.rootPath, path: '/v2/daily-video/device-bindings', decode: (value) => decodeBindingList(value),
@@ -310,8 +315,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
         </ListBox></Select.Popover>
       </Select>
     </div>
-    {!canWrite && <p className="erp-table-meta">当前为只读权限，绑定的新增、调整与启停需要写入权限。</p>}
-    {canWrite && !canControl && <p className="erp-table-meta">远程操控需要「每日发布」页面权限，请联系管理员授权。</p>}
+    {!canWrite && <p className="erp-table-meta">当前为只读权限，远程操控和修改绑定需要写入权限。</p>}
     <div className="erp-toolbar">
       <p role="status">已选 {selectedRows.length} 条</p>
       <Button variant="danger" className="h-11" isDisabled={!canWrite || pending || selectedRows.length === 0} onPress={() => openDelete(selectedRows)}>批量删除</Button>
@@ -325,7 +329,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
       {list.data && <>
         <div className="grid gap-3 md:hidden">
           {items.length === 0 && <p className="erp-table-empty">暂无设备绑定。点击「新增绑定」登记发布设备。</p>}
-          {items.map((binding) => <DeviceBindingCard key={binding.deviceSerial} binding={binding} canWrite={canWrite} canControl={canControl} pending={pending} shopName={shopName}
+          {items.map((binding) => <DeviceBindingCard key={binding.deviceSerial} binding={binding} canWrite={canWrite} pending={pending} shopName={shopName}
             selected={selected.includes(binding.deviceSerial)}
             onSelect={(checked) => setSelected((previous) => checked ? [...previous, binding.deviceSerial] : previous.filter((serial) => serial !== binding.deviceSerial))}
             onControl={(row) => setControl({ deviceSerial: row.deviceSerial, title: `${row.machineIndex} 号机 ${row.machineLabel} 远程操控` })}
@@ -353,7 +357,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
         <Table.Cell className="erp-table-cell"><PresenceChip binding={binding} /><Readiness binding={binding} /><ControlReason binding={binding} /></Table.Cell>
         <Table.Cell className="erp-table-cell"><p className="erp-table-meta">{localTime(binding.updatedAt)}</p></Table.Cell>
         <Table.Cell className="erp-table-cell" focusMode="child"><div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="sm" isDisabled={!canWrite || !canControl || pending || !binding.enabled || (!binding.canControl && !binding.canForce)} onPress={() => setControl({ deviceSerial: binding.deviceSerial, title: `${binding.machineIndex} 号机 ${binding.machineLabel} 远程操控` })}>远程操控</Button>
+          <Button variant="secondary" size="sm" isDisabled={controlDisabled(binding, canWrite, pending)} onPress={() => setControl({ deviceSerial: binding.deviceSerial, title: `${binding.machineIndex} 号机 ${binding.machineLabel} 远程操控` })}>远程操控</Button>
           <Button variant="secondary" size="sm" isDisabled={!canWrite || pending} onPress={() => openEdit(binding)}>编辑</Button>
           <Button variant={binding.enabled ? 'danger' : 'secondary'} size="sm" isDisabled={!canWrite || pending} onPress={() => openToggle(binding)}>{binding.enabled ? '停用解绑' : '重新启用'}</Button>
           <Button variant="danger" size="sm" isDisabled={!canWrite || pending} onPress={() => openDelete([binding])}>删除</Button>

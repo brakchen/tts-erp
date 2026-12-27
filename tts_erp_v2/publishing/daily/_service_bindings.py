@@ -93,8 +93,10 @@ def list_device_bindings(session: Session, actor: str, params: dict) -> dict:
                       and {resource, f"daily-shop:{row.shop_pk}"}.intersection(g.resources) for g in grants)
         if mode == "inventory_v2" and state != "idle":
             item.update(canControl=False, canForce=False, controlReason="INVENTORY_BUSY")
-        elif item["transport"] == "legacy" and item["canControl"] and (not bridge or not item["online"]):
-            item.update(canControl=False, controlReason="OFFLINE" if bridge else "DEVICE_BRIDGE_NOT_CONFIGURED")
+        elif (item["transport"] == "legacy" and (item["canControl"] or item["canForce"])
+              and (not bridge or not item["online"])):
+            item.update(canControl=False, canForce=False,
+                        controlReason="OFFLINE" if bridge else "DEVICE_BRIDGE_NOT_CONFIGURED")
         item.update(connectionHost=item.get("agentName"),
                     canPublish=False, publishAuthorized=bool(granted), currentOperation=operation,
                     resourceState="remote" if row.device_serial in controlled else state,

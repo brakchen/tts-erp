@@ -133,13 +133,17 @@ func keyPair(code uint32) [28]byte {
 	return pair
 }
 
-func isASCII(s string) bool {
+// Android input methods can compose a series of injected Latin key presses
+// into another word. Send a batch literally, but keep individual keyboard
+// events and numerical codes out of the clipboard.
+func needsPaste(s string) bool {
 	for i := 0; i < len(s); i++ {
-		if s[i] >= utf8.RuneSelf {
-			return false
+		c := s[i]
+		if c >= utf8.RuneSelf || len(s) > 1 && (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // Never enqueue inputs. Re-check the lease and stream inside the write lock.
@@ -214,7 +218,7 @@ func (s *Session) Input(id Identity, raw []byte) error {
 			s.mu.Unlock()
 			return ErrInput
 		}
-		if !isASCII(text) {
+		if needsPaste(text) {
 			s.mu.Unlock()
 			err = s.clipboardText(text)
 			if err == errTarget {

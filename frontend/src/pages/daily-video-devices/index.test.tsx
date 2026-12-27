@@ -118,6 +118,45 @@ it('shows current capability separately from online presence and denies control 
   for (const button of await panel.findAllByRole('button', {name: '远程操控'})) expect(button).toBeDisabled();
 });
 
+describe('设备绑定页远程操控', () => {
+  const devicesOnly = { ...props.bootstrap, navigation: [
+    { id: 'daily-video-devices', label: '设备绑定', group: '数据工具', href: '/tts/v2/pages/daily-video-devices' },
+  ] };
+  const remote = { name: '远程操控' };
+
+  it.each(['手机', '电脑'])('%s端只持有设备绑定页权限也能申请操控，首次申请不强抢', async (surface) => {
+    const requests: RequestInit[] = [];
+    api(async (url, init) => {
+      if (url === '/tts/v2/daily-video/device-control/session') requests.push(init);
+      return json({ detail: { code: 'DEVICE_CONTROL_OCCUPIED' } }, 409);
+    }, [], [{ ...rows[0], canControl: true, online: true }]);
+    const user = userEvent.setup();
+    mount(<DailyVideoDevices bootstrap={devicesOnly} />);
+    const area = surface === '手机'
+      ? within(await screen.findByRole('article', { name: '1 号机 TEST-1号机' }))
+      : await table();
+    const button = await area.findByRole('button', remote);
+    expect(button).toBeEnabled();
+    expect(screen.queryByText(/远程操控需要「每日发布」/)).toBeNull();
+    await user.click(button);
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(JSON.parse(String(requests[0].body))).toMatchObject({ deviceSerial: 'TESTDEV1', force: false });
+  });
+
+  it.each([
+    { readwrite: false, canControl: true, canForce: false, enabled: true },
+    { readwrite: true, canControl: false, canForce: false, enabled: true },
+    { readwrite: true, canControl: false, canForce: true, enabled: false },
+  ])('保留读写权限、后端操控能力与绑定状态限制 %#', async ({ readwrite, ...state }) => {
+    api(async () => json({}), [], [{ ...rows[0], online: true, ...state }]);
+    mount(<DailyVideoDevices bootstrap={{ ...devicesOnly, roleCapabilities: { readwrite, admin: false } }} />);
+    const grid = await table();
+    expect(await grid.findByRole('button', remote)).toBeDisabled();
+    const card = await screen.findByRole('article', { name: '1 号机 TEST-1号机' });
+    expect(within(card).getByRole('button', remote)).toBeDisabled();
+  });
+});
+
 it('虚拟化设备绑定列表，只渲染窗口内的绑定行', async () => {
   const many = Array.from({ length: 60 }, (_, index) => binding(`TESTDEV${index}`, index + 1));
   api(async () => json({}), [], many);

@@ -89,51 +89,47 @@ export function scrcpyServerUrl(base: string): string {
 export class WebSocketServerConnector implements AdbServerClient.ServerConnector {
   readonly #url: string;
   readonly #token: string;
+  #closed = false;
   readonly #connections = new Set<WebSocket>();
   readonly #onPreempted: (() => void) | undefined;
 
-  constructor(url: string, token: string, onPreempted?: () => void) {
+  constructor(url: string, token: string, onPreempted?: () => void, private readonly onBytes?: (size: number) => void) {
     this.#url = url;
     this.#token = token;
     this.#onPreempted = onPreempted;
   }
 
   async connect(): Promise<AdbServerClient.ServerConnection> {
+    if (this.#closed) throw new Error('桥接会话已关闭');
     const socket = new WebSocket(this.#url);
-    socket.binaryType = 'arraybuffer';
-    await new Promise<void>((resolve, reject) => {
-      socket.onopen = () => resolve();
-      socket.onerror = () => reject(new Error('连接主机桥接服务失败'));
-    });
-    await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        socket.close();
-        reject(new Error('主机桥接认证超时'));
-      }, 5_000);
-      socket.onclose = () => {
-        clearTimeout(timeout);
-        reject(new Error('主机桥接认证失败'));
-      };
-      socket.onerror = () => {
-        clearTimeout(timeout);
-        reject(new Error('主机桥接认证失败'));
-      };
-      socket.onmessage = (event) => {
-        try {
-          if (typeof event.data !== 'string') throw new Error('invalid acknowledgement');
-          const message = JSON.parse(event.data) as { type?: string };
-          if (message.type !== 'authenticated') throw new Error('invalid acknowledgement');
-          clearTimeout(timeout);
-          resolve();
-        } catch {
-          clearTimeout(timeout);
-          socket.close();
-          reject(new Error('主机桥接认证响应无效'));
-        }
-      };
-      socket.send(JSON.stringify({ type: 'authenticate', token: this.#token }));
-    });
     this.#connections.add(socket);
+    socket.binaryType = 'arraybuffer';
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const fail = (message: string) => {
+          clearTimeout(timeout);
+          reject(new Error(message));
+        };
+        const timeout = setTimeout(() => fail('主机桥接连接或认证超时'), 8000);
+        socket.onclose = socket.onerror = () => fail('连接主机桥接服务失败');
+        socket.onopen = () => {
+          try { socket.send(JSON.stringify({ type: 'authenticate', token: this.#token })); }
+          catch { fail('主机桥接认证失败'); }
+        };
+        socket.onmessage = (event) => {
+          try {
+            if (typeof event.data !== 'string' || JSON.parse(event.data).type !== 'authenticated') throw new Error();
+            clearTimeout(timeout);
+            resolve();
+          } catch { fail('主机桥接认证响应无效'); }
+        };
+      });
+      if (this.#closed) throw new Error('桥接会话已关闭');
+    } catch (reason) {
+      this.#connections.delete(socket);
+      socket.close();
+      throw reason;
+    }
 
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
     const readable = new ReadableStream<Uint8Array>({
@@ -153,6 +149,7 @@ export class WebSocketServerConnector implements AdbServerClient.ServerConnector
 
     socket.onmessage = (event) => {
       try {
+        this.onBytes?.((event.data as ArrayBuffer).byteLength);
         controller?.enqueue(new Uint8Array(event.data as ArrayBuffer));
       } catch {
         // The readable side may already be closed.
@@ -216,6 +213,7 @@ export class WebSocketServerConnector implements AdbServerClient.ServerConnector
   }
 
   close(): void {
+    this.#closed = true;
     for (const socket of this.#connections) socket.close();
     this.#connections.clear();
   }
