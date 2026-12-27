@@ -227,6 +227,50 @@ def _keeps_entries(previous: Any, incoming: Any, *, detail: bool) -> Any:
         or_(old_id.is_(None), new_id == old_id),
         *(keeps(x, y) for x, y in zip(before, after, strict=True)),
     )
+    if not detail:
+        # 同笔申请可从普通退款移到售后或反向移动。仅同一行、同号且另一侧
+        # 完全为空时接受新渠道，不能覆盖另一笔申请或拼接残缺状态。
+        def empty_channel(entry: Any, channel: tuple[str, str, str]) -> Any:
+            _, rid, phase = channel
+            return and_(
+                identifier(entry, "entryExtension", rid).is_(None),
+                field(entry, "entryExtension", phase).is_(None),
+            )
+
+        old_claims = (before[1:3], before[3:])
+        new_claims = (after[1:3], after[3:])
+
+        def moved(source: int, target: int) -> Any:
+            old_refund, old_phase = old_claims[source]
+            new_refund, new_phase = new_claims[target]
+            return and_(
+                empty_channel(a, REFUND_FIELDS[target]),
+                empty_channel(b, REFUND_FIELDS[source]),
+                old_refund == new_refund,
+                old_phase.is_not(None),
+                func.lower(new_phase).in_(
+                    (
+                        "refundsuccess",
+                        "refundclose",
+                        "refundclosed",
+                        "waitselleragree",
+                        "退款成功",
+                        "已退款",
+                        "退款关闭",
+                        "商家拒绝退款待修改",
+                        "待寄回退货",
+                        "待买家退货",
+                        "退款处理中",
+                    )
+                ),
+            )
+
+        match = or_(
+            match,
+            and_(
+                old_id == new_id, before[0] == after[0], or_(moved(0, 1), moved(1, 0))
+            ),
+        )
     missing = (
         select(1).select_from(old.outerjoin(new, match)).where(required, b.is_(None))
     )

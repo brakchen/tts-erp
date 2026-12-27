@@ -82,6 +82,14 @@ def _restore_line(
             return None
         if current.get(phase) not in (None, ""):
             return None
+        # 同号换渠道已在原子更新时检查；未通过说明新状态残缺或有冲突，
+        # 不能再复制旧字段，制造两笔同号记录。
+        if any(
+            _id(current, other) == old_id
+            for _, other, _ in REFUND_FIELDS
+            if other != rid
+        ):
+            return None
         # 成功或关闭的退款凭据消失，又没有新的主状态时仍保留旧快照。
         if not changed and old_phase != "waitselleragree":
             return None

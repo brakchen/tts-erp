@@ -475,3 +475,59 @@ def test_cannot_inject_carried_refund_marker(db_session: Session) -> None:
     assert _send(db_session, LIST, AT, {**ORDER, "orderEntries": [with_marker, b]}) == 1
     row = db_session.scalars(select(AlibabaOrder).filter_by(account_id=ACCOUNT)).one()
     assert row.order_entries == ORDER["orderEntries"]
+
+
+@pytest.mark.parametrize(("source", "target"), [("", "ForAs"), ("ForAs", "")])
+def test_same_refund_can_move_between_channels_without_stale_copy(
+    db_session: Session, source: str, target: str
+) -> None:
+    a, b = ORDER["orderEntries"]
+    first = {
+        **a,
+        "entryExtension": {
+            "refundId" + source: REFUND_ID,
+            "refundStatus" + source: "waitselleragree",
+        },
+    }
+    last = {
+        **a,
+        "entryExtension": {
+            "refundId" + target + "Str": REFUND_ID,
+            "refundStatus" + target: "refundsuccess",
+        },
+    }
+    assert _send(db_session, LIST, AT, {**ORDER, "orderEntries": [first, b]}) == 1
+    assert _send(db_session, LIST, LATER, {**ORDER, "orderEntries": [b, last]}) == 1
+    row = db_session.scalars(select(AlibabaOrder).filter_by(account_id=ACCOUNT)).one()
+    assert row.order_entries == [b, last]
+    assert row.captured_at == LATER
+    ctx = db_session.scalar(
+        select(PluginLog.context).where(
+            PluginLog.seller_id == ACCOUNT, PluginLog.occurred_at == LATER
+        )
+    )
+    assert ctx["orders_carried"] == ctx["orders_recheck"] == 0
+
+
+@pytest.mark.parametrize(
+    ("rid", "phase", "other_line"),
+    [
+        ("TEST_other", "refundsuccess", False),
+        (REFUND_ID, None, False),
+        (REFUND_ID, "TEST_unknown", False),
+        (REFUND_ID, "refundsuccess", True),
+    ],
+)
+def test_channel_change_requires_matching_entry_id_refund_id_and_valid_status(
+    db_session: Session, rid: str, phase: str | None, other_line: bool
+) -> None:
+    assert _send(db_session, LIST, AT, ORDER) == 1
+    a, b = ORDER["orderEntries"]
+    entries = [{**a, "entryExtension": {}}, dict(b)]
+    entries[int(other_line)]["entryExtension"] = {
+        "refundIdForAs": rid,
+        "refundStatusForAs": phase,
+    }
+    assert _send(db_session, LIST, LATER, {**ORDER, "orderEntries": entries}) == 0
+    row = db_session.scalars(select(AlibabaOrder).filter_by(account_id=ACCOUNT)).one()
+    assert (row.order_entries, row.captured_at) == (ORDER["orderEntries"], AT)
