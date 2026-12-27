@@ -33,6 +33,7 @@ from ._constants import (
     ProxyCall,
 )
 from ._fetch import _walk_pages
+from ._paid_alias import MISSING_IDS, reconcile, verified_aliases
 from ._parse import _parse_statement, _parse_transaction, _safe_int
 from ._persist import (
     _save_statement_header,
@@ -177,6 +178,7 @@ def _recheck_feed(
                 RawRecord.endpoint == STATEMENTS_ENDPOINT,
                 RawRecord.external_id == st.external_statement_id,
                 status.in_(("PROCESSING", "FAILED")),
+                st.id.not_in(verified_aliases(account_id)),
                 or_(
                     Payout.shop_pk == account_id,
                     st.payout_id.is_(None) & owned_transaction,
@@ -431,13 +433,17 @@ def _apply_statements(
                     )
                 ))
                 if not expected_ids.issubset(seen_ids):
+                    if prior_id is not None and reconcile(
+                        session, account_id, prior_id, payout_id, raw_s, raw_txns, expected_ids
+                    ):
+                        continue
                     session.add(SyncIssue(
                         job_name=JOB_NAME,
                         issue_type="INVALID_TRANSACTION_PAGE",
                         external_id=external_id,
                         details={
                             "shop_pk": account_id,
-                            "reason": "Existing transaction IDs missing from refresh",
+                            "reason": MISSING_IDS,
                             "missing_count": len(expected_ids - seen_ids),
                         },
                     ))
