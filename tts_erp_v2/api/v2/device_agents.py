@@ -33,6 +33,7 @@ from tts_erp_v2.db.models.security import ApiKey
 from tts_erp_v2.device_agents.boots import Command, clear_channel
 from tts_erp_v2.device_agents.policy import Assignment, assign, materialize
 from tts_erp_v2.device_agents.routes import Approval, approve, read_hosts
+from tts_erp_v2.device_agents.shop_grants import ShopGrant, grant_candidates, grant_shop
 from tts_erp_v2.device_agents.updates import Rollout
 from tts_erp_v2.publishing.daily.repository import advisory_lock, database_now
 
@@ -406,7 +407,19 @@ def release_control(body: Rollout, request: Request, session: SessionDep) -> dic
 
 @router.get("/{agentId}")
 def detail(agentId: UUID, session: SessionDep) -> dict:
-    return read_hosts(session, 1, 0, agentId)
+    host = read_hosts(session, 1, 0, agentId)
+    return host | {"shopGrantCandidates": grant_candidates(session, agentId)}
+
+
+@router.put("/{agentId}/shop-grants/{serial}")
+def grant_bound_shop(
+    agentId: UUID,
+    serial: Annotated[str, Path(pattern=r"^[A-Za-z0-9]{4,64}$")],
+    body: ShopGrant,
+    request: Request,
+    session: SessionDep,
+) -> dict:
+    return grant_shop(session, f"user:{request.scope['user_id']}", agentId, serial, body)
 
 
 @router.put("/{agentId}/routes/{serial}")

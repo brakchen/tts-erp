@@ -46,73 +46,100 @@ func (p *panel) enable(ok bool, keys ...string) {
 	}
 }
 func (p *panel) input(page, key, label string, y, limit int, style co.WS) {
-	p.label(page, key+"Label", label, 24, y+5, 146)
-	p.add(page, key, "EDIT", "", 176, y, -26, 31, style|win.ES_AUTOHSCROLL)
+	p.label(page, key+"Label", label, 188, y+5, 146)
+	p.add(page, key, "EDIT", "", 340, y, -26, 31, style|win.ES_AUTOHSCROLL)
 	p.msg(key, win.EM_SETLIMITTEXT, uintptr(limit), 0)
 }
 func (p *panel) buildPages() {
-	p.button("", "again", "连接 ERP", -150, 60, 126)
+	p.button("devices", "openERP", "去 ERP 远控", -339, 18, 125)
+	p.button("", "again", "连接 ERP", -324, 18, 110)
 	const list = win.LBS_NOTIFY | win.LBS_NOINTEGRALHEIGHT | win.WS_VSCROLL
-	p.label("devices", "summary", "", 23, 145, -316)
-	p.button("devices", "pause", "暂停本机远控", -298, 136, 144)
-	p.button("devices", "edit", "管理设备", -144, 136, 120)
+	for _, k := range []string{"scan", "report", "channel"} {
+		p.add("devices", k, "STATIC", "", 188, 83, 192, 60, 0)
+	}
+	p.label("devices", "summary", "正在读取手机列表…", 188, 158, -312)
+	p.button("devices", "pause", "暂停本机远控", -286, 153, 139)
+	p.button("devices", "edit", "管理设备", -135, 153, 113)
 	p.table()
-	p.label("devices", "live", "当前远控", 24, -178, -178)
-	p.button("devices", "disconnect", "断开所选远控", -172, -188, 150)
-	p.add("devices", "sessions", "LISTBOX", "", 22, -144, -22, 88, list)
-	p.label("edit", "serial", "", 24, 152, -22)
-	p.input("edit", "alias", "本机别名", 204, 32, 0)
-	p.add("edit", "managed", "BUTTON", "上报到 ERP", 176, 260, 180, 32, win.BS_AUTOCHECKBOX)
-	p.add("edit", "remote", "BUTTON", "允许远控", 382, 260, 210, 32, win.BS_AUTOCHECKBOX)
-	p.label("edit", "policy", "", 176, 310, -26)
-	p.button("edit", "cancel", "取消", 176, 374, 106)
-	p.button("edit", "apply", "保存设备", 296, 374, 146)
-	p.label("config", "source", "", 24, 146, -184)
-	p.button("config", "sync", "立即同步", -164, 136, 140)
-	p.label("config", "period", "", 24, 181, -20)
-	p.label("config", "receipt", "", 24, 212, -20)
-	p.label("config", "schedule", "", 24, 243, -20)
-	p.input("config", "port", "ADB 服务端口", 284, 5, win.ES_NUMBER)
-	p.input("config", "directory", "ADB 目录", 328, 512, win.ES_READONLY)
-	p.input("config", "wifi", "Wi-Fi 设备", 372, 4096, 0)
-	p.label("config", "help", "自动枚举 USB 和已连接设备。内网 IP 用逗号分隔，默认端口 5555。", 176, 406, -22)
-	p.input("config", "days", "日志保留天数", 439, 2, win.ES_NUMBER)
-	p.button("config", "save", "保存本机设置", 176, 486, 146)
-	p.button("config", "discard", "放弃修改", 330, 486, 110)
-	p.label("config", "draft", "", 455, 492, -14)
-	p.label("updates", "software", "", 24, 150, -22)
-	p.label("updates", "progress", "", 24, 195, -22)
-	p.label("updates", "checked", "", 24, 240, -22)
-	p.button("updates", "checkUpdate", "检查更新", 24, 295, 146)
-	p.button("updates", "deferUpdate", "推迟一小时", 185, 295, 146)
-	p.label("updates", "hint", "后台自动安装。远控进行中或有未保存的设置时自动等待。", 24, 360, -22)
-	p.label("logs", "logTitle", "运行日志", 24, 148, -190)
-	p.button("logs", "export", "导出诊断", -172, 138, 150)
-	p.add("logs", "events", "EDIT", "", 22, 190, -22, -52, win.ES_READONLY|win.ES_MULTILINE|win.WS_VSCROLL|win.ES_AUTOVSCROLL)
-	p.label("pair", "heading", "连接 ERP", 24, 140, -22)
-	p.input("pair", "base", "ERP 地址", 185, 512, 0)
+	p.add("devices", "advice", "STATIC", "选中手机查看连接建议", 188, -208, -22, 54, 0)
+	p.label("devices", "live", "远控会话", 188, -136, -206)
+	p.button("devices", "disconnect", "断开所选会话", -171, -143, 149)
+	p.add("devices", "sessions", "LISTBOX", "", 188, -100, -22, 54, list)
+	p.label("devices", "empty", "还没有人连接。在 ERP 的「设备绑定」页面选择手机，点击「远程操控」。", 188, -90, -22)
+	p.label("edit", "serial", "", 188, 112, -22)
+	p.input("edit", "alias", "本机别名", 161, 32, 0)
+	p.add("edit", "managed", "BUTTON", "将这台手机上报给 ERP", 340, 221, 350, 30, win.BS_AUTOCHECKBOX)
+	p.add("edit", "remote", "BUTTON", "允许从 ERP 远程操作", 340, 267, 350, 30, win.BS_AUTOCHECKBOX)
+	p.label("edit", "policy", "", 340, 317, -22)
+	p.button("edit", "cancel", "取消", 340, 379, 105)
+	p.button("edit", "apply", "保存设备", 459, 379, 125)
+	p.label("config", "source", "", 188, 94, -183)
+	p.button("config", "sync", "同步策略", -166, 89, 144)
+	p.label("config", "period", "", 188, 132, -22)
+	p.label("config", "receipt", "", 188, 161, -22)
+	p.label("config", "schedule", "", 188, 190, -22)
+	p.input("config", "port", "ADB 服务端口", 239, 5, win.ES_NUMBER)
+	p.input("config", "directory", "ADB 目录", 281, 512, win.ES_READONLY)
+	p.input("config", "wifi", "无线连接地址", 323, 4096, 0)
+	p.label("config", "help", "USB 自动识别。无线调试填内网 IP，多个地址用逗号隔开。", 340, 358, -22)
+	p.input("config", "days", "日志保留天数", 396, 2, win.ES_NUMBER)
+	p.button("config", "save", "保存本机设置", 340, 451, 145)
+	p.button("config", "discard", "放弃修改", 496, 451, 114)
+	p.label("config", "draft", "", 340, 490, -22)
+	p.label("updates", "software", "", 188, 100, -22)
+	p.label("updates", "progress", "", 188, 157, -22)
+	p.label("updates", "checked", "", 188, 193, -22)
+	p.button("updates", "checkUpdate", "检查更新", 188, 245, 145)
+	p.button("updates", "deferUpdate", "推迟一小时", 346, 245, 145)
+	p.label("updates", "hint", "后台下载并验签，空闲 60 秒后安装。远控或编辑设置期间自动等待。", 188, 307, -22)
+	p.label("logs", "logTitle", "最近记录 · 最新在前", 188, 92, -203)
+	p.button("logs", "export", "导出诊断文件", -172, 88, 150)
+	p.button("logs", "allEvents", "全部", 188, 137, 82)
+	p.button("logs", "deviceEvents", "手机连接", 280, 137, 105)
+	p.button("logs", "sessionEvents", "远控会话", 395, 137, 105)
+	p.button("logs", "serverEvents", "ERP 同步", 510, 137, 105)
+	p.add("logs", "events", "EDIT", "", 188, 186, -22, -80, win.ES_READONLY|win.ES_MULTILINE|win.WS_VSCROLL|win.ES_AUTOVSCROLL)
+	p.label("logs", "privacyLog", "诊断文件不包含手机画面、输入内容、登录凭据或设备序列号。", 188, -69, -22)
+	p.label("pair", "heading", "使用 ERP 管理员或读写权限的 API Token 连接本机。", 188, 111, -22)
+	p.input("pair", "base", "ERP 地址", 160, 512, 0)
 	p.put("base", "https://chen.daqiangplatform.com/tts")
-	p.input("pair", "token", "ERP API Token", 231, 2048, win.ES_PASSWORD)
-	p.input("pair", "machine", "电脑名称", 277, 64, 0)
-	p.label("pair", "privacy", "已授权的在线手机将自动上报，绑定店铺后默认允许 ERP 远控。", 176, 332, -22)
-	p.button("pair", "register", "连接 ERP", 176, 394, 160)
-	p.button("pair", "later", "稍后连接", 350, 394, 128)
+	p.input("pair", "token", "ERP API Token", 210, 2048, win.ES_PASSWORD)
+	p.input("pair", "machine", "电脑名称", 260, 64, 0)
+	p.label("pair", "privacy", "只上报已允许的手机。Token 在 3 分钟后自动清空。", 340, 313, -22)
+	p.button("pair", "register", "连接 ERP", 340, 367, 136)
+	p.button("pair", "later", "稍后连接", 489, 367, 117)
 	p.send = p.dispatch
 }
 func (p *panel) navigate(page string) {
 	enterPair := page == "pair" && p.page != page
 	p.show(page)
 	ready := p.online
-	p.enable(ready && p.manage, "edit", "save", "sync", "export", "port", "days", "wifi", "register", "machine", "base", "token")
+	p.enable(ready && p.manage, "sync", "export", "port", "days", "wifi", "register", "machine", "base", "token")
+	p.enable(ready && p.manage && p.dirty, "save")
+	if !ready || !p.state.DefaultERP || p.state.Register {
+		p.fields["openERP"].ShowWindow(co.SW_HIDE)
+	}
 	p.enable(ready && p.manage && len(p.devices) > 0, "edit")
 	p.enable(ready && p.manage && p.dirty, "discard")
-	p.enable(ready && (!p.state.Paused || p.manage), "pause")
+	p.enable(ready && (!p.state.Paused || p.manage) && !p.state.Register, "pause")
 	p.enable(ready && len(p.sessions) > 0, "disconnect")
+	p.enable(ready, "checkUpdate", "deferUpdate")
+	p.put("state", map[string]string{"devices": "设备管理", "logs": "诊断日志", "updates": "软件更新", "config": "连接设置", "edit": "管理设备", "pair": "连接 ERP"}[page])
 	if page == "pair" || !ready || !p.manage || !p.state.Register {
 		p.fields["again"].ShowWindow(co.SW_HIDE)
 	}
+	if page == "devices" {
+		if len(p.sessions) == 0 {
+			p.fields["sessions"].ShowWindow(co.SW_HIDE)
+		} else {
+			p.fields["empty"].ShowWindow(co.SW_HIDE)
+		}
+	}
+	if p.manage || p.adminWindow {
+		p.fields["elevate"].ShowWindow(co.SW_HIDE)
+	}
 	if page == "pair" {
-		for _, key := range []string{"devicesTab", "updatesTab", "logsTab", "configTab", "host", "refresh"} {
+		for _, key := range []string{"devicesTab", "updatesTab", "logsTab", "configTab", "host", "refresh", "elevate"} {
 			p.fields[key].ShowWindow(co.SW_HIDE)
 		}
 		if enterPair {
@@ -124,6 +151,7 @@ func (p *panel) navigate(page string) {
 	} else {
 		p.enable(true, "refresh", "again")
 	}
+	p.logFilterButtons()
 }
 func (p *panel) changed() { p.unsaved = p.dirty || p.page == "edit" || !p.expiry.IsZero() }
 func (p *panel) forget() {
@@ -151,7 +179,7 @@ func (p *panel) event(k string, code int) {
 			p.dirty = true
 			p.changed()
 			p.put("draft", "尚未保存")
-			p.enable(p.manage, "discard")
+			p.enable(p.manage, "discard", "save")
 		}
 		return
 	}
@@ -174,11 +202,29 @@ func (p *panel) event(k string, code int) {
 		return
 	}
 	switch k {
+	case "elevate":
+		if !p.manage && !p.adminWindow {
+			p.openAdmin()
+		}
+	case "openERP":
+		if p.online && p.state.DefaultERP && !p.state.Register {
+			// Open only the trusted product URL. Never pass enrollment data or a serial to the browser.
+			if win.ShellExecute(p.hwnd, wide("open"), wide("https://chen.daqiangplatform.com/tts/v2/pages/daily-video-devices"), nil, nil, win.SW_SHOWNORMAL) {
+				p.note("已打开设备绑定页，请选择手机并点击「远程操控」。")
+			} else {
+				p.note("无法打开默认浏览器，请手动进入 ERP 的设备绑定页。")
+			}
+		}
+	case "allEvents", "sessionEvents", "deviceEvents", "serverEvents":
+		p.logFilter = k
+		p.filterLogs()
 	case "checkUpdate":
 		p.ask("update.check", nil, nil)
 	case "deferUpdate":
 		p.ask("update.defer", nil, nil)
 	case "refresh":
+		p.note("正在读取设备和连接状态…")
+		p.manualRefresh = true
 		p.start()
 	case "again":
 		p.deferred = false
@@ -194,6 +240,8 @@ func (p *panel) event(k string, code int) {
 		op := "pause"
 		if p.state.Paused {
 			op = "resume"
+		} else if win.IsWindowVisible(p.hwnd) && !p.confirmPause() {
+			return
 		}
 		p.ask(op, nil, &p.state.LocalVersion)
 	case "disconnect":
@@ -218,7 +266,11 @@ func (p *panel) event(k string, code int) {
 		p.put("alias", a)
 		p.check("managed", d.Managed)
 		p.check("remote", d.RemoteAllowed)
-		p.put("policy", p.state.why())
+		reason := p.state.why()
+		if reason == "" {
+			reason = "关闭上报后，这台手机也将停止接受远控。"
+		}
+		p.put("policy", reason)
 		p.enable(d.Managed && (p.state.PolicyAllowed || d.RemoteAllowed), "remote")
 		p.navigate("edit")
 		p.changed()
@@ -241,6 +293,7 @@ func (p *panel) event(k string, code int) {
 		p.ask("diagnose", nil, nil)
 	case "discard":
 		p.dirty = false
+		p.note("已放弃本机设置修改")
 		p.changed()
 		p.start()
 	case "save":
@@ -285,52 +338,70 @@ func (p *panel) render() {
 	p.rendering = true
 	defer func() { p.rendering = false }()
 	s := p.state
-	role := "管理员"
+	role := "管理模式"
 	if !s.CanManage {
-		role = "操作员 · 右键托盘可打开管理窗口"
+		role = "普通模式"
+	}
+	p.put("role", role)
+	p.put("version", "TTS ERP   ·   "+s.ClientVersion)
+	host := s.Hostname + "    ·    最近上报 " + shortTime(s.LastReport)
+	if !s.CanManage {
+		host += "    ·    更改设置请打开管理窗口"
 	}
 	if s.Register {
-		if s.CanManage {
-			p.put("state", title+"    /    未连接 ERP")
-		} else {
-			p.put("state", "未连接 ERP    ·    请右键托盘，以管理员身份打开管理窗口")
-		}
-	} else {
-		p.put("state", title+"    /    "+s.Label()+"    ·    "+role)
+		host = "尚未连接 ERP，请通过管理窗口完成连接"
+	} else if s.LastError != "" {
+		host += "    ·    " + explain(s.LastError)
+	} else if s.SyncError != "" {
+		host += "    ·    " + s.SyncError
 	}
-	p.put("host", fmt.Sprintf("%s    %s    最近上报 %s    %s", s.Hostname, s.AgentID, clock(s.LastReport), explain(s.LastError)))
-	if s.Register {
-		p.put("host", s.Hostname)
-	}
-	p.put("pause", map[bool]string{true: "解除暂停", false: "暂停本机远控"}[s.Paused])
+	p.put("host", host)
+	p.put("pause", map[bool]string{true: "恢复本机远控", false: "暂停本机远控"}[s.Paused])
 	var rows []string
-	count, sel := 0, 0
+	count, sel, issues := 0, 0, 0
 	for i, d := range p.devices {
 		if fingerprint(d.Serial) == p.selected {
 			sel = i
 		}
-		state := map[string]string{"device": "在线", "offline": "离线", "unauthorized": "待手机授权"}[d.ADBState]
-		if state == "在线" {
+		link := map[string]string{"device": "在线", "offline": "离线", "unauthorized": "待手机授权"}[d.ADBState]
+		if link == "在线" {
 			count++
 		}
-		if state == "" {
-			state = "未知"
+		if link == "" {
+			link = "未连接"
 		}
 		name := d.Serial
-		if d.Alias != "" {
+		if d.Alias != "" && d.Alias != d.Serial {
 			name = d.Alias + " / " + name
 		}
-		permission := s.why()
-		if permission == "" {
-			permission = map[bool]string{true: "允许", false: "本机未授权"}[d.RemoteAllowed]
+		reported := "等待上报"
+		switch {
+		case !d.Managed:
+			reported = "未开启"
+		case d.Reported && s.ReportState == "sent":
+			reported = "已收到"
+		case s.ReportState == "failed":
+			reported = "上报失败"
 		}
-		rows = append(rows, strings.Join([]string{name, state, map[bool]string{true: "已开启", false: "未开启"}[d.Managed], permission}, "\t"))
+		label := s.phone(d).label
+		if label != "已分配给本机" {
+			issues++
+		}
+		for _, item := range p.sessions {
+			if item.Serial == d.Serial {
+				label = "远控中"
+			}
+		}
+		rows = append(rows, strings.Join([]string{name, link, reported, label}, "\t"))
 	}
-	p.put("summary", fmt.Sprintf("%d 台在线，共 %d 台     %s", count, len(rows), s.why()))
-	if len(rows) == 0 {
-		p.put("summary", "未发现设备。请检查 USB 调试授权或添加 Wi-Fi 地址。")
+	p.indicators(count)
+	status := "手机列表"
+	if issues > 0 {
+		status += fmt.Sprintf("   ·   %d 台待确认", issues)
 	}
+	p.put("summary", status+"     最近扫描 "+shortTime(s.LastScan))
 	p.rows(rows, sel)
+	p.deviceHelp(sel)
 	rows = nil
 	sel = 0
 	for i, r := range p.sessions {
@@ -344,8 +415,8 @@ func (p *panel) render() {
 	p.put("software", "当前版本  "+s.ClientVersion+"    ·    内部稳定版")
 	p.put("progress", s.UpdateMessage)
 	p.put("checked", "上次检查  "+s.LastCheck)
-	p.put("source", fmt.Sprintf("%s     当前 v%d / 目标 v%d", p.cfg.Source, s.AppliedVersion, s.TargetVersion))
-	p.put("period", fmt.Sprintf("实际状态上报 %d 秒    ·    配置轮询 %d 秒    %s", s.PresenceSeconds, s.PollSeconds, s.why()))
+	p.put("source", fmt.Sprintf("ERP 远控策略    本机 v%d / 服务器 v%d", s.AppliedVersion, s.TargetVersion))
+	p.put("period", fmt.Sprintf("每 %d 秒上报手机状态    ·    每 %d 秒同步设置    %s", s.PresenceSeconds, s.PollSeconds, s.why()))
 	result := ""
 	if s.ReceiptResult != "" {
 		result = fmt.Sprintf("v%d 已生效", s.ReceiptVersion)

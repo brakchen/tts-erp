@@ -152,6 +152,10 @@ func (c *Controller) scanWaiting(ctx context.Context, s *adb.Scanner) {
 	}
 	c.mu.Lock()
 	c.Seen = list
+	c.scanReport = scanReport{lastScan: time.Now(), scanState: "ok"}
+	if err != nil {
+		c.scanState, c.scanReason = "error", "ADB_UNAVAILABLE"
+	}
 	c.mu.Unlock()
 }
 
@@ -176,6 +180,7 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 	c.LastError = ""
 	c.SyncError = ""
 	c.Register = false
+	c.defaultERP = m.Base() == "https://chen.daqiangplatform.com/tts"
 	c.MaskedID = "..." + m.AgentID()[len(m.AgentID())-6:]
 	c.mu.Unlock()
 	defer func() {
@@ -184,6 +189,8 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 			c.stopAll()
 		}
 		c.Trigger = nil
+		c.scanReport = scanReport{}
+		c.defaultERP = false
 		c.State = "disconnected"
 		c.SyncError = ""
 		c.mu.Unlock()
@@ -191,6 +198,7 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 	scanner := &adb.Scanner{Port: cfg.Port, WiFi: cfg.WiFi}
 	reporter := newReporter(m, scanner)
 	reporter.trace = c.trace
+	reporter.event = c.event
 	var nextRecovery time.Time
 	reporter.Scan = func(ctx context.Context) ([]adb.Device, error) {
 		list, err := scanner.Scan(ctx)
@@ -218,14 +226,14 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 		done := make(chan struct{})
 		client := channel.Client{Start: func(ctx context.Context, id control.Identity, actor string, until time.Time) (channel.Device, error) {
 			return c.OpenStream(ctx, id, actor, until)
-		}, Base: m.Base(), Epoch: m.Epoch, Authorization: m.ChannelAuthorization(), Changed: worker.Trigger, State: func(id string) {
+		}, Base: m.Base(), Epoch: m.Epoch, Authorization: m.ChannelAuthorization(), Changed: worker.Trigger, Failure: c.event, State: func(id string) {
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			c.ChannelID = id
 			if id == "" {
-				c.traceLocked("远控通道", "未连接")
+				c.eventLocked("route.down")
 			} else {
-				c.traceLocked("远控通道", "已连接")
+				c.eventLocked("route.up")
 			}
 			if id == "" && c.Stop != nil {
 				c.stopAll()
@@ -272,6 +280,10 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 		c.Verified = worker.verified
 		c.Policy = worker.verified && worker.Current.Payload.RemoteAllowed && c.Pending == 0
 		c.Seen = reporter.Seen
+		c.scanReport = reporter.scanReport
+		if c.Local.Version != cfg.Version {
+			c.pendingReport()
+		}
 		c.updateTargets(scanner.Targets)
 		c.Last = reporter.LastReport
 		c.Applied = reporter.Applied

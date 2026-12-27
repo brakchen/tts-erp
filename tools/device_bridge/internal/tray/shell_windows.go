@@ -29,6 +29,7 @@ const openWindow = win.WM_APP + 3
 func wide(s string) *uint16 { p, _ := windows.UTF16PtrFromString(s); return p }
 
 type shell struct {
+	paused              bool
 	panel               *panel
 	dpi                 int
 	hwnd                win.HWND
@@ -106,6 +107,9 @@ func (s *shell) menu() {
 	menu := win.CreatePopupMenu()
 	defer win.DestroyMenu(menu)
 	labels := []string{"", "打开设备助手", "立即同步配置", "暂停远控", "退出托盘", "以管理员身份打开管理窗口…"}
+	if s.paused {
+		labels[3] = "打开窗口恢复远控…"
+	}
 	for i, id := range trayCommands(s.manage, s.online) {
 		item := win.MENUITEMINFO{FMask: win.MIIM_STRING | win.MIIM_ID, WID: id, DwTypeData: wide(labels[id])}
 		item.CbSize = uint32(unsafe.Sizeof(item))
@@ -120,14 +124,19 @@ func (s *shell) menu() {
 	case 2:
 		go s.call(localapi.Request{ID: "tray_sync", Op: "config.sync"})
 	case 3:
-		go s.call(localapi.Request{ID: "tray_pause_status", Op: "status"})
+		if s.paused {
+			if s.manage {
+				s.open()
+			} else {
+				s.openAdmin()
+			}
+		} else if s.confirmPause() {
+			go s.call(localapi.Request{ID: "tray_pause_status", Op: "status"})
+		}
 	case 4:
 		win.DestroyWindow(s.hwnd)
 	case 5:
-		exe, err := os.Executable()
-		if err != nil || !win.ShellExecute(s.hwnd, wide("runas"), wide(exe), wide("--manage"), wide(filepath.Dir(exe)), win.SW_SHOWNORMAL) {
-			win.MessageBox(s.hwnd, wide("没有打开管理窗口。请确认管理员授权。"), wide(title), win.MB_ICONWARNING)
-		}
+		s.openAdmin()
 	}
 }
 func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
@@ -154,16 +163,20 @@ func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 				Error struct{ Code string }
 				Data  struct {
 					Status
-					LocalVersion int64
-					CanManage    bool
+					LocalVersion  int64
+					CanManage     bool
+					GatewayOnline bool
 				}
 			}
 			json.Unmarshal(data, &reply)
 			if reply.ID == "tray_status" {
 				s.manage = reply.Data.CanManage
+				s.paused = reply.Data.Paused
 				s.online = reply.Data.State != ""
 				if reply.Error.Code == "FORBIDDEN" {
 					s.tip("当前账户无访问权限")
+				} else if reply.Data.State == "connected" && !s.paused && !reply.Data.GatewayOnline {
+					s.tip("ERP 已连接，远控通道未连接")
 				} else {
 					s.tip(reply.Data.Label())
 				}
@@ -185,6 +198,20 @@ func (s *shell) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 				s.panel.reply(data)
 			}
 		default:
+		}
+	case win.WM_ERASEBKGND:
+		if s.panel != nil {
+			s.panel.background(win.HDC(w))
+			return 1
+		}
+		return win.DefWindowProc(h, msg, w, l)
+	case win.WM_DRAWITEM:
+		if s.panel != nil && l != 0 && s.panel.drawItem((*win.DRAWITEMSTRUCT)(unsafe.Pointer(ui.WmDrawItem{Raw: ui.Wm{LParam: native.LPARAM(l)}}.DrawItemStruct()))) {
+			return 1
+		}
+	case win.WM_NOTIFY:
+		if s.panel != nil && w >= 100 && w-100 < uintptr(len(s.panel.controls)) && s.panel.controls[w-100].key == "devices" {
+			s.panel.selectionChanged()
 		}
 	case win.WM_COMMAND:
 		if s.panel != nil {
@@ -271,14 +298,14 @@ func Run() error {
 	s.dpi = 96
 	if windowOnly {
 		native.SetProcessDpiAwarenessContext(co.DPI_AWARENESS_CONTEXT_SYSTEM_AWARE)
-		s.dpi = max(72, min(native.GetDpiForSystem(), int(win.GetSystemMetrics(win.SM_CXSCREEN))*96/900, int(win.GetSystemMetrics(win.SM_CYSCREEN)-60)*96/630))
+		s.dpi = max(72, min(native.GetDpiForSystem(), int(win.GetSystemMetrics(win.SM_CXSCREEN))*96/1040, int(win.GetSystemMetrics(win.SM_CYSCREEN)-60)*96/720))
 	}
 	wc := win.WNDCLASSEX{HbrBackground: win.HBRUSH(win.COLOR_BTNFACE + 1), HCursor: win.LoadCursor(0, win.MAKEINTRESOURCE(win.IDC_ARROW)), LpfnWndProc: windows.NewCallback(s.proc), HInstance: win.GetModuleHandle(nil), LpszClassName: class, HIcon: win.LoadIcon(0, win.MAKEINTRESOURCE(win.IDI_APPLICATION))}
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
 	if win.RegisterClassEx(&wc) == 0 {
 		return errors.New("TRAY_CLASS")
 	}
-	s.hwnd = win.CreateWindowEx(0, class, wide(title), win.WS_OVERLAPPEDWINDOW|win.WS_CLIPCHILDREN, win.CW_USEDEFAULT, win.CW_USEDEFAULT, int32(900*s.dpi/96), int32(630*s.dpi/96), 0, 0, wc.HInstance, nil)
+	s.hwnd = win.CreateWindowEx(0, class, wide(title), win.WS_OVERLAPPEDWINDOW|win.WS_CLIPCHILDREN, win.CW_USEDEFAULT, win.CW_USEDEFAULT, int32(1040*s.dpi/96), int32(720*s.dpi/96), 0, 0, wc.HInstance, nil)
 	if s.hwnd == 0 {
 		return errors.New("TRAY_WINDOW")
 	}
@@ -316,4 +343,15 @@ func Run() error {
 		}
 	}
 	return nil
+}
+func (s *shell) openAdmin() {
+
+	exe, err := os.Executable()
+	if err != nil || !win.ShellExecute(s.hwnd, wide("runas"), wide(exe), wide("--manage"), wide(filepath.Dir(exe)), win.SW_SHOWNORMAL) {
+		win.MessageBox(s.hwnd, wide("没有打开管理窗口。请确认管理员授权。"), wide(title), win.MB_ICONWARNING)
+	}
+}
+
+func (s *shell) confirmPause() bool {
+	return win.MessageBox(s.hwnd, wide("暂停后，本机所有手机的远控都会断开。恢复时需要打开管理窗口。\n\n确定暂停本机远控吗？"), wide(title), win.MB_YESNO|win.MB_ICONQUESTION|win.MB_DEFBUTTON2) == win.IDYES
 }

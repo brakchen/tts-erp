@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 from typing import Literal, Self
+from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
-from sqlalchemy import update
+from sqlalchemy import and_, select, update
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import SessionDep
 from tts_erp_v2.db.models.device_agents import DeviceAgentObservation as Observation
+from tts_erp_v2.db.models.device_agents import DeviceAgentShop as Scope
+from tts_erp_v2.db.models.device_routes import DeviceRoute as Route
+from tts_erp_v2.db.models.publishing_daily import DailyDeviceBinding as Binding
 from tts_erp_v2.device_agents.auth import current_agent
 from tts_erp_v2.device_agents.boots import Command
 from tts_erp_v2.device_agents.policy import materialize
@@ -60,6 +65,45 @@ class Heartbeat(Command):
         return self
 
 
+def _device_routes(
+    session: Session, agent_id: UUID, serials: list[str]
+) -> dict[str, str]:
+    # Missing bindings and bindings outside this node's scope are indistinguishable.
+    # Never join an old route for a serial that has since changed shops or slots.
+    result = dict.fromkeys(serials, "unconfirmed")
+    if not serials:
+        return result
+    rows = session.execute(
+        select(
+            Binding.device_serial,
+            Binding.enabled,
+            Route.state,
+            Route.agent_id == agent_id,
+        )
+        .select_from(Binding)
+        .join(Scope, and_(Scope.shop_pk == Binding.shop_pk, Scope.agent_id == agent_id))
+        .outerjoin(
+            Route,
+            and_(
+                Route.device_serial == Binding.device_serial,
+                Route.shop_pk == Binding.shop_pk,
+                Route.binding_version == Binding.version,
+            ),
+        )
+        .where(Binding.device_serial.in_(serials), Binding.deleted_at.is_(None))
+    )
+    for serial, enabled, state, owned in rows:
+        if not enabled or state == "blocked":
+            result[serial] = "disabled"
+        elif state in {"legacy", "conflict"}:
+            result[serial] = state
+        elif state == "active":
+            result[serial] = "active" if owned else "other_host"
+        else:
+            result[serial] = "pending"
+    return result
+
+
 @router.post("/me/heartbeat")
 def heartbeat(
     body: Heartbeat, request: Request, session: SessionDep, background: BackgroundTasks
@@ -77,6 +121,7 @@ def heartbeat(
         return node.last_reply_json["response"]
 
     now = database_now(session)
+    serials = [phone.device_serial for phone in body.devices or ()]
     if body.devices is not None:
         records = [
             {
@@ -94,9 +139,7 @@ def heartbeat(
             .where(
                 Observation.agent_id == node.id,
                 Observation.present.is_(True),
-                Observation.device_serial.not_in(
-                    [p.device_serial for p in body.devices]
-                ),
+                Observation.device_serial.not_in(serials),
             )
             .values(
                 present=False,
@@ -143,9 +186,12 @@ def heartbeat(
         or not policy
         or not policy.is_available,
     }
+    if body.devices is not None:
+        # Ownership reflects this transaction. First assignment runs after commit.
+        reply["deviceRoutes"] = _device_routes(session, node.id, serials)
     node.last_reply_json = {"response": reply, "reasonCode": body.reason_code}
     agent_id = node.id
     session.commit()
-    if body.devices:
-        background.add_task(reconcile, agent_id, [p.device_serial for p in body.devices])
+    if serials:
+        background.add_task(reconcile, agent_id, serials)
     return reply

@@ -9,6 +9,7 @@ import (
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/enroll"
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/erp"
 	"log/slog"
+	"maps"
 	"runtime"
 	"time"
 )
@@ -62,7 +63,67 @@ func (cfg Local) reporting(list []adb.Device) (map[string]bool, int) {
 	return selected, skipped
 }
 
+// A heartbeat acknowledges a complete snapshot. Only keep route hints for
+// that snapshot; these hints never participate in authorization. Published
+// maps are immutable because the controller reads them under its own lock.
+type scanReport struct {
+	lastScan                           time.Time
+	scanState, scanReason, reportState string
+	reported                           map[string]string
+}
+
+func (s *scanReport) pendingReport() {
+	s.reported = nil
+	if s.reportState != "" {
+		s.reportState = "pending"
+	}
+}
+
+func (r *Reporter) acceptReport(selected map[string]bool) {
+	previous := r.reported
+	r.reported = nil
+	r.reportState = ""
+	if r.scanState != "ok" {
+		return
+	}
+	r.reportState = "sent"
+	r.reported = make(map[string]string, len(selected))
+	active, unconfirmed := 0, 0
+	for serial := range selected {
+		route := r.routes[serial]
+		switch route {
+		case "active":
+			active++
+		case "unconfirmed":
+			unconfirmed++
+		case "pending", "conflict", "legacy", "disabled", "other_host":
+		default:
+			route = ""
+		}
+		r.reported[serial] = route
+	}
+	if r.event != nil {
+		if previous == nil || !maps.Equal(previous, r.reported) {
+			if r.routes == nil {
+				r.event("report.old", len(selected))
+			} else {
+				r.event("report.ok", len(selected), active, unconfirmed, len(selected)-active-unconfirmed)
+			}
+		}
+	} else if r.trace != nil {
+		msg := fmt.Sprintf("ERP 已确认 %d 台", len(selected))
+		if r.routes != nil {
+			msg += fmt.Sprintf("，已归属本机 %d 台，未确认绑定或店铺授权 %d 台", active, unconfirmed)
+		}
+		r.trace("设备上报", msg)
+	}
+}
+
 type Reporter struct {
+	scanReport
+	event    func(string, ...int)
+	lastGood map[string]string
+	routes   map[string]string
 	trace    func(string, string)
 	failures map[string]string
 
@@ -104,8 +165,13 @@ func (r *Reporter) Step(ctx context.Context, now time.Time, cfg Local) error {
 	}
 	r.logScan(list, devices, snapshot, skipped)
 	encoded, _ := json.Marshal(snapshot)
+	r.lastScan = now
+	r.scanState = snapshot["scan"].(string)
+	r.scanReason, _ = snapshot["reasonCode"].(string)
 	if string(encoded) != r.previous {
 		r.previous = string(encoded)
+		r.reported = nil
+		r.reportState = "pending"
 		if r.changed.IsZero() {
 			r.changed = now.Add(time.Second)
 		}
@@ -120,8 +186,21 @@ func (r *Reporter) Step(ctx context.Context, now time.Time, cfg Local) error {
 	snapshot["agentVersion"] = enroll.Version
 	snapshot["os"] = runtime.GOOS
 	snapshot["appliedVersion"] = r.Applied
+	r.routes = nil
 	res, err := r.Send(ctx, snapshot)
 	if err != nil {
+		if r.event != nil && r.reportState != "failed" {
+			switch {
+			case errors.Is(err, context.DeadlineExceeded):
+				r.event("report.timeout")
+			case res.Status == 0 || res.Status == 200:
+				r.event("report.network")
+			default:
+				r.event("report.fail", res.Status)
+			}
+		}
+		r.reported = nil
+		r.reportState = "failed"
 		if res.Code == "STALE_EPOCH" || res.Status == 401 || res.Status == 403 {
 			r.result("心跳上报", res, err, time.Time{})
 		}
@@ -138,6 +217,7 @@ func (r *Reporter) Step(ctx context.Context, now time.Time, cfg Local) error {
 		slog.Warn("heartbeat deferred", "status", res.Status)
 		return nil
 	}
+	r.acceptReport(selected)
 	r.result("心跳上报", res, nil, time.Time{})
 	if r.trace != nil {
 		r.trace("版本同步", fmt.Sprintf("ERP 目标 v%d，本机已应用 v%d", r.Target, r.Applied))
@@ -154,6 +234,7 @@ func newReporter(m *enroll.Manager, s *adb.Scanner) *Reporter {
 	r := &Reporter{Epoch: m.Epoch, Interval: 30 * time.Second, Scan: s.Scan}
 	r.Send = func(ctx context.Context, body map[string]any) (erp.Result, error) {
 		var reply struct {
+			DeviceRoutes       map[string]string
 			Epoch, AcceptedSeq int64
 			TargetVersion      *int64
 			SyncRequired       *bool
@@ -166,6 +247,7 @@ func newReporter(m *enroll.Manager, s *adb.Scanner) *Reporter {
 		if result.Status != 200 || reply.Epoch != r.Epoch || reply.AcceptedSeq != r.Seq || reply.TargetVersion == nil || *reply.TargetVersion < 0 || reply.SyncRequired == nil || reply.ServerTime.IsZero() {
 			return result, errors.New("INVALID_HEARTBEAT")
 		}
+		r.routes = reply.DeviceRoutes
 		r.Target = *reply.TargetVersion
 		r.Sync = *reply.SyncRequired
 		return result, nil
