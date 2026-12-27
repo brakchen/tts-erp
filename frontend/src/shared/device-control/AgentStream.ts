@@ -47,11 +47,21 @@ export class AgentStream {
     return new Promise(resolve => {
       let video: AgentVideo | undefined;
       let receivedFrames = 0;
+      let probeId = 0;
+      let nextProbe = 0;
+      let probeTimer: ReturnType<typeof setTimeout> | undefined;
+      let acceptCurrent: ((message: Record<string, unknown>) => void) | undefined;
+      const stopProbes = () => {
+        clearTimeout(probeTimer);
+        probeTimer = undefined;
+        acceptCurrent = undefined;
+      };
       const timeout = () => this.finish?.(1006);
       let timer = setTimeout(timeout, 16000);
       this.finish = code => {
         this.finish = undefined;
         clearTimeout(timer);
+        stopProbes();
         window.removeEventListener('blur', this.cancel);
         this.onInput = undefined;
         this.cancel();
@@ -73,7 +83,12 @@ export class AgentStream {
         try {
           if (typeof event.data === 'string') {
             if (event.data.length > 8192) throw new Error();
-            const meta: Display = JSON.parse(event.data);
+            const message = JSON.parse(event.data);
+            if (message.type === 'videoCurrent') {
+              acceptCurrent?.(message);
+              return;
+            }
+            const meta: Display = message;
             if (meta.type !== 'meta' || !/^avc1\.[0-9a-f]{6}$/i.test(meta.codec)
               || ![meta.width, meta.height].every(v => Number.isInteger(v) && v > 0 && v <= 1024)
               || ![0, 90, 180, 270].includes(meta.rotation) || !Number.isSafeInteger(meta.displayVersion)
@@ -81,6 +96,7 @@ export class AgentStream {
             // The agent released the old touch before changing displayVersion.
             // Never send a queued move or cancel to the retired display.
             this.clearPointer();
+            stopProbes();
             if (this.meta) {
               clearTimeout(timer);
               timer = setTimeout(timeout, 6000);
@@ -97,7 +113,41 @@ export class AgentStream {
             let baseline = Infinity;
             let previous = -1;
             let syncing = false;
+            const canProbe = meta.flowControl === 'ack-v1' && meta.frameSync === 'probe-v1';
+            const resume = () => {
+              syncing = false;
+              this.visible = true;
+              stopProbes();
+              clearTimeout(timer);
+              started();
+            };
+            // A static final frame may never be followed by a fresher PTS.
+            // Ask the gateway to confirm the exact painted tail is current.
+            // Never extend the sync deadline or infer freshness from silence.
+            const probe = () => {
+              probeTimer = undefined;
+              if (!syncing || !video?.caughtUp || !receivedFrames) return;
+              const now = performance.now();
+              if (now < nextProbe) {
+                probeTimer = setTimeout(probe, Math.ceil(nextProbe - now));
+                return;
+              }
+              const id = ++probeId;
+              const count = receivedFrames;
+              const displayVersion = meta.displayVersion;
+              try { ws.send(JSON.stringify({ type: 'videoProbe', id, count, displayVersion })); }
+              catch { this.finish?.(1006); return; }
+              nextProbe = now + 500;
+              acceptCurrent = reply => {
+                if (reply.id === id && reply.count === count && reply.displayVersion === displayVersion &&
+                    this.meta === meta && receivedFrames === count && video?.caughtUp && performance.now() - now < 500) {
+                  resume();
+                }
+              };
+              probeTimer = setTimeout(probe, 500);
+            };
             video = new AgentVideo(meta, context, timestamp => {
+              acceptCurrent = undefined;
               let lag: number | undefined;
               if (Number.isSafeInteger(timestamp) && timestamp >= 0 && timestamp !== previous) {
                 if (timestamp < previous) baseline = Infinity;
@@ -117,15 +167,12 @@ export class AgentStream {
                   this.visible = false;
                   syncing = true;
                   events.onLag?.();
-                  timer = setTimeout(timeout, 1500);
+                  timer = setTimeout(timeout, canProbe ? 4500 : 1500);
                 }
                 if (lag < 1000) syncing = false;
               }
-              if (!this.visible && !syncing) {
-                this.visible = true;
-                clearTimeout(timer);
-                started();
-              }
+              if (syncing && canProbe && probeTimer === undefined) probe();
+              if (!this.visible && !syncing) resume();
             }, code => this.finish?.(code));
             events.onDisplay?.(meta.width, meta.height, meta.flowControl === 'ack-v1');
             return;

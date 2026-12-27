@@ -8,6 +8,7 @@ export interface Display {
   codec: string;
   displayVersion: number;
   flowControl?: 'ack-v1';
+  frameSync?: 'probe-v1';
 }
 
 // Mobile networks can deliver several seconds of H.264 in one burst.
@@ -26,6 +27,15 @@ export class AgentVideo {
   private pendingBytes = 0;
   private rendered = false;
   private software = false;
+  private unpainted = 0;
+  private latestTimestamp?: number;
+  private paintedTimestamp?: number;
+
+  // PTS can repeat. The last frame is only confirmed once the entire
+  // surviving decode chain has been painted, including any queued chunks.
+  get caughtUp() {
+    return this.unpainted === 0 && this.latestTimestamp !== undefined && this.latestTimestamp === this.paintedTimestamp;
+  }
 
   constructor(
     private readonly display: Display,
@@ -42,6 +52,8 @@ export class AgentVideo {
         try {
           if (decoder !== this.decoder) return;
           this.context.drawImage(frame, 0, 0, width, height);
+          this.unpainted--;
+          this.paintedTimestamp = frame.timestamp;
           this.rendered = true;
           this.startup = [];
           clearTimeout(this.watchdog);
@@ -119,7 +131,10 @@ export class AgentVideo {
     if (key && this.decoder && (this.pending.length || this.decoder.decodeQueueSize >= DECODER_LIMIT)) {
       // Drop an overloaded queue only at a self-contained key frame.
       this.reset();
+      this.unpainted = 0;
     }
+    this.unpainted++;
+    this.latestTimestamp = timestamp;
     const data = key ? new Uint8Array(this.config.length + b.length - 9) : b.subarray(9);
     if (key) { data.set(this.config); data.set(b.subarray(9), this.config.length); }
     const chunk = new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp, data });
