@@ -3,11 +3,16 @@ from __future__ import annotations
 import hashlib
 import json
 import zipfile
+from pathlib import Path
 
 import pytest
 
 from tts_erp_v2.publishing.daily import client_cli, evidence_archive
-from tts_erp_v2.publishing.daily.execution_client import DurableJournal, ExecutionError
+from tts_erp_v2.publishing.daily.execution_client import (
+    DurableJournal,
+    ExecutionError,
+    input_hash,
+)
 
 pytestmark = [pytest.mark.domain_publishing, pytest.mark.layer_unit]
 PNG = b"\x89PNG\r\n\x1a\n" + b"TEST image bytes"
@@ -122,6 +127,100 @@ def test_verifier_detects_changed_receipt_even_when_outer_file_hash_is_updated(t
             bundle.writestr(name, content)
     with pytest.raises(ExecutionError, match="REFERENCE_HASH_MISMATCH"):
         evidence_archive.verify(altered)
+
+
+def _shared_image_bundle(
+    path: Path, receipt_count: int = 1, attachment_count: int = 1, **overrides: object
+) -> None:
+    """Generate valid receipts without rewriting a private journal for every row."""
+    digest = hashlib.sha256(PNG).hexdigest()
+    image_path = f"attachments/{digest}.png"
+    files = {image_path: PNG}
+    records = []
+    for index in range(receipt_count):
+        receipt = {"actionId": f"TEST_{index}", "facts": {}}
+        sha = input_hash(receipt)
+        name = f"receipts/{sha}.json"
+        record = {"reference": evidence_archive.PREFIX + sha, "sha256": sha}
+        records.append({**record, "path": name})
+        files[name] = json.dumps({**record, "receipt": receipt}).encode()
+    manifest = {
+        "schemaVersion": 1,
+        "records": records,
+        "attachments": [
+            {"path": image_path, "sha256": digest, "provenance": "operator",
+             "reference": records[index % receipt_count]["reference"]}
+            for index in range(attachment_count)
+        ],
+        "files": {
+            name: {"sizeBytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+            for name, data in files.items()
+        },
+        **overrides,
+    }
+    with zipfile.ZipFile(path, "w") as bundle:
+        bundle.writestr("manifest.json", json.dumps(manifest))
+        for name, data in files.items():
+            bundle.writestr(name, data)
+
+
+@pytest.fixture
+def reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    names = []
+    read = zipfile.ZipFile.read
+
+    def tracked_read(bundle: zipfile.ZipFile, name: str, pwd: bytes | None = None) -> bytes:
+        names.append(name)
+        return read(bundle, name, pwd)
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", tracked_read)
+    return names
+
+
+def test_independent_limits_with_one_shared_image(tmp_path: Path, reads: list[str]) -> None:
+    path = tmp_path / "TEST_shared.zip"
+    _shared_image_bundle(path, 1000, 1000)
+    verified = evidence_archive.verify(path)
+    assert verified["receiptCount"] == verified["attachmentCount"] == 1000
+    assert sum(name.startswith("attachments/") for name in reads) == 1
+
+
+@pytest.mark.parametrize(("records", "attachments"), [(0, 0), (1001, 1), (1, 1001)])
+def test_limits_apply_before_member_reads(
+    tmp_path: Path, reads: list[str], records: int, attachments: int
+) -> None:
+    path = tmp_path / "TEST_overflow.zip"
+    _shared_image_bundle(path, records, attachments)
+    with pytest.raises(ExecutionError, match="^EVIDENCE_SELECTION_INVALID$"):
+        evidence_archive.verify(path)
+    assert reads == ["manifest.json"]
+
+
+@pytest.mark.parametrize("field", ["records", "attachments"])
+@pytest.mark.parametrize("invalid", [None, {}, "TEST", [False], [{}], [{"path": 123}]])
+def test_invalid_manifest_shapes_fail_before_member_reads(
+    tmp_path: Path, reads: list[str], field: str, invalid: object
+) -> None:
+    path = tmp_path / "TEST_invalid.zip"
+    _shared_image_bundle(path, **{field: invalid})
+    with pytest.raises(ExecutionError, match="^EVIDENCE_ARCHIVE_INVALID$"):
+        evidence_archive.verify(path)
+    assert reads == ["manifest.json"]
+
+
+def test_shared_image_checks_every_declared_digest(tmp_path: Path) -> None:
+    path = tmp_path / "TEST_shared.zip"
+    _shared_image_bundle(path, attachment_count=2)
+    with zipfile.ZipFile(path) as bundle:
+        files = {name: bundle.read(name) for name in bundle.namelist()}
+    manifest = json.loads(files["manifest.json"])
+    manifest["attachments"][1]["sha256"] = "0" * 64
+    files["manifest.json"] = json.dumps(manifest).encode()
+    with zipfile.ZipFile(path, "w") as bundle:
+        for name, data in files.items():
+            bundle.writestr(name, data)
+    with pytest.raises(ExecutionError, match="^EVIDENCE_ATTACHMENT_HASH_MISMATCH$"):
+        evidence_archive.verify(path)
 
 
 def test_cli_archive_and_verify_need_no_api_credentials(tmp_path, monkeypatch, capsys):

@@ -32,7 +32,7 @@ tts-erp-mcp = "tts_erp_v2.mcp_server.__main__:main"
 # handoff/tests），不声明的话 setuptools 会报 "Multiple top-level packages
 # discovered in a flat-layout" 并拒绝构建，`pip install -e .` 直接失败。
 [project.optional-dependencies]
-# 测试期依赖（生产运行不需要）。按 AGENTS.md §6.2 记录来源与许可证。
+# 测试期依赖（生产运行不需要）。记录来源与许可证。
 # tinycss2: CSS 解析器，BSD-2-Clause，web-platform-extras 维护
 #   https://github.com/web-platform-extras/tinycss2
 #   用于 tests/frontend/test_style_tokens.py 按浏览器语义校验设计令牌层。
@@ -65,7 +65,7 @@ markers = [
     "domain_api: FastAPI 路由 / auth / middleware",
     "domain_frontend: React/HeroUI component tests through the isolated runner",
     "domain_proxy: 出站代理层 (signing, token_service)",
-    "domain_migration: v1→v2 数据迁移 —— 一次性脚本测试，直接读写生产库，默认从 addopts 排除；显式 `pytest -m domain_migration` 才跑（CLI -m 覆盖 addopts）。回滚观察期结束（~2026-09-26）后连同 scripts/migrate_v1_to_v2/ 一起删除",
+    "domain_migration: 已归档的 v1→v2 迁移测试，禁止运行",
     "domain_middleware: 中间件 (access_log 等)",
     "domain_sync: 同步 worker",
     "domain_models: 模型 smoke 测试",

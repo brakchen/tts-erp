@@ -108,12 +108,39 @@ def test_rule2_flags_oauth_tokens_and_direct_decrypt(tmp_path: Path, capsys) -> 
     assert "tts_erp_v2/api/v2/creds.py:5" in out
 
 
+def test_rule2_blocks_quoted_legacy_sql_and_decryption_aliases(
+    tmp_path: Path, capsys
+) -> None:
+    root = _make_repo(
+        tmp_path,
+        files={
+            "tts_erp_v2/api/creds.py": (
+                "from tts_erp_v2.proxy.token_service import CredentialsView as View, decrypt as unwrap\n"
+                "session.execute(text('SELECT * FROM ONLY \"legacy\" . \"oauth_tokens\"'))\n"
+                "unwrap(row.ciphertext)\n"
+                "View.from_row(row)\n"
+                "service.CredentialsView.from_row(row)\n"
+            ),
+        },
+    )
+    assert main([str(root)]) == 1
+    out = capsys.readouterr().out
+    for line in (2, 3, 4, 5):
+        assert f"tts_erp_v2/api/creds.py:{line}" in out
+
+
 def test_rule2_allows_token_service_models_migrations_and_tests(
     tmp_path: Path, capsys
 ) -> None:
     root = _make_repo(
         tmp_path,
         files={
+            "tts_erp_v2/api/creds.py": (
+                "from tts_erp_v2.proxy.token_service import load_credentials\n"
+                "view = load_credentials(session, 'tiktok', shop_id)\n"
+                "session.execute(text('SELECT id FROM integration.credentials'))\n"
+                "Shipment.from_row(row)\n"
+            ),
             "tts_erp_v2/proxy/token_service.py": (
                 "from cryptography.fernet import Fernet\n"
                 "\n"
@@ -242,6 +269,107 @@ def test_rule5_accepts_revision_up_to_32(tmp_path: Path, capsys) -> None:
     assert main([str(root)]) == 0
     out = capsys.readouterr().out
     assert "新增违规 0 条" in out
+
+
+def test_rule6_rejects_shop_mutations(tmp_path: Path, capsys) -> None:
+    root = _make_repo(
+        tmp_path,
+        files={
+            "tts_erp_v2/jobs/tiktok/bad.py": (
+                "ENDPOINT = '/return_refund/202309/cancellations'\n"
+                "proxy_call('POST', '/return_refund/202309/returns')\n"
+                "proxy_call('POST', f'/order/202309/orders/{order_id}/confirm')\n"
+                "client.post(path='/product/202309/products')\n"
+                "client.delete(path=f'/product/202309/products/{item_id}')\n"
+                "TEMPLATE = '/fulfillment/202309/orders/{id}/verify_shipping'\n"
+                "PRODUCTS = '/product/202309/products'\n"
+                "proxy_call('POST', PRODUCTS)\n"
+            ),
+        },
+    )
+    assert main([str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "[规则 6]" in out
+    for line in (1, 2, 3, 4, 5, 6, 8):
+        assert f"tts_erp_v2/jobs/tiktok/bad.py:{line}" in out
+
+
+def test_rule6_allows_reads_and_non_shop_routes(tmp_path: Path) -> None:
+    root = _make_repo(
+        tmp_path,
+        files={
+            "tts_erp_v2/jobs/tiktok/read.py": (
+                "proxy_call('POST', '/return_refund/202309/cancellations/search')\n"
+                "proxy_call('POST', '/return_refund/202309/returns/search')\n"
+                "client.post(path='/product/202309/products/search')\n"
+                "proxy_call('POST', '/order/202309/orders/search')\n"
+                "proxy_call('POST', '/order/202309/orders/search?page_size=50')\n"
+                "client.get(path=f'/fulfillment/202309/orders/{order_id}/tracking')\n"
+                "proxy('GET', '/finance/202309/statements')\n"
+                "proxy('GET', f'/product/202309/products/{product_id}')\n"
+                "client.post(path='/v2/daily-video/claim')\n"
+                "client.post(path='/v2/orders/TEST_1/cancel')\n"
+            ),
+            "tests/test_shop.py": "client.post(path='/product/202309/products')\n",
+        },
+    )
+    assert main([str(root)]) == 0
+
+
+def test_rule7_rejects_direct_fx_calls_and_key_access(tmp_path: Path, capsys) -> None:
+    root = _make_repo(
+        tmp_path,
+        files={
+            "tts_erp_v2/api/v2/quotes.py": (
+                "import tts_erp_v2.proxy.exchangerate.client as fx\n"
+                "from ...proxy.exchangerate import fetch_standard_rates as fetch\n"
+                "from tts_erp_v2.proxy import exchangerate\n"
+                "key = os.getenv('EXCHANGERATE_API_KEY')\n"
+                "url = f'https://v6.exchangerate-api.com/v6/{key}/latest/USD'\n"
+                "key = settings.EXCHANGERATE_API_KEY\n"
+            ),
+            "miaoshou/quotes.py": "from tts_erp_v2.proxy.exchangerate import client\n",
+        },
+    )
+    assert main([str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "[规则 7]" in out
+    assert "miaoshou/quotes.py:1" in out
+    for line in range(1, 7):
+        assert f"tts_erp_v2/api/v2/quotes.py:{line}" in out
+
+
+def test_rule7_allows_fx_sync_metadata_and_docs(tmp_path: Path) -> None:
+    root = _make_repo(
+        tmp_path,
+        files={
+            "tts_erp_v2/jobs/exchangerate/sync.py": (
+                "from tts_erp_v2.proxy.exchangerate import fetch_standard_rates\n"
+                "key = os.environ['EXCHANGERATE_API_KEY']\n"
+            ),
+            "tts_erp_v2/proxy/exchangerate/client.py": "HOST = 'v6.exchangerate-api.com'\n",
+            "tts_erp_v2/reports/quotes.py": (
+                "'Rates come from v6.exchangerate-api.com'\n"
+                "from tts_erp_v2.proxy.exchangerate import ExchangeRateAPIError\n"
+                "from tts_erp_v2.fx.rates import convert\n"
+                "def read():\n"
+                "    'No EXCHANGERATE_API_KEY required.'\n"
+            ),
+        },
+    )
+    assert main([str(root)]) == 0
+
+
+def test_only_root_reports_is_excluded(tmp_path: Path, capsys) -> None:
+    root = _make_repo(
+        tmp_path,
+        files={
+            "reports/snapshot.py": "not Python!",
+            "tts_erp_v2/reports/quotes.py": "url = 'https://v6.exchangerate-api.com/v6'\n",
+        },
+    )
+    assert main([str(root)]) == 1
+    assert "tts_erp_v2/reports/quotes.py:1" in capsys.readouterr().out
 
 
 # ─── allowlist 格式与读取失败 ─────────────────────────────────────────

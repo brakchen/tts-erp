@@ -10,19 +10,24 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import get_type_hints
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import delete, event
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models import ExchangeRate, ExchangeRateSnapshot
-from tts_erp_v2.fx.rates import (
+from tts_erp_v2.fx import (
     Conversion,
+    RateMap,
     UnknownCurrencyError,
     convert,
+    convert_cached,
     convert_or_none,
     load_rate_map,
     quantize_rate,
+    rates,
 )
 
 #: Test-scoped base code: the live fx.sync job only ever syncs real
@@ -130,6 +135,55 @@ def test_is_stale_true_when_horizon_unknown(db_session) -> None:
     rm = load_rate_map(db_session, base_code=BASE)
     assert rm is not None
     assert rm.is_stale() is True
+
+
+def test_cached_conversion_requires_and_returns_non_nullable_types() -> None:
+    hints = get_type_hints(convert_cached)
+    assert hints["rm"] is RateMap
+    assert hints["return"] is Conversion
+
+
+def test_convert_cached_rounds_refund_on_pinned_snapshot_and_keeps_horizon() -> None:
+    updated = datetime(2026, 9, 1, tzinfo=UTC)
+    horizon = updated + timedelta(days=1)
+    rm = RateMap(
+        snapshot_id=1,
+        base_code=BASE,
+        upstream_last_update=updated,
+        next_update_at=horizon,
+        fetched_at=updated,
+        rates={BASE: Decimal(1), "CNY": Decimal(3)},
+    )
+    out = convert_cached(rm, amount=Decimal("-4.5"), from_code=" cny ", to_code=BASE, now=horizon)
+    # Round 1/3 first, then round -1.499999985 away from zero at the tie.
+    assert out.rate == Decimal("0.33333333")
+    assert out.converted == Decimal("-1.49999999")
+    assert out.from_code == "CNY" and out.stale is True
+    assert out.upstream_last_update == updated and out.next_update_at == horizon
+    earlier = convert_cached(rm, amount=Decimal(1), from_code=BASE, to_code="CNY", now=updated)
+    assert earlier.stale is False
+    with pytest.raises(UnknownCurrencyError) as error:
+        convert_cached(rm, amount=Decimal(1), from_code="zzz", to_code="aaa")
+    assert error.value.codes == ["AAA", "ZZZ"]
+
+
+def test_convert_or_none_loads_once_and_delegates_only_with_a_snapshot(monkeypatch) -> None:
+    session = Mock(spec=Session)
+    snapshot = Mock(spec=RateMap)
+    lookup = Mock(side_effect=[None, snapshot])
+    cached = Mock(spec=convert_cached)
+    monkeypatch.setattr(rates, "load_rate_map", lookup)
+    monkeypatch.setattr(rates, "convert_cached", cached)
+    now = datetime(2026, 9, 1, tzinfo=UTC)
+
+    assert convert_or_none(session, amount=Decimal(1), from_code=BASE, to_code="CNY", base_code=BASE) is None
+    lookup.assert_called_once_with(session, base_code=BASE)
+    cached.assert_not_called()
+    lookup.reset_mock()
+    out = convert_or_none(session, amount=Decimal(2), from_code=BASE, to_code="CNY", base_code=BASE, now=now)
+    lookup.assert_called_once_with(session, base_code=BASE)
+    cached.assert_called_once_with(snapshot, amount=Decimal(2), from_code=BASE, to_code="CNY", now=now)
+    assert out is cached.return_value
 
 
 def test_convert_from_base_to_target(db_session) -> None:
