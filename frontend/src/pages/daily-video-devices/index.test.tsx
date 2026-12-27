@@ -240,6 +240,59 @@ describe('客户机管理', () => {
     await user.click(screen.getByText('修复归属'));
     expect(screen.getByText('确认归属')).toBeVisible();
   });
+  it('只对后台提供的候选补授权，明确店铺范围，取消不写入，确认后刷新且不提交移机', async () => {
+    const candidate = { deviceSerial: 'TESTGRANT1', shopPk: 8, bindingVersion: 7 };
+    const writes: { url: string; init: RequestInit }[] = [];
+    api(async (url, init) => {
+      if (init.method !== 'GET') {
+        writes.push({ url, init });
+        return json({ ...candidate, agentId: host.agentId, added: true });
+      }
+      if (url.endsWith('/TEST01')) {
+        return json({ ...host, devices: [phone], shopPks: writes.length ? [4, 8] : [4],
+          shopGrantCandidates: writes.length ? [] : [candidate, { ...candidate, deviceSerial: 'TESTGRANT2', shopPk: 9 }] });
+      }
+      return json({ items: [host], total: 1 });
+    }, [...shops, { ...shops[0], id: 8, shop_alias: 'TEST新店' }]);
+    const user = await open();
+    await user.click(await screen.findByText('查看详情'));
+    const section = within(await screen.findByRole('region', { name: '本机在线，店铺未授权' }));
+    const grant = section.getAllByRole('button', { name: '补充店铺授权' })[0];
+    await user.click(grant);
+    expect(screen.getByText(/确认给「TEST主机」增加 1 家店铺的授权/)).toBeVisible();
+    expect(screen.getByText(/TESTGRANT1 绑定了「TEST新店」.*其他手机/)).toBeVisible();
+    expect(screen.getByText(/不会更改手机与店铺的绑定/)).toBeVisible();
+    expect(screen.getByText('移机')).toBeDisabled();
+    await user.click(screen.getByText('取消'));
+    expect(writes).toHaveLength(0);
+    await user.click(grant);
+    await user.click(screen.getByRole('button', { name: '确认授权 1 家店铺' }));
+    await screen.findByText(/授权店铺.*TEST新店/);
+    expect(screen.queryByText('补充店铺授权')).toBeNull();
+    expect(writes).toHaveLength(1);
+    expect(writes[0].url).toBe('/tts/v2/device-agents/TEST01/shop-grants/TESTGRANT1');
+    expect(writes[0].init.method).toBe('PUT');
+    expect(JSON.parse(String(writes[0].init.body))).toEqual({
+      requestId: expect.any(String), expectedShopPk: 8, expectedBindingVersion: 7,
+    });
+  });
+  it('候选手机离线时关闭待确认操作并重新查询，防止提交过期的授权', async () => {
+    let reads = 0;
+    api(async (url, init) => {
+      if (init.method === 'PUT') return json({ detail: { code: 'DEVICE_OFFLINE' } }, 409);
+      if (url.endsWith('/TEST01')) return json({ ...host, devices: [],
+        shopGrantCandidates: reads++ ? [] : [{ deviceSerial: 'TESTGRANT', shopPk: 8, bindingVersion: 7 }] });
+      return json({ items: [host], total: 1 });
+    });
+    const user = await open();
+    await user.click(await screen.findByText('查看详情'));
+    await user.click(await screen.findByText('补充店铺授权'));
+    await user.click(await screen.findByText('确认授权 1 家店铺'));
+    expect(await screen.findByText(/设备已离线/)).toBeVisible();
+    await waitFor(() => expect(reads).toBe(2));
+    expect(screen.queryByText('确认授权 1 家店铺')).toBeNull();
+    expect(screen.queryByText('补充店铺授权')).toBeNull();
+  });
   it('跨店过滤、移机版本冲突重载、撤销须输入名称', async () => {
     let reads = 0;
     const writes: string[] = [];

@@ -6,12 +6,23 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import get_session
-from tts_erp_v2.db.models.device_agents import DeviceAgent, DeviceAgentObservation
-from tts_erp_v2.db.models.device_routes import DeviceAgentCredential, DeviceAgentPolicy
+from tts_erp_v2.db.models.device_agents import (
+    DeviceAgent,
+    DeviceAgentObservation,
+    DeviceAgentShop,
+)
+from tts_erp_v2.db.models.device_routes import (
+    DeviceAgentCredential,
+    DeviceAgentPolicy,
+    DeviceRoute,
+)
+from tts_erp_v2.db.models.publishing_daily import DailyDeviceBinding
 from tts_erp_v2.device_agents.app import create_app
+from tts_erp_v2.device_agents.heartbeat import _device_routes
 
 URL = "/v2/device-agents/me/heartbeat"
 
@@ -72,6 +83,7 @@ def test_snapshots(db_session: Session):
             "serverTime": reply["serverTime"],
             "targetVersion": 8,
             "syncRequired": True,
+            "deviceRoutes": {"R58TEST01": "unconfirmed"},
         }
     host = db.get(DeviceAgent, nodes[1])
     seen = host.last_heartbeat_at
@@ -97,7 +109,8 @@ def test_snapshots(db_session: Session):
         assert client.post(URL, json=empty | patch).status_code == 422
     db.refresh(host)
     assert host.last_seq == 41
-    assert client.post(URL, json=empty).status_code == 200
+    cleared = client.post(URL, json=empty)
+    assert cleared.status_code == 200 and cleared.json()["deviceRoutes"] == {}
     db.expire_all()
     assert db.get(DeviceAgentObservation, (nodes[0], "R58TEST01")).present
     assert not db.get(DeviceAgentObservation, (nodes[1], "R58TEST01")).present
@@ -109,7 +122,8 @@ def test_snapshots(db_session: Session):
         "reasonCode": "ADB_UNAVAILABLE",
     }
     del error["devices"]
-    assert client.post(URL, json=error).status_code == 200
+    failed = client.post(URL, json=error)
+    assert failed.status_code == 200 and "deviceRoutes" not in failed.json()
     db.refresh(host)
     assert host.scan_state == "error" and host.last_success_at == success
     assert client.post(URL, json=body).status_code == 409
@@ -130,3 +144,90 @@ def test_snapshots(db_session: Session):
     assert phone.observed_at == previous and phone.seq == 45 and phone.present
     assert host.last_reply_json["reasonCode"] == "ADB_UNAVAILABLE"
     assert db.get(DeviceAgentPolicy, nodes[1]).applied_version == 7
+
+
+def test_heartbeat_routes_use_current_snapshot_and_scope(db_session: Session):
+    db = db_session
+    node, other = uuid4(), uuid4()
+    for agent in (node, other):
+        db.add(
+            DeviceAgent(
+                id=agent,
+                installation_id=uuid4(),
+                display_name="TEST_heartbeat_routes",
+                os="windows",
+                agent_version="2",
+            )
+        )
+    db.flush()
+    shop, outside = [
+        db.scalar(
+            text(
+                "INSERT INTO commerce.shops (platform,shop_id) VALUES ('tiktok', :name) RETURNING id"
+            ),
+            {"name": name},
+        )
+        for name in ("TEST_heartbeat_routes", "TEST_outside")
+    ]
+    db.add(DeviceAgentShop(agent_id=node, shop_pk=shop))
+    for index, (serial, route_state) in enumerate(
+        [
+            ("TESTown", "active"),
+            ("TESTother", "active"),
+            ("TESTblocked", "blocked"),
+            ("TESTconflict", "conflict"),
+            ("TESTlegacy", "legacy"),
+            ("TESTstale", "active"),
+            ("TESTnew", None),
+            ("TESToutside", "active"),
+            ("TESTmoved", "active"),
+            ("TESTdisabled", None),
+            ("TESTdeleted", "active"),
+            ("TESTomitted", "active"),
+        ],
+        start=1,
+    ):
+        db.add(
+            DailyDeviceBinding(
+                device_serial=serial,
+                shop_pk=outside if serial == "TESToutside" else shop,
+                machine_label=f"TEST_slot{index}",
+                machine_index=index,
+                version=2,
+                enabled=serial not in ("TESTdisabled", "TESTdeleted"),
+                deleted_at=datetime.now(UTC) if serial == "TESTdeleted" else None,
+                created_by="TEST_actor",
+                updated_by="TEST_actor",
+            )
+        )
+        if route_state:
+            db.add(
+                DeviceRoute(
+                    device_serial=serial,
+                    shop_pk=outside if serial in ("TESToutside", "TESTmoved") else shop,
+                    binding_version=1 if serial == "TESTstale" else 2,
+                    agent_id=other
+                    if serial in ("TESTother", "TESToutside", "TESTmoved")
+                    else node,
+                    state=route_state,
+                    generation=1,
+                    changed_by="TEST_admin",
+                )
+            )
+    db.flush()
+    expected = {
+        "TESTown": "active",
+        "TESTother": "other_host",
+        "TESTblocked": "disabled",
+        "TESTconflict": "conflict",
+        "TESTlegacy": "legacy",
+        "TESTstale": "pending",
+        "TESTnew": "pending",
+        "TESToutside": "unconfirmed",
+        "TESTmoved": "pending",
+        "TESTdisabled": "disabled",
+        "TESTdeleted": "unconfirmed",
+        "TESTmissing": "unconfirmed",
+    }
+    assert _device_routes(db, node, list(expected)) == expected
+    assert _device_routes(db, other, ["TESTown"]) == {"TESTown": "unconfirmed"}

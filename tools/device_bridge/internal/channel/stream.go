@@ -98,6 +98,7 @@ func (c Client) stream(parent context.Context, req openRequest) {
 	}
 	defer ws.Close()
 	if send(ws, map[string]any{"type": "bind", "streamId": req.StreamID, "channelId": req.ChannelID, "sid": req.SID, "generation": req.Generation, "epoch": req.Epoch}) != nil {
+		c.failed(ctx, "stream.gateway")
 		return
 	}
 	bound = true
@@ -111,6 +112,7 @@ func (c Client) stream(parent context.Context, req openRequest) {
 	}()
 	go func() {
 		defer cancel()
+		warned := false
 		for {
 			raw, e := read(ws)
 			if e != nil {
@@ -125,10 +127,12 @@ func (c Client) stream(parent context.Context, req openRequest) {
 			}
 			if msg.Type == "lease" {
 				if localapi.Decode(raw, &msg) != nil || device.Renew(id, c.deadline(msg.LeaseUntil)) != nil {
+					c.failed(ctx, "stream.lease")
 					return
 				}
-			} else if device.Input(id, raw) != nil {
-				continue
+			} else if device.Input(id, raw) != nil && !warned {
+				c.failed(ctx, "stream.rejected")
+				warned = true
 			}
 		}
 	}()
@@ -138,11 +142,13 @@ func (c Client) stream(parent context.Context, req openRequest) {
 			return
 		}
 		if meta != nil && send(ws, meta) != nil {
+			c.failed(ctx, "stream.send")
 			return
 		}
 		if len(frame) > 0 {
 			ws.SetWriteDeadline(time.Now().Add(2 * time.Second))
 			if len(frame) > control.MaxFrame || ws.WriteMessage(websocket.BinaryMessage, frame) != nil {
+				c.failed(ctx, "stream.send")
 				return
 			}
 		}

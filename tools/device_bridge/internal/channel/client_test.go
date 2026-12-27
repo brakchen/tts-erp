@@ -52,3 +52,27 @@ func TestReconnect(t *testing.T) {
 		t.Fatal(states)
 	}
 }
+
+func TestHandshakeDiagnosticIsBounded(t *testing.T) {
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "PRIVATE", http.StatusForbidden) }))
+	defer s.Close()
+	count := 0
+	c := Client{Base: s.URL, Epoch: 2, TLS: s.Client().Transport.(*http.Transport).TLSClientConfig, Authorization: func() string { return "Bearer PRIVATE" }}
+	for _, suffix := range []string{"channel", "stream"} {
+		c.Failure = func(stage string, status ...int) {
+			count++
+			if stage != suffix+".http" || len(status) != 1 || status[0] != 403 {
+				t.Fatal(stage, status)
+			}
+		}
+		if _, err := c.dial(t.Context(), suffix); err != invalid {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	c.failed(ctx, "channel.timeout")
+	if count != 2 {
+		t.Fatal(count)
+	}
+}

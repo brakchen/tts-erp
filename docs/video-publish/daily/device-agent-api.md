@@ -20,9 +20,15 @@ POST /v2/device-agents/me/heartbeat 需要有效节点 Bearer。提交 requestId
 
 响应包含 epoch、acceptedSeq、serverTime、targetVersion、syncRequired。重试保留原正文，完全相同的最后一笔返回原响应。STALE_EPOCH 需停止旧实例，STALE_SEQ 和 SEQ_CONFLICT 不得覆盖既有状态。心跳的 appliedVersion 仅作同步提示依据，不能充当配置回执。
 
+新版网关在 scan 为 ok 时返回可选的 `deviceRoutes`，键只包含本次快照中的设备序列号，空快照返回空对象。扫描失败或旧网关可省略此字段，此时助手不沿用旧归属。值为 active（已归属本机）、pending（等待归属或绑定版本更新）、legacy（登记为旧桥接）、conflict（归属冲突）、disabled（绑定或归属已停用）、other_host（已归属其他主机）或 unconfirmed（未确认绑定或店铺授权）。未授权、已删除、未绑定均返回 unconfirmed，不返回其他主机或店铺信息。归属按本次提交时的记录判断，提交后的自动分配结果在后续心跳确认。active 只表示归属，发起远控仍须实时校验策略、设备状态、权限和占用。
+
 ## 自动归属与移机
 
 心跳提交后自动建立首个远控归属。要求唯一在线来源、有效店铺绑定及授权范围、已生效的远控策略、本机和手机均允许、设备空闲且无在线旧桥接。已有归属不能由另一台主机自动接管。管理员在设备绑定页面权限下 GET /v2/device-agents（limit 1–100，默认 50，offset 从 0 开始）及 /{agentId}。仅返回本节点范围内已绑定设备的观测，按硬件串号匹配。PUT /{agentId}/routes/{serial} 携带 requestId、expectedBindingVersion、expectedGeneration、reason。首次代次为 0，成功后递增。移机先停止旧机纳管并释放占用，重新读取版本再审批。
+
+管理员查看单台客户机详情时，`shopGrantCandidates` 单独列出该机缺少店铺授权的在线手机。仅返回串号、店铺主键和绑定版本。要求该机最近 90 秒内成功扫描、手机出现在当前完整快照且 ADB 已授权、绑定已启用、店铺具备有效的平台授权。候选不计入已授权设备数。
+
+确认店铺和客户机后，管理员通过带 CSRF 请求头的 ERP 会话调用 `PUT /v2/device-agents/{agentId}/shop-grants/{serial}`，提交 `requestId`、`expectedShopPk` 和 `expectedBindingVersion`。该操作只增加一家店铺的授权，覆盖这台客户机上的该店其他手机。提交时再次核对在线状态和绑定，状态已变须刷新。实际新增时记录 `shop_granted` 审计事件，返回 `added: true`。同一请求重试返回原结果，新请求遇到已有授权返回 `added: false`。绑定和已有归属保持不变，下一次心跳按常规条件判断能否建立归属。
 
 已有旧机迁入前由受控运维登记 blocked 状态。冲突不按最近心跳选择归属，保留原代次并禁控，仅原主机继续上报且满足接入条件时自动恢复。回退先禁新会话，停止流与租约，核实旧桥接、店铺、绑定和权限，再经独立审批登记 legacy、操作者、代次和审计事件。不得删除路由或将失败当作回退授权。
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import os
 import re
@@ -11,6 +12,7 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import count
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -35,6 +37,7 @@ from tts_erp_v2.device_agents import tickets
 from tts_erp_v2.device_agents.auth import current_agent
 from tts_erp_v2.device_agents.gateway import node_headers, run_db, text_frame
 from tts_erp_v2.device_agents.readiness import binding_status
+from tts_erp_v2.middleware.rate_limit import SlidingWindow
 from tts_erp_v2.publishing.daily.repository import database_now
 from tts_erp_v2.publishing.device_lock import _lock_device_slot
 
@@ -51,6 +54,46 @@ FAILURES = (
     OSError,
     SQLAlchemyError,
 )
+
+
+# The standalone service disables uvicorn.access. Use its configured stderr
+# logger and a separate, process-local log budget, never the handshake quota.
+_logger = logging.getLogger("uvicorn.error.device_relay")
+_attempts = count(1)
+_log_budget = SlidingWindow(60, 60)
+
+
+def _failure(exc):
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(exc, WebSocketDisconnect):
+        return "disconnected"
+    if isinstance(exc, SQLAlchemyError):
+        return "database_error"
+    if isinstance(exc, HTTPException) and exc.status_code == 429:
+        return "rate_limited"
+    if isinstance(exc, (RuntimeError, OSError)):
+        return "transport_error"
+    return "rejected"
+
+
+class _Trace:
+    def __init__(self):
+        self.number = next(_attempts)
+        self.start = time.monotonic()
+
+    def log(self, event, stage, reason="ok"):
+        # Only fixed event names and reasons, never peer data or exception text.
+        if _log_budget.hit(event):
+            return
+        _logger.info(
+            "device_relay attempt=%d event=%s stage=%s reason=%s elapsed_ms=%d",
+            self.number,
+            event,
+            stage,
+            reason,
+            (time.monotonic() - self.start) * 1000,
+        )
 
 
 @dataclass
@@ -70,6 +113,7 @@ class Stream:
     node: WebSocket | None = None
     code: int = 4004
     outbound: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(64))
+    trace: _Trace | None = field(default=None, repr=False, compare=False)
 
     def stop(self, code):
         if not self.done.is_set():
@@ -489,6 +533,24 @@ async def write_viewer(ws, frames):
         await asyncio.wait_for(send(data), 2)
 
 
+def _relay_exit(s, tasks, done):
+    if not done:
+        return "node_bind_timeout"
+    for task, source in zip(
+        tasks[1:],
+        ("viewer_input", "node_send", "node_video", "viewer_send"),
+        strict=False,
+    ):
+        if task in done and not task.cancelled() and (exc := task.exception()):
+            return f"{source}_{_failure(exc)}"
+    return {
+        4001: "replaced",
+        4003: "access_lost",
+        4004: "stream_stopped",
+        4008: "lease_expired",
+    }.get(s.code, "stopped")
+
+
 async def relay(ws, s):
     frames = Frames()
     tasks = [
@@ -501,10 +563,12 @@ async def relay(ws, s):
         if tasks[1] in done and isinstance(tasks[1].exception(), WebSocketDisconnect):
             if getattr(tasks[1].exception(), "code", None) in (1001, 1006):
                 s.stop(1001)
-            return
+            return _relay_exit(s, tasks, done)
         if tasks[2] not in done or s.done.is_set():
-            return
+            return _relay_exit(s, tasks, done)
         tasks.pop()
+        if s.trace:
+            s.trace.log("node_bound", "stream")
         tasks.extend(
             asyncio.create_task(fn)
             for fn in (write_node(s), video(s, frames), write_viewer(ws, frames))
@@ -512,6 +576,7 @@ async def relay(ws, s):
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         if tasks[1] in done and isinstance(tasks[1].exception(), WebSocketDisconnect):
             s.stop(1001)
+        return _relay_exit(s, tasks, done)
     finally:
         for task in tasks:
             task.cancel()
@@ -521,11 +586,16 @@ async def relay(ws, s):
 @router.websocket("/me/stream")
 async def bind(ws: WebSocket):
     hub = ws.app.state.hub
+    trace = _Trace()
+    stage = "node_handshake"
     try:
         node_headers(ws)
         await ws.accept()
+        stage = "node_bind"
         msg = await text_frame(ws, 5)
         s = hub.streams.get(msg.get("streamId"))
+        if s and getattr(s, "trace", None):
+            trace = s.trace
         if (
             not s
             or msg != s.bind()
@@ -533,13 +603,15 @@ async def bind(ws: WebSocket):
             or type(msg["epoch"]) is not int
         ):
             raise ValueError
+        stage = "node_check"
         await run_db(ws, check_node, ws, s)
         if s.node or s.done.is_set() or hub.streams.get(s.id) is not s:
             raise ValueError
         s.node = ws
         s.ready.set()
         await s.done.wait()
-    except FAILURES:
+    except FAILURES as exc:
+        trace.log("bind_failed", stage, _failure(exc))
         with suppress(RuntimeError, OSError, WebSocketDisconnect):
             await ws.close(4003)
         return
@@ -584,18 +656,30 @@ async def expire_gap(ws, hub, s):
 async def viewer(ws: WebSocket):
     hub = ws.app.state.hub
     s = None
+    trace = _Trace()
+    stage = "handshake"
+    reason = "interrupted"
+    trace.log("start", stage)
     try:
         origin(ws)
         await ws.accept()
+        stage = "ticket_read"
+        trace.log("accepted", stage)
         msg = await text_frame(ws, 5)
         if set(msg) != {"type", "ticket"} or msg["type"] != "attach":
             raise ValueError
+        stage = "ticket_check"
         async with hub.attach_lock:
             s = await run_db(ws, grant, msg["ticket"])
+            s.trace = trace
             hub.gaps.pop(s.sid, None)
+        stage = "node_lookup"
+        trace.log("ticket_ok", stage)
         ch = hub.nodes.get(s.agent)
         if not ch or ch.id != s.channel or ch.epoch != s.epoch:
-            raise ValueError
+            reason = "channel_missing" if not ch else "channel_changed"
+            return
+        stage = "node_open"
         for previous in list(hub.streams.values()):
             if previous.serial == s.serial:
                 previous.stop(4001)
@@ -611,9 +695,11 @@ async def viewer(ws: WebSocket):
         if not hub.watcher:
             hub.watcher = asyncio.create_task(monitor(ws, hub))
         await ch.send(s.opening())
-        await relay(ws, s)
-    except FAILURES:
-        pass
+        stage = "node_wait"
+        trace.log("open_sent", stage)
+        reason = await relay(ws, s)
+    except FAILURES as exc:
+        reason = _failure(exc)
     finally:
         with anyio.CancelScope(shield=True):
             if s:
@@ -634,3 +720,6 @@ async def viewer(ws: WebSocket):
                     await run_db(ws, finish, s, s.code not in (1001, 4001))
             with suppress(*FAILURES):
                 await ws.close(s.code if s else 4003)
+            if s and s.ready.is_set():
+                stage = "stream"
+            trace.log("end", stage, reason)
