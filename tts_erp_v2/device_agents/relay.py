@@ -394,6 +394,7 @@ class Rate:
 async def inputs(ws, s, frames):
     rate = Rate(120)
     ack_rate = Rate(240)
+    probe_rate = Rate(8)
     seq = 0
     while True:
         msg = await text_frame(ws, None)
@@ -401,6 +402,11 @@ async def inputs(ws, s, frames):
             if not s.ready.is_set() or not ack_rate.accept(1):
                 raise ValueError
             frames.window.ack(msg)
+            continue
+        if msg.get("type") == "videoProbe":
+            if not s.ready.is_set() or not probe_rate.accept(1):
+                raise ValueError
+            frames.probe(msg)
             continue
         if (
             not s.ready.is_set()
@@ -438,19 +444,33 @@ def valid_meta(m):
 class ViewerWindow:
     """Per viewer socket, across display changes. Legacy viewers never ACK."""
 
+    _SLOW = 0.200
+
     def __init__(self):
         self.sent = self.acked = self.bytes = 0
         self.peak_frames = self.peak_bytes = 0
         self.ack_ms = self.peak_ack_ms = 0
+        self.slow_acks = 0
+        self._limit = 3
+        self._fast = self._fast_after = 0
         self.updated = asyncio.Event()
         self.flight = deque()
 
+    def _backoff(self):
+        self._limit = 1
+        self._fast = 0
+        self._fast_after = self.sent
+
     def full(self, size):
         # Even a large IDR must be able to go through on its own.
+        if not self.acked or self.acked == self.sent:
+            return False
+        # Stop adding to a stalled socket before its delayed ACK arrives.
+        if time.monotonic() - self.flight[0][2] > self._SLOW:
+            self._backoff()
         return (
-            self.acked
-            and self.sent > self.acked
-            and (self.sent - self.acked >= 8 or self.bytes + size > 96 * 1024)
+            self.sent - self.acked >= self._limit
+            or self.bytes + size > self._limit * 8192
         )
 
     def sending(self, size):
@@ -464,6 +484,20 @@ class ViewerWindow:
             self.peak_frames = max(self.peak_frames, self.sent - self.acked)
             self.peak_bytes = max(self.peak_bytes, self.bytes)
 
+    def _sample(self, elapsed):
+        self.ack_ms = int(elapsed * 1000)
+        self.peak_ack_ms = max(self.peak_ack_ms, self.ack_ms)
+        if elapsed > self._SLOW:
+            self.slow_acks += 1
+            self._backoff()
+        elif elapsed > 0.120 or self.acked <= self._fast_after:
+            self._fast = 0
+        else:
+            self._fast += 1
+            if self._fast == 12:
+                self._limit = min(self._limit + 1, 4)
+                self._fast = 0
+
     def ack(self, msg):
         number = msg.get("count")
         if (
@@ -473,13 +507,15 @@ class ViewerWindow:
             or not self.acked < number <= self.sent
         ):
             raise ValueError
+        if not self.acked:
+            # A burst draining the unregulated startup is not spare capacity.
+            self._fast_after = self.sent
         self.acked = number
         while self.flight and self.flight[0][0] <= number:
             index, size, sent = self.flight.popleft()
             self.bytes -= size
             if index == number:
-                self.ack_ms = int((time.monotonic() - sent) * 1000)
-                self.peak_ack_ms = max(self.peak_ack_ms, self.ack_ms)
+                self._sample(time.monotonic() - sent)
         self.updated.set()
 
 
@@ -493,7 +529,34 @@ class Frames:
         self.window = ViewerWindow()
         self.revision = self.queued = self.discarded = self.received = 0
         self.last_pts = self.baseline = None
-        self.upload_peak_ms = 0
+        self.upload_ms = self.upload_peak_ms = 0
+        self.display_version = self.confirmed = 0
+        self.writing_config = False
+
+    def current(self, msg):
+        # Silence alone cannot establish that the picture is up to date.
+        # Include the frame already dequeued while its config is being sent.
+        return (
+            self.display_version == msg["displayVersion"]
+            and self.window.sent == self.window.acked == msg["count"]
+            and not self.waiting
+            and not self.writing_config
+            and not self.queued
+            and self.q.empty()
+            and self.last_pts is not None
+            and self.upload_ms < 500
+        )
+
+    def probe(self, msg):
+        fields = ("id", "count", "displayVersion")
+        if set(msg) != {"type", *fields} or not all(
+            type(msg[k]) is int and 0 < msg[k] < 2**53 for k in fields
+        ):
+            raise ValueError
+        if self.current(msg):
+            # Use the sole viewer writer. Recheck at send time in case video
+            # resumed or rotated between the request and the response.
+            self.q.put_nowait(msg | {"type": "videoCurrent"})
 
     def observe(self, data):
         # Relative extra time from the capture clock to gateway ingress.
@@ -507,9 +570,8 @@ class Frames:
             self.baseline = offset
         self.last_pts = pts
         self.baseline = min(self.baseline, offset)
-        self.upload_peak_ms = max(
-            self.upload_peak_ms, int((offset - self.baseline) * 1000)
-        )
+        self.upload_ms = int((offset - self.baseline) * 1000)
+        self.upload_peak_ms = max(self.upload_peak_ms, self.upload_ms)
 
     def log(self, trace):
         if not trace or not self.received or _log_budget.hit("flow"):
@@ -517,7 +579,8 @@ class Frames:
         w = self.window
         _flow_logger.info(
             "device_flow attempt=%d rx=%d sent=%d acked=%d dropped=%d queued=%d "
-            "inflight_peak=%d bytes_peak=%d upload_peak_ms=%d ack_ms=%d ack_peak_ms=%d",
+            "inflight_peak=%d bytes_peak=%d upload_peak_ms=%d ack_ms=%d ack_peak_ms=%d "
+            "slow_acks=%d confirmed=%d",
             trace.number,
             self.received,
             w.sent,
@@ -529,6 +592,8 @@ class Frames:
             self.upload_peak_ms,
             w.ack_ms,
             w.peak_ack_ms,
+            w.slow_acks,
+            self.confirmed,
         )
 
     async def reserve(self, size):
@@ -628,7 +693,10 @@ async def video(s, frames):
             version = meta["displayVersion"]
             frames.reset()
             frames.config = None
-            frames.put(json.dumps(meta | {"flowControl": "ack-v1"}))
+            frames.display_version = version
+            frames.put(
+                json.dumps(meta | {"flowControl": "ack-v1", "frameSync": "probe-v1"})
+            )
         else:
             data = packet["bytes"]
             if not version or not rate.accept(len(data)):
@@ -640,6 +708,11 @@ async def write_viewer(ws, frames):
     config = None
     while True:
         data = await frames.q.get()
+        if isinstance(data, dict):
+            if frames.current(data):
+                await asyncio.wait_for(ws.send_text(json.dumps(data)), 2)
+                frames.confirmed += 1
+            continue
         frames.size -= len(data)
         if isinstance(data, str):
             config = None
@@ -653,7 +726,9 @@ async def write_viewer(ws, frames):
             reserved = await frames.reserve(size)
             if reserved:
                 if config:
+                    frames.writing_config = True
                     await asyncio.wait_for(ws.send_bytes(config), 2)
+                    frames.writing_config = False
                 frames.window.sending(size)
                 await asyncio.wait_for(ws.send_bytes(data), 2)
             config = None

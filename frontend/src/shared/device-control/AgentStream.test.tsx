@@ -84,7 +84,7 @@ class Socket {
 }
 afterEach(() => { vi.useRealTimers(); toastQueue.clear(); Socket.all = []; vi.unstubAllGlobals(); });
 
-function openStream(firstTimestamp = 0, flowControl?: string) {
+function openStream(firstTimestamp = 0, flowControl?: string, frameSync?: string) {
   vi.useFakeTimers();
   vi.stubGlobal('WebSocket', Socket);
   const decoders: Decoder[] = [];
@@ -123,7 +123,7 @@ function openStream(firstTimestamp = 0, flowControl?: string) {
   const socket = Socket.all[0];
   socket.onopen?.();
   const display = (displayVersion: number, mode = flowControl) => socket.onmessage?.({ data: JSON.stringify({
-    type: 'meta', width: 400, height: 800, displayVersion, codec: 'avc1.42c01e', rotation: 0, flowControl: mode,
+    type: 'meta', width: 400, height: 800, displayVersion, codec: 'avc1.42c01e', rotation: 0, flowControl: mode, frameSync,
   }) });
   const packet = (type: number, timestamp = 0, payloadSize = 4) => {
     const data = new Uint8Array(9 + payloadSize);
@@ -205,8 +205,8 @@ it('视频回执发送失败走网络恢复流程', async () => {
   expect(await result).toBe(1006);
 });
 
-function openTimedStream() {
-  const state = openStream(10_000_000);
+function openTimedStream(flowControl?: string, frameSync?: string) {
+  const state = openStream(10_000_000, flowControl, frameSync);
   state.decoders[0].paint(10_000_000);
   const frame = (timestamp: number, type = 3) => {
     state.packet(type, timestamp);
@@ -262,6 +262,127 @@ it('旧帧和同一显示代的关键帧不能延长积压恢复窗口，1500ms 
   expect(socket.close).not.toHaveBeenCalled();
   vi.advanceTimersByTime(1);
   expect(socket.close).toHaveBeenCalledOnce();
+  expect(await result).toBe(1006);
+});
+
+function openSyncingStream(flowControl = 'ack-v1', frameSync = 'probe-v1') {
+  const state = openTimedStream(flowControl, frameSync);
+  vi.advanceTimersByTime(5000);
+  state.frame(11_000_000);
+  const probes = () => state.socket.send.mock.calls.map(([body]) => JSON.parse(body))
+    .filter(message => message.type === 'videoProbe');
+  const current = (reply: object) => state.socket.onmessage?.({ data: JSON.stringify({ ...reply, type: 'videoCurrent' }) });
+  return { ...state, probes, current };
+}
+
+it('硬解未出画时收到第二个关键帧，软件回放完成后仍可确认静止画面', () => {
+  const { packet, decoders, socket, stream } = openStream(10_000_000, 'ack-v1', 'probe-v1');
+  packet(3, 10_300_000);
+  packet(2, 11_000_000);
+  decoders[0].callbacks.error(new DOMException());
+  expect(decoders[1].decode).toHaveBeenCalledOnce();
+  decoders[1].paint(11_000_000);
+  vi.advanceTimersByTime(5000);
+  packet(3, 12_000_000);
+  decoders[1].paint(12_000_000);
+  const sent = socket.send.mock.calls.map(([body]) => JSON.parse(body));
+  expect(sent).toContainEqual({ type: 'videoProbe', id: 1, count: 4, displayVersion: 1 });
+  stream.close();
+});
+
+it('最后一帧已绘制，网关在 500ms 内确认当前静止画面才恢复输入', () => {
+  const { started, events, stream, socket, probes, current } = openSyncingStream();
+  expect(probes()).toEqual([{ type: 'videoProbe', id: 1, count: 2, displayVersion: 1 }]);
+  expect(events.onInput).not.toHaveBeenCalled();
+  const first = probes()[0];
+  current({ ...first, id: 2 });
+  current({ ...first, count: 1 });
+  current({ ...first, displayVersion: 2 });
+  expect(stream.text('仍在同步')).toBe(false);
+  vi.advanceTimersByTime(499);
+  current(first);
+  current(first);
+  expect(started).toHaveBeenCalledTimes(2);
+  expect(stream.text('已追平')).toBe(true);
+  vi.advanceTimersByTime(5000);
+  expect(probes()).toHaveLength(1);
+  expect(socket.close).not.toHaveBeenCalled();
+  stream.close();
+});
+
+it('已有未绘制帧或出现重复时间戳时，旧探测回复不能解锁', () => {
+  const { stream, packet, decoders, probes, current, started } = openSyncingStream();
+  const first = probes()[0];
+  packet(3, 11_100_000);
+  packet(3, 11_100_000);
+  current(first);
+  decoders[0].paint(11_100_000);
+  vi.advanceTimersByTime(1000);
+  expect(probes()).toHaveLength(1);
+  expect(stream.text('旧画面')).toBe(false);
+  decoders[0].paint(11_100_000);
+  expect(probes()[1]).toEqual({ type: 'videoProbe', id: 2, count: 4, displayVersion: 1 });
+  current(first);
+  expect(started).toHaveBeenCalledOnce();
+  current(probes()[1]);
+  expect(started).toHaveBeenCalledTimes(2);
+  stream.close();
+});
+
+it('探测限频，过期响应、静默和旧帧不能延长 4500ms 的同步时限', async () => {
+  const { stream, frame, probes, current, result, started } = openSyncingStream();
+  vi.advanceTimersByTime(500);
+  current(probes()[0]);
+  expect(stream.text('过期')).toBe(false);
+  for (let i = 1; i < 40; i++) {
+    vi.advanceTimersByTime(100);
+    frame(11_000_000 + i * 1000);
+  }
+  expect(started).toHaveBeenCalledOnce();
+  expect(probes()).toHaveLength(9);
+  vi.advanceTimersByTime(100);
+  expect(await result).toBe(1006);
+  vi.advanceTimersByTime(5000);
+  expect(probes()).toHaveLength(9);
+});
+
+it('新网关下允许 2.5 秒后原连接追平，无须等待探测回复', () => {
+  const { stream, socket, frame, probes } = openSyncingStream();
+  vi.advanceTimersByTime(2500);
+  frame(17_000_000);
+  expect(stream.text('已恢复')).toBe(true);
+  const sent = probes().length;
+  vi.advanceTimersByTime(5000);
+  expect(probes()).toHaveLength(sent);
+  expect(socket.close).not.toHaveBeenCalled();
+  stream.close();
+});
+
+it('旋转和关闭会停止探测，旧显示代的响应不能恢复新画面', () => {
+  const { stream, display, packet, decoders, probes, current } = openSyncingStream();
+  display(2);
+  current(probes()[0]);
+  vi.advanceTimersByTime(1000);
+  expect(probes()).toHaveLength(1);
+  expect(stream.text('等待首帧')).toBe(false);
+  packet(1);
+  packet(2, 10_000_000);
+  decoders[1].paint(10_000_000);
+  vi.advanceTimersByTime(4000);
+  packet(3, 10_100_000);
+  decoders[1].paint(10_100_000);
+  expect(probes()[1]).toEqual({ type: 'videoProbe', count: 4, displayVersion: 2, id: 2 });
+  current(probes()[0]);
+  expect(stream.text('旧回复')).toBe(false);
+  stream.close();
+  vi.advanceTimersByTime(5000);
+  expect(probes()).toHaveLength(2);
+});
+
+it.each([['ack-v1', 'unknown'], ['unknown', 'probe-v1']])('没有同时协商两项能力时不探测 %s %s', async (flow, sync) => {
+  const { probes, result } = openSyncingStream(flow, sync);
+  vi.advanceTimersByTime(1500);
+  expect(probes()).toHaveLength(0);
   expect(await result).toBe(1006);
 });
 

@@ -303,13 +303,20 @@ def test_relay(db_session, monkeypatch, caplog):
                     "displayVersion": 1,
                 }
                 phone.send_json(meta)
-                assert browser.receive_json() == meta | {"flowControl": "ack-v1"}
+                assert browser.receive_json() == meta | {
+                    "flowControl": "ack-v1",
+                    "frameSync": "probe-v1",
+                }
                 phone.send_bytes(CONFIG)
                 phone.send_bytes(KEY)
                 assert browser.receive_bytes() == CONFIG
                 assert browser.receive_bytes() == KEY
                 browser.send_json({"type": "videoAck", "count": 1})
-                # ACKs are local to this viewer and do not use input seq.
+                probe = {"type": "videoProbe", "count": 1, "id": 2, "displayVersion": 1}
+                browser.send_json(probe | {"displayVersion": 2})
+                browser.send_json(probe)
+                assert browser.receive_json() == probe | {"type": "videoCurrent"}
+                # ACKs and probes are local to this viewer and do not use input seq.
                 key = {"type": "key", "key": "back", "seq": 1}
                 browser.send_json(key)
                 assert phone.receive_json() == key
@@ -426,9 +433,80 @@ def test_viewer_ack_legacy_and_strict_credit():
     window.sending(200_000)
     assert window.full(1)
     window.ack(ack | {"count": 513})
-    window.sending(64 * 1024)
-    assert not window.full(32 * 1024)
-    assert window.full(32 * 1024 + 1)
+    window.sending(16 * 1024)
+    assert not window.full(8 * 1024)
+    assert window.full(8 * 1024 + 1)
+
+
+def test_viewer_adapts_to_delayed_acks_and_recovers_gradually(monkeypatch):
+    from types import SimpleNamespace
+
+    from tts_erp_v2.device_agents import relay
+
+    now = 10
+    monkeypatch.setattr(relay, "time", SimpleNamespace(monotonic=lambda: now))
+    window = relay.ViewerWindow()
+
+    def ack():
+        window.ack({"type": "videoAck", "count": window.sent})
+
+    def sample(delay=0.050):
+        nonlocal now
+        assert not window.full(1024)
+        window.sending(1024)
+        now += delay
+        ack()
+
+    sample()
+    window.sending(1024)
+    assert not window.full(1024)
+    now += 0.250
+    assert window.full(1024) and window.slow_acks == 0
+    ack()
+    assert window.slow_acks == 1
+    assert not window.full(100_000)
+    for _ in range(11):
+        sample()
+    sample(0.150)  # Break the fast streak without counting another slow ACK.
+    for _ in range(11):
+        sample()
+    window.sending(1024)
+    assert window.full(1)
+    ack()
+    for limit in (2, 3, 4, 4):
+        window.sending(1024)
+        assert not window.full(limit * 8192 - 1024)
+        assert window.full(limit * 8192 - 1024 + 1)
+        ack()
+        for _ in range(11):
+            sample()
+    # A slow ACK must also shrink the window without a concurrent writer.
+    sample(0.250)
+    assert window.slow_acks == 2
+    window.sending(1024)
+    assert window.full(1)
+
+
+def test_viewer_startup_backlog_cannot_inflate_window(monkeypatch):
+    from types import SimpleNamespace
+
+    from tts_erp_v2.device_agents import relay
+
+    now = 10
+    monkeypatch.setattr(relay, "time", SimpleNamespace(monotonic=lambda: now))
+    window = relay.ViewerWindow()
+    window.sending(1024)
+    now += 1
+    for _ in range(128):
+        window.sending(1024)
+    for count in range(1, 130):
+        window.ack({"type": "videoAck", "count": count})
+    # No RTT estimate for the evicted frame. No growth from queued ACKs.
+    assert window.slow_acks == 0 and window.bytes == 0
+    for _ in range(3):
+        assert not window.full(1024)
+        window.sending(1024)
+    assert window.full(1024)
 
 
 def test_slow_viewer_keeps_latest_chain_and_credit_across_rotation():
@@ -457,14 +535,14 @@ def test_slow_viewer_keeps_latest_chain_and_credit_across_rotation():
             ack(1)
             for _ in range(10):
                 frames.push(DELTA)
-            await receive(*[DELTA] * 8)
+            await receive(*[DELTA] * 3)
             await asyncio.sleep(0)
-            assert frames.window.sent == 9 and frames.queued == 2
+            assert frames.window.sent == 4 and frames.queued == 7
             # Replace even the delta currently waiting for browser credit.
             frames.push(KEY + b"new")
             frames.push(DELTA + b"final")
-            assert frames.discarded == 2
-            ack(9)
+            assert frames.discarded == 7
+            ack(4)
             await receive(CONFIG, KEY + b"new", DELTA + b"final")
             assert frames.queued == 0
             # A large keyframe must wait for all previous data to drain.
@@ -475,12 +553,12 @@ def test_slow_viewer_keeps_latest_chain_and_credit_across_rotation():
             frames.push(large)
             frames.push(DELTA)
             await receive("rotated")
-            ack(11)
+            ack(6)
             await receive(CONFIG + b"2", large)
             assert frames.window.full(len(DELTA))
-            ack(12)
+            ack(7)
             await receive(DELTA)
-            assert frames.window.sent == 13 and frames.window.peak_frames == 8
+            assert frames.window.sent == 8 and frames.window.peak_frames == 3
         finally:
             writer.cancel()
             await asyncio.gather(writer, return_exceptions=True)
@@ -514,6 +592,47 @@ def test_viewer_ack_timeout_and_anonymous_flow_log(monkeypatch, caplog):
     assert "upload_peak_ms=9000" in caplog.text
     assert "ack_peak_ms=250" in caplog.text
     assert "TEST_PRIVATE" not in caplog.text
+
+
+def test_video_probe_requires_fully_drained_current_display():
+    from tts_erp_v2.device_agents.relay import Frames
+
+    frames = Frames()
+    frames.display_version = 1
+    req = {"type": "videoProbe", "count": 1, "id": 1, "displayVersion": 1}
+    for bad in ({"extra": 1}, {"count": False}, {"id": 0}, {"displayVersion": 2**53}):
+        with pytest.raises(ValueError):
+            frames.probe(req | bad)
+    frames.window.sending(500)
+    frames.waiting = False
+    frames.last_pts = 123
+    assert not frames.current(req)
+    frames.window.ack({"type": "videoAck", "count": 1})
+    assert frames.current(req)
+    assert not frames.current(req | {"count": 2})
+    for field, value in {
+        "last_pts": None,
+        "waiting": True,
+        "queued": 1,
+        "writing_config": True,
+        "upload_ms": 500,
+    }.items():
+        old = getattr(frames, field)
+        setattr(frames, field, value)
+        frames.probe(req)
+        assert frames.q.empty()
+        setattr(frames, field, old)
+    frames.probe(req)
+    frames.probe(req)
+    assert frames.q.qsize() == 1
+    # An intervening frame invalidates the unsent confirmation. A display
+    # reset must discard it, never replay it as the new stream's meta.
+    confirm = frames.q.get_nowait()
+    frames.push(DELTA)
+    assert not frames.current(confirm)
+    frames.q.put_nowait(confirm)
+    assert frames.reset() is None
+    assert frames.size == 0 and frames.q.empty()
 
 
 def test_input_whitelist():
