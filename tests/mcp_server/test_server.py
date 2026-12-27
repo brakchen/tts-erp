@@ -78,7 +78,8 @@ async def test_tools_map_to_expected_v2_endpoints_and_params():
     await tools["sync_status"]()
     await tools["sync_freshness_overview"]()
     await tools["sync_freshness"](shop_pk=314)
-    await tools["list_database_tables"]()
+    await tools["list_database_tables"](schema="commerce", q="shop", limit=5, offset=10)
+    await tools["describe_database_table"](schema="commerce", table="shops")
     await tools["query_database_table"](
         schema="public",
         table="sales_orders",
@@ -118,6 +119,7 @@ async def test_tools_map_to_expected_v2_endpoints_and_params():
         "/v2/sync/freshness-overview",
         "/v2/sync/freshness",
         "/v2/db/tables",
+        "/v2/db/tables/commerce/shops",
         "/v2/db/query/public/sales_orders",
     ]
     by_path = {path: params for path, params in captured}
@@ -152,7 +154,13 @@ async def test_tools_map_to_expected_v2_endpoints_and_params():
         "limit": "50",
         "offset": "0",
     }
-    assert by_path["/v2/db/tables"] == {}
+    assert by_path["/v2/db/tables"] == {
+        "schema": "commerce",
+        "q": "shop",
+        "limit": "5",
+        "offset": "10",
+    }
+    assert by_path["/v2/db/tables/commerce/shops"] == {"limit": "100", "offset": "0"}
     assert by_path["/v2/db/query/public/sales_orders"] == {
         "shop_pk": "314",
         "status": "TEST_status",
@@ -199,8 +207,12 @@ async def test_server_exposes_tool_schemas_without_sensitive_defaults():
 
     names = {tool.name for tool in tools}
     assert {"get_llm_context", "list_shops", "spu_roi", "business_cockpit"} <= names
-    assert {"list_database_tables", "query_database_table"} <= names
-    assert len(tools) == 21
+    assert {
+        "list_database_tables",
+        "describe_database_table",
+        "query_database_table",
+    } <= names
+    assert len(tools) == 22
     assert all(tool.annotations and tool.annotations.read_only_hint for tool in tools)
     spu_tool = next(tool for tool in tools if tool.name == "spu_roi")
     assert spu_tool.description and "shop_pk" in spu_tool.description
@@ -265,8 +277,10 @@ async def test_stdio_handshake_lists_tools():
 
     assert init.server_info is not None
     assert init.server_info.name == "tts-erp"
-    assert len(listed.tools) == 21
+    assert len(listed.tools) == 22
     assert "get_llm_context" in {tool.name for tool in listed.tools}
-    assert {"list_database_tables", "query_database_table"} <= {
-        tool.name for tool in listed.tools
-    }
+    assert {
+        "list_database_tables",
+        "describe_database_table",
+        "query_database_table",
+    } <= {tool.name for tool in listed.tools}

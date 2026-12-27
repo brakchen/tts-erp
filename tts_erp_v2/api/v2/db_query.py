@@ -2,12 +2,13 @@
 
 固定契约
 --------
-* ``GET /v2/db/tables``：列出白名单内的用户 schema BASE TABLE 及可见列元数据。
+* ``GET /v2/db/tables``：在当前身份可查的表中搜索、分页。
+* ``GET /v2/db/tables/{schema}/{table}``：查看可读字段。
 * ``GET /v2/db/query/{schema}/{table}``：按列等值过滤、排序、分页读取单表。
 
 安全边界
 --------
-* 只暴露 ``readonly`` 角色（见 ``tts_erp_v2/access/_policy.py``）。
+* 最低档位 readonly，逐表检查业务页面、可见字段及店铺范围。
 * 标识符一律先经 SQLAlchemy Inspector 反射结果校验，再用 Core ``Table`` /
   ``select()`` 绑定参数查询；不接受 raw SQL、写操作或任意函数。
 * 凭证 / 密钥 / 会话相关表整表排除，名称含敏感词的列隐藏；隐藏列也不能作为
@@ -30,7 +31,7 @@ from decimal import Decimal, InvalidOperation
 from time import monotonic
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from sqlalchemy import (
     JSON,
     Boolean,
@@ -55,6 +56,13 @@ from sqlalchemy import (
 from sqlalchemy.engine import Inspector
 from sqlalchemy.exc import NoSuchTableError
 
+from tts_erp_v2.access import AccessGrant
+from tts_erp_v2.accounts.table_access import (
+    TABLE_RULES,
+    can_read_table,
+    is_table_admin,
+    row_filter,
+)
 from tts_erp_v2.api.deps import SessionDep
 
 router = APIRouter(prefix="/v2/db", tags=["db"])
@@ -65,7 +73,7 @@ _RESERVED_QUERY_PARAMS = frozenset(
 
 _EXCLUDED_SCHEMAS = frozenset({"information_schema", "public"})
 _METADATA_CACHE_TTL_SECONDS = 60.0
-_TABLES_METADATA_CACHE: tuple[float, dict[str, Any]] | None = None
+_TABLES_METADATA_CACHE: tuple[float, list[dict[str, Any]]] | None = None
 
 # 显式整表排除；表名命中敏感词时也会被 _is_table_queryable 一并排除。
 _DENIED_TABLES = frozenset(
@@ -336,9 +344,8 @@ def _keyset_clause(
     )
 
 
-@router.get("/tables")
-def list_database_tables(session: SessionDep) -> dict[str, Any]:
-    """列出可查询的用户 schema BASE TABLE 与可见列元数据。"""
+def _table_catalog(session: SessionDep) -> list[dict[str, Any]]:
+    """缓存与身份无关的反射数据，绝不缓存授权结果或分页结果。"""
     global _TABLES_METADATA_CACHE
     now = monotonic()
     if (
@@ -365,9 +372,116 @@ def list_database_tables(session: SessionDep) -> dict[str, Any]:
             if not metadata:
                 continue
             items.append({"schema": schema, "table": table, "columns": metadata})
-    result = {"items": items, "total": len(items)}
-    _TABLES_METADATA_CACHE = (now, result)
-    return result
+    _TABLES_METADATA_CACHE = (now, items)
+    return items
+
+
+def _permitted_columns(
+    grant: AccessGrant, schema: str, table: str, columns: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    if is_table_admin(grant):
+        return columns
+    allowed = TABLE_RULES[schema, table].columns
+    return [column for column in columns if column["name"] in allowed]
+
+
+def _page(total: int, limit: int, offset: int) -> dict[str, int | None]:
+    return {
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "next_offset": offset + limit if offset + limit < total else None,
+    }
+
+
+@router.get("/tables")
+def list_database_tables(
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    schema: Annotated[str | None, Query(max_length=63)] = None,
+    q: Annotated[str | None, Query(max_length=127)] = None,
+    limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+    offset: Annotated[int | None, Query(ge=0)] = None,
+) -> dict[str, Any]:
+    """按 schema 精确匹配、q 搜索表名或全名。裸 GET 保留旧版含列的完整响应。"""
+    response.headers["Cache-Control"] = "private, no-store"
+    grant = request.scope["access_grant"]
+    legacy = schema is None and q is None and limit is None and offset is None
+    namespace = (schema or "").strip().casefold()
+    needle = (q or "").strip().casefold()
+    items: list[dict[str, Any]] = []
+    for item in _table_catalog(session):
+        ns, name = item["schema"], item["table"]
+        if not can_read_table(grant, ns, name):
+            continue
+        if namespace and namespace != ns.casefold():
+            continue
+        if needle and needle not in f"{ns}.{name}".casefold():
+            continue
+        columns = _permitted_columns(grant, ns, name, item["columns"])
+        if not columns:
+            continue
+        if legacy:
+            items.append({"schema": ns, "table": name, "columns": columns})
+        else:
+            items.append({"schema": ns, "table": name, "column_count": len(columns)})
+    if legacy:
+        return {"items": items, "total": len(items)}
+    size, start = limit or 50, offset or 0
+    return {"items": items[start : start + size], **_page(len(items), size, start)}
+
+
+def _readable_table(
+    grant: AccessGrant, session: SessionDep, schema: str, table: str
+) -> tuple[Table, list[dict[str, Any]]]:
+    # 在反射和参数校验前拒绝，避免通过错误差异泄露无权限表或字段。
+    if (
+        not _is_table_queryable(schema, table)
+        or not can_read_table(grant, schema, table)
+        or not _is_base_table(session, schema, table)
+    ):
+        raise HTTPException(status_code=404, detail="table not found")
+    try:
+        obj = Table(
+            table, MetaData(), schema=schema, autoload_with=session.connection()
+        )
+    except NoSuchTableError as exc:
+        raise HTTPException(status_code=404, detail="table not found") from exc
+    columns = [
+        {
+            "name": column.name,
+            "type": column.type,
+            "nullable": column.nullable,
+            "primary_key": column.primary_key,
+        }
+        for column in obj.columns
+    ]
+    visible = _permitted_columns(grant, schema, table, _visible_columns(columns, set()))
+    if not visible:
+        raise HTTPException(status_code=404, detail="table not found")
+    return obj, visible
+
+
+@router.get("/tables/{schema}/{table}")
+def describe_database_table(
+    schema: str,
+    table: str,
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict[str, Any]:
+    """分页查看单表可读字段、类型、可空性和主键标记。"""
+    response.headers["Cache-Control"] = "private, no-store"
+    _, columns = _readable_table(request.scope["access_grant"], session, schema, table)
+    return {
+        "schema": schema,
+        "table": table,
+        "columns": columns[offset : offset + limit],
+        **_page(len(columns), limit, offset),
+    }
 
 
 @router.get("/query/{schema}/{table}")
@@ -375,6 +489,7 @@ def query_database_table(
     schema: str,
     table: str,
     request: Request,
+    response: Response,
     session: SessionDep,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -384,40 +499,23 @@ def query_database_table(
     include_total: Annotated[bool, Query()] = True,
 ) -> dict[str, Any]:
     """读取单表的白名单列，支持精确等值过滤、排序与分页。"""
-    if not _is_table_queryable(schema, table) or not _is_base_table(
-        session, schema, table
-    ):
-        raise HTTPException(status_code=404, detail="table not found")
+    response.headers["Cache-Control"] = "private, no-store"
+    grant = request.scope["access_grant"]
+    table_obj, metadata = _readable_table(grant, session, schema, table)
     if cursor is not None and offset:
         raise HTTPException(
             status_code=422, detail="cursor cannot be combined with offset"
         )
-
-    try:
-        table_obj = Table(
-            table, MetaData(), schema=schema, autoload_with=session.connection()
-        )
-    except NoSuchTableError as exc:
-        raise HTTPException(status_code=404, detail="table not found") from exc
-
     pk_columns = [column.name for column in table_obj.primary_key.columns]
-    columns = [
-        {
-            "name": column.name,
-            "type": column.type,
-            "nullable": column.nullable,
-            "primary_key": column.primary_key,
-        }
-        for column in table_obj.columns
-    ]
-    metadata = _visible_columns(columns, set(pk_columns))
-    if not metadata:
-        raise HTTPException(status_code=404, detail="table not found")
     visible_names = {column["name"] for column in metadata}
     visible_order = [column["name"] for column in metadata]
 
     filter_items: list[tuple[str, str]] = []
-    clauses = []
+    clauses: list[Any] = []
+    predicate = row_filter(grant, schema, table)
+    if predicate:
+        # 只取 table_access 中的常量条件，过滤参数单独绑定。
+        clauses.append(text(predicate))
     for key, value in request.query_params.multi_items():
         if key in _RESERVED_QUERY_PARAMS:
             continue
