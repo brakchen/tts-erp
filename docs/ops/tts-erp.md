@@ -288,7 +288,7 @@ Nginx 的 v1 死路由（`/css/`、`/js/`、`/assets/`、`/pi-web` 及兜底
 
 | 症状 | 检查方式 |
 | --- | --- |
-| TikTok `106001 invalid sign` | 对照 [HMAC 签名规范](../reference/tiktok-hmac-signing.md) 检查 canonical 参数。 |
+| TikTok `106001 invalid sign` | 用虚构凭据对照[签名测试向量](../../tests/proxy/test_tts_signing.py)和[客户端请求测试](../../tests/proxy/test_tts_shop_client.py)。 |
 | TikTok `105005 Access denied` | 在 Partner Center 检查 app scope 和店铺授权。 |
 | TikTok `36009004 PageSize is required` | 核对 Request Body 字段和 [分页实测](../reference/tiktok-open-api-pagination.md)。 |
 | `?shop_id=` 没有过滤 | 从 `GET /v2/commerce/channel-accounts` 查内部 `shop_pk`。 |

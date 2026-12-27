@@ -14,6 +14,8 @@ business rules. It must be:
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_integration]
@@ -178,6 +180,68 @@ def test_llm_context_json_format_returns_structured_envelope(api_client, readonl
     assert "tables_live" in section_ids
 
 
+def test_llm_context_renders_each_section_once(api_client, readonly_key):
+    from tts_erp_v2.analytics.spu_profitability import REPORTING_TIMEZONE
+    from tts_erp_v2.reporting.purchase_cost import DEFAULT_PURCHASE_UNIT_COST_CNY
+
+    headers = {"X-API-Key": readonly_key}
+    payload = api_client.get("/v2/llm-context?format=json", headers=headers).json()
+    markdown = payload["markdown"]
+    assert markdown == api_client.get("/v2/llm-context", headers=headers).text
+    sections = payload["sections"]
+    assert [s["id"] for s in sections] == [
+        "overview",
+        "schemas_overview",
+        "cost_profit",
+        "query_patterns",
+        "pitfalls",
+        "versioning",
+        "tables_live",
+        "endpoints",
+        "business_rules",
+        "secrets_hygiene",
+    ]
+    for section in sections:
+        assert markdown.count(section["body"]) == 1
+        assert f"[{section['title']}](#{section['id']})" in markdown
+        assert f'<a id="{section["id"]}"></a>' in markdown
+    assert markdown.count("one effective **purchase price** per SPU") == 1
+    assert f"{DEFAULT_PURCHASE_UNIT_COST_CNY} CNY" in markdown
+    assert str(REPORTING_TIMEZONE) in markdown
+    assert "procurement.manual_product_costs" not in markdown
+    assert "commerce.sales_orders" not in markdown
+
+
+def test_llm_context_routes_match_the_mounted_api(api_client, readonly_key, readwrite_key):
+    from tts_erp_v2.access import required_role
+
+    routes = api_client.get("/endpoints").json()["endpoints"]
+    mounted = {
+        (method, route["path"]) for route in routes for method in route["methods"]
+    }
+    for key in (readonly_key, readwrite_key):
+        payload = api_client.get(
+            "/v2/llm-context?format=json", headers={"X-API-Key": key}
+        ).json()
+        body = next(s["body"] for s in payload["sections"] if s["id"] == "endpoints")
+        entries = re.findall(r"^\| ([A-Z]+) \| `([^`]+)` \| (\w+) \|$", body, re.MULTILINE)
+        visible = {(method, path) for method, path, _role in entries}
+        assert visible <= mounted
+        assert ("GET", "/v2/commerce/sales-orders") in visible
+        assert ("GET", "/v2/reporting/purchase-prices") in visible
+        assert "/v2/db/query/" not in body
+        assert "/v2/sync/" not in body
+        assert "?shop_id=" not in payload["markdown"]
+        if key == readonly_key:
+            assert {method for method, _ in visible} == {"GET"}
+        else:
+            assert ("POST", "/v2/reporting/purchase-prices") in visible
+            assert ("POST", "/v2/admin/sync-jobs/{job_name}/trigger") in visible
+        for method, path, role in entries:
+            expected = required_role(method, path)
+            assert role == (expected.value if expected else "exempt")
+
+
 def test_llm_context_includes_live_table_introspection(api_client, admin_key):
     """The dynamic §9 section must show real, non-sensitive tables to admins."""
     r = api_client.get(
@@ -241,6 +305,11 @@ def test_cached_catalog_is_filtered_for_each_caller(
         assert body in payload["markdown"]
         assert "security.users" not in reply.text
         assert "TEST_secret" not in reply.text
+        if "Cookie" in headers:
+            assert "/v2/db/query/" in reply.text
+            assert "/v2/pages/manual-costs" not in reply.text
+            assert "/v2/analytics/spu-roi" not in reply.text
+            assert "security.roles" not in reply.text
         return body
 
     elevated = {"Authorization": f"Bearer {admin_key}"}

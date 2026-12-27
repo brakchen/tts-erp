@@ -63,23 +63,7 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 用户明确将规划/执行凭据的独立权限隔离延期，本轮不实现这一项。当前 `executor grant` 约束执行会话声明、资源、店铺及动作范围；现有 Bearer/API key 仍按通用角色授权，有 readwrite 的同一 principal 可能同时调用建批等普通命令。规划与执行分入口、分配置是操作职责约定，不能宣称“执行凭据无法建批”。`sessionToken` 不是独立的 HTTP 身份；持有客户端的 API 凭据仍应按它的实际角色保护。
 
-| 路由（前缀 `/v2/daily-video`） | 用途 |
-|---|---|
-| POST `/executor/actions/<runId>/publication` | 发送前占位；返回已租约的 `publish_one` 或 `posted`/`pending`/`failed_limit` |
-| POST `/batches` | 幂等登记当天根批次；不接收计划 |
-| GET `/batches`、`/batches/{id}`、`/batches/{id}/videos` | 分页查询批次与逐视频事实 |
-| POST `/batches/{id}/pause`、`/resume` | 带 expectedVersion 的范围控制 |
-| POST `/batches/{id}/void` | 作废零提交批次（软删除）：队列动作取消、过期租约先转 orphaned 保留证据；已作废批次退出列表、领取与当日根批次唯一性，同日可重建 |
-| GET `/holds`、`/holds/{id}`、`/resources` | 人工待办、占用与通知状态 |
-| POST `/holds/{id}/ack`、`/request-recheck` | 知晓和交还后复查两个不同动作 |
-| POST `/executor/sessions`、`/executor/claim` | 注册、按授权范围领取下一动作；无可领动作时 `claim` 仍返回 `wait`，并用 `reason` 与 `blocked[]` 说明原因（资源隔离、店级预检未过、人工暂停、窗口关闭、设备被占用）；确实没有工作时 `reason` 为 `NO_ELIGIBLE_WORK` |
-| POST `/executor/actions/{id}/heartbeat`、`/authorize-step`、`/events`、`/finish` | 续租、步骤许可、证据与结果 |
-| GET `/executor/actions/{id}` | 查询原动作；token 放 `X-Daily-Session-Token` header，不能放 URL |
-| GET `/events` | 游标读取事件，不能以 memory 代替 |
-| GET/POST `/executor-grants` | 管理员维护执行授权和版本；`device:<serial>` 资源必须绑定到 shopPks 内的店铺 |
-| GET `/device-bindings`、PUT `/device-bindings/{serial}`、POST `/device-bindings/batch-delete` | 店铺↔店机权威绑定（readonly 读 / readwrite 写）；批量删除为软删除 |
-| POST `/actions/{id}/reconcile` | 人工确认旧执行者停止、无在途动作且交还设备后协调隔离；提交结果仍只核验 |
-| GET `/controls`、POST `/controls/pause`、`/controls/resume` | 管理员按 global/shop/device 暂停；解除指定暂停不解除验证码或其他阻塞 |
+权限、参数及响应见[端点清单](../../api/_generated/endpoints.md)和[访问策略](../../../tts_erp_v2/access/_policy.py)。
 
 命令携带稳定 `requestId`；重试同一个 HTTP 请求保留该 ID。设备动作不因 HTTP 重试而再次发生。429 按 Retry-After；断线、5xx 或响应丢失查询原对象。令牌、文件内容和 webhook 地址不写入错误响应。
 
@@ -125,11 +109,11 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 代码、隔离验证、Windows 只读检查、受控真机发布、生产上线是不同状态。开发测试不发送实际 webhook、不操作真实手机，不迁移生产数据库。
 
-目标迁移 head 为 `0079_daily_ads_merge`，合并既有广告链与每日发布链；生产迁移及重启由部署流水线自动执行（正向部署时重启服务前 `alembic upgrade head`）。切换顺序、按天扩大范围、记录项与回退操作见 [rollout.md](rollout.md)。切流前的查询或 dry-run 不得携带 live 执行参数。旧 cron 禁用保留历史，不能与新 skill 同时直接操作手机。
+切换顺序、按天扩大范围、记录项与回退操作见 [rollout.md](rollout.md)。切流前的查询或 dry-run 不得携带 live 执行参数。旧 cron 禁用保留历史，不能与新 skill 同时直接操作手机。
 
 回退先停止新领取、核对在途与 hold，保留数据库证据和补发预算。禁止通过删表、重建当天批次或重开旧 cron 从头发布来回退。新迁移 downgrade 故意拒绝自动删除控制台账。
 
-每日入口 prompt 和 memory 迁移见 [instruction-migration.md](instruction-migration.md)；执行 skill 的安装与适配要求见 [skill-integration.md](skill-integration.md)。
+执行 skill 的安装与适配要求见 [skill-integration.md](skill-integration.md)。
 
 ### 每日清单 inventory_v2
 

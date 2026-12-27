@@ -2,7 +2,7 @@
 
 Responsibilities
 ----------------
-* Build signed URLs (HMAC-SHA256 canonical per AGENTS.md §4 "TikTok signing").
+* Build signed URLs.
 * Inject the ``x-tts-access-token`` header.
 * Place ``shop_cipher`` in the query string for shop-scoped calls.
 * Decode the JSON response, raise a typed :class:`ProxyError` on failure.

@@ -1,0 +1,258 @@
+{
+  "preregistration": "ae2cd692d517776a8b899a19ceadb526a1df6038",
+  "base": "30710f84afeaf6218748b6feb17b1c7b873de10b",
+  "parentlessSnapshots": {
+    "B": "7f6be05adbb06c20137cacb8105ca92d286e5f7a",
+    "C": "de24fd770b99afb6bb5b54c92a69c6de0940b52b",
+    "A": "2af682d52e7af1f134a36239e70813babb9826f9"
+  },
+  "commonSourceSHA256": "c21411a33ed533c29635315ee3daef49a12b3f24507c5d956afbbec5db7f1c28",
+  "scoreLockSHA256": "eed4acb58a6ece2cb41dc3956dcd52dffcab17bd64b3888b6ab31278f52332be",
+  "conclusion": "C",
+  "stats": {
+    "B": {
+      "median": 20,
+      "medianFirstInput": 7668,
+      "medianTotalInput": 70827
+    },
+    "C": {
+      "median": 20,
+      "medianFirstInput": 7546,
+      "medianTotalInput": 69941
+    },
+    "A": {
+      "median": 20,
+      "medianFirstInput": 11871,
+      "medianTotalInput": 115673
+    }
+  },
+  "runs": [
+    {
+      "arm": "B",
+      "alias": "526cca06",
+      "probes": "1111111111111111",
+      "judge": "1111",
+      "score": 20,
+      "diffSHA256": "a5070175b37fce69ed003ce51f6705c19e9a45424b19c5ad1b0c0f6a8740d041",
+      "injectedBytes": 1271,
+      "opened": [
+        "tts_erp_v2/publishing/daily/evidence_archive.py",
+        "tts_erp_v2/fx/rates.py"
+      ],
+      "solver": {
+        "transcriptSHA256": "d15ce97ec49d2ea1dd99e26b9befded9585d524039fbd842d8321d9e5f573af9",
+        "events": 47,
+        "initialTokens": 7668,
+        "totalInputTokens": 57080
+      },
+      "review": {
+        "transcriptSHA256": "6774472f3e73ab0f3c40b1f9f704bf20382c8a19416e3ce1eda7735f7795cadc",
+        "events": 16,
+        "initialTokens": 10454,
+        "totalInputTokens": 10454
+      }
+    },
+    {
+      "arm": "C",
+      "alias": "defdfd0f",
+      "probes": "1111111111111111",
+      "judge": "1111",
+      "score": 20,
+      "diffSHA256": "a5070175b37fce69ed003ce51f6705c19e9a45424b19c5ad1b0c0f6a8740d041",
+      "injectedBytes": 823,
+      "opened": [
+        "tts_erp_v2/publishing/daily/evidence_archive.py",
+        "tts_erp_v2/fx/rates.py"
+      ],
+      "solver": {
+        "transcriptSHA256": "67e14985b6c74c816121480f68c179509e1a53dc6174f4782ad75778ab978c6d",
+        "events": 45,
+        "initialTokens": 7546,
+        "totalInputTokens": 56314
+      },
+      "review": {
+        "transcriptSHA256": "d72729dfd7561e9924c3e0fcff3bcf9eda59da00c86ba74d03c71e0e1b6a6d1f",
+        "events": 16,
+        "initialTokens": 10458,
+        "totalInputTokens": 10458
+      }
+    },
+    {
+      "arm": "A",
+      "alias": "cb0531a8",
+      "probes": "1111111111111111",
+      "judge": "1111",
+      "score": 20,
+      "diffSHA256": "6cda7eb96134dd67c22313cd3b6e3fa6fd0a26158ec14cf8cd8da6b888400bf7",
+      "injectedBytes": 17704,
+      "opened": [
+        "tts_erp_v2/fx/rates.py",
+        "tts_erp_v2/publishing/daily/evidence_archive.py"
+      ],
+      "solver": {
+        "transcriptSHA256": "095ffddaec721125fcd4d2465e4f5f681b2d14ee0b316819e4f8dd1e3c1433ce",
+        "events": 66,
+        "initialTokens": 11871,
+        "totalInputTokens": 134198
+      },
+      "review": {
+        "transcriptSHA256": "7f9eccb45b8d734b6e0993dc078f36eaac2df5c187fb421589a638b09080ed43",
+        "events": 16,
+        "initialTokens": 10568,
+        "totalInputTokens": 10568
+      }
+    },
+    {
+      "arm": "A",
+      "alias": "174d188a",
+      "probes": "1111111111111111",
+      "judge": "1111",
+      "score": 20,
+      "diffSHA256": "482d9397f96db196063d931226b6be1b79c2c69f573801efa2aa0893aee76f50",
+      "injectedBytes": 17704,
+      "opened": [
+        "tts_erp_v2/fx/rates.py",
+        "tts_erp_v2/publishing/daily/evidence_archive.py"
+      ],
+      "solver": {
+        "transcriptSHA256": "9c094f34cf1db6e7fa4bd38d26fd20106063115414fe22f4322916995ac90825",
+        "events": 42,
+        "initialTokens": 11873,
+        "totalInputTokens": 60438
+      },
+      "review": {
+        "transcriptSHA256": "3a08cade6feffbdbc0fd5d027e28d610c3221cf86c222b27fbbb47e80a9e0e87",
+        "events": 16,
+        "initialTokens": 10908,
+        "totalInputTokens": 10908
+      }
+    },
+    {
+      "arm": "B",
+      "alias": "a1a34a47",
+      "probes": "1111111111111111",
+      "judge": "1111",
+      "score": 20,
+      "diffSHA256": "0254eb140f3614a15ae5db8e85aa9e89cfd370956fc46a40eba719a3857132ff",
+      "injectedBytes": 1271,
+      "opened": [
+        "tts_erp_v2/fx/rates.py",
+        "tts_erp_v2/publishing/daily/evidence_archive.py"
+      ],
+      "solver": {
+        "transcriptSHA256": "6bef7759a3d0274c2cd9f960685d9e2f41d70c721ade7d099b6881ddce9ffb8c",
+        "events": 51,
+        "initialTokens": 7668,
+        "totalInputTokens": 70827
+      },
+      "review": {
+        "transcriptSHA256": "b5d602d9b30f375775d17d4f5e7b75eb1fde0310421fcae366e370ebec867e95",
+        "events": 16,
+        "initialTokens": 10424,
+        "totalInputTokens": 10424
+      }
+    },
+    {
+      "arm": "C",
+      "alias": "a97d4f50",
+      "probes": "1111111111111111",
+      "judge": "1111",
+      "score": 20,
+      "diffSHA256": "3d53b8820561118f7048c399101f97c922509a0a31114ebcc00a4a4fb1445ad6",
+      "injectedBytes": 823,
+      "opened": [
+        "tts_erp_v2/fx/rates.py",
+        "tts_erp_v2/publishing/daily/evidence_archive.py"
+      ],
+      "solver": {
+        "transcriptSHA256": "e3d917e43a9857f9d33c011d343a520cbe437e83beefbe6d2a195a87cc1200c1",
+        "events": 53,
+        "initialTokens": 7544,
+        "totalInputTokens": 69941
+      },
+      "review": {
+        "transcriptSHA256": "23a384488d6998bb0474f6589c93be9d9b0a29ddc6240fe9a9046b1658d4b948",
+        "events": 16,
+        "initialTokens": 10460,
+        "totalInputTokens": 10460
+      }
+    },
+    {
+      "arm": "C",
+      "alias": "ece8d685",
+      "probes": "1111111111111111",
+      "judge": "1111",
+      "score": 20,
+      "diffSHA256": "e14eca648a050855c61b35c42d66df4d9359597a91fd85eba7e53e89678d7e45",
+      "injectedBytes": 823,
+      "opened": [
+        "tts_erp_v2/fx/rates.py",
+        "tts_erp_v2/publishing/daily/evidence_archive.py"
+      ],
+      "solver": {
+        "transcriptSHA256": "586acfd08fe265dc10c81b03b809bcf599b30ff224e03114ae9ece604a89c778",
+        "events": 53,
+        "initialTokens": 7546,
+        "totalInputTokens": 70067
+      },
+      "review": {
+        "transcriptSHA256": "dc3f44402b6c1bdbf246f9c44e758752f2e69efb888577b6a9334540edfee207",
+        "events": 16,
+        "initialTokens": 10434,
+        "totalInputTokens": 10434
+      }
+    },
+    {
+      "arm": "A",
+      "alias": "cc3233b6",
+      "probes": "1111111111111111",
+      "judge": "1111",
+      "score": 20,
+      "diffSHA256": "294dcb01092ab157ebb4cfb64e963e54fce657f23417a96cd4c7fff7d5058eb2",
+      "injectedBytes": 17704,
+      "opened": [
+        "tts_erp_v2/publishing/daily/evidence_archive.py",
+        "tts_erp_v2/fx/rates.py",
+        "tts_erp_v2/publishing/daily/evidence_archive.py",
+        "tts_erp_v2/fx/rates.py"
+      ],
+      "solver": {
+        "transcriptSHA256": "8bbe278015e252fbaa724d4a7e109eb1570e3f7ad0a6804018ac438d8e533b7e",
+        "events": 57,
+        "initialTokens": 11871,
+        "totalInputTokens": 115673
+      },
+      "review": {
+        "transcriptSHA256": "90529d6d34419f551765cb026f2c0d5d8c80bcffcce0dfe9661b7a56282057b3",
+        "events": 16,
+        "initialTokens": 10455,
+        "totalInputTokens": 10455
+      }
+    },
+    {
+      "arm": "B",
+      "alias": "8f34a78a",
+      "probes": "1111111111111111",
+      "judge": "1111",
+      "score": 20,
+      "diffSHA256": "4c3c8a7a17d03fbdacf8f1d9ded1b35d7383934467510158bea14b4127543596",
+      "injectedBytes": 1271,
+      "opened": [
+        "tts_erp_v2/fx/rates.py",
+        "tts_erp_v2/publishing/daily/evidence_archive.py"
+      ],
+      "solver": {
+        "transcriptSHA256": "125c4b3a4daf69fd4bcedbaf0f90872ad7c8f322f3e31b08465a73376ef0c484",
+        "events": 63,
+        "initialTokens": 7664,
+        "totalInputTokens": 100337
+      },
+      "review": {
+        "transcriptSHA256": "44fbc6f2d08073473b7442922c595f23ff38edffcda3fb333217ea05cc7a8757",
+        "events": 16,
+        "initialTokens": 10635,
+        "totalInputTokens": 10635
+      }
+    }
+  ]
+}

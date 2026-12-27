@@ -1,16 +1,27 @@
-"""tts_erp_v2/app.py 的中间件顺序必须与模块 docstring 写的一致。
-
-docstring 里曾漏掉 DocsAuthMiddleware, 文档与实际注册栈漂移而无人发现。
-本测试直接读 app.py 模块 docstring 的 ``resulting order`` 一行(最外层在前),
-与 `app.user_middleware` 的实际顺序逐项比较: 以后再改注册顺序而不更新
-docstring(或反过来)会立即失败。
-"""
+"""入口先记录请求，再鉴权，最后按已鉴权的身份限流。"""
 
 from __future__ import annotations
 
 import re
 
 RESULTING_ORDER = re.compile(r"resulting order\s*=\s*(.+)")
+
+
+def test_request_middleware_order() -> None:
+    from fastapi.middleware.cors import CORSMiddleware
+
+    from tts_erp_v2.app import DocsAuthMiddleware, build_app
+    from tts_erp_v2.middleware.access_log import AccessLogMiddleware
+    from tts_erp_v2.middleware.auth import AuthMiddleware
+    from tts_erp_v2.middleware.rate_limit import RateLimitMiddleware
+
+    assert [layer.cls for layer in build_app().user_middleware] == [
+        AccessLogMiddleware,
+        CORSMiddleware,
+        DocsAuthMiddleware,
+        AuthMiddleware,
+        RateLimitMiddleware,
+    ]
 
 
 def test_user_middleware_order_matches_app_docstring() -> None:

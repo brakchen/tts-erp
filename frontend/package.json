@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "build": "vite build",
     "test:unit": "vitest run",
-    "pretypecheck": "node scripts/check-runtime.mjs",
+    "pretypecheck": "node scripts/check-runtime.mjs && node --test scripts/check-boundaries.mjs",
     "prebuild": "node scripts/check-runtime.mjs",
     "pretest:unit": "node scripts/check-runtime.mjs",
     "predev": "node scripts/check-runtime.mjs"

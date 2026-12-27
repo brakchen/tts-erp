@@ -36,7 +36,7 @@
 
 ### 4.2 精度与有效值
 
-[价格统计模块](../../tts_erp_v2/analytics/spu_profitability/_price_stats.py)使用独立 Decimal 上下文处理换算。按观察到的件数加权，缺失价格不补零。
+[价格统计模块](../../tts_erp_v2/analytics/spu_profitability/_price_stats/)使用独立 Decimal 上下文处理换算。按观察到的件数加权，缺失价格不补零。
 
 ### 4.3 均值与中位数
 

@@ -324,7 +324,7 @@ def build_app() -> FastAPI:
     # --- Middleware registration (LAST = OUTERMOST) ---
     # Innermost first, then Auth (next layer out), then CORS, then
     # AccessLog on the outside so it sees the final status + total
-    # duration. Per docs/guides/agent-safety.md §6, Auth must sit between RateLimit
+    # duration. Auth must sit between RateLimit
     # and the handler so the limiter can bucket by authenticated key.
     app.add_middleware(RateLimitMiddleware)
     app.add_middleware(AuthMiddleware)

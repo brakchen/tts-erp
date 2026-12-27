@@ -55,7 +55,7 @@ tests/sync_worker/test_spu_deterioration_alert_job.py::test_real_canonical_queri
 ## 上线前仍需验收
 
 按[执行接入说明](../video-publish/daily/skill-integration.md)及
-[指令迁移说明](../video-publish/daily/instruction-migration.md)进行受控切换：
+[指令迁移说明](https://github.com/brakchen/tts-erp/blob/30710f84afeaf6218748b6feb17b1c7b873de10b/docs/video-publish/daily/instruction-migration.md)进行受控切换：
 
 1. 人工完成生产迁移、服务发布、执行者授权及通知配置；启动独立通知投递进程。
 2. 在 Windows 节点验收原手机适配器绑定、ADB 与 Job Object 子进程退出、单条发布及核验、现有作品挂链及核验。

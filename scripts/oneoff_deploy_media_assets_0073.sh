@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # scripts/oneoff_deploy_media_assets_0073.sh — 媒体资产库与数字人上线执行脚本
 #
-# 【人工执行】AGENTS.md §3：生产迁移与服务重启是 human-operated，agent 只在
+# 【人工执行】生产迁移与服务重启是 human-operated，agent 只在
 # 测试形态库验证。本脚本把该人工流程编排为一步，含显式确认护栏。
 #
 # 依据：
 #   docs/design/media-asset-library.md            本功能的契约与数据模型
 #   alembic/versions/0073_media_assets.py         新增 media schema（3 张表）
-#   docs/guides/agent-safety.md §2/§3             迁移护栏（ALLOW_PROD_DESTRUCTIVE=1
+#   docs/guides/agent-safety.md             迁移护栏（ALLOW_PROD_DESTRUCTIVE=1
 #                                                仅注入本脚本的 alembic 子进程）
 #
 # 前置条件（脚本会逐条检查，缺哪条就停在哪条）：

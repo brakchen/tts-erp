@@ -132,7 +132,10 @@ def test_skill_package_installs_with_all_references_and_rejects_overwrite(tmp_pa
     assert node_setup.install_skill(source, destination)["changed"]
     assert not destination.exists()
     node_setup.install_skill(source, destination, apply=True)
-    assert (destination / "references/windows.md").is_file()
+    entry = (destination / "SKILL.md").read_text(encoding="utf-8")
+    assert entry.startswith("---\nname: tiktok-daily-executor\n")
+    assert "references/windows.md" in entry and "recover --help" in entry
+    assert "node.example.json" in (destination / "references/windows.md").read_text(encoding="utf-8")
     assert json.loads((destination / "assets/node.example.json").read_text())["adapter"]["allowExecution"] is False
     assert not node_setup.install_skill(source, destination, apply=True)["changed"]
     (destination / "SKILL.md").write_text("operator content")
@@ -149,3 +152,17 @@ def test_skill_rejects_a_reference_outside_the_install_package(tmp_path):
     with pytest.raises(ValueError, match="SKILL_REFERENCE_NOT_PACKAGED"):
         node_setup.install_skill(source, tmp_path / "target", apply=True)
     assert not (tmp_path / "target").exists()
+
+
+@pytest.mark.parametrize("extra,code", [
+    ({"allowExecution": True}, "SKILL_EXAMPLE_UNSAFE"),
+    ({"allowExecution": False, "sessionToken": "TEST_secret"}, "CONFIG_SECRET_FORBIDDEN"),
+])
+def test_installer_rejects_unsafe_executor_sample(tmp_path, extra, code):
+    source = tmp_path / "tiktok-daily-executor"
+    (source / "assets").mkdir(parents=True)
+    (source / "assets/node.example.json").write_text(json.dumps({"adapter": extra}))
+    destination = tmp_path / "installed"
+    with pytest.raises(ValueError, match=code):
+        node_setup.install_skill(source, destination, apply=True)
+    assert not destination.exists()

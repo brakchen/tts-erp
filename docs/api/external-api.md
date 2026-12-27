@@ -401,8 +401,7 @@ upstream's own refresh cadence (`time_next_update_utc`) — a healthy install
 makes **~1 upstream request/day** and **these handlers never dial upstream**;
 all reads serve the local `fx.*` cache tables and conversion math runs
 locally through the snapshot base as a bridge. Design / quota budget / ops:
-[`fx-exchange-rates.md`](../design/fx-exchange-rates.md). **Agent 快速操作版（在哪查汇率、
-怎么用参数换汇、红线）见 [`fx-agent-handbook.md`](../guides/fx-agent-handbook.md)。**
+[`fx-exchange-rates.md`](../design/fx-exchange-rates.md).
 
 | Endpoint | Role | Query params |
 | --- | --- | --- |
@@ -763,15 +762,7 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 
 ### Analytics Sync (`/v2/analytics/sync/*`)
 
-Mounted under tts-erp at `/v2/analytics/sync/*`（2026-09-02 从
-`/v1/analytics/sync/*` 单挂载硬切，无 /v1 别名；再早的 standalone
-:9878 进程已于 2026-08-30 退役）。Powers the `tk-adv-cost-monitor` Chrome
-extension. Auth requires **readwrite** role plus a per-seller scope grant
-(the api_key's `scopes` array). Full protocol lives in
-[`analytics/dump-architecture.md`](../archive/dump-architecture.md);
-[`analytics/range-aggregate-history-sync.md`](../archive/range-aggregate-history-sync.md)
-is the v3 区间聚合方案（2026-09-07 起，插件端 v3 + 服务端双模式）；
-this section is the agent-facing quick reference.
+广告扩展使用[采集协议](dumps-data-contract.md#6-广告消耗ad-域)。接口要求 `readwrite` 及相应的卖家和广告主授权。
 
 #### `GET /v2/analytics/sync/coverage`
 
@@ -836,7 +827,7 @@ Query parameters（类型与必填以生成物为准；下表只补充生成物�
 | `campaignSnapshot` | `snapshotId`, `page`, `pageCount`, `rows` | 当前计划状态写 `plugin.ad_campaigns`，同事务归档；无单一 `campaignId/day` |
 
 所有分支携带 `endpoint`, `method`, `request`, `response`, 带时区的 `createdAt`，
-顶层携带 `scope: {sellerId,advertiserId}`，可带 `requestId`。`daily/today` 的计划操作日志 endpoint 仍由
+顶层携带 `scope: {sellerId,advertiserId}`，可带 `requestId`。`daily` 的计划操作日志 endpoint 仍由
 现有日志解析器处理，不向商品费用表写入伪造行。历史费用按自然键 upsert，支持
 延迟归因校准；当前计划状态有独立的采集时间单调保护，不依赖费用 coverage。
 

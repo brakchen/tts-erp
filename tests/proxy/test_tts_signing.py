@@ -1,14 +1,4 @@
-"""Vector regression tests for the HMAC-SHA256 TikTok Shop signing.
-
-Pinned by AGENTS.md §4 (TikTok signing). The canonical string format MUST stay
-byte-for-byte identical to the legacy :mod:`tts_signing.py` — these
-vectors exist to catch any drift.
-
-Each vector's ``expected_sig`` is *derived* from the canonical-string
-assertions in the same module. If the canonical format changes, the
-assertion tests fail first, surfacing the change before we let an
-unrelated signature change slip through.
-"""
+"""Wire-format regression vectors for TikTok Shop request signing."""
 from __future__ import annotations
 
 import hashlib
@@ -30,8 +20,6 @@ PATH = "/order/202309/orders/search"
 QUERY_GET = {"app_key": "test_key", "shop_cipher": "sc", "timestamp": "1700000000"}
 BODY_POST = '{"order_status":"UNSHIPPED"}'
 
-# The exact canonical strings AGENTS.md §4 (TikTok signing) prescribes. Kept as
-# raw string literals so a typo fails the test loud and clear.
 EXPECTED_CANONICAL_GET = (
     f"{SECRET}{PATH}"
     f"app_keytest_keyshop_ciphersc"
@@ -62,13 +50,13 @@ EXPECTED_SIG_POST = hmac.new(
 
 
 def test_canonical_get_format_matches_agents_md_2_2() -> None:
-    """AGENTS.md §4 (TikTok signing) GET: {secret}{path}{kv}{secret}."""
+    """GET: {secret}{path}{kv}{secret}."""
     c = build_canonical(SECRET, PATH, QUERY_GET, body=None)
     assert c == EXPECTED_CANONICAL_GET
 
 
 def test_canonical_post_body_in_middle_not_at_end() -> None:
-    """AGENTS.md §4 (TikTok signing) POST: {secret}{path}{kv}{body}{secret}.
+    """POST: {secret}{path}{kv}{body}{secret}.
 
     This is the most error-prone rule — putting body after the trailing
     secret produces 106001 invalid sign.

@@ -10,8 +10,6 @@ Prints the image-related top-level + sku[0] fields + the actual URL strings,
 then exits.
 
 Does NOT write to DB (no raw_records, no products_spu update). Pure read.
-
-Per AGENTS.md §8: scripts/probe_* one-off, no commit to business dirs.
 """
 
 import json

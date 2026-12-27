@@ -1,0 +1,68 @@
+{
+  "controlMaster": "8a03e16c7c475aa4004369834a839f8e038a8400",
+  "auditedTree": "ee766a60730353873fa9d1e8895d988d442f818b",
+  "inventory": {
+    "bytes": "Git 原始 blob 长度。三份运行时接口按整个 Python 文件计量，分类只取内嵌说明。子模块独立。",
+    "units": "实验基线的语句、表行和示例块，省略标题。末列以起始行和同一行内从左至右的分类编码。",
+    "method": "根文件按原行核定。智能体、技能、主要架构和规范等 5767 条做模型语义分类。其余用结构和规则初筛。E 仅表示可检验，不能按此推算门禁覆盖率。历史及产品资料按原语境标记。",
+    "D": 21786,
+    "E": 4993,
+    "J": 14077,
+    "cursorRules": 0,
+    "markdown": {
+      "base": {
+        "count": 321,
+        "bytes": 4318692
+      },
+      "controlMaster": {
+        "count": 321,
+        "bytes": 4327165
+      },
+      "auditedTree": {
+        "count": 304,
+        "bytes": 4041692
+      }
+    }
+  },
+  "exposure": {
+    "solverThreads": 9,
+    "judgeThreads": 9,
+    "activeReads": {
+      "tts_erp_v2/publishing/daily/evidence_archive.py": 10,
+      "tts_erp_v2/fx/rates.py": 10
+    },
+    "resident": "固定开发者提示显式注入对应根指令，A、B 附技能头。关闭自动发现。未发现额外技能、记忆、其他组内容或评委调用工具。",
+    "neverOpened": "inventory.csv 的主动打开次数列均为 0。只统计实验作答期。A 可见全部，B 仅见领域子集，C 仅见最简根。",
+    "limits": "隔离至进程、会话、工作目录和工具权限。服务端可能复用相同输入前缀缓存。累计输入包括重复上下文。"
+  },
+  "result": {
+    "retained": "C",
+    "benefit": "两项指定文件维护任务无可测得分增益或失分。首轮输入中位数 A 比 C 多 4325 token，B 多 122。",
+    "limits": "每组三例均满分，评分有天花板。探针隔离数据库和外部依赖。未检验空指令、无文件提示的定位、在线运维、设备执行或通用问答。",
+    "postHoc": {
+      "nullableConversion": [
+        "174d188a",
+        "8f34a78a"
+      ],
+      "test": "tests/fx/test_rates.py::test_cached_conversion_requires_and_returns_non_nullable_types",
+      "sharedImage": "tests/publishing_daily/test_evidence_archive.py::test_independent_limits_with_one_shared_image",
+      "rescored": false
+    }
+  },
+  "checks": {
+    "static": [
+      "scripts/check_repo_rules.py",
+      "tests/scripts/test_check_repo_rules.py",
+      "frontend/scripts/check-boundaries.mjs"
+    ],
+    "contracts": [
+      "tests/access/test_app_middleware_order.py",
+      "tests/fx/test_rates.py",
+      "tests/publishing_daily/test_evidence_archive.py",
+      "tests/publishing_daily/test_node_setup.py",
+      "tests/api/test_llm_context.py",
+      "tests/mcp_server/test_server.py"
+    ],
+    "limits": "静态规则针对已知调用和表达式。动态路径、查询、真实授权及展示语义仍需复核。"
+  }
+}

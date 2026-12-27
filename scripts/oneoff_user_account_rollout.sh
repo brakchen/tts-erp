@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # scripts/oneoff_user_account_rollout.sh — 用户账号体系（user-account-authz）上线执行脚本
 #
-# 【人工执行】AGENTS.md §3：生产迁移与服务重启是 human-operated，agent 只在
+# 【人工执行】生产迁移与服务重启是 human-operated，agent 只在
 # 测试形态库验证。本脚本把该人工流程编排为一步，含显式确认护栏。
 #
 # 依据：
 #   docs/design/user-account-authz-design.md §14 上线步骤
-#   docs/guides/agent-safety.md §2/§3  迁移护栏（ALLOW_PROD_DESTRUCTIVE=1 仅限
+#   docs/guides/agent-safety.md  迁移护栏（ALLOW_PROD_DESTRUCTIVE=1 仅限
 #                                   本脚本的 alembic 子进程，见下）
 #   scripts/envsetup/install.sh                同仓部署脚本的确认/输出约定（本脚本沿用）
 #

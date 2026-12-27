@@ -48,11 +48,11 @@ export PG_DOCKER=''
 bash scripts/test_isolated.sh fast tests/accounts/test_passwords.py
 ```
 
-隔离入口读取测试配置，从 `tts_erp_test_template` 为每轮创建临时库。禁止把测试指向生产、共享库或把模板库用作应用库。按改动选测与刷新模板见[命令参考](docs/guides/commands-reference.md)。
+隔离入口读取测试配置，从 `tts_erp_test_template` 为每轮创建临时库。禁止把测试指向生产、共享库或把模板库用作应用库。按改动选测与刷新模板见[测试指南](docs/guides/agent-testing.md)。
 
 ### 看页面和接口
 
-本地回环实例另需可用的开发库、独立的 `.env` 和调试账号。[登录准备（§6.3）](AGENTS.md)和[本地启动步骤](docs/guides/agent-testing.md#62-跑回环实例页面与接口手动验证)说明所需配置。仅有 `.env.test` 时可以先跑隔离测试。不要复制生产连接串或把密钥写入仓库。
+本地回环实例另需可用的开发库、独立的 `.env` 和调试账号。[登录和启动步骤](docs/guides/agent-testing.md#62-跑回环实例页面与接口手动验证)说明所需配置。仅有 `.env.test` 时可以先跑隔离测试。不要复制生产连接串或把密钥写入仓库。
 
 ```bash
 npm ci --include=dev --prefix frontend

@@ -1,21 +1,5 @@
 #!/usr/bin/env python3
-"""AGENTS.md 五条规则的纯静态门禁。
-
-把 AGENTS.md 里只靠文字约束的五条规则做成 CI 可拦截的检查：
-
-1. async def 函数体内不得做同步数据库操作（psycopg/psycopg2 属性访问、
-   Session(/SessionLocal(、未 await 的 .execute/.commit/.scalars/.scalar
-   调用）。嵌套的 def / lambda / 内部类按定义排除。
-2. 凭证只能走 tts_erp_v2.proxy.token_service：不得查询旧表 oauth_tokens，
-   不得直接调用 decrypt / Fernet。
-3. scripts/*.py 文件名必须是 oneoff_ / probe_ / smoke_ / dump_ 前缀，
-   或在白名单登记为常驻脚本。
-4. AGENTS.md 里反引号引用的 docs/... 路径必须存在（只查这一个文件）。
-5. alembic/versions/*.py 的 revision 长度不得超过 32。
-
-存量违规登记在 scripts/repo_rules_allowlist.txt（每行必须写原因），
-新增违规才失败。纯静态：只用 ast 与文本，不连库、不读 .env、不 import
-应用代码。
+"""仓库静态检查。只解析 AST 与文本，不导入应用、不连库。
 
 Usage::
 
@@ -32,12 +16,14 @@ import ast
 import pathlib
 import re
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass
+from importlib.util import resolve_name
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 #: 扫描 Python 文件时整体跳过的目录名。plugins/ 与 uiautomator2/ 是外部子模块；
-#: docs/ 是文档与历史归档（AGENTS.md 明确不得执行归档代码）；dist/build 是
+#: docs/ 是文档与历史归档；dist/build 是
 #: 前端构建产物（node_modules 已在其中）。
 EXCLUDED_DIR_NAMES = frozenset(
     {
@@ -63,6 +49,8 @@ RULE_TITLES: dict[int, str] = {
     3: "scripts/*.py 命名",
     4: "AGENTS.md 引用的 docs 路径存在",
     5: "alembic revision id 长度 <= 32",
+    6: "TikTok Shop 只读接口",
+    7: "汇率上游仅允许 fx.sync 访问",
 }
 
 # ─── 规则 1 ───────────────────────────────────────────────────────────
@@ -71,10 +59,6 @@ SYNC_SESSION_CONSTRUCTORS = frozenset({"Session", "SessionLocal"})
 SYNC_SESSION_CALLS = frozenset({"execute", "commit", "scalars", "scalar"})
 
 # ─── 规则 2 ───────────────────────────────────────────────────────────
-#: 允许直接接触凭证模型 / 解密 / 旧表名的文件。AGENTS.md §3 原文只写了
-#: "Credentials must go through token_service; never query legacy oauth_tokens
-#: or decrypt integration.credentials directly."，没有写模型定义与迁移例外；
-#: 这里的例外属于模型定义与历史迁移的实现需要，已在交付报告中标注待定。
 RULE2_EXEMPT_EXACT = frozenset({"tts_erp_v2/proxy/token_service.py"})
 RULE2_EXEMPT_PREFIXES = (
     "tts_erp_v2/db/models/",
@@ -82,7 +66,8 @@ RULE2_EXEMPT_PREFIXES = (
     "tests/",
 )
 OAUTH_SQL_RE = re.compile(
-    r"\b(?:from|join|into|update|table)\s+(?:[A-Za-z_][A-Za-z0-9_]*\.)?oauth_tokens\b",
+    r'\b(?:from|join|into|update|table)\s+(?:only\s+)?'
+    r'(?:(?:"[^"]+"|[a-z_]\w*)\s*\.\s*)?(?:"oauth_tokens"|oauth_tokens\b)',
     re.IGNORECASE,
 )
 DECRYPT_CALL_NAMES = frozenset({"decrypt", "decrypt_credentials", "Fernet"})
@@ -113,13 +98,17 @@ class AllowEntry:
     reason: str
 
 
-def iter_python_files(root: pathlib.Path):
+def iter_python_files(root: pathlib.Path) -> Iterator[tuple[pathlib.Path, str]]:
     """遍历扫描范围内的 Python 文件，产出 (path, 相对路径 posix)。"""
-    for path in sorted(root.rglob("*.py")):
-        rel = path.relative_to(root)
-        if any(part in EXCLUDED_DIR_NAMES for part in rel.parts[:-1]):
-            continue
-        yield path, rel.as_posix()
+    for directory, dirs, files in root.walk():
+        dirs[:] = [
+            name for name in dirs
+            if name not in EXCLUDED_DIR_NAMES and not (directory == root and name == "reports")
+        ]
+        for name in files:
+            if name.endswith(".py"):
+                path = directory / name
+                yield path, path.relative_to(root).as_posix()
 
 
 def _walk_async_body(nodes, parent: ast.AST | None = None):
@@ -170,7 +159,13 @@ def _rule2_exempt(rel: str) -> bool:
     return rel in RULE2_EXEMPT_EXACT or rel.startswith(RULE2_EXEMPT_PREFIXES)
 
 
-def rule2_findings(rel: str, tree: ast.Module) -> list[Finding]:
+def _name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    return node.attr if isinstance(node, ast.Attribute) else ""
+
+
+def rule2_findings(rel: str, nodes: list[ast.AST]) -> list[Finding]:
     """规则 2：旧表 oauth_tokens 查询与直接解密调用。"""
     if _rule2_exempt(rel):
         return []
@@ -184,7 +179,18 @@ def rule2_findings(rel: str, tree: ast.Module) -> list[Finding]:
         seen.add(key)
         findings.append(Finding(2, f"{rel}:{line}", message))
 
-    for node in ast.walk(tree):
+    aliases = {
+        alias.asname: alias.name
+        for node in nodes
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == "token_service"
+        for alias in node.names
+        if alias.asname
+    }
+
+    def resolve(node: ast.AST) -> str:
+        return aliases.get(node.id, node.id) if isinstance(node, ast.Name) else _name(node)
+
+    for node in nodes:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             if OAUTH_SQL_RE.search(node.value):
                 add(node.lineno, "SQL 文本引用旧表 oauth_tokens")
@@ -199,15 +205,15 @@ def rule2_findings(rel: str, tree: ast.Module) -> list[Finding]:
                 add(node.lineno, "直接导入 Fernet 解密实现")
         elif isinstance(node, ast.Call):
             callee = node.func
-            name = (
-                callee.id
-                if isinstance(callee, ast.Name)
-                else callee.attr
-                if isinstance(callee, ast.Attribute)
-                else None
-            )
+            name = resolve(callee)
             if name in DECRYPT_CALL_NAMES:
                 add(node.lineno, f"直接调用 {name}() 解密")
+            elif (
+                name == "from_row"
+                and isinstance(callee, ast.Attribute)
+                and resolve(callee.value) == "CredentialsView"
+            ):
+                add(node.lineno, "禁止直接解密凭证行，使用 token_service.load_credentials")
             elif name == "oauth_tokens":
                 add(node.lineno, "select() 目标包含 legacy oauth_tokens")
     findings.sort(key=lambda f: f.target)
@@ -296,6 +302,115 @@ def rule5_findings(root: pathlib.Path) -> list[Finding]:
     return findings
 
 
+SHOP_PATH = re.compile(
+    r"^(?:https://open-api\.tiktokglobalshop\.com)?"
+    r"/(?:authorization|order|product|fulfillment|return_refund|finance|shop)/\d{6}/"
+)
+SHOP_WRITE = re.compile(
+    r"/(?:returns|cancellations|confirm|cancel|update_status|shipping_info|verify_shipping|"
+    r"create|update|delete|activate|deactivate|publish|ship)/?(?:[?#].*)?$"
+)
+
+
+def _path_template(node: ast.expr | None) -> str:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(part.value if isinstance(part, ast.Constant) else "{}" for part in node.values)
+    return ""
+
+
+def _shop_endpoints(tree: ast.Module) -> dict[str, str]:
+    endpoints = {}
+    for stmt in tree.body:
+        if not isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+            continue
+        target = stmt.targets[0] if isinstance(stmt, ast.Assign) else stmt.target
+        if isinstance(target, ast.Name) and target.id.isupper():
+            endpoints[target.id] = _path_template(stmt.value)
+    return endpoints
+
+
+def rule6_findings(rel: str, tree: ast.Module, nodes: list[ast.AST]) -> list[Finding]:
+    """检查静态 TikTok 路径与 HTTP 调用。动态拼接、跨模块转发不作推断。"""
+    if rel.startswith(("tests/", "alembic/")):
+        return []
+    findings = []
+    endpoints = _shop_endpoints(tree)
+    for node in nodes:
+        method = ""
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            path = _path_template(node.value)
+        elif isinstance(node, ast.Call):
+            name = _name(node.func)
+            if name not in {"proxy_call", "proxy", "request", "post", "put", "patch", "delete"}:
+                continue
+            kwargs = {kw.arg: kw.value for kw in node.keywords}
+            args = iter(node.args)
+            if name in {"proxy_call", "proxy", "request"}:
+                method = _path_template(next(args, kwargs.get("method"))).upper()
+            else:
+                method = name.upper()
+            route = next(args, kwargs.get("path") or kwargs.get("url"))
+            path = endpoints.get(route.id, "") if isinstance(route, ast.Name) else _path_template(route)
+        else:
+            continue
+        if not SHOP_PATH.match(path):
+            continue
+        if (
+            SHOP_WRITE.search(path)
+            or method in {"PUT", "PATCH", "DELETE"}
+            or (method == "POST" and not path.partition("?")[0].rstrip("/").endswith("/search"))
+        ):
+            findings.append(Finding(6, f"{rel}:{node.lineno}", "禁止新增写店接口，POST 仅用于检索"))
+    return findings
+
+
+FX_PROXY = "tts_erp_v2.proxy.exchangerate"
+
+
+def _imports_fx_client(node: ast.Import | ast.ImportFrom, package: str) -> bool:
+    prefix = ""
+    if isinstance(node, ast.ImportFrom):
+        try:
+            prefix = resolve_name("." * node.level + (node.module or ""), package) + "."
+        except ImportError:  # 无法解析越界的相对导入
+            return False
+    for item in node.names:
+        name = prefix + item.name
+        # Worker 需要异常类型来判断重试，值类型本身也不会触发网络。
+        if name in {f"{FX_PROXY}.ExchangeRateAPIError", f"{FX_PROXY}.StandardRates"}:
+            continue
+        if name == FX_PROXY or name.startswith(FX_PROXY + "."):
+            return True
+    return False
+
+
+def rule7_findings(rel: str, nodes: list[ast.AST]) -> list[Finding]:
+    if not rel.startswith(("tts_erp_v2/", "miaoshou/")) or rel.startswith(
+        ("tts_erp_v2/jobs/exchangerate/", "tts_erp_v2/proxy/exchangerate/")
+    ):
+        return []
+    package = rel.rsplit("/", 1)[0].replace("/", ".")
+    findings = []
+    docstrings = set()
+    for node in nodes:
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.body and isinstance(node.body[0], ast.Expr):
+                docstrings.add(node.body[0].value)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            if _imports_fx_client(node, package):
+                findings.append(Finding(7, f"{rel}:{node.lineno}", "请使用 tts_erp_v2.fx.rates 读取快照"))
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node not in docstrings
+            and ("v6.exchangerate-api.com" in node.value.lower() or "EXCHANGERATE_API_KEY" in node.value)
+        ) or _name(node) == "EXCHANGERATE_API_KEY":
+            findings.append(Finding(7, f"{rel}:{node.lineno}", "禁止在汇率同步以外访问上游或其密钥"))
+    return findings
+
+
 _LINE_TARGET_RE = re.compile(r"^[^\s:]+\.py:[1-9][0-9]*$")
 
 
@@ -329,6 +444,7 @@ def load_allowlist(path: pathlib.Path) -> tuple[list[AllowEntry], list[str]]:
             problems.append(f"{path.name}:{lineno}: 格式应为 '规则编号  目标  # 原因'")
             continue
         rule_text, target = parts
+        # 规则 6、7 不接受白名单豁免。
         if rule_text not in {"1", "2", "3", "4", "5"}:
             problems.append(f"{path.name}:{lineno}: 规则编号无效: {rule_text}")
             continue
@@ -355,7 +471,10 @@ def _collect_findings(root: pathlib.Path) -> list[Finding]:
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(path))
         findings.extend(rule1_findings(rel, tree))
-        findings.extend(rule2_findings(rel, tree))
+        nodes = list(ast.walk(tree))
+        findings.extend(rule2_findings(rel, nodes))
+        findings.extend(rule6_findings(rel, tree, nodes))
+        findings.extend(rule7_findings(rel, nodes))
     findings.extend(rule3_findings(root))
     findings.extend(rule4_findings(root))
     findings.extend(rule5_findings(root))

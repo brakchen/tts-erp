@@ -1,24 +1,4 @@
-"""Coverage lift for ``tts_erp_v2/api/v2/commerce.py``.
-
-Targets the previously-uncovered handler bodies (lines 114, 127,
-160-165, 173-176, 187-197, 205-208, 219-220, 258-261, 272-273, 299-300
-per the 2026-09-03 coverage report) plus the AGENTS.md §8 contract
-that ``?shop_id=`` is silently ignored on v2 read endpoints.
-
-Patterns reused from existing api/ tests:
-- ``api_client`` / ``readonly_key`` fixtures from tests/api/conftest.py
-  (FastAPI TestClient + auth header).
-- TEST_-prefixed identifiers everywhere so the autouse ``_isolate_state``
-  wipes them at teardown.
-- Cleanup of tables the autouse doesn't cover (``products_sku``,
-  ``sales_orders``, ``sales_order_lines``) goes through ``db_engine.begin()``
-  directly, mirroring the analytics v2 contract test pattern.
-
-Not in scope here: the role-gating tests already locked by
-``tests/api/test_admin.py`` / ``test_spu_images.py`` — the commerce
-router is all GETs classified ``readonly`` by middleware so a single
-``readonly_key`` round-trip is enough.
-"""
+"""Commerce endpoint contracts, including the ignored legacy shop_id filter."""
 
 # 门面仅按原模块名字重导出子模块绑定，自别名是刻意的重导出写法（ruff: PLC0414 不适用）。
 # ruff: noqa: PLC0414

@@ -221,9 +221,36 @@ def check(config: dict[str, Any], business_date: str) -> dict[str, Any]:
             "ntfsAclVerified": False, "privacyStatus": "operator_configuration_required"}
 
 
+def _executor_entrypoints(files: dict[str, bytes]) -> None:
+    """Generate the optional host package from the offline example at install time."""
+    example = "assets/node.example.json"
+    if files.keys() != {example}:
+        raise ValueError("SKILL_PATH_INVALID")
+    config = json.loads(files[example])
+    _no_secrets(config)
+    if not isinstance(config, dict) or not isinstance(config.get("adapter"), dict) or (
+        config["adapter"].get("allowExecution") is not False
+    ):
+        raise ValueError("SKILL_EXAMPLE_UNSAFE")
+    cli = "python -m tts_erp_v2.publishing.daily.client_cli"
+    setup = "python -m tts_erp_v2.publishing.daily.node_setup"
+    files["SKILL.md"] = (
+        "---\nname: tiktok-daily-executor\n"
+        "description: ERP 每日视频执行、断线恢复与离线回执核验\n---\n\n"
+        "[配置](references/windows.md) · 仅限已授权的设备与店铺。保留私有 journal。"
+        "验证码交人工，结果未知先恢复原动作，禁止重发。\n\n"
+        + "\n".join(f"- `{cli} {action} --help`" for action in (
+            "run", "recover", "export-evidence", "archive-evidence", "verify-evidence",
+        )) + "\n"
+    ).encode()
+    files["references/windows.md"] = (
+        f"[配置样例](../{example})\n\n`{setup} check --help`\n\n`{setup} prepare --help`\n"
+    ).encode()
+
+
 def install_skill(source: Path, destination: Path, *, apply: bool = False) -> dict[str, Any]:
     source, destination = source.resolve(strict=True), destination.absolute()
-    if not (source / "SKILL.md").is_file() or destination == source or destination.is_relative_to(source):
+    if destination == source or destination.is_relative_to(source) or not source.is_dir():
         raise ValueError("SKILL_PATH_INVALID")
     files: dict[str, bytes] = {}
     for path in source.rglob("*"):
@@ -233,12 +260,16 @@ def install_skill(source: Path, destination: Path, *, apply: bool = False) -> di
             if path.suffix not in {".md", ".json", ".yaml", ".py", ".ps1"}:
                 raise ValueError("SKILL_FILE_UNEXPECTED")
             files[path.relative_to(source).as_posix()] = path.read_bytes()
+    if "SKILL.md" not in files:
+        if source.name != "tiktok-daily-executor":
+            raise ValueError("SKILL_PATH_INVALID")
+        _executor_entrypoints(files)
     for name, content in files.items():
         if name.endswith(".md"):
             for link in re.findall(r"\]\(([^)]+)\)", content.decode()):
                 if "://" not in link and not link.startswith("#"):
-                    referenced = (source / name).parent / link.split("#")[0]
-                    if not referenced.resolve().is_relative_to(source) or not referenced.is_file():
+                    referenced = ((source / name).parent / link.split("#")[0]).resolve()
+                    if not referenced.is_relative_to(source) or referenced.relative_to(source).as_posix() not in files:
                         raise ValueError("SKILL_REFERENCE_NOT_PACKAGED")
     if destination.exists():
         if destination.is_junction() or any(p.is_symlink() or p.is_junction() for p in destination.rglob("*")):

@@ -40,6 +40,7 @@ async def test_tools_map_to_expected_v2_endpoints_and_params():
     captured: list[tuple[str, dict[str, str]]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
         captured.append((request.url.path, dict(request.url.params)))
         return httpx.Response(200, json={"ok": True})
 

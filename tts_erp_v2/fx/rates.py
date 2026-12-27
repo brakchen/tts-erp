@@ -159,6 +159,18 @@ def convert_or_none(
     rm = load_rate_map(session, base_code=base_code)
     if rm is None:
         return None
+    return convert_cached(rm, amount=amount, from_code=from_code, to_code=to_code, now=now)
+
+
+def convert_cached(
+    rm: RateMap,
+    *,
+    amount: Decimal,
+    from_code: str,
+    to_code: str,
+    now: datetime | None = None,
+) -> Conversion:
+    """Convert against an already loaded snapshot, raising UnknownCurrencyError for missing rates."""
     frm = (from_code or "").strip().upper()
     to = (to_code or "").strip().upper()
     if not frm or not to:
@@ -210,6 +222,7 @@ __all__ = [
     "RateMap",
     "UnknownCurrencyError",
     "convert",
+    "convert_cached",
     "convert_or_none",
     "load_rate_map",
     "quantize_rate",

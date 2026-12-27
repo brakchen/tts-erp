@@ -54,11 +54,11 @@ def _assert_public(value: Any, secrets: set[str]) -> None:
     elif isinstance(value, list):
         for item in value:
             _assert_public(item, secrets)
-    elif isinstance(value, str):
-        if re.search(r"\bBearer\s+\S+", value, re.IGNORECASE) or any(
-            secret in value if len(secret) >= 8 else secret == value for secret in secrets
-        ):
-            raise ExecutionError("EVIDENCE_CONTAINS_SECRET")
+    elif isinstance(value, str) and (
+        re.search(r"\bBearer\s+\S+", value, re.IGNORECASE)
+        or any(secret in value if len(secret) >= 8 else secret == value for secret in secrets)
+    ):
+        raise ExecutionError("EVIDENCE_CONTAINS_SECRET")
 
 
 def export_receipt(journal: DurableJournal, reference: str) -> dict[str, Any]:
@@ -189,6 +189,19 @@ def archive(journal: DurableJournal, references: list[str], output: Path, *,
             "receiptCount": len(selected), "attachmentCount": len(attachment_index)}
 
 
+def _check_selection(manifest: dict[str, Any]) -> None:
+    records, attachments = manifest["records"], manifest["attachments"]
+    if not isinstance(records, list) or not isinstance(attachments, list):
+        raise ExecutionError("EVIDENCE_ARCHIVE_INVALID")
+    if not 1 <= len(records) <= MAX_RECORDS or len(attachments) > MAX_RECORDS:
+        raise ExecutionError("EVIDENCE_SELECTION_INVALID")
+    common = ("path", "reference", "sha256")
+    for entries, keys in ((records, common), (attachments, (*common, "provenance"))):
+        for entry in entries:
+            if not isinstance(entry, dict) or not all(isinstance(entry.get(key), str) for key in keys):
+                raise ExecutionError("EVIDENCE_ARCHIVE_INVALID")
+
+
 def verify(path: Path) -> dict[str, Any]:
     """Validate members in memory, never extract paths supplied by an archive."""
     try:
@@ -204,16 +217,19 @@ def verify(path: Path) -> dict[str, Any]:
                 if member.is_absolute() or ".." in member.parts or "\\" in item.filename or item.file_size > MAX_FILE:
                     raise ExecutionError("EVIDENCE_ARCHIVE_INVALID")
             manifest = json.loads(bundle.read("manifest.json"))
-            if manifest["schemaVersion"] != 1 or set(names) != set(manifest["files"]) | {"manifest.json"}:
+            if (
+                manifest["schemaVersion"] != 1
+                or not isinstance(manifest["files"], dict)
+                or set(names) != set(manifest["files"]) | {"manifest.json"}
+            ):
                 raise ExecutionError("EVIDENCE_ARCHIVE_INVALID")
+            _check_selection(manifest)
             _assert_public(manifest, set())
             for name, expected in manifest["files"].items():
                 content = bundle.read(name)
                 if len(content) != expected["sizeBytes"] or hashlib.sha256(content).hexdigest() != expected["sha256"]:
                     raise ExecutionError("EVIDENCE_ARCHIVE_HASH_MISMATCH")
             refs, covered, receipts = set(), set(), {}
-            if not manifest["records"]:
-                raise ExecutionError("EVIDENCE_SELECTION_INVALID")
             for entry in manifest["records"]:
                 record = json.loads(bundle.read(entry["path"]))
                 digest = input_hash(record["receipt"])
@@ -228,7 +244,8 @@ def verify(path: Path) -> dict[str, Any]:
             for entry in manifest["attachments"]:
                 if entry["reference"] not in refs or entry["provenance"] not in {"receipt", "operator"}:
                     raise ExecutionError("EVIDENCE_ATTACHMENT_REFERENCE_INVALID")
-                if hashlib.sha256(bundle.read(entry["path"])).hexdigest() != entry["sha256"]:
+                # The file table was checked against the bytes once, even for shared images.
+                if manifest["files"][entry["path"]]["sha256"] != entry["sha256"]:
                     raise ExecutionError("EVIDENCE_ATTACHMENT_HASH_MISMATCH")
                 suffix = PurePosixPath(entry["path"]).suffix
                 if suffix not in {".png", ".jpg", ".jpeg", ".webp"} or entry["path"] != "attachments/" + entry["sha256"] + suffix:

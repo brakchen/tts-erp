@@ -91,7 +91,7 @@
 下面的秒数仅为调用格式示例，部署者应按实际 harness 周期、单动作耗时和通知目标延迟选择并记录。阈值不从业务日期、memory 或历史日志自动推断。
 
 ```text
-python -m tts_erp_v2.publishing.daily.operations --notification-age-seconds 300 --live-action-age-seconds 900 --queued-action-age-seconds 300 --executor-activity-age-seconds 180 --expected-head 0079_daily_ads_merge --require-notifications
+python -m tts_erp_v2.publishing.daily.operations --notification-age-seconds 300 --live-action-age-seconds 900 --queued-action-age-seconds 300 --executor-activity-age-seconds 180 --expected-head <目标提交的唯一迁移版本> --require-notifications
 ```
 
 首次规划应完成的时间之后，增加 `--workflow-key daily-video --business-date YYYY-MM-DD`，检查这个明确业务日的根批次。两个选项必须同时给；不提供时检查全部台账但不猜今天是否应该建批。通知和资源始终是全局观察，JSON 的 check.scope 明确标识。`--query-timeout-seconds` 默认 10，只限制每条数据库语句，数据库故障不回退到假“空结果”。
