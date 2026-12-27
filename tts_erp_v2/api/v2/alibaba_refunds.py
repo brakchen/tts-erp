@@ -80,6 +80,24 @@ def listing(
     )
 
 
+@router.get("/reconciliation")
+def reconciliation(
+    request: Request,
+    session: Db,
+    account: Account = None,
+    order: Annotated[
+        str | None, Query(alias="orderId", min_length=1, max_length=128, pattern=r"\S")
+    ] = None,
+    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> JSONResponse:
+    """按采购账号和订单核对商品行、详情退款件数及售后卡片。"""
+    return ok_response(
+        request_id=request_id(request),
+        data=queries.reconciliation(session, clock(), account, order, offset, limit),
+    )
+
+
 @router.get("/detail")
 def detail(
     request: Request,

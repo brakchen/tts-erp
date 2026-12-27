@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 257 |
-| 操作（method × path） | 284 |
+| 路径 | 258 |
+| 操作（method × path） | 285 |
 | 模型（components.schemas） | 164 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 116 / readwrite 140 / admin 21
+角色分布：公开 7 / readonly 117 / readwrite 140 / admin 21
 
 ## 端点
 
@@ -749,6 +749,33 @@ Submit queued shop or system runs to the worker and keep legacy dispatch otherwi
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → any |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/alibaba/refunds/reconciliation` — Reconciliation
+
+- 角色：`readonly`
+- 标签：alibaba-refunds
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| accountId | query | 否 | string nullable | minLength=1, maxLength=128, pattern='\\S' |
+| orderId | query | 否 | string nullable | minLength=1, maxLength=128, pattern='\\S' |
+| offset | query | 否 | integer | default=0, min=0, max=9223372036854775807 |
+| limit | query | 否 | integer | default=20, min=1, max=100 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+按采购账号和订单核对商品行、详情退款件数及售后卡片。
+```
 
 ### `GET /v2/analytics/spu-roi` — List Spu Roi
 

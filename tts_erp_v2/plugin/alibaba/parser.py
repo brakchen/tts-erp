@@ -228,8 +228,10 @@ def parse_refund_list_payload(body: dict[str, Any]) -> list[ParsedRefund]:
 
 
 def _opt_str(value: Any) -> str | None:
-    return str(value) if value is not None else None
+    if not isinstance(value, (str, int)) or isinstance(value, bool):
+        return None
+    return str(value).strip() or None
 
 
 def _opt_dict(value: Any) -> dict[str, Any] | None:
-    return value if isinstance(value, dict) else None
+    return value if isinstance(value, dict) and value else None

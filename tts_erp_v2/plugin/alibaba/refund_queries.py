@@ -6,7 +6,6 @@ import re
 from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import (
     DateTime,
@@ -19,6 +18,7 @@ from sqlalchemy import (
     select,
     true,
     tuple_,
+    union_all,
 )
 from sqlalchemy.orm import Session
 
@@ -26,27 +26,10 @@ from tts_erp_v2.db.models.plugin import AlibabaOrder as O
 from tts_erp_v2.db.models.plugin import AlibabaOrderDetail as D
 from tts_erp_v2.db.models.plugin import AlibabaRefund as R
 from tts_erp_v2.db.models.plugin import PluginLog as L
+from tts_erp_v2.plugin.alibaba.refund_reconciliation import reconcile_order
+from tts_erp_v2.plugin.alibaba.refund_values import SH, number, obj, stamp, string
 
-SH = ZoneInfo("Asia/Shanghai")
 CLOCK = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
-
-
-def stamp(value: datetime | None) -> str | None:
-    return value.astimezone(SH).isoformat() if value else None
-
-
-def number(value: Any) -> int | None:
-    if re.fullmatch("[0-9]{1,16}", str(value)) and int(value) <= 2**53 - 1:
-        return int(value)
-    return None
-
-
-def obj(value: Any) -> dict:
-    return value if isinstance(value, dict) else {}
-
-
-def string(value: Any) -> str | None:
-    return (value.strip() or None) if isinstance(value, str) else None
 
 
 def pickup(value: Any) -> dict | None:
@@ -242,6 +225,93 @@ def listing(
         "offset": offset,
         "limit": limit,
         "records": [record(r, n) for _, _, r, n in rows if r is not None],
+    }
+
+
+def reconciliation(
+    session: Session,
+    now: datetime,
+    account: str | None,
+    order: str | None,
+    offset: int,
+    limit: int,
+) -> dict:
+    """Page order keys first, then fetch evidence only for that page."""
+    snapshot(session)
+    sources = []
+    for model in (O, D, R):
+        query = select(model.account_id, model.order_id, model.captured_at).where(
+            model.order_id.op("~")(r"\S")
+        )
+        if account is not None:
+            query = query.where(model.account_id == account)
+        if order is not None:
+            query = query.where(model.order_id == order)
+        sources.append(query)
+    evidence = union_all(*sources).subquery().c
+    keys = (
+        select(
+            evidence.account_id,
+            evidence.order_id,
+            func.max(evidence.captured_at).label("latest"),
+        )
+        .group_by(evidence.account_id, evidence.order_id)
+        .cte()
+    )
+    total = session.scalar(select(func.count()).select_from(keys))
+    page = (
+        select(keys)
+        .order_by(keys.c.latest.desc().nulls_last(), keys.c.account_id, keys.c.order_id)
+        .offset(offset)
+        .limit(limit)
+        .subquery()
+    )
+    key = tuple_(page.c.account_id, page.c.order_id)
+    rows = session.execute(
+        select(
+            page.c.account_id,
+            page.c.order_id,
+            O.order_entries,
+            O.captured_at,
+            D.raw_payload["orderEntries"],
+            D.captured_at,
+        )
+        .select_from(page)
+        .outerjoin(O, tuple_(O.account_id, O.order_id) == key)
+        .outerjoin(D, tuple_(D.account_id, D.order_id) == key)
+        .order_by(page.c.latest.desc().nulls_last(), page.c.account_id, page.c.order_id)
+    ).all()
+    cards: dict[tuple[str, str], list[tuple[str, str | None, datetime | None]]] = {
+        (a, o): [] for a, o, *_ in rows
+    }
+    if cards:
+        for a, o, refund_id, title, at in session.execute(
+            select(R.account_id, R.order_id, R.refund_id, R.title_type, R.captured_at)
+            .where(tuple_(R.account_id, R.order_id).in_(list(cards)))
+            .order_by(R.captured_at.desc().nulls_last(), R.refund_id)
+        ):
+            cards[a, o].append((refund_id, title, at))
+    return {
+        "asOf": stamp(now),
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "records": [
+            {
+                "accountId": a,
+                "orderId": o,
+                **reconcile_order(
+                    order_entries=entries,
+                    order_captured_at=order_at,
+                    detail_payload={"orderEntries": details}
+                    if details is not None
+                    else None,
+                    detail_captured_at=detail_at,
+                    cards=cards[a, o],
+                ),
+            }
+            for a, o, entries, order_at, details, detail_at in rows
+        ],
     }
 
 
