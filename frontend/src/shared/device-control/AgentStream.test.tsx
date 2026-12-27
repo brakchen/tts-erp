@@ -88,22 +88,30 @@ function openStream() {
   vi.useFakeTimers();
   vi.stubGlobal('WebSocket', Socket);
   const decoders: Decoder[] = [];
+  class Chunk {
+    constructor(readonly chunk: EncodedVideoChunkInit) {}
+    get byteLength() { return this.chunk.data.byteLength; }
+  }
   class Decoder {
     constructor(readonly callbacks: VideoDecoderInit) { decoders.push(this); }
     configure = vi.fn();
     decodeQueueSize = 0;
-    decode = vi.fn();
+    decode = vi.fn((_chunk: Chunk) => { this.decodeQueueSize++; });
     close = vi.fn();
+    ondequeue: ((event: Event) => void) | null = null;
+    dequeue() {
+      this.decodeQueueSize = 0;
+      this.ondequeue?.(new Event('dequeue'));
+    }
     paint() {
+      this.decodeQueueSize = 0;
       const close = vi.fn();
       this.callbacks.output({ close } as unknown as VideoFrame);
       expect(close).toHaveBeenCalledOnce();
     }
   }
   vi.stubGlobal('VideoDecoder', Decoder);
-  vi.stubGlobal('EncodedVideoChunk', class {
-    constructor(readonly chunk: EncodedVideoChunkInit) {}
-  });
+  vi.stubGlobal('EncodedVideoChunk', Chunk);
   const drawImage = vi.fn();
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 800));
@@ -117,9 +125,13 @@ function openStream() {
   const display = (displayVersion: number) => socket.onmessage?.({ data: JSON.stringify({
     type: 'meta', width: 400, height: 800, displayVersion, codec: 'avc1.42c01e', rotation: 0,
   }) });
-  const packet = (type: number) => socket.onmessage?.({
-    data: new Uint8Array([type, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 5]).buffer,
-  });
+  const packet = (type: number, timestamp = 0, payloadSize = 4) => {
+    const data = new Uint8Array(9 + payloadSize);
+    data[0] = type;
+    data.set([0, 0, 1, 5], 9);
+    new DataView(data.buffer).setBigUint64(1, BigInt(timestamp));
+    socket.onmessage?.({ data: data.buffer });
+  };
   display(1);
   packet(1);
   packet(2);
@@ -172,6 +184,79 @@ it('已收到后续压缩帧但解码器停止输出时自动重连', async () =
     packet(3);
     vi.advanceTimersByTime(1000);
   }
+  expect(socket.close).toHaveBeenCalledOnce();
+  expect(await result).toBe(1006);
+});
+
+function openBackloggedStream() {
+  const state = openStream();
+  const decoder = state.decoders[0];
+  decoder.paint();
+  decoder.decodeQueueSize = 31;
+  for (let timestamp = 32; timestamp <= 40; timestamp++) state.packet(3, timestamp);
+  return { ...state, decoder };
+}
+
+it('已出画后短时突发的增量帧等待 dequeue，再按原序送入解码器', () => {
+  const { stream, decoder, socket, events } = openBackloggedStream();
+  expect(socket.close).not.toHaveBeenCalled();
+  expect(decoder.decode).toHaveBeenCalledOnce();
+  decoder.dequeue();
+  expect(decoder.decode.mock.calls.map(([frame]) => frame.chunk.timestamp))
+    .toEqual([0, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
+  decoder.paint();
+  vi.advanceTimersByTime(5000);
+  expect(events.onFrame).toHaveBeenCalledTimes(2);
+  expect(socket.close).not.toHaveBeenCalled();
+  stream.close();
+});
+
+it('积压时新关键帧替换旧队列，迟到的 dequeue 不会送入旧增量帧', () => {
+  const { stream, decoder, decoders, packet, socket } = openBackloggedStream();
+  packet(2, 41);
+  expect(decoder.close).toHaveBeenCalledOnce();
+  decoder.dequeue();
+  expect(decoder.decode).toHaveBeenCalledOnce();
+  const fresh = decoders[1];
+  fresh.dequeue();
+  expect(fresh.decode).toHaveBeenCalledOnce();
+  expect(fresh.decode.mock.calls[0][0].chunk).toMatchObject({ type: 'key', timestamp: 41 });
+  fresh.paint();
+  expect(socket.close).not.toHaveBeenCalled();
+  stream.close();
+});
+
+it('关闭积压的流后，迟到的 dequeue 不再触发解码或重连', async () => {
+  const { stream, decoder, decoders, result, socket } = openBackloggedStream();
+  stream.close();
+  decoder.dequeue();
+  vi.advanceTimersByTime(5000);
+  expect(decoder.decode).toHaveBeenCalledOnce();
+  expect(decoders).toHaveLength(1);
+  expect(socket.close).toHaveBeenCalledOnce();
+  expect(await result).toBe(1000);
+});
+
+it('解码队列持续堵塞四秒会重连，新增积压不能延长等待时间', async () => {
+  const { result, socket, packet } = openBackloggedStream();
+  vi.advanceTimersByTime(3999);
+  packet(3, 41);
+  expect(socket.close).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(socket.close).toHaveBeenCalledOnce();
+  expect(await result).toBe(1006);
+});
+
+it.each([
+  { limit: '120 帧', count: 120, size: 4 },
+  { limit: '8 MiB', count: 4, size: 2 << 20 },
+])('积压超过 $limit 时立即重连', async ({ count, size }) => {
+  const { result, socket, packet, decoders } = openStream();
+  decoders[0].paint();
+  decoders[0].decodeQueueSize = 31;
+  for (let i = 1; i <= count; i++) packet(3, i, size);
+  expect(socket.close).not.toHaveBeenCalled();
+  packet(3, count + 1);
   expect(socket.close).toHaveBeenCalledOnce();
   expect(await result).toBe(1006);
 });
