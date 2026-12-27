@@ -9,12 +9,20 @@ export interface Display {
   displayVersion: number;
 }
 
+// Mobile networks can deliver several seconds of H.264 in one burst.
+// Keep the native queue short and bound the extra compressed data separately.
+const DECODER_LIMIT = 30;
+const PENDING_LIMIT = 120;
+const BYTE_LIMIT = 8 << 20;
+
 export class AgentVideo {
   private decoder?: VideoDecoder;
   private config?: Uint8Array;
   private watchdog?: ReturnType<typeof setTimeout>;
   private startup: EncodedVideoChunk[] = [];
   private startupBytes = 0;
+  private pending: EncodedVideoChunk[] = [];
+  private pendingBytes = 0;
   private rendered = false;
   private software = false;
 
@@ -37,6 +45,7 @@ export class AgentVideo {
           this.startup = [];
           clearTimeout(this.watchdog);
           this.watchdog = undefined;
+          if (this.pending.length || decoder.decodeQueueSize) this.arm();
           this.painted();
         } catch {
           this.stop(1006);
@@ -44,6 +53,11 @@ export class AgentVideo {
       },
     });
     this.decoder = decoder;
+    decoder.ondequeue = () => {
+      if (decoder !== this.decoder || !this.pending.length) return;
+      try { this.drain(decoder); }
+      catch { this.recover(); }
+    };
     decoder.configure({ codec, optimizeForLatency: true,
       hardwareAcceleration: this.software ? 'prefer-software' : 'no-preference' });
     return decoder;
@@ -52,7 +66,21 @@ export class AgentVideo {
   private reset() {
     const old = this.decoder;
     this.decoder = undefined;
-    if (old && old.state !== 'closed') old.close();
+    this.pending = [];
+    this.pendingBytes = 0;
+    if (old) {
+      old.ondequeue = null;
+      if (old.state !== 'closed') old.close();
+    }
+  }
+
+  private drain(decoder: VideoDecoder) {
+    this.arm();
+    while (this.pending.length && decoder.decodeQueueSize < DECODER_LIMIT) {
+      const chunk = this.pending.shift()!;
+      this.pendingBytes -= chunk.byteLength;
+      decoder.decode(chunk);
+    }
   }
 
   private recover() {
@@ -64,8 +92,9 @@ export class AgentVideo {
     this.reset();
     try {
       const decoder = this.open();
-      for (const chunk of this.startup) decoder.decode(chunk);
-      this.arm();
+      this.pending = this.startup.slice();
+      this.pendingBytes = this.startupBytes;
+      this.drain(decoder);
     } catch { this.stop(4010); }
   }
 
@@ -86,8 +115,7 @@ export class AgentVideo {
     if (b[0] === 1) { this.config = b.subarray(9); return; }
     if (!this.config) throw new Error();
     const key = b[0] === 2;
-    if (this.decoder && this.decoder.decodeQueueSize > 30) {
-      if (!key) return this.stop(1006);
+    if (key && this.decoder && (this.pending.length || this.decoder.decodeQueueSize >= DECODER_LIMIT)) {
       // Drop an overloaded queue only at a self-contained key frame.
       this.reset();
     }
@@ -98,11 +126,16 @@ export class AgentVideo {
       if (key) { this.startup = []; this.startupBytes = 0; }
       if (!key && !this.startup.length) throw new Error();
       this.startupBytes += data.length;
-      if (this.startup.length >= 60 || this.startupBytes > 8 << 20) return this.stop(1006);
+      if (this.startup.length >= 60 || this.startupBytes > BYTE_LIMIT) return this.stop(1006);
       this.startup.push(chunk);
     }
-    this.arm();
-    try { (this.decoder ?? this.open()).decode(chunk); }
+    // Dropping a delta would corrupt the reference chain until the next key.
+    if (this.pending.length >= PENDING_LIMIT || this.pendingBytes + chunk.byteLength > BYTE_LIMIT) {
+      return this.stop(1006);
+    }
+    this.pending.push(chunk);
+    this.pendingBytes += chunk.byteLength;
+    try { this.drain(this.decoder ?? this.open()); }
     catch { this.recover(); }
   }
 
