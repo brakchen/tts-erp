@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
+from tests.jobs_tiktok._finance_fixtures import _transaction_202501, _transaction_page
 from tts_erp_v2.db.models import (
     ChannelAccount,
     Payout,
@@ -47,11 +48,12 @@ def owner(db_session):
     return owner
 
 
-def _header(key, stamp, status="PAID"):
+def _header(key, stamp, status="PAID", *, amount="100"):
     return {
         "id": key,
         "currency": "VND",
         "statement_time": stamp,
+        "settlement_amount": amount,
         "payment_id": SCOPE + "_PAY",
         "payment_status": status,
     }
@@ -119,19 +121,15 @@ def test_refresh_older_processing_bill_only_for_own_shop_and_ids(db_session, own
                     statements=[_header("TEST_STRAY", OLD), _header("TEST_OPEN", OLD + 1)],
                     next_page_token="TEST_MORE",
                 )
-            return _page(statements=[_header("TEST_OPEN", OLD)] * 2)
+            return _page(statements=[_header("TEST_OPEN", OLD, amount="90000")] * 2)
         assert path == finance.STATEMENT_TRANSACTIONS_TEMPLATE.format(
             statement_id="TEST_OPEN"
         )
-        return _page(
-            statement_transactions=[
-                {
-                    "transaction_id": "TEST_TX",
-                    "order_id": "TEST_SALE",
-                    "settlement_amount": "90000",
-                    "currency": "VND",
-                }
-            ]
+        return _transaction_page(
+            "TEST_OPEN",
+            _transaction_202501("TEST_TX", order_id="TEST_SALE", amount="90000"),
+            currency="VND",
+            amount="90000",
         )
 
     first = _tick(db_session, owner, proxy)
@@ -201,7 +199,7 @@ def test_missing_header_or_empty_refresh_keeps_open(db_session, owner):
             if "statement_time_lt" in body:
                 return _page(statements=[_header("TEST_EMPTY", OLD)])
             return _page(statements=[])
-        return _page(statement_transactions=[])
+        return _transaction_page("TEST_EMPTY", currency="VND")
 
     assert _tick(db_session, owner, proxy).rows_failed == 1
     assert _state(db_session, "TEST_EMPTY") == "PROCESSING"
@@ -223,10 +221,15 @@ def test_old_order_gap_cannot_stall_new_issuance(db_session, owner):
             if "statement_time_lt" in body:
                 return _page(statements=[_header("TEST_OLDER", OLD)])
             return _page(statements=[_header("TEST_ISSUED", WINDOW + 60)])
-        tx = {"id": "TEST_TX_NEW", "settlement_amount": "100"}
         if "TEST_OLDER" in path:
-            tx.update(id="TEST_TX_OLD", order_id="TEST_UNKNOWN")
-        return _page(statement_transactions=[tx])
+            return _transaction_page(
+                "TEST_OLDER",
+                _transaction_202501("TEST_TX_OLD", order_id="TEST_UNKNOWN"),
+                currency="VND",
+            )
+        return _transaction_page(
+            "TEST_ISSUED", _transaction_202501("TEST_TX_NEW"), currency="VND"
+        )
 
     result = _tick(db_session, owner, proxy)
     assert result.rows_failed == 1 and result.rows_inserted == 1
@@ -254,12 +257,15 @@ def test_failed_old_transaction_does_not_publish_paid_or_lose_retry(db_session, 
         assert not db_session.in_transaction()
         if path == finance.STATEMENTS_ENDPOINT:
             if "statement_time_lt" in body:
-                return _page(statements=[_header("TEST_FAILED", OLD)])
+                return _page(statements=[_header("TEST_FAILED", OLD, amount="2000")])
             return _page(statements=[])
         if outage:
             return {"code": 500, "message": "TEST_DOWN"}
-        return _page(
-            statement_transactions=[{"id": "TEST_TX2", "settlement_amount": "2000"}]
+        return _transaction_page(
+            "TEST_FAILED",
+            _transaction_202501("TEST_TX2", amount="2000"),
+            currency="VND",
+            amount="2000",
         )
 
     with pytest.raises(finance.UpstreamJobError):
@@ -269,3 +275,100 @@ def test_failed_old_transaction_does_not_publish_paid_or_lose_retry(db_session, 
     outage = False
     assert _tick(db_session, owner, proxy).rows_inserted == 1
     assert _state(db_session, "TEST_FAILED") == "PAID"
+
+
+def test_invalid_last_page_keeps_issuance_unpublished_then_reruns_once(
+    db_session, owner
+) -> None:
+    """No prefix or PAID header from an unbalanced bill may be visible in either ledger."""
+    sid = "TEST_BALANCE"
+    correction = "-24"
+    stamp = WINDOW + 60
+
+    def proxy(method: str, path: str, *, body: dict) -> dict:
+        assert method == "GET" and not db_session.in_transaction()
+        if path == "/finance/202309/statements":
+            return _page(statements=[_header(sid, stamp)])
+        assert path == f"/finance/202501/statements/{sid}/statement_transactions"
+        if "page_token" not in body:
+            page = _transaction_page(
+                sid, _transaction_202501("TEST_CREDIT", amount="125"), currency="VND"
+            )
+            page["data"]["next_page_token"] = "TEST_NEXT"
+        else:
+            assert body["page_token"] == "TEST_NEXT"
+            page = _transaction_page(
+                sid,
+                _transaction_202501("TEST_DEBIT", amount=correction),
+                currency="VND",
+            )
+        page["data"]["total_count"] = 2
+        return page
+
+    def cursor() -> int | None:
+        return watermarks.get_cursor(
+            db_session, job_name=finance.STATEMENTS_JOB_NAME, scope=SCOPE
+        )
+
+    def snapshot() -> tuple:
+        return tuple(
+            db_session.execute(
+                text("""
+                SELECT count(DISTINCT s.id), count(t.id), sum(c.amount)
+                FROM finance_next.settlement_statements s
+                LEFT JOIN finance_next.settlement_transactions t ON t.statement_version_id=s.id
+                LEFT JOIN finance_next.settlement_components c
+                    ON c.transaction_id=t.id AND c.component_code='SETTLEMENT'
+                WHERE s.shop_pk=:pk AND s.external_statement_id=:sid
+            """),
+                {"pk": owner[0], "sid": sid},
+            ).one()
+        )
+
+    with pytest.raises(finance.InvalidTransactionPage, match="sum mismatch"):
+        _tick(db_session, owner, proxy)
+    with db_session.begin():
+        assert cursor() == WINDOW * 1000
+        assert (
+            db_session.scalar(
+                select(SettlementStatement.id).where(
+                    SettlementStatement.external_statement_id == sid
+                )
+            )
+            is None
+        )
+        assert snapshot() == (0, 0, None)
+        assert (
+            db_session.scalar(
+                select(SyncIssue.external_id).where(
+                    SyncIssue.external_id == sid,
+                    SyncIssue.issue_type == "INVALID_TRANSACTION_PAGE",
+                )
+            )
+            == sid
+        )
+
+    correction = "-25"
+    for _ in range(2):
+        assert _tick(db_session, owner, proxy).rows_failed == 0
+        with db_session.begin():
+            assert cursor() == stamp * 1000
+            assert _state(db_session, sid) == "PAID"
+            assert snapshot() == (1, 2, 100)
+            amounts = db_session.scalars(
+                select(SettlementComponent.amount)
+                .join(
+                    SettlementTransaction,
+                    SettlementTransaction.id == SettlementComponent.transaction_id,
+                )
+                .join(
+                    SettlementStatement,
+                    SettlementStatement.id
+                    == SettlementTransaction.settlement_statement_id,
+                )
+                .where(
+                    SettlementStatement.external_statement_id == sid,
+                    SettlementComponent.component_code == "SETTLEMENT",
+                )
+            )
+            assert sorted(amounts) == [-25, 125]

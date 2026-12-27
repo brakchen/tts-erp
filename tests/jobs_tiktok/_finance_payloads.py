@@ -1,4 +1,4 @@
-"""finance 真实 202309 payload 形态、交易订单解析、组件拆解与重开 statement 回归（由 test_finance_job.py 无损拆分而来）。"""
+"""finance 202309 与 202501 payload 形态、交易订单解析、组件拆解与重开 statement 回归（由 test_finance_job.py 无损拆分而来）。"""
 
 
 from __future__ import annotations
@@ -17,7 +17,8 @@ from tests.jobs_tiktok._finance_fixtures import (
     _statement_transaction_payload_202309,
     _test_account_statements,
     _test_account_transactions,
-    _transaction_payload,
+    _transaction_202501,
+    _transaction_page,
 )
 from tts_erp_v2.db.models import (
     Payout,
@@ -82,23 +83,22 @@ def test_finance_transaction_order_pk_resolved(db_session) -> None:
             {
                 "code": 0,
                 "data": {
-                    "statements": [_statement_payload("STM_N2", payment_id="PAY_N2")],
-                    "next_page_token": "",
-                },
-            }
-        ],
-        transactions_pages=[
-            {
-                "code": 0,
-                "data": {
-                    "statement_transactions": [
-                        _statement_transaction_payload_202309(
-                            "TXN_N2", order_id=order.order_id
+                    "statements": [
+                        _statement_payload(
+                            "STM_N2", payment_id="PAY_N2", amount="374012", currency="VND"
                         )
                     ],
                     "next_page_token": "",
                 },
             }
+        ],
+        transactions_pages=[
+            _transaction_page(
+                "STM_N2",
+                _transaction_202501("TXN_N2", order_id=order.order_id, amount="374012"),
+                currency="VND",
+                amount="374012",
+            )
         ],
     )
     invoke_seeded_job(run_with_sync_job,
@@ -130,23 +130,22 @@ def test_finance_transaction_unresolved_order_sync_issue(db_session) -> None:
             {
                 "code": 0,
                 "data": {
-                    "statements": [_statement_payload("STM_N3", payment_id="PAY_N3")],
-                    "next_page_token": "",
-                },
-            }
-        ],
-        transactions_pages=[
-            {
-                "code": 0,
-                "data": {
-                    "statement_transactions": [
-                        _statement_transaction_payload_202309(
-                            "TXN_N3", order_id="TEST_TT_FIN_ORD_MISSING"
+                    "statements": [
+                        _statement_payload(
+                            "STM_N3", payment_id="PAY_N3", amount="374012", currency="VND"
                         )
                     ],
                     "next_page_token": "",
                 },
             }
+        ],
+        transactions_pages=[
+            _transaction_page(
+                "STM_N3",
+                _transaction_202501("TXN_N3", order_id="TEST_TT_FIN_ORD_MISSING", amount="374012"),
+                currency="VND",
+                amount="374012",
+            )
         ],
     )
     invoke_seeded_job(run_with_sync_job,
@@ -179,7 +178,7 @@ def test_finance_transaction_unresolved_order_sync_issue(db_session) -> None:
 
 
 def test_finance_components_full_breakdown_uppercase_codes(db_session) -> None:
-    """A real 202309 transaction payload must expand EVERY present
+    """A nested 202501 transaction payload must expand each supported
     ``*_amount`` field into a component with the v3 uppercase code
     (``gross_sales_amount`` → ``GROSS_SALES``, etc.), not just the net
     ``settlement_amount`` under its raw lowercase name. Explicit zeros are
@@ -190,17 +189,20 @@ def test_finance_components_full_breakdown_uppercase_codes(db_session) -> None:
     keys, so the fee/gross/refund breakdown only ever lived in raw payloads.
     """
     account = _make_account(db_session)
+    order = _make_sales_order(db_session, account, "TEST_TXN_BR1_ORDER")
     tx = {
-        "transaction_id": "TXN_BR1",
-        "type": "ORDER",
-        "currency": "VND",
-        "gross_sales_amount": "899128",
-        "customer_payment_amount": "539477",
-        "platform_commission_amount": "-80922",
-        "seller_discount_amount": "-359651",
-        "fee_amount": "-165465",
-        "settlement_amount": "374012",
-        "customer_refund_amount": "0",  # 显式零也落库（2026-09-07 D2）
+        **_transaction_202501(
+            "TXN_BR1", order_id=order.order_id, amount="374012", fee_amount="-165465"
+        ),
+        "revenue_breakdown": {
+            "subtotal_before_discount_amount": "899128",
+            "seller_discount_amount": "-359651",
+        },
+        "fee_tax_breakdown": {"fee": {"platform_commission_amount": "-80922"}},
+        "supplementary_component": {
+            "customer_payment_amount": "539477",
+            "customer_refund_amount": "0",  # 显式零也落库（2026-09-07 D2）
+        },
     }
     proxy = FakeProxy(
         payouts_pages=[
@@ -210,13 +212,17 @@ def test_finance_components_full_breakdown_uppercase_codes(db_session) -> None:
             {
                 "code": 0,
                 "data": {
-                    "statements": [_statement_payload("STM_BR1", payment_id="PAY_BR1")],
+                    "statements": [
+                        _statement_payload(
+                            "STM_BR1", payment_id="PAY_BR1", amount="374012", currency="VND"
+                        )
+                    ],
                     "next_page_token": "",
                 },
             }
         ],
         transactions_pages=[
-            {"code": 0, "data": {"statement_transactions": [tx], "next_page_token": ""}}
+            _transaction_page("STM_BR1", tx, currency="VND", amount="374012")
         ],
     )
     invoke_seeded_job(run_with_sync_job,
@@ -250,6 +256,9 @@ def test_finance_components_full_breakdown_uppercase_codes(db_session) -> None:
     }
     assert comps["GROSS_SALES"].amount == pytest.approx(899_128)
     assert comps["PLATFORM_COMMISSION"].amount == pytest.approx(-80_922)
+    assert comps["FEE"].amount == -165_465
+    assert comps["CUSTOMER_PAYMENT"].amount == 539_477
+    assert comps["SELLER_DISCOUNT"].amount == -359_651
     assert comps["SETTLEMENT"].amount == pytest.approx(374_012)
     assert comps["CUSTOMER_REFUND"].amount == 0
     assert all(c.currency == "VND" for c in comps.values())
@@ -259,7 +268,7 @@ def test_finance_components_full_breakdown_uppercase_codes(db_session) -> None:
 
 
 def test_finance_transaction_time_from_order_create_time(db_session) -> None:
-    """202309 transaction payloads carry no ``transaction_time``; the time
+    """202501 transaction payloads carry no ``transaction_time``; the time
     must fall back to ``order_create_time`` (also the endpoint's required
     sort_field) so settlement_transactions.transaction_time is never NULL.
 
@@ -277,25 +286,21 @@ def test_finance_transaction_time_from_order_create_time(db_session) -> None:
             {
                 "code": 0,
                 "data": {
-                    "statements": [_statement_payload("STM_BR2", payment_id="PAY_BR2")],
+                    "statements": [
+                        _statement_payload(
+                            "STM_BR2", payment_id="PAY_BR2", amount="100", currency="VND"
+                        )
+                    ],
                     "next_page_token": "",
                 },
             }
         ],
         transactions_pages=[
-            {
-                "code": 0,
-                "data": {
-                    "statement_transactions": [
-                        {
-                            "transaction_id": "TXN_BR2",
-                            "currency": "VND",
-                            "order_create_time": 1_700_010_000,
-                        }
-                    ],
-                    "next_page_token": "",
-                },
-            }
+            _transaction_page(
+                "STM_BR2",
+                {**_transaction_202501("TXN_BR2"), "order_create_time": 1_700_010_000},
+                currency="VND",
+            )
         ],
     )
     invoke_seeded_job(run_with_sync_job,
@@ -436,7 +441,7 @@ def test_finance_job_stores_reissued_statement_once(db_session) -> None:
         "net_sales_amount": "120",
         "shipping_cost_amount": "0",
     }
-    tx = {**_transaction_payload("TEST_TX_R1"), "settlement_amount": "100", "type": "ORDER"}
+    tx = _transaction_202501("TEST_TX_R1", fee_amount="-20")
     proxy = FakeProxy(
         payouts_pages=[{"code": 0, "data": {"payments": [_payout_payload("PAY_R1")]}}],
         statements_pages=[
@@ -449,14 +454,8 @@ def test_finance_job_stores_reissued_statement_once(db_session) -> None:
             }
         ],
         transactions_pages=[
-            {
-                "code": 0,
-                "data": {"statement_transactions": [tx], "next_page_token": ""},
-            },
-            {
-                "code": 0,
-                "data": {"statement_transactions": [tx], "next_page_token": ""},
-            },
+            _transaction_page("TEST_STMT_FIRST", tx),
+            _transaction_page("TEST_STMT_SECOND", tx),
         ],
     )
     invoke_seeded_job(run_with_sync_job,

@@ -12,7 +12,7 @@ SQLAlchemy Session；`sync_worker.execution` 使用 `with session_factory() as s
    lazy load / expired refresh 的 ORM 实体。
 3. HTTP、MinIO、限流等待和重试在事务外执行。
 4. 完整订单及其行、商品及其 SKU、包裹及其明细/赠品分别原子落库。
-   财务 header 是独立源事实；每条财务 transaction 与全部 components 原子落库。
+   财务账单先在事务外拉齐并校验所有明细页，通过后才写账单头和快照。每笔交易与其组件原子落库。
 5. 运行结果独立提交。异常单元由 SQLAlchemy 回滚，已完整提交的单元保留。
    任务/提交异常向上传播，单次运行 CLI 返回非零；不能记录 `ok` 后吞掉提交失败。
 
@@ -29,6 +29,10 @@ SQLAlchemy Session；`sync_worker.execution` 使用 `with session_factory() as s
 该任务/子任务的游标，避免“旧数据失败、新数据成功”把失败数据永远推到查询范围外。
 商品图片失败同样保留旧产品游标，以便下次补齐。遇到持续解析问题应修复数据契约，
 不能靠推进游标隐藏问题。
+
+财务明细未通过[金额和笔数校验](../api/external-api.md#财务中心)时记录 `INVALID_TRANSACTION_PAGE`，不发布该账单的新版本。
+新出账同步抛出 `InvalidTransactionPage`，出账游标不推进。旧账单复查保留原状态，计入 `rows_failed` 并继续复查下一张，
+不回退已提交的出账游标。上游请求失败仍向上传播。
 
 完成单元先提交、最终游标随后提交：若进程在两者之间退出，下次会重放旧窗口。
 订单、商品、包裹和财务写入复用既有自然键 upsert；游标不会领先于事实。

@@ -13,7 +13,8 @@ from tests.jobs_tiktok._finance_fixtures import (
     _make_account,
     _payout_payload_202309,
     _statement_payload,
-    _statement_transaction_payload_202309,
+    _transaction_202501,
+    _transaction_page,
 )
 from tts_erp_v2.db.models import (
     Payout,
@@ -39,9 +40,7 @@ def test_finance_raw_records_deduped_and_hashed(db_session) -> None:
 
     account = _make_account(db_session)
     pay_payload = _payout_payload_202309("PAY_R1", amount="123456")
-    # finance_next snapshot transactions carry the statement's currency (FK
-    # (statement_version_id, currency)); the 202309 transaction helper is VND.
-    stmt_payload = {**_statement_payload("STM_R1", payment_id="PAY_R1"), "currency": "VND"}
+    stmt_payload = _statement_payload("STM_R1", payment_id="PAY_R1", currency="VND")
 
     def _proxy() -> FakeProxy:
         return FakeProxy(
@@ -56,17 +55,11 @@ def test_finance_raw_records_deduped_and_hashed(db_session) -> None:
                 }
             ],
             transactions_pages=[
-                {
-                    "code": 0,
-                    "data": {
-                        "statement_transactions": [
-                            _statement_transaction_payload_202309(
-                                "TXN_R1", order_id="TEST_TT_FIN_ORD_R1"
-                            )
-                        ],
-                        "next_page_token": "",
-                    },
-                }
+                _transaction_page(
+                    "STM_R1",
+                    _transaction_202501("TXN_R1", order_id="TEST_TT_FIN_ORD_R1"),
+                    currency="VND",
+                )
             ],
         )
 
@@ -105,6 +98,7 @@ def test_finance_raw_records_deduped_and_hashed(db_session) -> None:
     assert len(payout_rows) == 1, f"payout raw rows after 2 ticks: {len(payout_rows)}"
     assert len(stmt_rows) == 1
     assert len(txn_rows) == 1
+    assert txn_rows[0].endpoint == "/finance/202501/statements/STM_R1/statement_transactions"
     # payload_hash populated with the canonical sha256 (orders.py style).
     expected_pay = hashlib.sha256(
         json.dumps(pay_payload, ensure_ascii=False, sort_keys=True).encode("utf-8")

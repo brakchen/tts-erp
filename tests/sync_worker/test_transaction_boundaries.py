@@ -463,6 +463,10 @@ def test_image_download_and_upload_run_outside_transactions(db_engine):
 def test_failed_required_child_cannot_be_skipped_by_later_success(
     db_engine, monkeypatch, kind
 ):
+    from tests.jobs_tiktok._finance_fixtures import (
+        _transaction_202501,
+        _transaction_page,
+    )
     from tts_erp_v2.sync_worker import watermarks
 
     module_name = "logistics" if kind == "logistics_nonzero" else kind
@@ -563,32 +567,23 @@ def test_failed_required_child_cannot_be_skipped_by_later_success(
                     "data": {
                         "statements": [
                             {
-                                "id": f"{name}_bad",
+                                "id": f"{name}_{suffix}",
                                 "payment_id": name,
-                                "statement_time": 2,
-                            },
-                            {
-                                "id": f"{name}_good",
-                                "payment_id": name,
-                                "statement_time": 3,
+                                "statement_time": stamp,
                                 "currency": "USD",
-                            },
+                                "settlement_amount": "100",
+                            }
+                            for suffix, stamp in (("bad", 2), ("good", 3))
                         ]
                     },
                 }
-            return {
-                "code": 0,
-                "data": {
-                    "statement_transactions": [
-                        {
-                            "transaction_id": f"{name}_bad_txn"
-                            if f"{name}_bad" in path
-                            else f"{name}_good_txn",
-                            "fee_amount": "1",
-                        }
-                    ]
-                },
-            }
+            # A missing order is a recoverable child error on an otherwise valid bill.
+            suffix = "bad" if f"{name}_bad" in path else "good"
+            statement_id = f"{name}_{suffix}"
+            order_id = f"{name}_missing" if suffix == "bad" else statement_id
+            return _transaction_page(
+                statement_id, _transaction_202501(f"{statement_id}_txn", order_id=order_id)
+            )
 
         kwargs = {"image_fetcher": lambda **kwargs: {}} if kind == "products" else {}
         result = module.run(session, proxy_call=proxy, shop_id=name, **kwargs)

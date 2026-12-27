@@ -54,12 +54,9 @@ class FakeProxy:
                 if self.statements_pages
                 else {"code": 0, "data": {"statements": []}}
             )
-        if "/statement_transactions" in path:
-            return (
-                self.transactions_pages.pop(0)
-                if self.transactions_pages
-                else {"code": 0, "data": {"statement_transactions": []}}
-            )
+        if path.startswith("/finance/202501/statements/") and path.endswith("/statement_transactions"):
+            assert method == "GET" and body["sort_field"] == "order_create_time"
+            return self.transactions_pages.pop(0)
         return {"code": 404, "message": f"unmocked path: {path}"}
 
 
@@ -94,17 +91,61 @@ def _payout_payload(pid: str, *, update_time: int = 1_700_001_000):
 
 
 def _statement_payload(
-    sid: str, *, payment_id: str | None = None, statement_time: int = 1_700_001_000
+    sid: str,
+    *,
+    payment_id: str | None = None,
+    statement_time: int = 1_700_001_000,
+    amount: str = "100",
+    currency: str = "USD",
 ):
     out = {
         "id": sid,
         "statement_time": statement_time,
-        "currency": "USD",
+        "currency": currency,
+        "settlement_amount": amount,
         "period": {"start_date": "2026-08-01", "end_date": "2026-08-31"},
     }
     if payment_id is not None:
         out["payment_id"] = payment_id
     return out
+
+
+def _transaction_202501(
+    tid: str,
+    *,
+    amount: str = "100",
+    order_id: str | None = None,
+    fee_amount: str | None = None,
+) -> dict:
+    row = {
+        "id": tid,
+        "type": "ORDER" if order_id else "ADJUSTMENT",
+        "settlement_amount": amount,
+        "order_create_time": 1_700_001_000,
+    }
+    if order_id:
+        row["order_id"] = order_id
+    if fee_amount is not None:
+        row["fee_tax_amount"] = fee_amount
+    return row
+
+
+def _transaction_page(
+    sid: str, *rows: dict, currency: str = "USD", amount: str = "100"
+) -> dict:
+    """202501 detail endpoint. Metadata is independent of rows so tests can send bad totals."""
+    return {
+        "code": 0,
+        "data": {
+            "id": sid,
+            "currency": currency,
+            "status": "SETTLED",
+            "total_count": len(rows),
+            "total_settlement_amount": amount,
+            "transactions": list(rows),
+            "next_page_token": "",
+        },
+    }
 
 
 def _transaction_payload(tid: str, *, fee_amount: str | None = "1.50"):

@@ -142,7 +142,7 @@ def _store_raw(
             RawRecord.external_id == external_id,
         )
     )
-    if endpoint.startswith(("finance_next/", STATEMENTS_ENDPOINT + "/")) or endpoint == STATEMENTS_ENDPOINT:
+    if endpoint.startswith(("finance_next/", STATEMENTS_ENDPOINT + "/", "/finance/202501/statements/")) or endpoint == STATEMENTS_ENDPOINT:
         lookup = lookup.order_by(RawRecord.captured_at.desc(), RawRecord.id.desc())
     else:
         lookup = lookup.where(RawRecord.payload_hash == payload_hash).order_by(

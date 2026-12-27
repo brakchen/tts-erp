@@ -9,6 +9,8 @@ from tests.jobs_tiktok._finance_fixtures import (
     _make_account,
     _make_sales_order,
     _statement_payload,
+    _transaction_202501,
+    _transaction_page,
     _transaction_payload,
 )
 from tts_erp_v2.jobs.tiktok import finance as finance_job
@@ -266,16 +268,22 @@ def test_finance_center_parent_scopes(db_session):
     assert stale.value.status_code == 409
 
 
-def test_transactions_require_transaction_list():
-    pages = iter([{"code": 0, "data": {"statement_transactions": [{"id": "TEST_TX"}],
-                                      "next_page_token": "more"}},
-                  {"code": 0, "data": {}}])
-    with pytest.raises(finance_job.UpstreamJobError, match="transaction list"):
-        list(finance_job._walk_pages(
+def test_transactions_require_transaction_list() -> None:
+    from tts_erp_v2.jobs.tiktok.finance._v202501 import fetch_transactions
+
+    first = _transaction_page("TEST_BILL", _transaction_202501("TEST_TX", amount="60"))
+    first["data"].update(total_count=2, next_page_token="more")
+    second = _transaction_page("TEST_BILL")
+    second["data"].update(total_count=2)
+    del second["data"]["transactions"]
+    pages = iter([first, second])
+    with pytest.raises(finance_job.InvalidTransactionPage, match="data.transactions"):
+        fetch_transactions(
             lambda *a, **kw: next(pages),
-            endpoint=finance_job.STATEMENT_TRANSACTIONS_TEMPLATE.format(statement_id="TEST_BILL"),
-            base_body={}, items_key="statement_transactions",
-        ))
+            statement=_statement_payload("TEST_BILL"),
+            page_size=1,
+        )
+    assert not list(pages)
 
 
 def test_bad_recheck_does_not_block_next(db_session) -> None:
@@ -285,9 +293,10 @@ def test_bad_recheck_does_not_block_next(db_session) -> None:
         db_session, finance_job._parse_statement(h, None), h
     ) for h in headers]
     db_session.commit()
-    pages = iter([{"code": 0, "data": {}}, {"code": 0, "data": {
-        "statement_transactions": [_transaction_payload("TEST_SECOND")]
-    }}])
+    pages = iter([
+        {"code": 0, "data": {}},
+        _transaction_page("TEST_SCAN_1", _transaction_202501("TEST_SECOND")),
+    ])
     result = finance_job._apply_statements(
         db_session, proxy_call=lambda *a, **kw: next(pages), account_id=shop, page_size=100,
         statements=zip(headers, ids, strict=True), watermark_ms=None,

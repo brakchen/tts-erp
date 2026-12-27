@@ -28,11 +28,11 @@ _RECHECK_LIMIT = 3
 _RECHECK_PADDING = 86400
 
 
-# TikTok 202309 finance endpoints (verified live 2026-08-30):
+# TikTok finance endpoints (statement details upgraded independently):
 #   GET /finance/202309/payments                     → data.payments
 #   GET /finance/202309/statements                   → data.statements
-#   GET /finance/202309/statements/{id}/statement_transactions
-#                                                    → data.statement_transactions
+#   GET /finance/202501/statements/{id}/statement_transactions
+#                                                    → data.transactions
 # The old v2 paths (/payments/list, /settlements/search) 404.
 PAYOUTS_ENDPOINT = "/finance/202309/payments"
 
@@ -41,7 +41,7 @@ STATEMENTS_ENDPOINT = "/finance/202309/statements"
 
 
 STATEMENT_TRANSACTIONS_TEMPLATE = (
-    "/finance/202309/statements/{statement_id}/statement_transactions"
+    "/finance/202501/statements/{statement_id}/statement_transactions"
 )
 
 
@@ -126,7 +126,7 @@ class UpstreamJobError(RuntimeError):
 
 
 class InvalidTransactionPage(UpstreamJobError):
-    """A successful response lacks a usable detail list."""
+    """The statement detail is incomplete or does not reconcile."""
 
 
 class ParseError(ValueError):
