@@ -300,3 +300,54 @@ def test_incomplete_duplicate_does_not_erase_same_page_order(
     row = db_session.scalars(select(AlibabaOrder).filter_by(account_id=ACCOUNT)).one()
     assert row.raw_payload == ORDER
     assert row.order_entries == ORDER["orderEntries"]
+
+
+@pytest.mark.parametrize(
+    ("domain", "payload", "key"), [(LIST, ORDER, "entryId"), (QUERY, DETAIL, "id")]
+)
+def test_repeated_entry_id_does_not_advance_snapshot(
+    db_session: Session, domain: DumpDomain, payload: dict, key: str
+) -> None:
+    first = payload["orderEntries"][0]
+    original = {**payload, "orderEntries": [first]}
+    duplicate = {**first, key: "TEST_other", key + "Str": first[key]}
+    assert _send(db_session, domain, AT, original) == 1
+    assert (
+        _send(
+            db_session, domain, LATER, {**payload, "orderEntries": [first, duplicate]}
+        )
+        == 0
+    )
+    row = db_session.scalars(select(MODELS[domain]).filter_by(account_id=ACCOUNT)).one()
+    assert (row.raw_payload, row.captured_at) == (original, AT)
+
+
+@pytest.mark.parametrize(("domain", "payload"), [(LIST, ORDER), (QUERY, DETAIL)])
+def test_corrected_snapshot_replaces_legacy_duplicate_and_empty_entries(
+    db_session: Session, domain: DumpDomain, payload: dict
+) -> None:
+    first = payload["orderEntries"][0]
+    entries = [first, first, {}, None]
+    legacy = {**payload, "orderEntries": entries}
+    model = MODELS[domain]
+    row = model(
+        account_id=ACCOUNT, order_id=ORDER_ID, raw_payload=legacy, captured_at=AT
+    )
+    if domain == LIST:
+        row.order_entries = entries
+    db_session.add(row)
+    db_session.commit()
+    corrected = {**payload, "orderEntries": [first]}
+    assert _send(db_session, domain, LATER, corrected) == 1
+    db_session.refresh(row)
+    assert (row.raw_payload, row.captured_at) == (corrected, LATER)
+
+
+@pytest.mark.parametrize(("domain", "payload"), [(LIST, ORDER), (QUERY, DETAIL)])
+def test_uncoded_entries_with_evidence_still_count_individually(
+    db_session: Session, domain: DumpDomain, payload: dict
+) -> None:
+    initial = {**payload, "orderEntries": [{"quantity": 1}, {"quantity": 1}]}
+    assert _send(db_session, domain, AT, initial) == 1
+    invalid = {**payload, "orderEntries": [{"quantity": 1}, {}]}
+    assert _send(db_session, domain, LATER, invalid) == 0

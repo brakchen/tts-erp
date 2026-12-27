@@ -108,40 +108,59 @@ def _keeps_entries(previous: Any, incoming: Any, *, detail: bool) -> Any:
         # 文本、数字或列表中的数量对象；空对象和非整件都不能代替原有整件数。
         return func.substring(value, r"^0*[1-9][0-9]*(?:[.]0+)?$")
 
-    def refund_count(entry: Any) -> Any:
-        return func.substring(field(entry, "refundCount"), r"^[0-9]{1,16}$")
+    def evidence(entry: Any) -> tuple[Any, ...]:
+        if detail:
+            return quantity(entry), func.substring(
+                field(entry, "refundCount"), r"^[0-9]{1,16}$"
+            )
+        return (
+            quantity(entry),
+            identifier(entry, "entryExtension", "refundId"),
+            field(entry, "entryExtension", "refundStatus"),
+        )
 
-    before, after = array(previous), array(incoming)
-    old = func.jsonb_array_elements(before).table_valued(column("value", JSONB))
-    new = func.jsonb_array_elements(after).table_valued(column("value", JSONB))
+    old = func.jsonb_array_elements(array(previous)).table_valued(
+        column("value", JSONB)
+    )
+    new = func.jsonb_array_elements(array(incoming)).table_valued(
+        column("value", JSONB)
+    )
     a, b = old.c.value, new.c.value
     key = "id" if detail else "entryId"
-    old_id = identifier(a, key)
-    match = [
-        or_(old_id.is_(None), identifier(b, key) == old_id),
-        keeps(quantity(a), quantity(b)),
-    ]
-    if detail:
-        match.append(keeps(refund_count(a), refund_count(b)))
-    else:
-        match.extend(
-            [
-                keeps(
-                    identifier(a, "entryExtension", "refundId"),
-                    identifier(b, "entryExtension", "refundId"),
-                ),
-                keeps(
-                    field(a, "entryExtension", "refundStatus"),
-                    field(b, "entryExtension", "refundStatus"),
-                ),
-            ]
+    old_id, new_id = identifier(a, key), identifier(b, key)
+    before, after = evidence(a), evidence(b)
+    # 忽略历史空行，旧版无 ID 但有件数或退款证据的商品行仍逐条保留。
+    required = or_(old_id.is_not(None), *(value.is_not(None) for value in before))
+    observed = or_(new_id.is_not(None), *(value.is_not(None) for value in after))
+    # 旧快照中的重复 ID 只算一行，允许后续完整快照纠正；新快照不能新增重复 ID。
+    minimum = (
+        select(
+            func.count(old_id.distinct())
+            + func.count().filter(old_id.is_(None), required)
         )
-    # 按商品行 ID 验证，不依赖数组顺序。旧版无 ID 行仍检查行数和关键字段。
-    missing = select(1).select_from(old.outerjoin(new, and_(*match))).where(b.is_(None))
-    return and_(
-        func.jsonb_array_length(after) >= func.jsonb_array_length(before),
-        ~missing.exists(),
+        .select_from(old)
+        .scalar_subquery()
     )
+    valid_count = (
+        select(
+            and_(
+                func.count(new_id) == func.count(new_id.distinct()),
+                func.count().filter(observed) >= minimum,
+            )
+        )
+        .select_from(new)
+        .scalar_subquery()
+    )
+
+    # 按商品行 ID 验证，不依赖数组顺序。重复的旧行各自已有的证据都不能缺失。
+    match = and_(
+        or_(old_id.is_(None), new_id == old_id),
+        *(keeps(x, y) for x, y in zip(before, after, strict=True)),
+    )
+    missing = (
+        select(1).select_from(old.outerjoin(new, match)).where(required, b.is_(None))
+    )
+    return and_(valid_count, ~missing.exists())
 
 
 def upsert_orders(

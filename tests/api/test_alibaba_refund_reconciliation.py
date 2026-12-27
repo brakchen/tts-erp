@@ -252,6 +252,33 @@ def test_filter_bounds(client):
         assert client.get(URL, params=params).status_code == 422
 
 
+@pytest.mark.parametrize(
+    ("card_order", "status", "reason"),
+    [
+        (None, "incomplete", "missing_card_order_id"),
+        ("TEST_other", "conflict", "card_order_conflict"),
+    ],
+)
+def test_same_refund_id_with_wrong_or_unknown_order(
+    wire, db_engine, card_order, status, reason
+):
+    client, token = wire
+    client.cookies.set(SESSION_COOKIE_NAME, token)
+    with Session(db_engine) as session:
+        session.add_all(
+            [
+                _order(A, ORDER, "TEST_same"),
+                _detail(A, ORDER, LATE, (LINE, 2, 2)),
+                _card(A, card_order, "TEST_same", LATE),
+            ]
+        )
+        session.commit()
+    (row,) = _data(client, accountId=A, orderId=ORDER)["records"]
+    assert row["cards"] == []
+    assert row["status"] == row["entries"][0]["status"] == status
+    assert row["reasons"] == row["entries"][0]["reasons"] == [reason]
+
+
 def test_delayed_dumps_cannot_reverse_reconciliation(wire, readwrite_key):
     client, token = wire
     refund = "TEST_wire_refund"

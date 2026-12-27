@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -26,7 +27,7 @@ from tts_erp_v2.db.models.plugin import AlibabaOrder as O
 from tts_erp_v2.db.models.plugin import AlibabaOrderDetail as D
 from tts_erp_v2.db.models.plugin import AlibabaRefund as R
 from tts_erp_v2.db.models.plugin import PluginLog as L
-from tts_erp_v2.plugin.alibaba.refund_reconciliation import reconcile_order
+from tts_erp_v2.plugin.alibaba.refund_reconciliation import reconcile_order, refund_ids
 from tts_erp_v2.plugin.alibaba.refund_values import SH, number, obj, stamp, string
 
 CLOCK = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
@@ -284,13 +285,30 @@ def reconciliation(
     cards: dict[tuple[str, str], list[tuple[str, str | None, datetime | None]]] = {
         (a, o): [] for a, o, *_ in rows
     }
+    # 同号卡片若缺少订单号或挂在另一张采购单，只提示关联异常，不混用其状态。
+    claims: dict[tuple[str, str], set[str]] = defaultdict(set)
+    issues: dict[tuple[str, str], dict[str, str]] = defaultdict(dict)
+    for a, o, entries, *_ in rows:
+        for rid in refund_ids(entries):
+            claims[a, rid].add(o)
     if cards:
         for a, o, refund_id, title, at in session.execute(
             select(R.account_id, R.order_id, R.refund_id, R.title_type, R.captured_at)
-            .where(tuple_(R.account_id, R.order_id).in_(list(cards)))
+            .where(
+                or_(
+                    tuple_(R.account_id, R.order_id).in_(list(cards)),
+                    tuple_(R.account_id, R.refund_id).in_(list(claims)),
+                )
+            )
             .order_by(R.captured_at.desc().nulls_last(), R.refund_id)
         ):
-            cards[a, o].append((refund_id, title, at))
+            if (a, o) in cards:
+                cards[a, o].append((refund_id, title, at))
+            for claimed in claims.get((a, refund_id), ()):
+                if claimed != o:
+                    issues[a, claimed][refund_id] = (
+                        "card_order_conflict" if string(o) else "missing_card_order_id"
+                    )
     return {
         "asOf": stamp(now),
         "total": total,
@@ -308,6 +326,7 @@ def reconciliation(
                     else None,
                     detail_captured_at=detail_at,
                     cards=cards[a, o],
+                    card_order_issues=issues.get((a, o)),
                 ),
             }
             for a, o, entries, order_at, details, detail_at in rows

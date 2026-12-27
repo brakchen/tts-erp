@@ -1029,7 +1029,9 @@ alibaba-collector（Chrome 扩展，仓库 `plugins/alibaba-collector`）采集�
   `refundId`、`refundStatus`、`refundCount`、行级 `status` 和 `reasons`。
 - `cards` 包含同账号同单的 `refundId`、`titleType`、`capturedAt`，只按同一退款号比较状态。
   旧的处理中卡片与更新的成功行相遇时保留卡片并提示 `stale_card`。缺卡提示 `missing_card`，
-  两者均不单独否定件数已证实的退款。
+  两者均不单独否定件数已证实的退款。同账号同退款号的卡片缺少订单号时提示
+  `missing_card_order_id` 并标记证据不足，挂在其他订单时提示 `card_order_conflict`，
+  不跨订单使用卡片的状态。
 
 | status | 判断依据 |
 | --- | --- |

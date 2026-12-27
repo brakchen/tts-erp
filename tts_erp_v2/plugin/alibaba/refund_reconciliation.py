@@ -14,6 +14,7 @@ _CONFLICTS = {
     "duplicate_entry_id",
     "quantity_conflict",
     "card_status_conflict",
+    "card_order_conflict",
     "refund_count_conflict",
 }
 _WARNINGS = {"stale_card", "missing_card"}
@@ -25,6 +26,17 @@ def _id(row: dict, key: str) -> str | None:
     if type(value) is int and value > 0:
         value = str(value)
     return string(row.get(key + "Str")) or string(value)
+
+
+def refund_ids(order_entries: Any) -> set[str]:
+    """按与核对相同的规则提取退款号，用于查询订单号缺失或不符的卡片。"""
+    if not isinstance(order_entries, list):
+        return set()
+    return {
+        rid
+        for row in order_entries
+        if (rid := _id(obj(obj(row).get("entryExtension")), "refundId"))
+    }
 
 
 def _quantity(value: Any) -> int | None:
@@ -62,6 +74,7 @@ def _entry(
     entry_id: str | None,
     duplicate: bool,
     cards: dict[str, tuple[str | None, datetime | None]],
+    card_order_issues: dict[str, str],
     order_at: datetime | None,
     detail_at: datetime | None,
 ) -> dict:
@@ -94,6 +107,8 @@ def _entry(
         reasons.append("missing_entry_id")
     if duplicate:
         reasons.append("duplicate_entry_id")
+    if "quantity" in obj(detail) and detailed is None:
+        reasons.append("invalid_detail_quantity")
     if ordered and detailed and ordered != detailed:
         reasons.append("quantity_conflict")
     if phase == "unknown":
@@ -115,7 +130,7 @@ def _entry(
             else:
                 reasons.append("card_status_conflict")
     elif refund_id:
-        reasons.append("missing_card")
+        reasons.append(card_order_issues.get(refund_id, "missing_card"))
 
     if count and quantity and count > quantity:
         reasons.append("refund_count_conflict")
@@ -171,6 +186,7 @@ def reconcile_order(
     detail_payload: Any,
     detail_captured_at: datetime | None,
     cards: Iterable[tuple[str, str | None, datetime | None]],
+    card_order_issues: dict[str, str] | None = None,
 ) -> dict:
     """调用方按 (account_id, order_id) 隔离三个来源。每个退款号可以关联多行。"""
     orders = order_entries if isinstance(order_entries, list) else []
@@ -199,6 +215,7 @@ def reconcile_order(
             key,
             bool(key and (order_counts[key] > 1 or detail_counts[key] > 1)),
             card_map,
+            card_order_issues or {},
             order_captured_at,
             detail_captured_at,
         )

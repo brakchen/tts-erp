@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from tts_erp_v2.plugin.alibaba.refund_reconciliation import reconcile_order
+from tts_erp_v2.plugin.alibaba.refund_reconciliation import reconcile_order, refund_ids
 
 pytestmark = [pytest.mark.domain_plugin, pytest.mark.layer_unit]
 
@@ -20,13 +20,14 @@ SUCCESS = {
 PLAIN = {"entryId": "TEST_B", "quantity": 1}
 
 
-def check(entries, details=None, *, cards=(), at=NOW):
+def check(entries, details=None, *, cards=(), at=NOW, issues=None):
     return reconcile_order(
         order_entries=entries,
         order_captured_at=NOW if entries else None,
         detail_payload={"orderEntries": details} if details is not None else None,
         detail_captured_at=at if details is not None else None,
         cards=iter(cards),
+        card_order_issues=issues,
     )
 
 
@@ -242,3 +243,51 @@ def test_malformed_status_is_not_absence_of_refund(extension) -> None:
     result = check([{**PLAIN, "entryExtension": extension}])
     assert result["status"] == "incomplete"
     assert "unknown_refund_status" in result["reasons"]
+
+
+@pytest.mark.parametrize("quantity", ["0", "1.5", "TEST_bad", None, False])
+def test_invalid_detail_quantity_prevents_full_refund(quantity) -> None:
+    result = check(
+        [SUCCESS], [{"id": "TEST_A", "quantity": quantity, "refundCount": 2}]
+    )
+    assert result["status"] == result["entries"][0]["status"] == "incomplete"
+    assert "invalid_detail_quantity" in result["reasons"]
+
+
+def test_refund_ids_share_line_matching_rules() -> None:
+    assert refund_ids(None) == set()
+    assert refund_ids(
+        [
+            SUCCESS,
+            SUCCESS,
+            PLAIN,
+            None,
+            {"entryExtension": {"refundId": " "}},
+            {"entryExtension": {"refundId": True}},
+            {"entryExtension": {"refundId": 123}},
+            {"entryExtension": {"refundId": 456, "refundIdStr": "TEST_STR"}},
+        ]
+    ) == {"TEST_R", "123", "TEST_STR"}
+
+
+@pytest.mark.parametrize(
+    ("issue", "status"),
+    [
+        ("missing_card_order_id", "incomplete"),
+        ("card_order_conflict", "conflict"),
+    ],
+)
+def test_issue_applies_to_unmatched_refund_id_only(issue, status) -> None:
+    details = [{"id": "TEST_A", "refundCount": 2}]
+    issues = {"TEST_R": issue}
+    result = check([SUCCESS], details, issues=issues)
+    assert result["status"] == result["entries"][0]["status"] == status
+    assert result["reasons"] == result["entries"][0]["reasons"] == [issue]
+    matched = check(
+        [SUCCESS], details, cards=[("TEST_R", "已退款", NOW)], issues=issues
+    )
+    assert matched["status"] == "full_refund" and not matched["reasons"]
+    unrelated = check([SUCCESS], details, issues={"TEST_OTHER": issue})
+    assert unrelated["status"] == "full_refund" and unrelated["reasons"] == [
+        "missing_card"
+    ]
