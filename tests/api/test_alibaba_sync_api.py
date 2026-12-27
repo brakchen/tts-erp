@@ -29,19 +29,18 @@ _CLEANUP_SQLS = [
     "DELETE FROM plugin.alibaba_order_details WHERE account_id = :s",
     "DELETE FROM plugin.alibaba_refunds WHERE account_id = :s",
     "DELETE FROM plugin.alibaba_orders WHERE account_id = :s",
-    "DELETE FROM plugin.plugin_logs"
-    " WHERE seller_id = :s AND plugin_name = 'alibaba-sync'",
+    "DELETE FROM plugin.plugin_logs WHERE seller_id = :s AND plugin_name = 'alibaba-sync'",
 ]
 
 
 @pytest.fixture(autouse=True)
 def _cleanup_alibaba_rows(db_engine):
     params = {"s": ACCOUNT_ID}
-    with db_engine.begin() as conn:  # noqa: python-sql-injection — 字面量 SQL
+    with db_engine.begin() as conn:  # 只执行上面固定的 SQL
         for stmt in _CLEANUP_SQLS:
             conn.execute(text(stmt), params)
     yield
-    with db_engine.begin() as conn:  # noqa: python-sql-injection — 字面量 SQL
+    with db_engine.begin() as conn:  # 只执行上面固定的 SQL
         for stmt in _CLEANUP_SQLS:
             # pi-lens-ignore: python-sql-injection
             conn.execute(text(stmt), params)
@@ -383,7 +382,28 @@ def test_dumps_order_detail_inserted(api_client, readwrite_key, db_engine):
     assert row == ("TEST_SF123456", "顺丰速运", "广东省广州市")
 
 
-def test_dumps_order_detail_main_order_id_mismatch_returns_422(api_client, readwrite_key):
+def test_detail_not_written_is_reported_to_the_collector(api_client, readwrite_key):
+    def send(at, entries):
+        body = _order_detail_response(ORDER_ID_1)
+        body["data"]["model"]["orderEntries"] = entries
+        payload = _dump_payload(
+            "order_detail", body, main_order_id=ORDER_ID_1, created_at=at
+        )
+        payload["includeWriteResult"] = True
+        r = _post_dumps(api_client, readwrite_key, payload)
+        assert r.status_code == 200
+        return r.json()["data"]
+
+    valid = [{"id": "L", "refundCount": "1", "quantity": 1}]
+    assert send("2026-12-02T10:00:00Z", valid) == {"detailWritten": True}
+    assert send("2026-12-01T10:00:00Z", valid) == {"detailWritten": False}
+    assert send("2026-12-03T10:00:00Z", []) == {"detailWritten": False}
+    assert send("2026-12-03T11:00:00Z", valid) == {"detailWritten": True}
+
+
+def test_dumps_order_detail_main_order_id_mismatch_returns_422(
+    api_client, readwrite_key
+):
     """详情 model.id 与 mainOrderId 不一致必须拒绝，防止错挂订单。"""
     r = _post_dumps(
         api_client,
@@ -585,3 +605,59 @@ def test_dumps_health_log_warn_on_parse_error(api_client, readwrite_key, db_engi
     assert row is not None
     assert row[0] == "warn"
     assert "parse_error=" in row[1]
+
+
+def test_order_list_rechecks_only_submitted_incomplete_orders(
+    api_client, readwrite_key, db_engine
+):
+    def send(rows, at):
+        result = json.dumps({"data": {"data": rows}})
+        body = {"data": {"data": {"result": result}}}
+        response = _post_dumps(
+            api_client, readwrite_key, _dump_payload("order_list", body, created_at=at)
+        )
+        assert response.status_code == 200
+        return response.json()["data"]
+
+    line = {"entryId": "TEST_line", "quantity": 1}
+    pending = {
+        **line,
+        "entryExtension": {"refundId": REFUND_ID_1, "refundStatus": "waitselleragree"},
+    }
+    order = {
+        "idStr": ORDER_ID_1,
+        "status": "waitbuyerreceive",
+        "orderEntries": [pending],
+    }
+    other = {**order, "idStr": ORDER_ID_2}
+    assert (
+        send(
+            [order, other, {**order, "idStr": "TEST_unrelated"}], "2026-12-01T10:00:00Z"
+        )
+        == {}
+    )
+    fresh = {**order, "status": "success", "orderEntries": [line]}
+    incomplete = {**other, "orderEntries": []}
+    new_order = {**order, "idStr": "TEST_new"}
+    data = send([fresh, incomplete, new_order, new_order, {}], "2026-12-02T10:00:00Z")
+    assert data == {"recheckOrderIds": [ORDER_ID_1, ORDER_ID_2]}
+    with db_engine.connect() as conn:
+        ctx = conn.execute(
+            text(
+                "SELECT context FROM plugin.plugin_logs WHERE seller_id=:s "
+                "AND plugin_name='alibaba-sync' AND occurred_at='2026-12-02T10:00:00Z'"
+            ),
+            {"s": ACCOUNT_ID},
+        ).scalar_one()
+    assert ctx["orders_received"] == 5
+    assert ctx["orders_parsed"] == 4
+    assert (
+        ctx["orders_duplicate"]
+        == ctx["orders_incomplete"]
+        == ctx["orders_carried"]
+        == 1
+    )
+    assert ctx["rows_written"] == ctx["orders_recheck"] == 2
+    assert ORDER_ID_1 not in json.dumps(ctx)
+    assert send([order], "2026-12-01T10:00:00Z") == {}
+    assert send([incomplete, other], "2026-12-03T10:00:00Z") == {}

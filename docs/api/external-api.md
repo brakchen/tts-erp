@@ -983,6 +983,7 @@ alibaba-collector（Chrome 扩展，仓库 `plugins/alibaba-collector`）采集�
 - `domain` ∈ `{orders, order_details, refunds}`；`ids` 1–500 个非空字符串
 - 响应 `data`：`{"domain": "...", "covered": {"id": true|false}}`
 - `covered=true` 只代表存在，不代表数据新鲜。扩展可对已存在的订单重新采集列表和详情
+- 仅 `order_details` 可加 `"includeRefreshPlan": true`。响应增加 `refreshPlan` 与 `recheckOrderIds`，仅包含请求账号及提交的单号。前者为 `{"orderId":"…","reason":"refund|active|history"}` 组成的数组，分别表示售后或退款件数需要核实、活跃订单详情到期、历史单缺详情。后者为须按单号复查订单列表的字符串数组。旧版 ERP 缺少这两个字段时，插件继续执行本地队列。
 
 #### `POST /v2/alibaba-sync/dumps`
 
@@ -997,6 +998,7 @@ alibaba-collector（Chrome 扩展，仓库 `plugins/alibaba-collector`）采集�
 - `order_detail`：`response.body` 为 queryorder 响应（`data.model` 为订单
   对象）；`dump.mainOrderId` 必填且必须与 `model.id` 一致，否则 422
   `PARSE_ERROR`（防止详情错挂订单）
+  详情请求在顶层指定 `includeWriteResult=true` 后，响应的 `data.detailWritten` 表示本次是否写入。详情因过旧或缺失已有证据而未写入时返回 HTTP 200 和 `false`，采集器保留重试任务。
 - `refund_list`：`response.body` 为 refundList 响应
   （`data.data.cardBlocks` 为退款卡片数组）
 - 金额一律为「分」（`BIGINT`，列名带 `_cents` 后缀）；`gmtCreate`
@@ -1007,11 +1009,17 @@ alibaba-collector（Chrome 扩展，仓库 `plugins/alibaba-collector`）采集�
 - 订单和详情各自按 `(account_id, order_id)`、退款卡片按 `(account_id, refund_id)`
   在数据库写入时比较采集时间 `captured_at`。既有时间为空或新时间不早于原时间才可更新，
   同一时间允许补正。不同来源互不阻塞。
-- 已有订单状态、商品行、退款标识及状态、详情退款件数、卡片状态等关键证据缺失时，
-  保留该来源原快照和原采集时间，避免把旧证据标成刚采到。物流、金额等可选字段缺失时
-  保留已有值，数字 0 有效。`raw_payload` 保留被接受的原始报文，不拼接旧字段。
+- 已有订单状态、商品行、详情退款件数、卡片状态等关键证据缺失时，保留该来源原快照和原采集时间。
+  物流、金额等可选字段缺失时保留已有值，数字 0 有效。`raw_payload` 始终保留被接受的原始报文。
+- 当新列表状态发生变化或旧退款为等待卖家同意，只有全部商品行按 ID 唯一匹配且件数有效、未变化，
+  才允许为缺失的常规或 ForAs 退款沿用同一行、同一渠道的旧退款号和状态。不会给其他退款号补状态。
+  `order_entries` 中的 `_erpCarriedRefundAt` 记录沿用凭据的原采集时间，核对时视为证据不足。
+  收到完整快照后移除标记。该标记只由服务端维护。
 - 乱序或残缺的更新可安全跳过，同页其他记录仍可写入。健康日志的 `rows_written` 只计
   实际写入的不同业务键。同一页同键按报文顺序补正。HTTP 成功允许写入零行。
+  列表日志另记源记录数、解析数、重复数、过期数、未写入的残缺单数、沿用旧退款次数和待复查单数。
+- 列表上传成功且有待复查订单时，`data.recheckOrderIds` 返回本次提交中因证据不足跳过或沿用旧退款的
+  订单号（字符串数组，去重），供插件按单复查。完整补正、单纯乱序的列表及未申请写入回执的详情返回 `data: {}`。
 
 ### 1688 订单退款核对
 
@@ -1027,6 +1035,11 @@ alibaba-collector（Chrome 扩展，仓库 `plugins/alibaba-collector`）采集�
 
 - `entries` 以列表 `entryId` 和详情 `id` 配对，保留 `entryId`、下单件数 `quantity`、
   `refundId`、`refundStatus`、`refundCount`、行级 `status` 和 `reasons`。
+  识别常规退款和售后退款。存在售后申请时同时返回 `refundIdForAs`、`refundStatusForAs`。
+  仅有售后时，`refundId`、`refundStatus` 兼容返回这对售后字段。两类申请并存时，
+  这两个字段保留常规申请的值，按各自退款号核对卡片，每行只计一次退款件数。
+  `refundclose` 和 `refundclosed` 均表示申请关闭。状态显示成功但缺件数仍需补采。
+  沿用旧退款证据时标记 `stale_refund_evidence`，不得当作本次采集已核实的状态。
 - `cards` 包含同账号同单的 `refundId`、`titleType`、`capturedAt`，只按同一退款号比较状态。
   旧的处理中卡片与更新的成功行相遇时保留卡片并提示 `stale_card`。缺卡提示 `missing_card`，
   两者均不单独否定件数已证实的退款。同账号同退款号的卡片缺少订单号时提示

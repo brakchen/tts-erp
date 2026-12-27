@@ -6,7 +6,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from .refund_values import number, obj, stamp, string
 
@@ -16,6 +16,7 @@ _CONFLICTS = {
     "card_status_conflict",
     "card_order_conflict",
     "refund_count_conflict",
+    "refund_status_conflict",
 }
 _WARNINGS = {"stale_card", "missing_card"}
 
@@ -35,7 +36,8 @@ def refund_ids(order_entries: Any) -> set[str]:
     return {
         rid
         for row in order_entries
-        if (rid := _id(obj(obj(row).get("entryExtension")), "refundId"))
+        for claim in _claims(obj(row))
+        if (rid := claim.refund_id)
     }
 
 
@@ -51,7 +53,7 @@ def _phase(status: str | None) -> str:
     value = (status or "").lower()
     if value in {"refundsuccess", "退款成功", "已退款"}:
         return "success"
-    if value in {"refundclosed", "退款关闭"}:
+    if value in {"refundclosed", "refundclose", "退款关闭"}:
         return "closed"
     if value in {
         "waitselleragree",
@@ -68,33 +70,89 @@ def _older(before: datetime | None, after: datetime | None) -> bool:
     return before is not None and after is not None and before < after
 
 
+class _Claim(NamedTuple):
+    source: str
+    refund_id: str | None
+    status: str | None
+    phase: str
+    carried: bool
+
+
+def _claims(row: dict) -> list[_Claim]:
+    """常规与售后退款独立取值，禁止把某笔申请的编号与另一笔的状态拼在一起。"""
+    extension = row.get("entryExtension")
+    ext = obj(extension)
+    carried = obj(row.get("_erpCarriedRefundAt"))
+    if extension is not None and not isinstance(extension, dict):
+        return [_Claim("regular", None, None, "unknown", False)]
+    complaint = (
+        ext.get("afterSaleComplaintDoing") is True
+        or ext.get("refundComplaintDoing") is True
+    )
+    claims = []
+    for source, suffix in (("regular", ""), ("afterSale", "ForAs")):
+        rid = _id(ext, "refundId" + suffix)
+        raw = ext.get("refundStatus" + suffix)
+        status = string(raw)
+        malformed = raw is not None and not isinstance(raw, str)
+        if not (rid or status or malformed):
+            continue
+        phase = _phase(status)
+        if not status and not malformed:
+            phase = "processing" if complaint else "missing"
+        claims.append(_Claim(source, rid, status, phase, source in carried))
+    if not claims and complaint:
+        claims.append(_Claim("regular", None, None, "processing", False))
+    return claims
+
+
+def _conflicting_claims(claims: Iterable[_Claim]) -> bool:
+    phases: dict[str, str] = {}
+    for claim in claims:
+        if (
+            claim.carried
+            or not claim.refund_id
+            or claim.phase in {"unknown", "missing"}
+        ):
+            continue
+        if phases.setdefault(claim.refund_id, claim.phase) != claim.phase:
+            return True
+    return False
+
+
+def _card_reason(
+    claim: _Claim,
+    cards: dict[str, tuple[str | None, datetime | None]],
+    issues: dict[str, str],
+    order_at: datetime | None,
+) -> str | None:
+    rid = claim.refund_id
+    if not rid:
+        return None
+    if rid not in cards:
+        return issues.get(rid, "missing_card")
+    title, card_at = cards[rid]
+    phase = _phase(title)
+    if phase == "unknown":
+        return "unknown_card_status"
+    if claim.phase in {"unknown", "missing", phase}:
+        return None
+    if phase == "processing" and _older(card_at, order_at):
+        return "stale_card"
+    return "card_status_conflict"
+
+
 def _entry(
     row: dict | None,
     detail: dict | None,
     entry_id: str | None,
     duplicate: bool,
+    claims: list[_Claim],
     cards: dict[str, tuple[str | None, datetime | None]],
     card_order_issues: dict[str, str],
     order_at: datetime | None,
     detail_at: datetime | None,
 ) -> dict:
-    extension = obj(row).get("entryExtension")
-    ext = obj(extension)
-    refund_id = _id(ext, "refundId")
-    raw_status = string(ext.get("refundStatus"))
-    phase = _phase(raw_status)
-    malformed = (extension is not None and not isinstance(extension, dict)) or (
-        ext.get("refundStatus") is not None and not isinstance(ext["refundStatus"], str)
-    )
-    if not raw_status and not malformed:
-        if (
-            ext.get("afterSaleComplaintDoing") is True
-            or ext.get("refundComplaintDoing") is True
-        ):
-            phase = "processing"
-        elif not refund_id:
-            phase = "none"
-
     ordered = _quantity(obj(row).get("quantity"))
     detailed = _quantity(obj(detail).get("quantity"))
     quantity = ordered if obj(row).get("quantity") is not None else detailed
@@ -111,30 +169,26 @@ def _entry(
         reasons.append("invalid_detail_quantity")
     if ordered and detailed and ordered != detailed:
         reasons.append("quantity_conflict")
-    if phase == "unknown":
-        reasons.append(
-            "unknown_refund_status"
-            if raw_status or malformed
-            else "missing_refund_status"
-        )
+    # 沿用的旧证据仅供查看，不用于判定新状态或比较卡片时间。
+    carried = obj(obj(row).get("_erpCarriedRefundAt"))
+    if carried:
+        reasons.append("stale_refund_evidence")
+    phases = set()
+    for claim in claims:
+        if claim.carried:
+            continue
+        phases.add(claim.phase)
+        if claim.phase in {"missing", "unknown"}:
+            reasons.append(f"{claim.phase}_refund_status")
+        if reason := _card_reason(claim, cards, card_order_issues, order_at):
+            reasons.append(reason)
+    if _conflicting_claims(claims):
+        reasons.append("refund_status_conflict")
 
-    # 只比较同一退款申请，不能用同单另一笔售后卡片补全或覆盖当前行。
-    if refund_id and refund_id in cards:
-        title, card_at = cards[refund_id]
-        card_phase = _phase(title)
-        if card_phase == "unknown":
-            reasons.append("unknown_card_status")
-        elif phase != "unknown" and card_phase != phase:
-            if card_phase == "processing" and _older(card_at, order_at):
-                reasons.append("stale_card")
-            else:
-                reasons.append("card_status_conflict")
-    elif refund_id:
-        reasons.append(card_order_issues.get(refund_id, "missing_card"))
-
+    # refundCount 是商品行合计。两笔申请涉及同一行时，只核对一次件数。
     if count and quantity and count > quantity:
         reasons.append("refund_count_conflict")
-    elif phase == "success":
+    elif "success" in phases:
         if not quantity:
             reasons.append("missing_quantity")
         if count is None:
@@ -145,7 +199,7 @@ def _entry(
                 if _older(detail_at, order_at)
                 else "refund_count_conflict"
             )
-    elif row is not None and phase in {"none", "closed"} and count:
+    elif row is not None and not carried and phases <= {"closed"} and count:
         reasons.append("refund_count_conflict")
 
     # 只有有证据的件数才能判定全退/部分退。缺卡和已被同号成功行取代的旧卡只作提示。
@@ -153,21 +207,27 @@ def _entry(
         status = "conflict"
     elif set(reasons) - _WARNINGS:
         status = "incomplete"
-    elif phase == "success":
-        status = "full_refund" if count == quantity else "partial_refund"
-    elif phase == "processing":
+    elif "processing" in phases:
         status = "processing"
+    elif "success" in phases:
+        status = "full_refund" if count == quantity else "partial_refund"
     else:
         status = "no_refund"
-    return {
+    # 旧接口优先返回常规申请；仅售后时，整对回填以兼容现有调用方。
+    primary = claims[0] if claims else None
+    entry = {
         "entryId": entry_id,
         "quantity": quantity,
-        "refundId": refund_id,
-        "refundStatus": raw_status,
+        "refundId": primary.refund_id if primary else None,
+        "refundStatus": primary.status if primary else None,
         "refundCount": count,
         "status": status,
-        "reasons": reasons,
+        "reasons": list(dict.fromkeys(reasons)),
     }
+    if claims and claims[-1].source == "afterSale":
+        entry["refundIdForAs"] = claims[-1].refund_id
+        entry["refundStatusForAs"] = claims[-1].status
+    return entry
 
 
 def _overall(statuses: set[str]) -> str:
@@ -208,36 +268,35 @@ def reconcile_order(
         (key, row, matched.get(key)) for key, row in by_order
     ]
     pairs.extend((key, None, row) for key, row in by_detail if key not in matched)
+    refunds = [_claims(obj(order)) for _, order, _ in pairs]
     entries = [
         _entry(
             order,
             detail,
             key,
             bool(key and (order_counts[key] > 1 or detail_counts[key] > 1)),
+            claims,
             card_map,
             card_order_issues or {},
             order_captured_at,
             detail_captured_at,
         )
-        for key, order, detail in pairs
+        for (key, order, detail), claims in zip(pairs, refunds, strict=True)
     ]
 
     reasons: list[str] = []
     if not orders:
         reasons.append("missing_order_entries")
-    if card_map.keys() - {entry["refundId"] for entry in entries}:
+    all_claims = [claim for group in refunds for claim in group]
+    if card_map.keys() - {claim.refund_id for claim in all_claims}:
         reasons.append("unmatched_card")
     statuses = {entry["status"] for entry in entries}
     if reasons:
         statuses.add("incomplete")
     # 一笔退款可涉及多行，同一申请的状态应一致，退款件数则各自独立。
-    phases: dict[str, set[str]] = {}
     for entry in entries:
         reasons.extend(entry["reasons"])
-        phase = _phase(entry["refundStatus"])
-        if entry["refundId"] and phase != "unknown":
-            phases.setdefault(entry["refundId"], set()).add(phase)
-    if any(len(values) > 1 for values in phases.values()):
+    if _conflicting_claims(all_claims):
         statuses.add("conflict")
         reasons.append("refund_status_conflict")
     return {

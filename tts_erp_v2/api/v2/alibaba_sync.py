@@ -42,6 +42,7 @@ from tts_erp_v2.plugin.alibaba import (
     IntakeStatus,
     intake_dump,
 )
+from tts_erp_v2.plugin.alibaba.detail_plan import detail_plan
 from tts_erp_v2.plugin.alibaba.repository import has_data_bulk
 
 log = logging.getLogger("tts_erp_v2.alibaba_sync.ingest")
@@ -68,6 +69,7 @@ class HasDataRequest(BaseModel):
     scope: ScopeIn
     domain: str = Field(min_length=1, max_length=32)
     ids: list[str] = Field(min_length=1, max_length=MAX_IDS)
+    includeRefreshPlan: bool = False
 
     @field_validator("domain")
     @classmethod
@@ -124,6 +126,7 @@ class DumpBodyIn(BaseModel):
 
 class DumpRequest(BaseModel):
     protocolVersion: Literal[1]
+    includeWriteResult: bool = False
     requestId: str | None = Field(default=None, min_length=1, max_length=128)
     scope: ScopeIn
     dump: DumpBodyIn
@@ -194,13 +197,10 @@ def post_has_data(
         records_ok=sum(1 for v in covered.values() if v),
     )
 
-    return _ok_response(
-        request_id=request_id,
-        data={
-            "domain": payload.domain,
-            "covered": covered,
-        },
-    )
+    data: dict[str, Any] = {"domain": payload.domain, "covered": covered}
+    if payload.includeRefreshPlan and payload.domain == "order_details":
+        data.update(detail_plan(sess, payload.scope.accountId, payload.ids))
+    return _ok_response(request_id=request_id, data=data)
 
 
 # ─── dumps endpoint ──────────────────────────────────────────────────
@@ -317,4 +317,9 @@ def post_dumps(
         records_ok=outcome.rows_written,
     )
 
-    return _ok_response(request_id=request_id, data={})
+    data: dict[str, Any] = {}
+    if outcome.recheck_order_ids:
+        data["recheckOrderIds"] = list(outcome.recheck_order_ids)
+    if intake_request.domain is DumpDomain.ORDER_DETAIL and payload.includeWriteResult:
+        data["detailWritten"] = outcome.rows_written == 1
+    return _ok_response(request_id=request_id, data=data)

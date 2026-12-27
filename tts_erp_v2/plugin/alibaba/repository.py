@@ -20,6 +20,12 @@ from tts_erp_v2.db.models.plugin import (
     AlibabaOrderDetail,
     AlibabaRefund,
 )
+from tts_erp_v2.plugin.alibaba.order_refresh import (
+    REFUND_FIELDS,
+    OrderWriteReport,
+    preserve_refunds,
+    source_entries,
+)
 from tts_erp_v2.plugin.alibaba.parser import (
     ParsedOrder,
     ParsedOrderDetail,
@@ -57,9 +63,7 @@ def has_data_bulk(
     return {order_id: order_id in covered for order_id in ids}
 
 
-def _write_page(
-    session: Session, stmt: Insert, values: list[dict[str, Any]], key: str
-) -> int:
+def _page_batches(values: list[dict[str, Any]], key: str) -> list[list[dict[str, Any]]]:
     """同页重复的键分批按原顺序补正，避免单次 INSERT 更新同一行两次。"""
     batches: list[list[dict[str, Any]]] = []
     seen: dict[str, int] = {}
@@ -70,10 +74,61 @@ def _write_page(
         batches[n].append(row)
         seen[row[key]] = n + 1
 
-    # WHERE 拦住的旧快照不会出现在 RETURNING 中，重复键只记一次。
-    written: set[int] = set()
+    return batches
+
+
+def _write_order_page(
+    session: Session,
+    stmt: Insert,
+    values: list[dict[str, Any]],
+    report: OrderWriteReport,
+) -> int:
+    """先严格覆盖。只有未通过保护的行才需要额外读取和逐行合并。"""
+    written: set[str] = set()
+    batches = _page_batches(values, "order_id")
+    report.parsed = len(values)
+    report.duplicates = len(values) - len(batches[0])
     for batch in batches:
-        written.update(session.scalars(stmt.values(batch)))
+        applied = set(session.scalars(stmt.values(batch)))
+        written.update(applied)
+        report.recheck.difference_update(applied)
+        if len(applied) == len(batch):
+            continue
+        skipped = {v["order_id"]: v for v in batch if v["order_id"] not in applied}
+        # ON CONFLICT ... DO UPDATE WHERE 即使因条件不符未写入，也已锁住对应行。
+        # 在同一事务内读取冲突行，补全后再走相同时间和完整性检查。
+        old = session.execute(
+            select(
+                AlibabaOrder.order_id,
+                AlibabaOrder.status,
+                AlibabaOrder.order_entries,
+                AlibabaOrder.captured_at,
+            ).where(
+                AlibabaOrder.account_id == batch[0]["account_id"],
+                AlibabaOrder.order_id.in_(skipped.keys()),
+            )
+        )
+        repairs = []
+        for oid, status, entries, at in old:
+            row = skipped[oid]
+            if at and at > row["captured_at"]:
+                report.stale += 1
+                continue
+            report.recheck.add(oid)
+            merged = preserve_refunds(
+                entries,
+                row["order_entries"],
+                previous_at=at,
+                status=row["status"],
+                previous_status=status,
+            )
+            if merged is not None:
+                repairs.append({**row, "order_entries": merged})
+        if repairs:
+            repaired = set(session.scalars(stmt.values(repairs)))
+            written.update(repaired)
+            report.carried += len(repaired)
+    report.skipped = len(report.recheck - written)
     return len(written)
 
 
@@ -108,6 +163,18 @@ def _keeps_entries(previous: Any, incoming: Any, *, detail: bool) -> Any:
         # 文本、数字或列表中的数量对象；空对象和非整件都不能代替原有整件数。
         return func.substring(value, r"^0*[1-9][0-9]*(?:[.]0+)?$")
 
+    def refund_evidence(entry: Any, rid: str, phase: str) -> tuple[Any, Any]:
+        # JSON false、对象等转为文本后也是非空字符串，不能用来替换既有凭据。
+        def typed(key: str, *types: str) -> Any:
+            path = ("entryExtension", key)
+            kind = func.jsonb_typeof(func.jsonb_extract_path(entry, *path))
+            return case((kind.in_(types), field(entry, *path)))
+
+        return (
+            func.coalesce(typed(rid + "Str", "string"), typed(rid, "string", "number")),
+            typed(phase, "string"),
+        )
+
     def evidence(entry: Any) -> tuple[Any, ...]:
         if detail:
             return quantity(entry), func.substring(
@@ -115,8 +182,11 @@ def _keeps_entries(previous: Any, incoming: Any, *, detail: bool) -> Any:
             )
         return (
             quantity(entry),
-            identifier(entry, "entryExtension", "refundId"),
-            field(entry, "entryExtension", "refundStatus"),
+            *(
+                value
+                for _, rid, phase in REFUND_FIELDS
+                for value in refund_evidence(entry, rid, phase)
+            ),
         )
 
     old = func.jsonb_array_elements(array(previous)).table_valued(
@@ -157,6 +227,50 @@ def _keeps_entries(previous: Any, incoming: Any, *, detail: bool) -> Any:
         or_(old_id.is_(None), new_id == old_id),
         *(keeps(x, y) for x, y in zip(before, after, strict=True)),
     )
+    if not detail:
+        # 同笔申请可从普通退款移到售后或反向移动。仅同一行、同号且另一侧
+        # 完全为空时接受新渠道，不能覆盖另一笔申请或拼接残缺状态。
+        def empty_channel(entry: Any, channel: tuple[str, str, str]) -> Any:
+            _, rid, phase = channel
+            return and_(
+                identifier(entry, "entryExtension", rid).is_(None),
+                field(entry, "entryExtension", phase).is_(None),
+            )
+
+        old_claims = (before[1:3], before[3:])
+        new_claims = (after[1:3], after[3:])
+
+        def moved(source: int, target: int) -> Any:
+            old_refund, old_phase = old_claims[source]
+            new_refund, new_phase = new_claims[target]
+            return and_(
+                empty_channel(a, REFUND_FIELDS[target]),
+                empty_channel(b, REFUND_FIELDS[source]),
+                old_refund == new_refund,
+                old_phase.is_not(None),
+                func.lower(new_phase).in_(
+                    (
+                        "refundsuccess",
+                        "refundclose",
+                        "refundclosed",
+                        "waitselleragree",
+                        "退款成功",
+                        "已退款",
+                        "退款关闭",
+                        "商家拒绝退款待修改",
+                        "待寄回退货",
+                        "待买家退货",
+                        "退款处理中",
+                    )
+                ),
+            )
+
+        match = or_(
+            match,
+            and_(
+                old_id == new_id, before[0] == after[0], or_(moved(0, 1), moved(1, 0))
+            ),
+        )
     missing = (
         select(1).select_from(old.outerjoin(new, match)).where(required, b.is_(None))
     )
@@ -170,6 +284,7 @@ def upsert_orders(
     trade_status: str | None,
     orders: list[ParsedOrder],
     captured_at: datetime,
+    report: OrderWriteReport | None = None,
 ) -> int:
     """订单头幂等 upsert；返回写入行数。重复上报刷新可变字段。"""
     if not orders:
@@ -189,7 +304,7 @@ def upsert_orders(
             "carriage_cents": order.carriage_cents,
             "seller_info": order.seller_info or null(),
             "buyer_info": order.buyer_info or null(),
-            "order_entries": order.order_entries
+            "order_entries": source_entries(order.order_entries)
             if order.order_entries is not None
             else null(),
             "raw_payload": order.raw_payload,
@@ -248,7 +363,12 @@ def upsert_orders(
             "updated_at": stmt.excluded.updated_at,
         },
     )
-    return _write_page(session, stmt.returning(AlibabaOrder.id), values, "order_id")
+    return _write_order_page(
+        session,
+        stmt.returning(AlibabaOrder.order_id),
+        values,
+        report or OrderWriteReport(),
+    )
 
 
 def upsert_order_detail(
@@ -376,7 +496,10 @@ def upsert_refunds(
             "updated_at": stmt.excluded.updated_at,
         },
     )
-    return _write_page(session, stmt.returning(AlibabaRefund.id), values, "refund_id")
+    written: set[int] = set()
+    for batch in _page_batches(values, "refund_id"):
+        written.update(session.scalars(stmt.values(batch).returning(AlibabaRefund.id)))
+    return len(written)
 
 
 # ── record_dump_health ──────────────────────────────────────────────
@@ -415,6 +538,7 @@ def record_dump_health(
     rows_written: int,
     parse_error_class: str | None,
     captured_at: datetime,
+    report: OrderWriteReport | None = None,
 ) -> None:
     """Write per-domain dump health metric to plugin.plugin_logs.
 
@@ -430,6 +554,10 @@ def record_dump_health(
         "captured_at": captured_at.isoformat(),
         "server_received_at": datetime.now(UTC).isoformat(),
     }
+    if report and not parse_error_class:
+        context.update(report.counts())
+        if report.recheck or report.received > report.parsed:
+            level = "warn"
     message = f"dump_processed domain={domain} rows={rows_written}" + (
         f" parse_error={parse_error_class}" if parse_error_class else ""
     )

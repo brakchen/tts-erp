@@ -291,3 +291,125 @@ def test_issue_applies_to_unmatched_refund_id_only(issue, status) -> None:
     assert unrelated["status"] == "full_refund" and unrelated["reasons"] == [
         "missing_card"
     ]
+
+
+def after_sale(**extra) -> dict:
+    return {
+        **SUCCESS,
+        "entryExtension": {
+            "refundIdForAs": "TEST_AS",
+            "refundStatusForAs": "refundsuccess",
+            **extra,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("phase", "count", "expected"),
+    [
+        ("refundsuccess", None, "incomplete"),
+        ("refundsuccess", 0, "conflict"),
+        ("refundsuccess", 1, "partial_refund"),
+        ("refundsuccess", 2, "full_refund"),
+        ("waitselleragree", 0, "processing"),
+        ("refundclose", 0, "no_refund"),
+        ("refundclosed", 0, "no_refund"),
+        ("refundclose", 1, "conflict"),
+        ("TEST_other", 0, "incomplete"),
+        (None, 0, "incomplete"),
+        (False, 0, "incomplete"),
+    ],
+)
+def test_after_sale_status_keeps_the_same_evidence_rules(phase, count, expected):
+    details = None if count is None else [{"id": "TEST_A", "refundCount": count}]
+    result = check([after_sale(refundStatusForAs=phase)], details)
+    (entry,) = result["entries"]
+    assert result["status"] == entry["status"] == expected
+    assert entry["refundId"] == entry["refundIdForAs"] == "TEST_AS"
+    assert entry["refundStatus"] == entry["refundStatusForAs"]
+    assert entry["refundCount"] == count
+    if count is None:
+        assert "missing_refund_count" in result["reasons"]
+
+
+def test_after_sale_string_id_matches_card_and_old_detail_needs_refresh():
+    row = after_sale(refundIdForAs=123, refundIdForAsStr="TEST_AS")
+    assert refund_ids([row]) == {"TEST_AS"}
+    result = check(
+        [row],
+        [{"id": "TEST_A", "refundCount": 0}],
+        at=OLD,
+        cards=[("TEST_AS", "待寄回退货", OLD)],
+    )
+    assert result["status"] == "incomplete"
+    assert set(result["reasons"]) == {"stale_detail", "stale_card"}
+
+
+def test_mixed_refunds_match_both_cards_and_count_the_line_once():
+    row = after_sale(refundId="TEST_R", refundStatus="waitselleragree")
+    assert refund_ids([row]) == {"TEST_R", "TEST_AS"}
+    result = check(
+        [row],
+        [{"id": "TEST_A", "refundCount": 1}],
+        cards=[("TEST_R", "待寄回退货", NOW), ("TEST_AS", "退款成功", NOW)],
+    )
+    (entry,) = result["entries"]
+    assert (entry["refundId"], entry["refundStatus"]) == ("TEST_R", "waitselleragree")
+    assert (entry["refundIdForAs"], entry["refundStatusForAs"]) == (
+        "TEST_AS",
+        "refundsuccess",
+    )
+    assert entry["refundCount"] == 1
+    assert result["status"] == "processing"
+    assert not result["reasons"]
+
+
+def test_refund_sources_cannot_supply_each_others_missing_fields():
+    row = after_sale(refundId="TEST_R", refundIdForAs=None)
+    result = check([row], [{"id": "TEST_A", "refundCount": 2}])
+    (entry,) = result["entries"]
+    assert entry["refundId"] == "TEST_R" and entry["refundStatus"] is None
+    assert (
+        entry["refundIdForAs"] is None and entry["refundStatusForAs"] == "refundsuccess"
+    )
+    assert result["status"] == "incomplete"
+    assert "missing_refund_status" in result["reasons"]
+
+
+@pytest.mark.parametrize("same_line", [True, False])
+def test_same_refund_number_must_agree_across_sources(same_line):
+    rows = (
+        [after_sale(refundId="TEST_AS", refundStatus="refundclose")]
+        if same_line
+        else [
+            SUCCESS,
+            {
+                **after_sale(
+                    refundIdForAs="TEST_R", refundStatusForAs="waitselleragree"
+                ),
+                "entryId": "TEST_B",
+            },
+        ]
+    )
+    result = check(rows, [{"id": "TEST_A", "refundCount": 2}])
+    assert result["status"] == "conflict"
+    assert "refund_status_conflict" in result["reasons"]
+
+
+@pytest.mark.parametrize(
+    ("row", "key", "rid"),
+    [(SUCCESS, "regular", "TEST_R"), (after_sale(), "afterSale", "TEST_AS")],
+)
+@pytest.mark.parametrize("when", [None, OLD.isoformat()])
+def test_carried_refunds_are_not_current_evidence(row, key, rid, when):
+    result = check(
+        [{**row, "_erpCarriedRefundAt": {key: when}}],
+        [{"id": "TEST_A", "refundCount": 0}],
+        cards=[(rid, "待寄回退货", NOW)],
+    )
+    (entry,) = result["entries"]
+    assert result["status"] == entry["status"] == "incomplete"
+    assert entry["refundId"] == rid
+    assert "stale_refund_evidence" in result["reasons"]
+    assert "card_status_conflict" not in result["reasons"]
+    assert "refund_count_conflict" not in result["reasons"]

@@ -15,8 +15,11 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 from zoneinfo import ZoneInfo
+
+if TYPE_CHECKING:
+    from .order_refresh import OrderWriteReport
 
 CN_TZ = ZoneInfo("Asia/Shanghai")
 
@@ -107,7 +110,9 @@ def _inner_payload(body: dict[str, Any]) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
-def parse_order_list_payload(body: dict[str, Any]) -> list[ParsedOrder]:
+def parse_order_list_payload(
+    body: dict[str, Any], *, report: OrderWriteReport | None = None
+) -> list[ParsedOrder]:
     """buyerOrderList 一页响应 → 订单头列表。结构不符抛 ValueError。"""
     inner = _inner_payload(body)
     if inner is None:
@@ -117,6 +122,8 @@ def parse_order_list_payload(body: dict[str, Any]) -> list[ParsedOrder]:
     if not isinstance(orders, list):
         raise ValueError("order_list: inner data.data is not a list")
 
+    if report is not None:
+        report.received = len(orders)
     parsed_orders: list[ParsedOrder] = []
     for order in orders:
         if not isinstance(order, dict):
