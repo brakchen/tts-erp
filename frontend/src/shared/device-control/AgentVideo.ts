@@ -106,6 +106,8 @@ export class AgentVideo {
     try {
       const decoder = this.open();
       this.pending = this.startup.slice();
+      // A later key may have superseded unpainted hardware submissions.
+      this.unpainted = this.pending.length;
       this.pendingBytes = this.startupBytes;
       this.drain(decoder);
     } catch { this.stop(4010); }

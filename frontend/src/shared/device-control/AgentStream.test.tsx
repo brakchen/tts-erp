@@ -275,6 +275,21 @@ function openSyncingStream(flowControl = 'ack-v1', frameSync = 'probe-v1') {
   return { ...state, probes, current };
 }
 
+it('硬解未出画时收到第二个关键帧，软件回放完成后仍可确认静止画面', () => {
+  const { packet, decoders, socket, stream } = openStream(10_000_000, 'ack-v1', 'probe-v1');
+  packet(3, 10_300_000);
+  packet(2, 11_000_000);
+  decoders[0].callbacks.error(new DOMException());
+  expect(decoders[1].decode).toHaveBeenCalledOnce();
+  decoders[1].paint(11_000_000);
+  vi.advanceTimersByTime(5000);
+  packet(3, 12_000_000);
+  decoders[1].paint(12_000_000);
+  const sent = socket.send.mock.calls.map(([body]) => JSON.parse(body));
+  expect(sent).toContainEqual({ type: 'videoProbe', id: 1, count: 4, displayVersion: 1 });
+  stream.close();
+});
+
 it('最后一帧已绘制，网关在 500ms 内确认当前静止画面才恢复输入', () => {
   const { started, events, stream, socket, probes, current } = openSyncingStream();
   expect(probes()).toEqual([{ type: 'videoProbe', id: 1, count: 2, displayVersion: 1 }]);
