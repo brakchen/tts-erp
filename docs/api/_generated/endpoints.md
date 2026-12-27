@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 249 |
-| 操作（method × path） | 274 |
-| 模型（components.schemas） | 160 |
+| 路径 | 250 |
+| 操作（method × path） | 275 |
+| 模型（components.schemas） | 161 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 116 / readwrite 140 / admin 11
+角色分布：公开 7 / readonly 116 / readwrite 140 / admin 12
 
 ## 端点
 
@@ -2890,6 +2890,26 @@ Declare one video before upload; returns a leased publish_one action or a skip r
 | serial | path | 是 | string | pattern='^[A-Za-z0-9]{4,64}$' |
 
 请求体（必填）：`application/json` → `Approval`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `PUT /v2/device-agents/{agentId}/shop-grants/{serial}` — Grant Bound Shop
+
+- 角色：`admin`
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| agentId | path | 是 | string(uuid) | — |
+| serial | path | 是 | string | pattern='^[A-Za-z0-9]{4,64}$' |
+
+请求体（必填）：`application/json` → `ShopGrant`
 
 响应：
 
@@ -7137,6 +7157,14 @@ admin that triggered a particular change.
 | name | string | 是 | — |
 | synced_at | string(date-time) nullable | 是 | — |
 | severity | string | 是 | — |
+
+### `ShopGrant`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string(uuid) | 是 | — |
+| expectedShopPk | integer | 是 | max=9.223372036854776e+18, exclusiveMin=0.0 |
+| expectedBindingVersion | integer | 是 | exclusiveMin=0.0 |
 
 ### `ShopOut`
 

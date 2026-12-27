@@ -1,17 +1,19 @@
 import { AgentUpdates } from './AgentUpdates';
 import { ReadToast } from '../../shared/read-toast';
-import { NoticeToast } from '../../shared/notice-toast';
+import { NoticeToast, type NoticeTone } from '../../shared/notice-toast';
 import { Button, Input, Label, TextField } from '@heroui/react';
 import { useEffect, useRef, useState } from 'react';
 import { pathFor } from '../../shared/api/paths';
 import { ApiError } from '../../shared/api/client';
 import { errorCopy } from '../../shared/api/error-copy';
-import { agents, type Detail, type Hosts, type Phone } from './api';
+import { agents, grantShop, validShopGrantCandidates, type Detail, type Hosts, type Phone, type ShopGrantCandidate } from './api';
 import type { ShopOption } from './contracts';
 
 const limit = 20;
 const time = (value: string | null) => value ? new Date(value).toLocaleString('zh-CN') : '暂无';
-type Action = { kind: 'policy'; host: Detail; sourceKey: string } | { kind: 'revoke'; host: Detail } | { kind: 'route'; host: Detail; phone: Phone };
+type Action = { kind: 'policy'; host: Detail; sourceKey: string } | { kind: 'revoke'; host: Detail }
+  | { kind: 'route'; host: Detail; phone: Phone } | { kind: 'grant'; host: Detail; phone: ShopGrantCandidate };
+const confirmedGrant = '店铺已授权。请在助手下次上报后刷新客户机，查看设备归属。';
 
 export default function AgentsPanel({ root, shops, changed, editConfig }: {
   editConfig: boolean; root: string; shops: ShopOption[]; changed: () => void;
@@ -23,7 +25,7 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
   const [detail, setDetail] = useState<Detail>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ title: string; tone?: NoticeTone }>();
   const [action, setAction] = useState<Action>();
   const [name, setName] = useState('');
   const prompt = useRef<HTMLElement>(null);
@@ -45,7 +47,8 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
     ]).then(([list, host]) => {
       if (!live) return;
       if (!Array.isArray(list.items) || !Number.isSafeInteger(list.total)
-          || (id && (!host || host.agentId !== id || !Array.isArray(host.devices) || !Array.isArray(host.shopPks)))) {
+          || (id && (!host || host.agentId !== id || !Array.isArray(host.devices) || !Array.isArray(host.shopPks)
+            || !validShopGrantCandidates(host.shopGrantCandidates)))) {
         throw new Error('客户机响应格式错误');
       }
       setPage(list);
@@ -57,7 +60,7 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
   async function submit() {
     if (!action || pending) return;
     setPending(true);
-    setNotice('');
+    setNotice(undefined);
     setError('');
     try {
       const path = '/' + encodeURIComponent(action.host.agentId);
@@ -65,6 +68,8 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
         await agents(root, path + '/policy', 'PUT', {
           sourceKey: action.sourceKey, expectedAssignmentVersion: action.host.assignmentVersion,
         });
+      } else if (action.kind === 'grant') {
+        await grantShop(root, action.host.agentId, action.phone);
       } else if (action.kind === 'revoke') {
         if (name !== action.host.displayName) return;
         await agents(root, path + '/revoke', 'POST', { reason: 'ADMIN_REVOKE' });
@@ -75,7 +80,7 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
           reason: d.routeGeneration && !d.canReapprove ? 'ADMIN_MOVE' : 'ADMIN_APPROVE',
         });
       }
-      setNotice('操作成功。');
+      setNotice({ tone: 'success', title: action.kind === 'grant' ? confirmedGrant : '操作成功。' });
       changed();
       refresh(n => n + 1);
 
@@ -83,7 +88,13 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         setAction(undefined);
-        setNotice('状态冲突，已请求最新数据，请核对后重试。');
+        const offline = action.kind === 'grant' && (e.code === 'DEVICE_OFFLINE' ||
+          (typeof e.detail === 'object' && e.detail !== null && 'code' in e.detail && e.detail.code === 'DEVICE_OFFLINE'));
+        setNotice({ tone: 'warning', title: offline ? '设备已离线，请检查手机与电脑的连接，再刷新客户机。' : '状态冲突，已请求最新数据，请核对后重试。' });
+        refresh(n => n + 1);
+      } else if (action.kind === 'grant' && (!(e instanceof ApiError) || e.status < 400 || e.status >= 500)) {
+        setAction(undefined);
+        setNotice({ tone: 'warning', title: '未能确认授权结果。已请求最新数据，请核对授权店铺。' });
         refresh(n => n + 1);
       } else setError(e instanceof DOMException && e.name === "TimeoutError" ? "请求超时，请刷新核对操作结果。" : errorCopy(e));
     } finally { setPending(false); }
@@ -92,15 +103,19 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
   const host = action?.host;
   return <section aria-label="客户机管理" className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap gap-2">
-      <Button isDisabled={locked} onPress={() => { setNotice('在设备助手管理窗口粘贴读写或管理员 API Token，点击「连接 ERP」。刷新客户机列表后，在 ERP 后台管理手机和店铺绑定。'); }}>连接客户机</Button>
+      <Button isDisabled={locked} onPress={() => setNotice({ title: '在设备助手管理窗口粘贴读写或管理员 API Token，点击「连接 ERP」。刷新客户机列表后，在 ERP 后台管理手机和店铺绑定。' })}>连接客户机</Button>
       <Button variant="secondary" isDisabled={locked || loading} onPress={() => refresh(n => n + 1)}>刷新客户机</Button>
       {id && <Button variant="secondary" isDisabled={locked} onPress={() => setId('')}>返回列表</Button>}
     </div>
     <ReadToast title="客户机操作未完成" error={error} />
-    <NoticeToast source="agents-notice" title={notice} tone={notice === '操作成功。' ? 'success' : notice.startsWith('状态冲突') ? 'warning' : 'default'}
-      timeout={notice === '操作成功。' ? 4000 : 0} />
+    <NoticeToast source="agents-notice" title={notice?.title} tone={notice?.tone} timeout={notice?.tone === 'success' ? 4000 : 0} />
     {action && <article tabIndex={-1} ref={prompt} className="space-y-3 rounded-xl border p-4">
       {action.kind === 'policy' ? <p>确认将 {host?.displayName} 指派到 {action.sourceKey}？实际生效以客户机回执为准。</p>
+        : action.kind === 'grant' ? <>
+        <h3>确认给「{action.host.displayName}」增加 1 家店铺的授权？</h3>
+        <p>手机 {action.phone.deviceSerial} 绑定了「{label(action.phone.shopPk)}」。本次授权覆盖整家店铺，包括今后接入这台电脑的其他手机。</p>
+        <p>此操作不会更改手机与店铺的绑定，也不会将设备从其他客户机移走。</p>
+      </>
         : action.kind === 'revoke' ? <>
         <p>将断开会话并撤销 {host?.displayName} 的凭证，保留绑定记录。</p>
         <TextField value={name} onChange={setName}><Label>输入完整主机名称确认</Label><Input /></TextField>
@@ -110,7 +125,7 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
         <Button variant="secondary" isDisabled={pending} onPress={() => { setAction(undefined); setError(''); }}>取消</Button>
         <Button variant={action.kind === 'revoke' ? 'danger' : 'primary'} isDisabled={pending ||
           (action.kind === 'revoke' && name !== host?.displayName)} onPress={() => void submit()}>
-          {action.kind === 'policy' ? '确认指派' : action.kind === 'route' ? '确认归属' : '确认撤销'}
+          {action.kind === 'policy' ? '确认指派' : action.kind === 'route' ? '确认归属' : action.kind === 'grant' ? '确认授权 1 家店铺' : '确认撤销'}
         </Button>
       </div>
     </article>}
@@ -120,6 +135,15 @@ export default function AgentsPanel({ root, shops, changed, editConfig }: {
       <h2>{detail.displayName} · {detail.os} {detail.agentVersion}</h2>
       <p>授权店铺　{detail.shopPks.map(label).join('、')}</p>
       <p>最近心跳　{time(detail.lastHeartbeatAt)} · 扫描 {detail.scan} · 配置 {detail.configState} v{detail.appliedVersion} / v{detail.targetVersion}</p>
+      {!!detail.shopGrantCandidates?.length && <section className="space-y-2 border-t py-3" aria-label="本机在线，店铺未授权">
+        <h3>本机在线，店铺未授权</h3>
+        <p>助手已检测到以下手机。请核对绑定店铺，再决定是否授权这台电脑。</p>
+        {detail.shopGrantCandidates.map(phone => <div key={phone.deviceSerial} className="flex flex-wrap items-center justify-between gap-2">
+          <span className="min-w-0">{label(phone.shopPk)} · {phone.deviceSerial}</span>
+          <Button variant="secondary" isDisabled={locked || detail.status === 'revoked'}
+            onPress={() => setAction({ kind: 'grant', host: detail, phone })}>补充店铺授权</Button>
+        </div>)}
+      </section>}
       <section className="space-y-2 border-t py-3" aria-label="配置策略">
         <h3>配置策略 · {detail.sourceKey || '未指派'}</h3>
         <p>目标 v{detail.targetVersion} · 已应用 v{detail.appliedVersion} · {detail.configState}</p>

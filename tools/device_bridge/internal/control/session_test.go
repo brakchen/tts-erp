@@ -171,6 +171,24 @@ func TestTruncatedDisconnect(t *testing.T) {
 	}
 }
 
+func TestSessionCountsOnlyActualFrames(t *testing.T) {
+	source, peer := net.Pipe()
+	defer peer.Close()
+	s := Session{video: source, done: make(chan struct{})}
+	defer s.Close()
+	go func() {
+		peer.Write(packet(configFlag, "000000016764001eacd940a02ff97011000003000100000300320f162d960000000168ebe3cb22c0"))
+		peer.Write(packet(1, "00000141ab"))
+		peer.Write(packet(keyFlag|25, "000000016588"))
+		peer.Write(packet(26, "00000141ab"))
+	}()
+	for _, want := range []int{0, 0, 1, 2} {
+		if _, _, err := s.Read(); err != nil || s.FrameCount() != want {
+			t.Fatal(err, s.FrameCount())
+		}
+	}
+}
+
 type observeDeadline struct {
 	net.Conn
 	next chan time.Time
