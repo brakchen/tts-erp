@@ -316,4 +316,9 @@ def post_dumps(
         records_ok=outcome.rows_written,
     )
 
-    return _ok_response(request_id=request_id, data={})
+    data = (
+        {"recheckOrderIds": list(outcome.recheck_order_ids)}
+        if outcome.recheck_order_ids
+        else {}
+    )
+    return _ok_response(request_id=request_id, data=data)

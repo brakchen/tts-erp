@@ -351,3 +351,127 @@ def test_uncoded_entries_with_evidence_still_count_individually(
     assert _send(db_session, domain, AT, initial) == 1
     invalid = {**payload, "orderEntries": [{"quantity": 1}, {}]}
     assert _send(db_session, domain, LATER, invalid) == 0
+
+
+@pytest.mark.parametrize(
+    ("channel", "rid", "phase"),
+    [
+        ("regular", "refundId", "refundStatus"),
+        ("afterSale", "refundIdForAs", "refundStatusForAs"),
+    ],
+)
+def test_missing_pending_refund_preserves_original_time_until_fresh_snapshot(
+    db_session: Session,
+    channel: str,
+    rid: str,
+    phase: str,
+) -> None:
+    a, b = ORDER["orderEntries"]
+    pending = {rid: REFUND_ID, phase: "waitselleragree"}
+    original = {**ORDER, "orderEntries": [{**a, "entryExtension": pending}, b]}
+    assert _send(db_session, LIST, AT, original) == 1
+    fresh = {
+        **ORDER,
+        "status": "success",
+        "orderEntries": [
+            b,
+            {
+                "entryId": "TEST_a",
+                "quantity": {"realAmountStr": "2"},
+                "entryExtension": {"sku": "TEST_1"},
+            },
+        ],
+    }
+    assert _send(db_session, LIST, LATER, fresh) == 1
+    stmt = select(AlibabaOrder).filter_by(account_id=ACCOUNT)
+    row = db_session.scalars(stmt).one()
+    assert (row.captured_at, row.status, row.raw_payload) == (LATER, "success", fresh)
+    assert row.order_entries[0] == b
+    assert row.order_entries[1]["entryExtension"] == {"sku": "TEST_1", **pending}
+    assert row.order_entries[1]["_erpCarriedRefundAt"] == {channel: AT.isoformat()}
+    db_session.commit()
+    newest = LATER + timedelta(hours=1)
+    assert _send(db_session, LIST, newest, fresh) == 1
+    assert _send(db_session, LIST, AT, original) == 0
+    db_session.refresh(row)
+    assert row.captured_at == newest
+    assert row.order_entries[1]["_erpCarriedRefundAt"] == {channel: AT.isoformat()}
+    db_session.commit()
+    corrected = {
+        **fresh,
+        "orderEntries": [
+            {**a, "entryExtension": {**pending, phase: "refundsuccess"}},
+            b,
+        ],
+    }
+    assert _send(db_session, LIST, newest, corrected) == 1
+    db_session.refresh(row)
+    assert row.order_entries == corrected["orderEntries"]
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        {"entryId": "TEST_a", "quantity": 1},
+        {"entryId": "TEST_b", "quantity": 2},
+        {"entryId": "TEST_other", "quantity": 2},
+        {
+            "entryId": "TEST_a",
+            "quantity": 2,
+            "entryExtension": {"refundId": "TEST_other"},
+        },
+        {
+            "entryId": "TEST_a",
+            "quantity": 2,
+            "entryExtension": {"refundStatus": "refundsuccess"},
+        },
+        {
+            "entryId": "TEST_a",
+            "quantity": 2,
+            "entryExtension": {"refundId": REFUND_ID, "refundStatus": False},
+        },
+        {"entryId": "TEST_a", "quantity": 2, "entryExtension": "TEST_malformed"},
+    ],
+)
+def test_changed_status_does_not_bypass_invalid_line_or_mix_refunds(
+    db_session: Session,
+    first: dict,
+) -> None:
+    assert _send(db_session, LIST, AT, ORDER) == 1
+    invalid = {
+        **ORDER,
+        "status": "success",
+        "orderEntries": [first, ORDER["orderEntries"][1]],
+    }
+    assert _send(db_session, LIST, LATER, invalid) == 0
+    row = db_session.scalars(select(AlibabaOrder).filter_by(account_id=ACCOUNT)).one()
+    assert (row.captured_at, row.raw_payload) == (AT, ORDER)
+
+
+def test_preserving_one_channel_does_not_overwrite_the_other(
+    db_session: Session,
+) -> None:
+    a, b = ORDER["orderEntries"]
+    after = {"refundIdForAs": "TEST_second", "refundStatusForAs": "waitselleragree"}
+    both = {**a, "entryExtension": {**a["entryExtension"], **after}}
+    assert _send(db_session, LIST, AT, {**ORDER, "orderEntries": [both, b]}) == 1
+    regular = {"refundId": "TEST_fresh", "refundStatus": "refundclose"}
+    updated = {
+        **a,
+        "entryExtension": regular,
+        "_erpCarriedRefundAt": {"regular": "TEST_fake"},
+    }
+    payload = {**ORDER, "orderEntries": [updated, b]}
+    assert _send(db_session, LIST, LATER, payload) == 1
+    row = db_session.scalars(select(AlibabaOrder).filter_by(account_id=ACCOUNT)).one()
+    assert row.order_entries[0]["entryExtension"] == {**regular, **after}
+    assert row.order_entries[0]["_erpCarriedRefundAt"] == {"afterSale": AT.isoformat()}
+    assert row.raw_payload == payload
+
+
+def test_cannot_inject_carried_refund_marker(db_session: Session) -> None:
+    a, b = ORDER["orderEntries"]
+    with_marker = {**a, "_erpCarriedRefundAt": {"regular": "TEST_fake"}}
+    assert _send(db_session, LIST, AT, {**ORDER, "orderEntries": [with_marker, b]}) == 1
+    row = db_session.scalars(select(AlibabaOrder).filter_by(account_id=ACCOUNT)).one()
+    assert row.order_entries == ORDER["orderEntries"]

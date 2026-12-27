@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.plugin.alibaba.order_refresh import OrderWriteReport
 from tts_erp_v2.plugin.alibaba.parser import (
     parse_order_detail_payload,
     parse_order_list_payload,
@@ -73,10 +74,17 @@ class DumpIntakeOutcome:
     status: IntakeStatus
     rows_written: int
     failure: IntakeFailure | None = None
+    recheck_order_ids: tuple[str, ...] = ()
 
     @classmethod
-    def accepted(cls, *, rows_written: int) -> DumpIntakeOutcome:
-        return cls(status=IntakeStatus.ACCEPTED, rows_written=rows_written)
+    def accepted(
+        cls, *, rows_written: int, recheck_order_ids: tuple[str, ...] = ()
+    ) -> DumpIntakeOutcome:
+        return cls(
+            status=IntakeStatus.ACCEPTED,
+            rows_written=rows_written,
+            recheck_order_ids=recheck_order_ids,
+        )
 
     @classmethod
     def rejected(cls, *, code: IntakeFailureCode, message: str) -> DumpIntakeOutcome:
@@ -87,18 +95,21 @@ class DumpIntakeOutcome:
         )
 
 
-def _dispatch_dump(session: Session, request: DumpIntakeRequest) -> int:
+def _dispatch_dump(
+    session: Session, request: DumpIntakeRequest, report: OrderWriteReport | None
+) -> int:
     body = request.response_body
     if body is None:
         raise AssertionError("response body must be checked before dispatch")
 
     if request.domain is DumpDomain.ORDER_LIST:
-        orders = parse_order_list_payload(body)
+        orders = parse_order_list_payload(body, report=report)
         return upsert_orders(
             session,
             account_id=request.account_id,
             trade_status=request.trade_status,
             orders=orders,
+            report=report,
             captured_at=request.captured_at,
         )
     if request.domain is DumpDomain.ORDER_DETAIL:
@@ -130,6 +141,7 @@ def _record_health(
     request: DumpIntakeRequest,
     rows_written: int,
     parse_error: str | None,
+    report: OrderWriteReport | None = None,
 ) -> None:
     record_dump_health(
         session,
@@ -138,6 +150,7 @@ def _record_health(
         endpoint=request.endpoint,
         rows_written=rows_written,
         parse_error_class=parse_error,
+        report=report,
         captured_at=request.captured_at,
     )
 
@@ -165,11 +178,12 @@ def _run_owned_transaction(
             message="dump.response.body is null; plugin must not advance progress",
         )
 
+    report = OrderWriteReport() if request.domain is DumpDomain.ORDER_LIST else None
     rows_written = 0
     parse_error: str | None = None
     try:
         with session.begin_nested():
-            rows_written = _dispatch_dump(session, request)
+            rows_written = _dispatch_dump(session, request, report)
     except SQLAlchemyError:
         raise
     except Exception as exc:
@@ -185,6 +199,7 @@ def _run_owned_transaction(
         request=request,
         rows_written=rows_written,
         parse_error=parse_error,
+        report=report,
     )
     session.commit()
 
@@ -193,7 +208,10 @@ def _run_owned_transaction(
             code=IntakeFailureCode.PARSE_ERROR,
             message=parse_error,
         )
-    return DumpIntakeOutcome.accepted(rows_written=rows_written)
+    return DumpIntakeOutcome.accepted(
+        rows_written=rows_written,
+        recheck_order_ids=tuple(sorted(report.recheck)) if report else (),
+    )
 
 
 def intake_dump(
