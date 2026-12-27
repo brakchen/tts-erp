@@ -286,9 +286,9 @@ func encodeKeyFrame(action byte, key uint32) []byte {
 	return b
 }
 
-func TestASCIITextRemainsInjectText(t *testing.T) {
+func TestKeystrokesAndNumbersRemainInjectText(t *testing.T) {
 	s, id, peer := newClipboardSession(t, peerConfig{initial: "OLD", respondGet: func(int) bool { return true }})
-	for i, text := range []string{"TTS123", "hello world !?", "A", string(bytes.Repeat([]byte("Z"), 300))} {
+	for i, text := range []string{"123456", "!", "A", "z", string(bytes.Repeat([]byte("7"), 300))} {
 		if err := sendText(t, s, id, uint64(i+1), text); err != nil {
 			t.Fatalf("%q: %v", text, err)
 		}
@@ -305,7 +305,7 @@ func TestASCIITextRemainsInjectText(t *testing.T) {
 }
 
 func TestClipboardSetReadbackPasteRestoreProtocol(t *testing.T) {
-	for _, text := range []string{"中文", "🙂", "中文ABC🙂123"} {
+	for _, text := range []string{"中文", "🙂", "中文ABC🙂123", "demo27", "hello world !?", "TTS123", "Aa", string(bytes.Repeat([]byte("Z"), 300))} {
 		t.Run(text, func(t *testing.T) {
 			s, id, peer := newClipboardSession(t, peerConfig{initial: "OLD", respondGet: func(int) bool { return true }})
 			if err := sendText(t, s, id, 1, text); err != nil {
@@ -370,8 +370,8 @@ func TestClipboardReadbackMismatchNoPaste(t *testing.T) {
 	if got := peer.clipboardNow(); got != "OLD" {
 		t.Fatalf("clipboard overwritten: %q", got)
 	}
-	// ASCII input remains usable after the failed clipboard transaction.
-	if err := sendText(t, s, id, 2, "OK"); err != nil {
+	// Single keys remain usable after the failed clipboard transaction.
+	if err := sendText(t, s, id, 2, "K"); err != nil {
 		t.Fatalf("ascii after mismatch: %v", err)
 	}
 	peer.waitFrames(t, 4, time.Second)
@@ -403,7 +403,7 @@ func TestClipboardReadbackTimeoutNoPaste(t *testing.T) {
 			t.Fatalf("unexpected restore after timeout: %+v", frames)
 		}
 	}
-	if err := sendText(t, s, id, 2, "OK"); err != nil {
+	if err := sendText(t, s, id, 2, "K"); err != nil {
 		t.Fatalf("ascii after timeout: %v", err)
 	}
 	peer.waitFrames(t, 4, time.Second)

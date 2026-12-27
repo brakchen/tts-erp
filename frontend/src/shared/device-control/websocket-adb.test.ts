@@ -44,6 +44,20 @@ describe('device control session', () => {
     );
   });
 
+  it('closes a socket while the bridge handshake is still pending', async () => {
+    const close = vi.fn();
+    vi.stubGlobal('WebSocket', class {
+      onclose?: () => void;
+      close() { close(); this.onclose?.(); }
+    });
+    const connector = new WebSocketServerConnector('wss://test.invalid/bridge', 'TEST');
+    const result = connector.connect();
+    connector.close();
+    await expect(result).rejects.toThrow('连接主机桥接服务失败');
+    await expect(connector.connect()).rejects.toThrow('桥接会话已关闭');
+    expect(close).toHaveBeenCalled();
+  });
+
   it('authenticates a new websocket with a first-frame token instead of its URL', async () => {
     const sockets: FakeWebSocket[] = [];
     class FakeWebSocket {

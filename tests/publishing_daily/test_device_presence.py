@@ -109,3 +109,21 @@ def test_presence_is_not_publish_or_control_permission(db_session, monkeypatch):
         assert row["canPublish"] is False and row["canControl"] is False
         assert row["controlReason"] == "DEVICE_BRIDGE_NOT_CONFIGURED"
         assert row["connectionHost"] is None
+
+
+def test_legacy_takeover_requires_live_configured_bridge(db_session, monkeypatch):
+    monkeypatch.setenv("TTS_ERP_DEVICE_BRIDGE_URL", "https://test.invalid")
+    monkeypatch.setenv("TTS_ERP_DEVICE_BRIDGE_SECRET", "TEST_" + "x" * 40)
+    serial = "TESTPR" + uuid4().hex[:8].upper()
+    binding(db_session, serial)
+    with client(db_session) as browser:
+        assert report(browser, [{"deviceSerial": serial, "adbState": "device"}]).status_code == 200
+        response = browser.post("/v2/daily-video/device-control/session", json={"deviceSerial": serial})
+        assert response.status_code == 200
+        assert list_item(browser, serial)["canForce"] is True
+        assert report(browser, [{"deviceSerial": serial, "adbState": "offline"}]).status_code == 200
+        row = list_item(browser, serial)
+        assert not row["canForce"] and not row["canControl"] and row["controlReason"] == "OFFLINE"
+        monkeypatch.delenv("TTS_ERP_DEVICE_BRIDGE_URL")
+        row = list_item(browser, serial)
+        assert not row["canForce"] and row["controlReason"] == "DEVICE_BRIDGE_NOT_CONFIGURED"
