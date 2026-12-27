@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +21,10 @@ import (
 )
 
 type Controller struct {
+	scanReport
+	defaultERP                              bool
+	streamCount                             int
+	prunedDay                               string
 	update                                  updateState
 	SyncError                               string
 	recent                                  []string
@@ -127,7 +132,10 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		return map[string]any{"release": pending, "localVersion": c.Local.Version, "paused": c.Local.Paused, "agentId": c.MaskedID}, nil
 	case "status":
 		host, _ := os.Hostname()
-		return map[string]any{"clientVersion": enroll.Version, "updateMessage": c.update.message, "lastCheck": c.update.checked, "state": c.State, "syncError": c.SyncError, "gatewayOnline": c.ChannelID != "", "register": c.Register, "actorLabel": c.Actor, "sessionDevice": c.Serial,
+		return map[string]any{
+			"defaultERP": c.defaultERP,
+			"lastScan":   c.lastScan, "scanState": c.scanState, "scanReason": c.scanReason, "reportState": c.reportState, "reportedCount": len(c.reported),
+			"clientVersion": enroll.Version, "updateMessage": c.update.message, "lastCheck": c.update.checked, "state": c.State, "syncError": c.SyncError, "gatewayOnline": c.ChannelID != "", "register": c.Register, "actorLabel": c.Actor, "sessionDevice": c.Serial,
 			"policyAllowed": c.State == "connected" && c.Policy, "verified": c.Verified, "receiptAt": c.AckAt, "receiptResult": c.Ack.Result, "receiptVersion": c.Ack.Target, "receiptReason": c.Ack.Reason, "pending": c.Pending, "hostname": host, "agentId": c.MaskedID, "lastReport": c.Last, "sessions": c.sessionList(), "activeSession": c.SID, "lastError": c.LastError, "appliedVersion": c.Applied, "targetVersion": c.Target, "presenceSeconds": c.Presence, "pollSeconds": c.Poll, "nextSync": c.Next, "paused": cfg.Paused, "localVersion": cfg.Version}, nil
 	case "config.show":
 		exe, _ := os.Executable()
@@ -148,7 +156,8 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 			if !managed {
 				remote, managed = cfg.Managed[k]
 			}
-			list = append(list, map[string]any{"serial": k, "alias": cfg.Aliases[k], "managed": managed, "remoteAllowed": remote, "adbState": v})
+			route, reported := c.reported[k]
+			list = append(list, map[string]any{"serial": k, "alias": cfg.Aliases[k], "managed": managed, "remoteAllowed": remote, "adbState": v, "reported": reported, "routeState": route})
 		}
 		sort.Slice(list, func(i, j int) bool { return list[i]["serial"].(string) < list[j]["serial"].(string) })
 		return map[string]any{"localVersion": cfg.Version, "items": list}, nil
@@ -167,6 +176,7 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		}
 		for _, slot := range c.slots {
 			if slot.SID == args.SID {
+				c.eventLocked("stream.local", slot.attempt)
 				slot.stop(args.SID)
 			}
 		}
@@ -304,6 +314,7 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		return nil, err
 	}
 	c.Local = cfg
+	c.pendingReport()
 	c.record(r.Op)
 	select {
 	case c.Wake <- struct{}{}:
@@ -312,18 +323,30 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 	return map[string]int64{"localVersion": cfg.Version}, nil
 }
 
-func (c *Controller) record(op string) {
+func (c *Controller) record(op string) bool {
+	if c.Dir == "" {
+		return false
+	}
 	now := time.Now().UTC()
 	name := "events-" + now.Format("2006-01-02") + ".log"
+	if c.prunedDay != name || op == "settings.set" {
+		c.prunedDay = name
+		c.pruneEvents(now)
+	}
 	path := filepath.Join(c.Dir, name)
-	if info, e := os.Lstat(path); e == nil && (!info.Mode().IsRegular() || info.Size() > 65536) {
-		return
+	line := now.Format(time.RFC3339) + " " + op + "\n"
+	if info, e := os.Lstat(path); e == nil && (!info.Mode().IsRegular() || info.Size()+int64(len(line)) > 65536) {
+		return false
 	}
 	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if e == nil {
-		defer f.Close()
-		f.WriteString(now.Format(time.RFC3339) + " " + op + "\n")
+	if e != nil {
+		return false
 	}
+	_, e = f.WriteString(line)
+	return f.Close() == nil && e == nil
+}
+
+func (c *Controller) pruneEvents(now time.Time) {
 	files, _ := filepath.Glob(filepath.Join(c.Dir, "events-????-??-??.log"))
 	for _, file := range files {
 		day, e := time.Parse("events-2006-01-02.log", filepath.Base(file))
@@ -336,25 +359,41 @@ func (c *Controller) record(op string) {
 func (c *Controller) diagnostics(op string) (any, error) {
 	// Fixed fields only. Never copy raw process output or arbitrary files.
 
-	if op == "logs" {
-		lines := []string{}
+	lines := []string{}
+	if c.Dir != "" {
 		files, _ := filepath.Glob(filepath.Join(c.Dir, "events-????-??-??.log"))
-		safe := regexp.MustCompile(`^[0-9T:Z-]{20} (start|stop|pause|resume|enroll|device\.set|settings\.set)$`)
-		for _, file := range files {
+		first := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1-max(1, c.Local.LogDays))
+		for i := len(files) - 1; i >= 0 && len(lines) < 100; i-- {
+			file := files[i]
+			day, err := time.Parse("events-2006-01-02.log", filepath.Base(file))
+			if err != nil || day.Before(first) || day.After(time.Now().UTC()) {
+				continue
+			}
 			if info, e := os.Lstat(file); e == nil && info.Mode().IsRegular() && info.Size() < 70000 {
 				data, _ := os.ReadFile(file)
-				for _, line := range strings.Split(string(data), "\n") {
-					if safe.MatchString(line) {
-						lines = append(lines, localEvent(line))
+				rows := strings.Split(string(data), "\n")
+				for j := len(rows) - 1; j >= 0 && len(lines) < 100; j-- {
+					if rendered := localEvent(rows[j]); rendered != "" {
+						lines = append(lines, rendered)
 					}
 				}
 			}
 		}
-		lines = append(lines, c.recent...)
-		sort.SliceStable(lines, func(i, j int) bool { return lines[i][:19] > lines[j][:19] })
-		return lines[:min(100, len(lines))], nil
+	}
+	live := slices.Clone(c.recent)
+	slices.Reverse(live)
+	lines = append(lines, live...)
+	sort.SliceStable(lines, func(i, j int) bool { return lines[i][:19] > lines[j][:19] })
+	lines = lines[:min(100, len(lines))]
+	if op == "logs" {
+		return lines, nil
 	}
 	summary := map[string]any{
+		"lastScan":        c.lastScan,
+		"scanState":       c.scanState,
+		"scanReason":      c.scanReason,
+		"reportState":     c.reportState,
+		"reportedCount":   len(c.reported),
 		"state":           c.State,
 		"version":         enroll.Version,
 		"managedCount":    c.managedCount(),
@@ -366,7 +405,7 @@ func (c *Controller) diagnostics(op string) (any, error) {
 		"gatewayOnline":   c.ChannelID != "",
 		"nextConfigSync":  c.Next,
 		"latest":          c.latest,
-		"recentEvents":    c.recent,
+		"recentEvents":    lines,
 		"lastReport":      c.Last,
 		"appliedVersion":  c.Applied,
 		"paused":          c.Local.Paused,

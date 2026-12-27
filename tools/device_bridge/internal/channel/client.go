@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -26,10 +27,19 @@ type Client struct {
 	TLS                 *tls.Config
 	Changed             func()
 	State               func(string)
+	// Failure receives only a fixed stage and optional HTTP status. Never
+	// expose addresses, credentials, raw websocket errors or message data.
+	Failure func(string, ...int)
 }
 
 var invalid = errors.New("CHANNEL_UNAVAILABLE")
 var uuid = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+func (c Client) failed(ctx context.Context, stage string, status ...int) {
+	if c.Failure != nil && ctx.Err() == nil {
+		c.Failure(stage, status...)
+	}
+}
 
 func (c Client) dial(ctx context.Context, suffix string) (*websocket.Conn, error) {
 	if !erp.ValidBase(c.Base) || c.Epoch <= 0 {
@@ -39,8 +49,14 @@ func (c Client) dial(ctx context.Context, suffix string) (*websocket.Conn, error
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second, TLSClientConfig: c.TLS}
 	ws, res, err := dialer.DialContext(ctx, url, http.Header{"Authorization": []string{c.Authorization()}})
 	if err != nil {
+		var network net.Error
 		if res != nil {
 			res.Body.Close()
+			c.failed(ctx, suffix+".http", res.StatusCode)
+		} else if errors.As(err, &network) && network.Timeout() {
+			c.failed(ctx, suffix+".timeout")
+		} else {
+			c.failed(ctx, suffix+".network")
 		}
 		return nil, invalid
 	}
@@ -69,6 +85,7 @@ func (c Client) connect(ctx context.Context) error {
 	ws.SetReadDeadline(time.Now().Add(5 * time.Second))
 	c.helloAt = time.Now()
 	if send(ws, map[string]any{"type": "hello", "protocol": 1, "epoch": c.Epoch}) != nil {
+		c.failed(ctx, "channel.hello")
 		return invalid
 	}
 	var reply struct {
@@ -78,6 +95,7 @@ func (c Client) connect(ctx context.Context) error {
 	}
 	raw, e := read(ws)
 	if e != nil || json.Unmarshal(raw, &reply) != nil || reply.Type != "ready" || !uuid.MatchString(reply.ChannelID) || reply.Epoch != c.Epoch {
+		c.failed(ctx, "channel.hello")
 		return invalid
 	}
 	c.serverTime = reply.ServerTime

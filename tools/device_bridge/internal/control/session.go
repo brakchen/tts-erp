@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/adb"
@@ -169,7 +170,11 @@ type Session struct {
 	decoder               Decoder
 	frames                *bufio.Reader
 	done                  chan struct{}
+	frameCount            atomic.Uint32
 }
+
+// FrameCount counts actual video frames, excluding codec configuration.
+func (s *Session) FrameCount() int { return int(s.frameCount.Load()) }
 
 func (s *Session) Close() {
 	s.closed.Store(true)
@@ -208,9 +213,20 @@ func (s *Session) Read() (*Meta, []byte, error) {
 	}
 	if e != nil {
 		s.Close()
+	} else if len(b) > 0 && m == nil {
+		s.frameCount.Add(1)
 	}
 	return m, b, e
 }
+
+// Keep the existing error code on the wire, and expose only a fixed stage
+// to the local diagnostics. Never retain device or driver response data.
+type OpenError struct {
+	Stage string
+	error
+}
+
+func (e *OpenError) Unwrap() error { return e.error }
 
 // Open uses only the authorized serial and the scanner's local snapshot.
 // No device enumeration or fallback takes place after the transport is pinned.
@@ -219,16 +235,16 @@ func Open(parent context.Context, port int, serial string, targets map[string]st
 	defer cancel()
 	t, e := pin(ctx, port, serial, targets[serial])
 	if e != nil {
-		return nil, e
+		return nil, &OpenError{"pin", e}
 	}
 	_ = t.wake(ctx)
 	exe, e := os.Executable()
 	if e != nil {
-		return nil, errTarget
+		return nil, &OpenError{"asset", errTarget}
 	}
 	jar, e := os.ReadFile(filepath.Join(filepath.Dir(exe), "assets", "scrcpy-server-v"+Version))
 	if e != nil || fmt.Sprintf("%x", sha256.Sum256(jar)) != SHA256 {
-		return nil, errors.New("SERVER_ASSET_INVALID")
+		return nil, &OpenError{"asset", errors.New("SERVER_ASSET_INVALID")}
 	}
 	var seed [4]byte
 	rand.Read(seed[:])
@@ -236,11 +252,11 @@ func Open(parent context.Context, port int, serial string, targets map[string]st
 	id := fmt.Sprintf("%x", seed)
 	path := "/data/local/tmp/tts-" + id + ".jar"
 	if e = t.push(ctx, path, jar); e != nil {
-		return nil, e
+		return nil, &OpenError{"push", e}
 	}
 	proc, e := t.open(ctx, scrcpyCommand(path, id))
 	if e != nil {
-		return nil, e
+		return nil, &OpenError{"launch", e}
 	}
 	proc.SetDeadline(time.Time{})
 	s := &Session{inputState: inputState{serial: serial}, process: proc, done: make(chan struct{})}
@@ -259,12 +275,12 @@ func Open(parent context.Context, port int, serial string, targets map[string]st
 	}
 	if s.video == nil {
 		s.Close()
-		return nil, errTarget
+		return nil, &OpenError{"video", errTarget}
 	}
 	s.input, e = t.open(ctx, socket)
 	if e != nil || ctx.Err() != nil {
 		s.Close()
-		return nil, errTarget
+		return nil, &OpenError{"input", errTarget}
 	}
 	s.video.SetDeadline(time.Time{})
 	s.input.SetDeadline(time.Time{})

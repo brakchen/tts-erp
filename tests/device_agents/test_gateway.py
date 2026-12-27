@@ -1,4 +1,6 @@
 import hashlib
+import logging
+import re
 import secrets
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -125,13 +127,16 @@ def test_channel(db_session):
             assert ws.receive()["code"] == 4003
 
 
-def test_relay(db_session, monkeypatch):
+def test_relay(db_session, monkeypatch, caplog):
     from tests.device_agents.test_readiness import seed_ready
     from tts_erp_v2.db.models.config import RuntimeConfigRevision
     from tts_erp_v2.db.models.device_agents import DeviceAgentObservation
     from tts_erp_v2.db.models.publishing_daily import DailyDeviceControlLease
+    from tts_erp_v2.device_agents import relay
     from tts_erp_v2.publishing.daily.device_control import issue_session
 
+    caplog.set_level(logging.INFO, logger=relay._logger.name)
+    monkeypatch.setattr(relay, "_log_budget", relay.SlidingWindow(60, 60))
     db = db_session
     app = gateway_app(db)
     now, shop, node, policy = seed_ready(db, monkeypatch)
@@ -277,6 +282,71 @@ def test_relay(db_session, monkeypatch):
             with client.websocket_connect(stream, headers=headers) as late:
                 late.send_json(bind)
                 assert late.receive()["code"] == 4003
+
+    messages = [r.getMessage() for r in caplog.records if r.name == relay._logger.name]
+    attempts = {}
+    for message in messages:
+        match = re.fullmatch(
+            r"device_relay attempt=(\d+) event=([a-z_]+) stage=([a-z_]+) "
+            r"reason=([a-z_]+) elapsed_ms=\d+",
+            message,
+        )
+        assert match
+        attempts.setdefault(match[1], []).append(match[2])
+    logs = "\n".join(messages)
+    assert "stage=handshake reason=rejected" in logs
+    assert "stage=ticket_check reason=rejected" in logs
+    assert "event=bind_failed stage=node_check reason=rejected" in logs
+    assert "event=end stage=stream reason=viewer_input_rejected" in logs
+    assert [
+        "start",
+        "accepted",
+        "ticket_ok",
+        "open_sent",
+        "bind_failed",
+        "bind_failed",
+        "node_bound",
+        "end",
+    ] in attempts.values()
+    for private in (
+        serial,
+        token,
+        key_hash,
+        result["ticket"],
+        bind["sid"],
+        bind["channelId"],
+        bind["streamId"],
+        text["text"],
+        origin["origin"],
+        "testserver",
+    ):
+        assert private not in logs
+
+
+def test_relay_diagnostics_budget_and_exit_reason(monkeypatch, caplog):
+    from types import SimpleNamespace
+
+    from tts_erp_v2.device_agents import relay
+
+    caplog.set_level(logging.INFO, logger=relay._logger.name)
+    monkeypatch.setattr(relay, "_log_budget", relay.SlidingWindow(1, 60))
+    for _ in range(5):
+        trace = relay._Trace()
+        trace.log("start", "handshake")
+        trace.log("end", "ticket_check", relay._failure(ValueError("TEST_PRIVATE")))
+    messages = [r.getMessage() for r in caplog.records if r.name == relay._logger.name]
+    assert len(messages) == 2
+    assert "event=end stage=ticket_check reason=rejected" in messages[1]
+    assert "TEST_PRIVATE" not in messages[1]
+    stream = SimpleNamespace(code=4008)
+    assert relay._relay_exit(stream, [], set()) == "node_bind_timeout"
+    stopped = object()
+    assert relay._relay_exit(stream, [stopped], {stopped}) == "lease_expired"
+    video = SimpleNamespace(cancelled=lambda: False, exception=lambda: TimeoutError())
+    assert (
+        relay._relay_exit(stream, [None, None, None, video], [video])
+        == "node_video_timeout"
+    )
 
 
 CONFIG = b"\1" + bytes(8) + b"\0\0\0\1\x67"

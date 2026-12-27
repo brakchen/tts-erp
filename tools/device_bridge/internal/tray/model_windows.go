@@ -6,17 +6,23 @@ import (
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/localapi"
 	"github.com/lxn/win"
 	"strconv"
-	"strings"
 	"time"
 )
 
 type args map[string]any
 type session struct{ SID, Serial, Actor string }
 type device struct {
+	Reported                bool
+	RouteState              string
 	Serial, Alias, ADBState string
 	Managed, RemoteAllowed  bool
 }
 type state struct {
+	DefaultERP                         bool
+	GatewayOnline                      bool
+	ScanState, ScanReason, ReportState string
+	LastScan                           time.Time
+	ReportedCount                      int
 	Status
 	Verified, CanManage, Register, PolicyAllowed                                          bool
 	Sessions                                                                              []session
@@ -58,6 +64,9 @@ type config struct {
 	Wifi                 []string
 }
 type model struct {
+	lines                              []string
+	logFilter                          string
+	manualRefresh                      bool
 	state, next                        state
 	cfg                                config
 	devices, incoming                  []device
@@ -128,10 +137,23 @@ func (p *panel) fail(code string) {
 	switch op {
 	case "status", "devices", "config.show":
 		p.online = false
+		p.manualRefresh = false
 		p.manage = false
 		p.forget()
 		p.navigate(p.page)
-		p.put("state", "本机服务状态不可用    ·    请检查服务后刷新")
+		p.put("state", "本机服务未连接")
+		p.put("host", "请检查 Windows 服务 TtsDeviceAgent，然后点击刷新")
+		p.devices = nil
+		p.sessions = nil
+		p.rows(nil, -1)
+		p.list("sessions", nil, -1)
+		p.put("summary", "等待服务恢复")
+		p.put("live", "无法读取远控会话")
+		p.put("empty", "")
+		for _, key := range []string{"scan", "report", "channel"} {
+			p.put(key, "服务未连接\n状态未知")
+		}
+		p.deviceHelp(-1)
 		if code == "FORBIDDEN" {
 			p.note("当前账户无权访问设备服务。请右键托盘打开管理窗口，或联系管理员授权 TtsDeviceAgentUsers 组。")
 			return
@@ -227,6 +249,11 @@ func (p *panel) reply(raw []byte) {
 		p.online = true
 		p.manage = s.CanManage
 		p.render()
+		p.put("empty", "还没有人连接。在 ERP 的「设备绑定」页面选择手机，点击「远程操控」。")
+		if p.manualRefresh {
+			p.manualRefresh = false
+			p.note("已刷新  " + time.Now().Format("15:04:05"))
+		}
 		if p.page == "logs" {
 			p.ask("logs", nil, nil)
 			return
@@ -240,11 +267,8 @@ func (p *panel) reply(raw []byte) {
 		if !decode(&lines) {
 			return
 		}
-		text := strings.Join(lines, "\r\n")
-		if text == "" {
-			text = "暂无记录"
-		}
-		p.put("events", text)
+		p.lines = lines
+		p.filterLogs()
 	default:
 		var result struct {
 			File   string
@@ -259,7 +283,14 @@ func (p *panel) reply(raw []byte) {
 			p.note("已导出至 " + result.File)
 		case "config.sync":
 			p.note("同步已排队，请查看服务器回执")
+		case "pause":
+			p.note("已暂停本机所有手机的远控，恢复时请使用管理窗口")
+		case "resume":
+			p.note("已恢复本机远控")
+		case "disconnect":
+			p.note("已发出断开请求，请核对会话列表")
 		case "settings.set":
+			p.note("本机设置已保存")
 			p.dirty = false
 			p.changed()
 		case "device.set":

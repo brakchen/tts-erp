@@ -10,19 +10,33 @@ import (
 )
 
 func (c *Controller) allowed(serial string) bool {
-	if time.Now().Before(c.update.maintenance) || c.State != "connected" || !c.Policy || c.Local.Paused || c.targets[serial] == "" {
-		return false
+	return c.streamBlock(serial) == ""
+}
+
+func (c *Controller) streamBlock(serial string) string {
+	switch {
+	case time.Now().Before(c.update.maintenance):
+		return "stream.updating"
+	case c.State != "connected" || !c.Policy:
+		return "stream.policy"
+	case c.Local.Paused:
+		return "stream.blocked"
+	case c.targets[serial] == "":
+		return "stream.offline"
 	}
 	selected, _ := c.Local.reporting(c.Seen)
 	if !selected[serial] {
-		return false
+		return "stream.blocked"
 	}
 	for _, device := range c.Seen {
 		if device.Serial == serial {
-			return device.State == "device"
+			if device.State != "device" {
+				return "stream.offline"
+			}
+			return ""
 		}
 	}
-	return false
+	return "stream.offline"
 }
 
 func (c *Controller) updateTargets(targets map[string]string) {
@@ -31,7 +45,12 @@ func (c *Controller) updateTargets(targets map[string]string) {
 	c.targets = maps.Clone(targets)
 	if len(c.slots) > 0 {
 		for serial, slot := range c.slots {
-			if before[serial] != targets[serial] || !c.allowed(serial) {
+			reason := c.streamBlock(serial)
+			if reason == "" && before[serial] != targets[serial] {
+				reason = "stream.changed"
+			}
+			if reason != "" {
+				c.eventLocked(reason, slot.attempt)
 				slot.stop(slot.SID)
 			}
 		}
@@ -43,11 +62,12 @@ func (c *Controller) updateTargets(targets map[string]string) {
 }
 
 type streamSlot struct {
-	SID    string `json:"sid"`
-	Serial string `json:"serial"`
-	Actor  string `json:"actor"`
-	ctx    context.Context
-	stop   func(string)
+	SID     string `json:"sid"`
+	Serial  string `json:"serial"`
+	Actor   string `json:"actor"`
+	ctx     context.Context
+	stop    func(string)
+	attempt int
 }
 
 func (c *Controller) stopAll() {
@@ -73,21 +93,32 @@ func (c *Controller) projectSlot() {
 // both pending opens and active input. Only the owning attempt can clear it.
 func (c *Controller) OpenStream(parent context.Context, id control.Identity, actor string, until time.Time) (*control.Session, error) {
 	c.mu.Lock()
+	c.streamCount++
+	attempt, start := c.streamCount, time.Now()
 	if old := c.slots[id.Serial]; old != nil && old.ctx != nil && old.ctx.Err() != nil {
 		old.stop(old.SID)
 	}
-	if c.slots[id.Serial] != nil || !c.allowed(id.Serial) || id.SID == "" || id.StreamID == "" || time.Until(until) <= 0 || time.Until(until) > 90*time.Second {
+	reason := c.streamBlock(id.Serial)
+	if c.slots[id.Serial] != nil {
+		reason = "stream.busy"
+	} else if id.SID == "" || id.StreamID == "" || time.Until(until) <= 0 || time.Until(until) > 90*time.Second {
+		reason = "stream.identity"
+	}
+	if reason != "" {
+		c.eventLocked(reason, attempt)
 		c.mu.Unlock()
 		return nil, errors.New("CONTROL_DENIED")
 	}
+	c.eventLocked("stream.request", attempt)
 	ctx, cancel := context.WithCancel(parent)
 	if c.slots == nil {
 		c.slots = map[string]*streamSlot{}
 	}
-	slot := &streamSlot{ctx: ctx, SID: id.SID, Serial: id.Serial, Actor: actor}
+	slot := &streamSlot{ctx: ctx, SID: id.SID, Serial: id.Serial, Actor: actor, attempt: attempt}
 	c.update.idleSince = time.Now()
 	c.slots[id.Serial] = slot
 	var session *control.Session
+	ready := false
 	slot.stop = func(sid string) {
 		if sid != id.SID || slot != c.slots[id.Serial] {
 			return
@@ -95,6 +126,9 @@ func (c *Controller) OpenStream(parent context.Context, id control.Identity, act
 		cancel()
 		if session != nil {
 			session.Close()
+			if ready {
+				c.eventLocked("stream.finish", attempt, int(time.Since(start)/time.Second), session.FrameCount())
+			}
 		}
 		delete(c.slots, id.Serial)
 		c.projectSlot()
@@ -110,6 +144,17 @@ func (c *Controller) OpenStream(parent context.Context, id control.Identity, act
 		err = session.Bind(id, until)
 	}
 	if err != nil || ctx.Err() != nil || !c.allowed(id.Serial) || slot != c.slots[id.Serial] {
+		var stage *control.OpenError
+		switch {
+		case ctx.Err() != nil || slot != c.slots[id.Serial]:
+			c.eventLocked("stream.cancel", attempt)
+		case errors.As(err, &stage):
+			c.eventLocked("stream."+stage.Stage, attempt)
+		case err != nil:
+			c.eventLocked("stream.bind", attempt)
+		default:
+			c.eventLocked("stream.changed", attempt)
+		}
 		cancel()
 		if session != nil {
 			session.Close()
@@ -119,6 +164,8 @@ func (c *Controller) OpenStream(parent context.Context, id control.Identity, act
 		}
 		return nil, errors.New("CONTROL_UNAVAILABLE")
 	}
+	ready = true
+	c.eventLocked("stream.ready", attempt, int(time.Since(start).Milliseconds()))
 	go func() {
 		<-session.Done()
 		c.mu.Lock()
