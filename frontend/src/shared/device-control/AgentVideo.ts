@@ -9,6 +9,7 @@ export interface Display {
   displayVersion: number;
   flowControl?: 'ack-v1';
   frameSync?: 'probe-v1';
+  directVideo?: 'rtc-v1';
 }
 
 // Mobile networks can deliver several seconds of H.264 in one burst.

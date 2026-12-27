@@ -120,6 +120,12 @@ func (c Client) stream(parent context.Context, req openRequest) {
 		return
 	}
 	bound = true
+	var writer sync.Mutex
+	var path videoPath
+	if addr, ok := ws.LocalAddr().(*net.TCPAddr); ok && c.directVideo && addr.IP.To4() != nil && addr.IP.IsPrivate() {
+		path.local = addr.IP
+	}
+	defer path.close()
 	var lease atomic.Pointer[time.Time]
 	lease.Store(&req.LeaseUntil)
 	allowed := func() bool {
@@ -148,6 +154,7 @@ func (c Client) stream(parent context.Context, req openRequest) {
 	go func() {
 		defer cancel()
 		warned := false
+		offered := false
 		for {
 			raw, e := read(ws)
 			if e != nil {
@@ -159,6 +166,18 @@ func (c Client) stream(parent context.Context, req openRequest) {
 			}
 			if json.Unmarshal(raw, &msg) != nil {
 				return
+			}
+			if msg.Type == "rtcOffer" {
+				var offer struct{ Type, SDP string }
+				if !offered && path.local != nil && allowed() && localapi.Decode(raw, &offer) == nil {
+					offered = true
+					go path.answer(ctx, offer.SDP, func(answer string) bool {
+						writer.Lock()
+						defer writer.Unlock()
+						return allowed() && send(ws, map[string]string{"type": "rtcAnswer", "sdp": answer}) == nil
+					})
+				}
+				continue
 			}
 			if msg.Type == "lease" {
 				until := c.deadline(msg.LeaseUntil)
@@ -177,13 +196,17 @@ func (c Client) stream(parent context.Context, req openRequest) {
 	stats, _ := device.(interface {
 		RecordUpload(int, bool, time.Duration)
 	})
+	directStats, _ := device.(interface{ RecordDirect(int) })
 	for ctx.Err() == nil {
 		meta, frame, e := device.Read()
 		if e != nil {
 			return
 		}
 		if meta != nil {
-			if err := send(ws, meta); err != nil {
+			writer.Lock()
+			err := send(ws, path.display(meta))
+			writer.Unlock()
+			if err != nil {
 				writeFailed(err)
 				return
 			}
@@ -193,9 +216,21 @@ func (c Client) stream(parent context.Context, req openRequest) {
 				c.failed(ctx, "stream.send")
 				return
 			}
+			if !allowed() {
+				return
+			}
+			if path.route(frame) {
+				if path.active && directStats != nil {
+					directStats.RecordDirect(len(frame))
+				}
+				continue
+			}
 			started := time.Now()
+			writer.Lock()
 			ws.SetWriteDeadline(started.Add(4 * time.Second))
-			if err := ws.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+			err := ws.WriteMessage(websocket.BinaryMessage, frame)
+			writer.Unlock()
+			if err != nil {
 				writeFailed(err)
 				return
 			}

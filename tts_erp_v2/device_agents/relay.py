@@ -13,6 +13,7 @@ from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from ipaddress import IPv4Address, IPv4Network
 from itertools import count
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -397,13 +398,95 @@ class Rate:
         return self.remaining >= 0
 
 
+_LAN = tuple(
+    IPv4Network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+)
+_DATA = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel"
+
+
+def _private_host(line, answer):
+    # No related address, relay, mDNS, server-reflexive, loopback or
+    # link-local candidates. The agent checks its network prefix as well.
+    pattern = (
+        r"a=candidate:[0-9]{1,10} [12] [uU][dD][pP] [0-9]{1,10} ([0-9.]+) ([1-9][0-9]{0,4}) typ host"
+        r"(?: (?:ufrag|generation) [a-zA-Z0-9+/_-]+)*"
+        if answer
+        else r"a=candidate:1 1 UDP 2130706431 ([0-9.]+) ([0-9]{5}) typ host"
+    )
+    match = re.fullmatch(pattern, line)
+    if not match or not (1 if answer else 32768) <= int(match[2]) <= 65535:
+        return False
+    try:
+        address = IPv4Address(match[1])
+    except ValueError:
+        return False
+    return (answer or address.packed[-1] not in (0, 255)) and any(
+        address in network for network in _LAN
+    )
+
+
+def _valid_signal(msg, *, answer=False):
+    sdp = msg.get("sdp")
+    if (
+        set(msg) != {"type", "sdp"}
+        or msg["type"] != ("rtcAnswer" if answer else "rtcOffer")
+        or not isinstance(sdp, str)
+        or not 0 < len(sdp) <= 4096
+        or not sdp.isascii()
+    ):
+        return False
+    lines = sdp.replace("\r\n", "\n").rstrip("\n").split("\n")
+    if (
+        lines[0] != "v=0"
+        or [line for line in lines if line.startswith("m=")] != [_DATA]
+        or "a=sctp-port:5000" not in lines
+    ):
+        return False
+    candidates = 0
+    for index, line in enumerate(lines):
+        if not re.fullmatch(r"[a-z]=[ -~]+", line):
+            return False
+        if line.startswith(("c=", "o=")) and not line.endswith(
+            ("IP4 0.0.0.0", "IP4 127.0.0.1")
+        ):
+            return False
+        if not line.startswith("a="):
+            continue
+        key = line[2:].partition(":")[0].strip().lower()
+        if key.startswith("remote-candidates") or (key == "ice-lite" and not answer):
+            return False
+        if key.startswith("candidate"):
+            if not _private_host(line, answer):
+                return False
+            if not answer and (
+                index != len(lines) - 1 or not sdp.endswith(line + "\r\n")
+            ):
+                return False
+            candidates += 1
+    return not answer or candidates > 0
+
+
 async def inputs(ws, s, frames):
     rate = Rate(120)
     ack_rate = Rate(240)
     probe_rate = Rate(8)
     seq = 0
+    offers = 0
     while True:
         msg = await text_frame(ws, None)
+        if msg.get("type") == "rtcOffer":
+            offers += 1
+            if offers > 4:
+                raise ValueError
+            if (
+                s.ready.is_set()
+                and frames.direct == "available"
+                and not s.outbound.full()
+                and _valid_signal(msg)
+            ):
+                frames.direct = "offered"
+                s.outbound.put_nowait(msg)
+            continue
         if msg.get("type") == "videoAck":
             if not s.ready.is_set() or not ack_rate.accept(1):
                 raise ValueError
@@ -435,7 +518,9 @@ async def write_node(s):
 def valid_meta(m):
     return (
         isinstance(m, dict)
-        and set(m) == {"type", "width", "height", "codec", "rotation", "displayVersion"}
+        and set(m) - {"directVideo"}
+        == {"type", "width", "height", "codec", "rotation", "displayVersion"}
+        and ("directVideo" not in m or m["directVideo"] == "rtc-v1")
         and m["type"] == "meta"
         and isinstance(m["codec"], str)
         and re.fullmatch("avc1[.][0-9a-fA-F]{6}", m["codec"])
@@ -538,6 +623,7 @@ class Frames:
         self.upload_ms = self.upload_peak_ms = 0
         self.display_version = self.confirmed = 0
         self.writing_config = False
+        self.direct = self.answer = None
 
     def current(self, msg):
         # Silence alone cannot establish that the picture is up to date.
@@ -681,6 +767,7 @@ class Frames:
 async def video(s, frames):
     rate = Rate(8 << 20)
     version = 0
+    answers = 0
     while True:
         # A still screen has no new frames. After the initial keyframe,
         # disconnect, transport liveness and the lease monitor own teardown.
@@ -694,8 +781,26 @@ async def video(s, frames):
             if len(text.encode()) > 8192:
                 raise ValueError
             meta = json.loads(text)
-            if not valid_meta(meta) or meta["displayVersion"] <= version:
+            if isinstance(meta, dict) and meta.get("type") == "rtcAnswer":
+                answers += 1
+                if answers > 4:
+                    raise ValueError
+                if frames.direct == "offered" and _valid_signal(meta, answer=True):
+                    frames.direct = "answered"
+                    # Keep the one-shot answer outside the replaceable GOP.
+                    # Wake an idle writer without spending any video credit.
+                    frames.answer = json.dumps(meta)
+                    if frames.q.empty():
+                        frames.q.put_nowait(None)
+                continue
+            if (
+                not valid_meta(meta)
+                or meta["displayVersion"] <= version
+                or (version and "directVideo" in meta)
+            ):
                 raise ValueError
+            frames.direct = "advertised" if "directVideo" in meta else None
+            frames.answer = None
             version = meta["displayVersion"]
             frames.reset()
             frames.config = None
@@ -713,7 +818,12 @@ async def video(s, frames):
 async def write_viewer(ws, frames):
     config = None
     while True:
+        if frames.answer is not None:
+            answer, frames.answer = frames.answer, None
+            await asyncio.wait_for(ws.send_text(answer), 2)
         data = await frames.q.get()
+        if data is None:
+            continue
         if isinstance(data, dict):
             if frames.current(data):
                 await asyncio.wait_for(ws.send_text(json.dumps(data)), 2)
@@ -722,6 +832,8 @@ async def write_viewer(ws, frames):
         frames.size -= len(data)
         if isinstance(data, str):
             config = None
+            if frames.direct == "advertised":
+                frames.direct = "available"
             await asyncio.wait_for(ws.send_text(data), 2)
         elif data[0] == 1:
             config = data

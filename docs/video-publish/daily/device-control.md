@@ -21,6 +21,7 @@
 | ERP ms | 最近一次申请、换票或心跳的 HTTP 往返时间，包含服务器处理时间。无法由它推算手机 Wi-Fi 信号。 |
 | 首次出画 | 从发起本次会话到画布完成首次绘制。 |
 | 操作后首帧 | 从有待响应的第一次输入到下一次绘制的时间。动画中的下一帧也可能是旧画面，不能证明 Android 已执行操作。 |
+| 视频通道 | 「局域网直连」表示视频直接从设备助手传到浏览器。「网关中转」表示仍由 ERP 网关传递视频。打开页面先中转，直连成功后在新关键帧处切换。 |
 | 画面未更新 | 发送操作后两秒仍无绘制，在下次采样时提示。先确认所点位置应该有变化，再检查设备或重连。 |
 
 如多台手机同时掉线，先在设备主机检查 `adb devices -l`。Windows 事件查看器中 `Microsoft-Windows-Kernel-PnP/Device Management` 的 1010 事件与 ADB 设备消失同时出现时，优先排查 USB 线、端口、供电和驱动。看到 `unauthorized` 应在手机上核对并确认 USB 调试授权。不要反复强抢。
@@ -29,7 +30,7 @@
 
 已迁移设备由 ERP 签发单次票据，浏览器经 WSS 网关接到 Go 设备助手，助手固定 ADB 传输并运行 scrcpy，浏览器用 WebCodecs 解码 H.264。高频移动按约 16 ms 合并，抬手前提交末次移动，避免高刷屏冲击网关 120 次/秒限制。切屏后等待新首帧，首帧解码出错可尝试一次软件解码。网关对短暂中断保留约 15 秒换票窗口。设备断开、抢占和租约失效由用户重新申请。
 
-当前保留 [scrcpy 3.3.3](https://github.com/Genymobile/scrcpy/blob/v3.3.3/doc/video.md) 及既有 [Tango](https://github.com/yume-chan/ya-webadb) 兼容路径。此次定位到的输入法转换、指针事件过密、连接生命周期和 USB 枚举异常均可独立处理。浏览器 [WebSocket](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket) 没有接收背压，后续若弱网下持续出现排队，应在相同机型、负载和网络下对比首帧、动作到画面变化的 P95、断线恢复率和中继成本，再评估 [Pion WebRTC](https://github.com/pion/webrtc) 及 [TURN](https://webrtc.org/getting-started/turn-server)。不为本次改动新增传输依赖。
+画面由 [scrcpy 3.3.3](https://github.com/Genymobile/scrcpy/blob/v3.3.3/doc/video.md) 采集。助手和浏览器在局域网可达时通过 [Pion WebRTC](https://github.com/pion/webrtc) 直送视频，避免画面绕行公网。双方只交换受限的私网连接信息。输入与授权仍经过现有网关。跨网或无法协商时通过网关按收帧回执调节在途量，控制端无需更改网络设置。旧版桥接继续使用 [Tango](https://github.com/yume-chan/ya-webadb)。
 
 ## 旧版桥接架构
 

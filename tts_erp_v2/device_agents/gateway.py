@@ -162,6 +162,7 @@ async def signal(ws: WebSocket):
                 "channelId": str(current.id),
                 "epoch": epoch,
                 "serverTime": current.server_time,
+                "directVideo": "rtc-v1",
             }
         )
         while True:

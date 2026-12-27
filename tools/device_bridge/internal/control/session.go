@@ -179,6 +179,7 @@ type Session struct {
 	done                  chan struct{}
 	frameCount            atomic.Uint32
 	skipped               atomic.Uint32
+	directBytes           atomic.Uint64
 	sentBytes             atomic.Uint64
 	keyframes             atomic.Uint32
 	peakWriteMS           atomic.Uint32
@@ -186,6 +187,9 @@ type Session struct {
 
 // FrameCount counts actual video frames, excluding codec configuration.
 func (s *Session) FrameCount() int { return int(s.frameCount.Load()) }
+
+func (s *Session) RecordDirect(size int) { s.directBytes.Add(uint64(size)) }
+func (s *Session) DirectKiB() int        { return int(s.directBytes.Load() >> 10) }
 
 // The stream has one writer. Teardown may read the counters concurrently.
 // A successful socket write does not imply the viewer painted this frame.

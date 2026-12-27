@@ -57,6 +57,7 @@ var eventLabels = map[string]string{
 	"stream.request":  "远控 #%d · 收到请求，正在连接手机",
 	"stream.ready":    "远控 #%d · 手机通道就绪，耗时 %d 毫秒",
 	"stream.reduced":  "远控 #%d · 正在恢复连接，已降低画质以减少网络积压",
+	"stream.direct":   "远控 #%d · 局域网直连发送视频 %d KiB",
 	"stream.skipped":  "远控 #%d · 已跳过 %d 个过期视频包，从最新画面继续上传",
 	"stream.finish":   "远控 #%d · 会话结束，持续 %d 秒，收到 %d 个视频帧",
 	"stream.upload":   "远控 #%d · 已写入视频通道 %d KiB，关键帧 %d 个，最长写入 %d 毫秒",
