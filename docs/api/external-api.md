@@ -93,7 +93,7 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | alibaba-collector 1688 买家订单采集 dump ingest (Chrome ext) | `POST /v2/alibaba-sync/{has-data,dumps}` | readwrite |
 | [财务中心](#财务中心) | `GET /v2/pages/finance`、`GET /v2/finance/*` | 站点会话，readonly 及以上并持有 `page:finance`。API key 单独访问被拒绝 |
 | [售后管理](#售后管理) | `/v2/after-sales/*` | 读取 readonly，跟进 readwrite，站点会话需 `page:after-sales` |
-| 1688 退款核对 | GET `/v2/alibaba/refunds`、`/detail`、`/logs`（后两项为子路径） | 仅站点会话，readonly 及以上且有 `page:alibaba-refunds`，可见全部采购账号，拒绝 API key 和服务凭据 |
+| 1688 退款核对 | GET `/v2/alibaba/refunds`、`/detail`、`/logs`、`/reconciliation`（后三项为子路径） | 仅站点会话，readonly 及以上且有 `page:alibaba-refunds`，可见全部采购账号，拒绝 API key 和服务凭据 |
 | Monitor 遥测 | `POST /v2/plugin/shops/{shop_id}/telemetry` | readwrite、店铺范围和 Monitor 登记，见 [ERP 转发至 Zabbix](../plugins/monitor/zabbix-monitor.md) |
 | buy-assistant 支揽率供应商台账（1688 图搜页） | `GET\|POST /v2/buy-assistant/suppliers` | GET readonly；写 readwrite；全站共享一份台账 |
 | Start TikTok seller authorization | `GET /v2/oauth/tiktok/authorize` | **readwrite** or above (handler-enforced) |
@@ -982,7 +982,7 @@ alibaba-collector（Chrome 扩展，仓库 `plugins/alibaba-collector`）采集�
 
 - `domain` ∈ `{orders, order_details, refunds}`；`ids` 1–500 个非空字符串
 - 响应 `data`：`{"domain": "...", "covered": {"id": true|false}}`
-- `covered=true` 只代表存在，不代表数据新鲜；扩展只对缺口补抓详情
+- `covered=true` 只代表存在，不代表数据新鲜。扩展可对已存在的订单重新采集列表和详情
 
 #### `POST /v2/alibaba-sync/dumps`
 
@@ -1004,8 +1004,46 @@ alibaba-collector（Chrome 扩展，仓库 `plugins/alibaba-collector`）采集�
 - `response.body=null` → 422 `EMPTY_RESPONSE_BODY`；解析失败 → 422
   `PARSE_ERROR`（业务写入回滚，只提交一条 warn 健康日志）；数据库异常 →
   500 `INTERNAL_ERROR`（可重试）
-- 幂等：同一 `(account_id, order_id)/(account_id, refund_id)` 重复上报
-  刷新可变字段
+- 订单和详情各自按 `(account_id, order_id)`、退款卡片按 `(account_id, refund_id)`
+  在数据库写入时比较采集时间 `captured_at`。既有时间为空或新时间不早于原时间才可更新，
+  同一时间允许补正。不同来源互不阻塞。
+- 已有订单状态、商品行、退款标识及状态、详情退款件数、卡片状态等关键证据缺失时，
+  保留该来源原快照和原采集时间，避免把旧证据标成刚采到。物流、金额等可选字段缺失时
+  保留已有值，数字 0 有效。`raw_payload` 保留被接受的原始报文，不拼接旧字段。
+- 乱序或残缺的更新可安全跳过，同页其他记录仍可写入。健康日志的 `rows_written` 只计
+  实际写入的不同业务键。同一页同键按报文顺序补正。HTTP 成功允许写入零行。
+
+### 1688 订单退款核对
+
+`GET /v2/alibaba/refunds/reconciliation` 要求站点会话和 `page:alibaba-refunds` 权限。
+`accountId`、`orderId` 可选并精确匹配，`offset` 默认 0，`limit` 默认 20、最多 100。
+同一请求在只读一致性快照中读取三张表，按采购账号和非空订单号合并，包含无售后卡片的
+订单以及仅有详情或卡片的订单。没有可用订单号的卡片仍可从原退款列表查询。
+先按三来源最新采集时间降序，再按账号、订单号升序，时间全空排在最后。
+
+`data` 含 `asOf`、`total`（订单数）、`offset`、`limit`、`records`。
+每单返回 `accountId`、`orderId`、`status`、`reasons`、`orderCapturedAt`、`detailCapturedAt`，
+以及下列证据。时间为上海时区 ISO 8601，缺失为 null，标识符为字符串。
+
+- `entries` 以列表 `entryId` 和详情 `id` 配对，保留 `entryId`、下单件数 `quantity`、
+  `refundId`、`refundStatus`、`refundCount`、行级 `status` 和 `reasons`。
+- `cards` 包含同账号同单的 `refundId`、`titleType`、`capturedAt`，只按同一退款号比较状态。
+  旧的处理中卡片与更新的成功行相遇时保留卡片并提示 `stale_card`。缺卡提示 `missing_card`，
+  两者均不单独否定件数已证实的退款。同账号同退款号的卡片缺少订单号时提示
+  `missing_card_order_id` 并标记证据不足，挂在其他订单时提示 `card_order_conflict`，
+  不跨订单使用卡片的状态。
+
+| status | 判断依据 |
+| --- | --- |
+| `conflict` | 状态或件数矛盾、行号重复等，需人工核实 |
+| `incomplete` | 缺行、无法配对、状态未知、成功但缺退款件数，或旧详情仍为零等，需补采 |
+| `processing` | 仍有商品行处于售后流程 |
+| `partial_refund` | 只退部分商品行，或成功行的退款件数介于零与下单件数之间 |
+| `full_refund` | 所有商品行均显示成功且每行退款件数等于下单件数 |
+| `no_refund` | 当前可见商品行未发现有效退款 |
+
+订单按上表自上而下优先判定。核对结果反映平台状态和商品件数，不能证明资金到账。
+原卡片列表、详情和日志的响应保持兼容。
 
 ### Order Sync (`/v2/order-sync/*`)
 
