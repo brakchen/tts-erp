@@ -71,7 +71,7 @@ _load_env()
 # Test-safe defaults for keys the suite reads from the environment (2026-10-04).
 #
 # ``.env`` is gitignored and deliberately NOT linked into worktrees by
-# default (docs/guides/agent-testing.md §1), so a clean checkout
+# default, so a clean checkout
 # has none of these — yet several tests depend on them being present:
 #
 # - ``TTS_ERP_FERNET_KEY``: oauth state/credential encryption. Note

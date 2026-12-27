@@ -23,14 +23,14 @@
 #   6 前端依赖   复用 scripts/envsetup/prepare-worktree.sh（npm ci + 运行时校验）
 #   7 模板库     复用官方隔离入口 --refresh-template，从 alembic/base_schema.sql 重建
 #
-# 安全约束（AGENTS.md §3）：
+# 安全约束：
 #   * 只装本地测试所需的工具和依赖；不对任何数据库执行 DELETE/TRUNCATE/DROP。
 #   * 模板库重建由 scripts/test_isolated.sh 拥有，本脚本不直接建库或跑迁移。
 #   * .env.test 只写测试形库名（含 "test"），绝不写 tts_erp / tts_erp_prod。
 #   * 需要 root 的步骤单独列出；没有免密 sudo 时打印确切命令并以退出码 1 结束，
 #     脚本不自行提权。
 #
-# 上游来源与许可（AGENTS.md §6.2）：
+# 上游来源与许可：
 #   PostgreSQL PGDG apt  https://apt.postgresql.org            （PostgreSQL License）
 #   uv                   https://github.com/astral-sh/uv       （Apache-2.0）
 #   Node.js 发行包       https://nodejs.org/dist/latest-v22.x/ （MIT）

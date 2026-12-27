@@ -25,7 +25,7 @@
 #   9 健康检查   GET /healthz 必须返回 service=tts-erp-v2
 #  10 摘要       端口 / URL / 日志 / 常用命令
 #
-# 安全约束（AGENTS.md §3、docs/guides/agent-safety.md）：
+# 安全约束（docs/guides/agent-safety.md）：
 #   * 生产形态库（tts_erp / tts_erp_prod / tts_erp_prod_*）上的
 #     `alembic upgrade head` 属人工操作：非交互模式下必须显式传
 #     --migrate 才会执行；执行时仅对本次 alembic 子进程设置
@@ -357,7 +357,7 @@ run_migration() {
   local guard=""
   if (( PROD_DB )); then
     guard="ALLOW_PROD_DESTRUCTIVE=1 "
-    warn "目标是生产形态库（$DB_NAME）：迁移属人工操作，AGENTS.md §3 责任在执行者"
+    warn "目标是生产形态库（$DB_NAME）：此命令会直接迁移，生产部署请使用发布流水线"
     info "  将对 alembic 子进程设置 ALLOW_PROD_DESTRUCTIVE=1 以通过 env.py 的 prod guard"
   fi
   if (( DRY_RUN )); then

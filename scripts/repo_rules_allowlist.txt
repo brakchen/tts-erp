@@ -34,6 +34,6 @@
 3  scripts/demo_analytics_sync_client.py  # 常驻演示客户端（门禁上线前存量，待评估是否改名）
 3  scripts/ensure_raw_archive_bucket.py  # 常驻运维脚本（门禁上线前存量，待评估是否改名 or oneoff）
 3  scripts/frontend_size_baseline.py  # 常驻前端体积基线脚本（门禁上线前存量）
-3  scripts/regen_schema.py  # 常驻 schema 生成脚本（AGENTS.md §8 既有常驻脚本）
+3  scripts/regen_schema.py  # 常驻 schema 生成脚本
 3  scripts/upgrade_database.py  # 常驻数据库升级辅助脚本（门禁上线前存量，待评估是否改名）
-3  scripts/watchdog_sync.py  # 常驻同步 watchdog 脚本（AGENTS.md §8 既有常驻脚本）
+3  scripts/watchdog_sync.py  # 常驻同步 watchdog 脚本

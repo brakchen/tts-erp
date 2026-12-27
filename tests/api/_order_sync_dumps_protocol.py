@@ -65,7 +65,7 @@ def test_dumps_health_counter_logs_successful_dump(api_client, readwrite_key):
 
 
 def test_dumps_health_counter_logs_failed_dump(api_client, readwrite_key):
-    """AGENTS.md §4 (HTTP success semantics): parse_error dump 应写入 plugin_logs（level=warn，422）。"""
+    """parse_error dump 应写入 plugin_logs（level=warn，422）。"""
     # 用 logistics 域缺 mainOrderId 触发真 parse_error
     r = api_client.post(
         "/v2/order-sync/dumps",
@@ -172,7 +172,7 @@ def test_dumps_order_idempotent_replay(api_client, readwrite_key):
 def test_dumps_logistics_missing_main_order_id_returns_422(
     api_client, readwrite_key
 ):
-    """AGENTS.md §4 (HTTP success semantics): logistics 域缺 mainOrderId → 422 PARSE_ERROR。"""
+    """logistics 域缺 mainOrderId → 422 PARSE_ERROR。"""
     r = api_client.post(
         "/v2/order-sync/dumps",
         headers={"Authorization": f"Bearer {readwrite_key}"},

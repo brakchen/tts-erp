@@ -44,7 +44,7 @@ pytestmark = [pytest.mark.domain_proxy, pytest.mark.layer_integration]
 # Credential-shaped constants. Indexed via **kwargs so ruff's S105
 # false-positive (literal "password-like" string passed as a keyword
 # argument) only fires on the constant declaration, which has a
-# single # noqa: S105. See test_tiktok_auth.py for the same idiom.
+# single S105 suppression. See test_tiktok_auth.py for the same idiom.
 AK = "TEST_AK"
 SK = "TEST_SK"
 AT = "T_AT"
@@ -226,7 +226,7 @@ def test_post_sends_json_body(
     monkeypatch: pytest.MonkeyPatch, client: tts_client.TiktokShopClient
 ) -> None:
     """POST with body — body is the raw JSON string and is part of the
-    HMAC canonical (per AGENTS.md §4, TikTok signing)."""
+    HMAC canonical."""
     fake = _FakeConn(
         status=200,
         body=json.dumps({"code": 0, "data": {"id": "O2"}}).encode(),

@@ -37,7 +37,7 @@ def test_list_shops_with_data(api_client, readonly_key, seed_commerce_rows):
 def test_list_shops_shop_id_is_silently_ignored(
     api_client, readonly_key, seed_commerce_rows
 ):
-    """AGENTS.md §8: ``?shop_id=`` MUST NOT filter — it's a v1 leftover.
+    """``?shop_id=`` MUST NOT filter — it's a v1 leftover.
 
     The seeded TEST_ account must still appear when an arbitrary shop_id
     is supplied (otherwise the operator would have to learn which prefix
@@ -219,7 +219,7 @@ def test_list_products_spu_filter_by_account(
 def test_list_products_spu_shop_id_is_silently_ignored(
     api_client, readonly_key, seed_commerce_rows
 ):
-    """AGENTS.md §8: ``?shop_id=`` MUST NOT filter on /channel-products either.
+    """``?shop_id=`` MUST NOT filter on /channel-products either.
 
     We pass an unscoped shop_id and verify the seeded product_id still
     appears in the response — proving shop_id is silently dropped. The
@@ -339,7 +339,7 @@ def test_list_sales_orders_filter_by_status(
 def test_list_sales_orders_shop_id_is_silently_ignored(
     api_client, readonly_key, seed_commerce_rows
 ):
-    """AGENTS.md §8: ``?shop_id=`` MUST NOT filter on /sales-orders either.
+    """``?shop_id=`` MUST NOT filter on /sales-orders either.
 
     Pass shop_pk so the membership assertion is deterministic,
     then add a bogus shop_id and confirm it does NOT narrow the scope.
