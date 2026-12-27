@@ -79,6 +79,7 @@ class UserCredential:
     role: Role  # api_tier 映射（readonly/readwrite/admin）
     pages: frozenset[str]  # 有效页面权限点 {"page:dashboard", …}
     session_id: int | None = None
+    is_builtin_admin: bool = False  # 自定义角色的 admin 档位不授予内置角色特权
 
     @property
     def key_hash(self) -> str:

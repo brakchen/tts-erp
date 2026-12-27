@@ -603,7 +603,7 @@ RULES: tuple[RoutePageRule, ...] = (
         "/v2/db/",
         (),
         (),
-        "豁免：MCP 通用只读表查询，无页面语义",
+        "路由层豁免：目录、列详情和查询在处理器中按具体表检查业务页面权限",
     ),
     RoutePageRule(
         READ_METHODS, "/v2/llm-context", (), (), "豁免：LLM agent 自描述端点"

@@ -23,7 +23,7 @@ ERP API 启动时提供 Streamable HTTP 端点 `/mcp`。本地示例为 `http://
 ### 授权和查询
 
 1. 每个 HTTP 请求由 ERP 按[现有访问规则](../design/access-policy-module.md)鉴权。有效的 `tts_erp_session` 优先，其次是 `Authorization: Bearer <key>`，再其次是 `X-API-Key`。同源浏览器可使用已登录的会话。桌面客户端不会自动继承浏览器 Cookie。这里使用 ERP 自有凭据，未提供 OAuth 2.1 授权服务器或自动发现。
-2. ERP 对 `POST /mcp` 要求 readonly 及以上，按调用者限流。工具清单描述全部 21 个只读工具。每次调用仍按目标 GET 的实际路径、查询参数、角色、页面权限和处理器规则检查。有效的低权限会话无法通过同时携带高权限 Key 提权。API Key 与原系统一样不持有页面权限，通用查表等页面豁免也保持原规则。
+2. ERP 对 `POST /mcp` 要求 readonly 及以上，按调用者限流。工具清单描述全部 22 个只读工具。每次调用仍按目标 GET 的实际路径、查询参数、角色、页面权限和处理器规则检查。有效的低权限会话无法通过同时携带高权限 Key 提权。普通 API Key 没有个人页面权限，通用查表返回空目录。业务工具沿用各自的 ERP 授权规则。
 3. [官方 Python SDK](https://github.com/modelcontextprotocol/python-sdk)（MIT，`mcp>=2.3,<3`）负责协议处理。ERP [管理 SDK 生命周期](https://py.sdk.modelcontextprotocol.io/run/asgi/)，使用无状态 JSON 响应。每条消息发往同一个 [Streamable HTTP](https://modelcontextprotocol.io/specification/latest/basic/transports/streamable-http) 地址，GET 不开长连接，返回 405。
 4. 工具只发出预定义的 v2 GET。HTTP 模式通过进程内 ASGI 调用同一个 ERP 应用，仅传递当前请求的授权结果。不会转发调用者的明文凭据，不读取外部 API 地址或服务 Key，内部 GET 不重复消耗限流额度。stdio 适配器通过 HTTP 调用 ERP。两种模式共用工具定义和响应格式，不直连数据库，不重算财务指标。
 
@@ -56,7 +56,7 @@ ERP API 启动时提供 Streamable HTTP 端点 `/mcp`。本地示例为 `http://
 
 仅 stdio 读取 `TTS_ERP_API_KEY`，为空时兼容 `TTS_ERP_SERVICE_KEY`。两者都未设置时退出码为 2。`TTS_ERP_BASE_URL` 默认为本机 `http://127.0.0.1:9877`，远程使用可信的 ERP HTTPS 基地址（含部署前缀，不含 `/mcp`）。请求超时 30 秒。
 
-## 工具列表（共 21 个，全部只读）
+## 工具列表（共 22 个，全部只读）
 
 | 分组 | 工具 | 对应 ERP API |
 | --- | --- | --- |
@@ -80,17 +80,36 @@ ERP API 启动时提供 Streamable HTTP 端点 `/mcp`。本地示例为 `http://
 | | `sync_freshness_overview` | `GET /v2/sync/freshness-overview` |
 | | `sync_freshness` | `GET /v2/sync/freshness?shop_pk=...` |
 | 通用只读表查询 | `list_database_tables` | `GET /v2/db/tables` |
+| | `describe_database_table` | `GET /v2/db/tables/{schema}/{table}` |
 | | `query_database_table` | `GET /v2/db/query/{schema}/{table}` |
 
 多数业务查询使用内部主键 `shop_pk` / `spu_pk`；TikTok 的 `shop_id` 不能直接当作 `shop_pk`，先用 `list_shops` 或 `GET /v2/commerce/channel-accounts` 解析。
 
 ## 通用只读表查询
 
-除业务工具外，新增两个只读端点供 MCP 工具 `list_database_tables` 与 `query_database_table` 使用，也可由 readonly API Key 直接调用：
+先用 `list_database_tables(schema="commerce", q="product", limit=10, offset=0)` 搜索，按 `next_offset` 取下一页。选中表后，用 `describe_database_table(schema="commerce", table="products_spu")` 查看字段，再用 `query_database_table` 筛选数据。
+
+目录、字段详情、查询和 `get_llm_context` 动态表清单每次按当前身份检查权限。目录的 `total` 只统计可见且匹配的表。查询的 `total` 和游标只在授权行范围内生效。
+
+- 内置 `admin` 角色和管理员 Key 可查全部通过安全检查的业务表。自定义角色只把 API 档位设为 `admin` 不会获得这个特权。
+- 普通登录用户按对应业务 GET 的页面权限和档位查表。页面授权取各角色并集。只有表规则列出的字段可读，隐藏字段不能参与筛选或排序。
+- 普通 readonly、readwrite Key 没有页面归属，目录为空，直接查表或查列返回 404。其他业务工具仍按各自的授权规则运行。
+- 新建表默认仅管理员可查。管理员直接查询无需配置，目录最多延迟 60 秒刷新。向普通账号开放时，在 [TABLE_RULES](../../tts_erp_v2/accounts/table_access.py) 按完整 schema 和表名登记现有 GET 路由、可读列和行条件，补充权限测试。现有表新增列也需显式登记。
+
+| 业务表 | 复用的业务范围 |
+| --- | --- |
+| `commerce.shops`、`commerce.products_spu`、`commerce.products_sku` | 店铺和商品接口。商品仅限已授权店铺，店铺管理视图权限允许查看待授权店铺 |
+| `procurement.manual_product_costs`、`reporting.focused_spus` | 采购价和关注 SPU 接口各自的页面权限。仅含授权店铺，关注记录需有效且商品仍存在 |
+| `plugin.ad_daily`、`plugin.intercepted_requests` | 广告日报和拦截请求接口各自的页面权限。拦截记录仅含无 seller 或已授权店铺的统计字段 |
+| `analytics.bi_shop_daily`、`analytics.bi_scope_daily` | 经营驾驶舱的授权店铺日汇总 |
+| `finance_next.component_types`、`finance_next.payouts` | 财务中心的费用类型和已授权 TikTok 店铺最新已发布打款记录 |
+
+以下接口还会执行上述逐表检查。
 
 | 端点 | 角色 | 说明 |
 | --- | --- | --- |
-| `GET /v2/db/tables` | readonly | 列出可查询的表及列元数据，返回 `{items: [{schema, table, columns: [{name, type, nullable, primary_key}]}], total}`。只返回白名单内且非敏感的表和列；没有可见列的表不列出。安全元数据在进程内缓存 60 秒。 |
+| `GET /v2/db/tables` | readonly | `schema` 精确匹配，`q` 搜索表名或全名，均忽略大小写。按 schema、表名排序。`limit` 默认 50（1–100），`offset` 默认 0。返回 `{items: [{schema, table, column_count}], total, limit, offset, next_offset}`，最后一页 `next_offset=null`。MCP 始终分页。HTTP 完全不带参数时兼容旧版，返回所有可见表与可见列 `{items: [{schema, table, columns}], total}`。 |
+| `GET /v2/db/tables/{schema}/{table}` | readonly | 字段详情 `{schema, table, columns: [{name, type, nullable, primary_key}], total, limit, offset, next_offset}`。默认每页 100 列，上限 100。 |
 | `GET /v2/db/query/{schema}/{table}` | readonly | 查询单表，返回 `{schema, table, items, total, limit, offset, next_cursor}`。`limit` 默认 100（范围 1..500）、`offset` 默认 0（≥0）、`order_by`（可见列名）、`order` 默认 `asc`（`asc`/`desc`）；其余查询参数按列等值过滤。未指定 `order_by` 时按主键列排序。 |
 
 约束：
@@ -102,7 +121,7 @@ ERP API 启动时提供 Streamable HTTP 端点 `/mcp`。本地示例为 `http://
 - 深分页把上一页返回的 `next_cursor` 原样作为 `cursor` 继续查询；`cursor` 不能与非零 `offset` 同用。游标绑定表、过滤条件、排序字段和方向，格式无效或更换条件复用返回 422。
 - 游标要求可见的单列主键和可无损往返的标量排序列；自定义排序使用排序列加主键稳定去重，NULL 排在最后。复合或缺少主键、隐藏主键、JSON/数组/bytea 等不支持游标的排序继续使用 offset，`next_cursor=null`；显式对这类查询使用游标返回 422。
 - 响应中的金额（Decimal）保持字符串格式，时间序列化为 ISO-8601 字符串，JSON 列保持结构化值；不在客户端转浮点重算。
-- `/v2/llm-context` 的动态表目录同样在进程内缓存 60 秒；外部 `Cache-Control: no-cache` 契约不变，部署重启会立即清空缓存。
+- 进程内只缓存元数据 60 秒。`/v2/llm-context` 的动态表清单仅对管理员显示估算行数，个性化结果禁止共享缓存。
 
 ### 安全排除清单
 
@@ -121,9 +140,12 @@ ERP API 启动时提供 Streamable HTTP 端点 `/mcp`。本地示例为 `http://
 ### 过滤示例
 
 ```bash
-# 先看有哪些可查表和列（同时确认列名是否被隐藏）
+# 以下示例限管理员 Key。普通用户可在 ERP 同源会话中请求对应路径。
 curl -sS -H "Authorization: Bearer $TTS_ERP_API_KEY" \
-  "http://127.0.0.1:9877/v2/db/tables"
+  "http://127.0.0.1:9877/v2/db/tables?schema=commerce&q=shop&limit=10&offset=0"
+
+curl -sS -H "Authorization: Bearer $TTS_ERP_API_KEY" \
+  "http://127.0.0.1:9877/v2/db/tables/commerce/shops"
 
 # 按等值条件过滤 + 排序 + 分页；不需要总数时跳过 count(*)
 curl -sS -H "Authorization: Bearer $TTS_ERP_API_KEY" \
