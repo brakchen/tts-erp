@@ -145,13 +145,19 @@ func TestWakeAndroid(t *testing.T) {
 
 func TestScrcpyCommand(t *testing.T) {
 	path := "/data/local/tmp/tts-01234567.jar"
-	cmd := scrcpyCommand(path, "01234567")
-	want := "shell:CLASSPATH=" + path + " app_process / com.genymobile.scrcpy.Server " + Version + " scid=01234567 tunnel_forward=true audio=false control=true clipboard_autosync=false video_codec=h264 max_size=960 video_bit_rate=900000 max_fps=20 video_codec_options=frame-rate=20,i-frame-interval=1 send_device_meta=false send_codec_meta=false send_frame_meta=true send_dummy_byte=true"
+	cmd := scrcpyCommand(path, "01234567", false)
+	want := "shell:CLASSPATH=" + path + " app_process / com.genymobile.scrcpy.Server " + Version + " scid=01234567 tunnel_forward=true audio=false control=true clipboard_autosync=false video_codec=h264 max_size=832 video_bit_rate=560000 max_fps=16 video_codec_options=frame-rate=16,i-frame-interval=1 send_device_meta=false send_codec_meta=false send_frame_meta=true send_dummy_byte=true"
 	if cmd != want {
 		t.Fatal(cmd)
 	}
 	if strings.Contains(cmd, "su -c") {
 		t.Fatal("scrcpy must run as shell for clipboard access")
+	}
+	low := scrcpyCommand(path, "01234567", true)
+	if low != strings.Replace(want,
+		"max_size=832 video_bit_rate=560000 max_fps=16 video_codec_options=frame-rate=16",
+		"max_size=672 video_bit_rate=320000 max_fps=12 video_codec_options=frame-rate=12", 1) {
+		t.Fatal(low)
 	}
 }
 

@@ -157,12 +157,16 @@ func (t transport) wake(ctx context.Context) error {
 	return nil
 }
 
-func scrcpyCommand(path, id string) string {
+func scrcpyCommand(path, id string, lowBandwidth bool) string {
 	// Run as shell (uid 2000), not root: Android 9 ClipboardService rejects
 	// clipboard reads/writes whose binder uid does not own com.android.shell.
 	// Limit traffic before it enters ADB or TCP. Set the codec's nominal FPS
 	// too: older encoders derive the keyframe interval from this value.
-	const video = "video_codec=h264 max_size=960 video_bit_rate=900000 max_fps=20 video_codec_options=frame-rate=20,i-frame-interval=1"
+	video := "video_codec=h264 max_size=832 video_bit_rate=560000 max_fps=16 video_codec_options=frame-rate=16,i-frame-interval=1"
+	if lowBandwidth {
+		// A reconnect should not immediately recreate the original congestion.
+		video = "video_codec=h264 max_size=672 video_bit_rate=320000 max_fps=12 video_codec_options=frame-rate=12,i-frame-interval=1"
+	}
 	return "shell:CLASSPATH=" + path + " app_process / com.genymobile.scrcpy.Server " + Version + " scid=" + id + " tunnel_forward=true audio=false control=true clipboard_autosync=false " + video + " send_device_meta=false send_codec_meta=false send_frame_meta=true send_dummy_byte=true"
 }
 
@@ -174,6 +178,7 @@ type Session struct {
 	frames                *bufio.Reader
 	done                  chan struct{}
 	frameCount            atomic.Uint32
+	skipped               atomic.Uint32
 	sentBytes             atomic.Uint64
 	keyframes             atomic.Uint32
 	peakWriteMS           atomic.Uint32
@@ -252,7 +257,7 @@ func (e *OpenError) Unwrap() error { return e.error }
 
 // Open uses only the authorized serial and the scanner's local snapshot.
 // No device enumeration or fallback takes place after the transport is pinned.
-func Open(parent context.Context, port int, serial string, targets map[string]string) (*Session, error) {
+func Open(parent context.Context, port int, serial string, targets map[string]string, lowBandwidth bool) (*Session, error) {
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
 	t, e := pin(ctx, port, serial, targets[serial])
@@ -276,7 +281,7 @@ func Open(parent context.Context, port int, serial string, targets map[string]st
 	if e = t.push(ctx, path, jar); e != nil {
 		return nil, &OpenError{"push", e}
 	}
-	proc, e := t.open(ctx, scrcpyCommand(path, id))
+	proc, e := t.open(ctx, scrcpyCommand(path, id, lowBandwidth))
 	if e != nil {
 		return nil, &OpenError{"launch", e}
 	}

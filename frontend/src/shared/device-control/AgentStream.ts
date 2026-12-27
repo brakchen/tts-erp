@@ -21,7 +21,7 @@ export function contentPoint(box: DOMRect, w: number, h: number, x: number, y: n
 
 export const terminal: Record<number, string> = {
   4001: '设备已被其他会话接管', 4003: '会话授权失效', 4008: '操控租约已到期',
-  4004: '设备连接已断开。请检查手机 USB 或无线调试连接和设备助手，再重新连接。',
+  4004: '远控通道已关闭。请确认设备助手和手机均在线、网络可用，再重新连接。',
   4010: '无法解码设备画面，请使用支持 WebCodecs 的新版 Chrome 或 Edge 打开 HTTPS 页面。',
 };
 

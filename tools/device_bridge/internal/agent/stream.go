@@ -99,10 +99,17 @@ func (c *Controller) OpenStream(parent context.Context, id control.Identity, act
 		old.stop(old.SID)
 	}
 	reason := c.streamBlock(id.Serial)
+	maps.DeleteFunc(c.streamEnds, func(_ string, end streamEnd) bool { return !start.Before(end.until) })
 	if c.slots[id.Serial] != nil {
 		reason = "stream.busy"
 	} else if id.SID == "" || id.StreamID == "" || time.Until(until) <= 0 || time.Until(until) > 90*time.Second {
 		reason = "stream.identity"
+	} else if c.streamEnds[id.SID].local {
+		reason = "stream.local"
+	} else if len(c.streamEnds)+len(c.slots) >= maxStreamHistory && !c.recentStream(id.SID, start) {
+		// Reserve a record for every accepted slot. Never evict a live
+		// local stop to make room for a new session.
+		reason = "stream.busy"
 	}
 	if reason != "" {
 		c.eventLocked(reason, attempt)
@@ -127,19 +134,27 @@ func (c *Controller) OpenStream(parent context.Context, id control.Identity, act
 		if session != nil {
 			session.Close()
 			if ready {
+				if skipped := session.SkippedPackets(); skipped > 0 {
+					c.eventLocked("stream.skipped", attempt, skipped)
+				}
 				if kib, keys, peak := session.UploadStats(); keys > 0 {
 					c.eventLocked("stream.upload", attempt, kib, keys, peak)
 				}
 				c.eventLocked("stream.finish", attempt, int(time.Since(start)/time.Second), session.FrameCount())
 			}
 		}
+		c.rememberEnd(sid, false)
 		delete(c.slots, id.Serial)
 		c.projectSlot()
 	}
 	c.projectSlot()
 	port, targets := c.Local.Port, c.targets
+	lowBandwidth := c.recentStream(id.SID, start)
+	if lowBandwidth {
+		c.eventLocked("stream.reduced", attempt)
+	}
 	c.mu.Unlock()
-	opened, err := control.Open(ctx, port, id.Serial, targets)
+	opened, err := control.Open(ctx, port, id.Serial, targets, lowBandwidth)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	session = opened

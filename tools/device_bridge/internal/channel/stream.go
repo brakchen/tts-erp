@@ -3,7 +3,11 @@ package channel
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/control"
@@ -77,6 +81,20 @@ func (s *streams) handle(ctx context.Context, c Client, channelID string, raw []
 	}()
 	return nil
 }
+
+// Only a failed socket write can request network recovery. In particular
+// gorilla's ErrCloseSent can follow an explicit gateway close.
+func networkWriteError(err error) bool {
+	if errors.Is(err, net.ErrClosed) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var op *net.OpError
+	var network net.Error
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrShortWrite) ||
+		(errors.As(err, &op) && op.Op == "write") ||
+		(errors.As(err, &network) && network.Timeout())
+}
+
 func (c Client) stream(parent context.Context, req openRequest) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -102,6 +120,23 @@ func (c Client) stream(parent context.Context, req openRequest) {
 		return
 	}
 	bound = true
+	var lease atomic.Pointer[time.Time]
+	lease.Store(&req.LeaseUntil)
+	allowed := func() bool {
+		select {
+		case <-device.Done():
+			return false
+		default:
+			until := lease.Load()
+			return ctx.Err() == nil && until != nil && time.Now().Before(*until)
+		}
+	}
+	writeFailed := func(err error) {
+		if c.network != nil && networkWriteError(err) && allowed() {
+			c.network(req, allowed)
+		}
+		c.failed(ctx, "stream.send")
+	}
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -126,10 +161,13 @@ func (c Client) stream(parent context.Context, req openRequest) {
 				return
 			}
 			if msg.Type == "lease" {
-				if localapi.Decode(raw, &msg) != nil || device.Renew(id, c.deadline(msg.LeaseUntil)) != nil {
+				until := c.deadline(msg.LeaseUntil)
+				if localapi.Decode(raw, &msg) != nil || device.Renew(id, until) != nil {
+					lease.Store(nil)
 					c.failed(ctx, "stream.lease")
 					return
 				}
+				lease.Store(&until)
 			} else if device.Input(id, raw) != nil && !warned {
 				c.failed(ctx, "stream.rejected")
 				warned = true
@@ -144,15 +182,21 @@ func (c Client) stream(parent context.Context, req openRequest) {
 		if e != nil {
 			return
 		}
-		if meta != nil && send(ws, meta) != nil {
-			c.failed(ctx, "stream.send")
-			return
+		if meta != nil {
+			if err := send(ws, meta); err != nil {
+				writeFailed(err)
+				return
+			}
 		}
 		if len(frame) > 0 {
-			started := time.Now()
-			ws.SetWriteDeadline(started.Add(2 * time.Second))
-			if len(frame) > control.MaxFrame || ws.WriteMessage(websocket.BinaryMessage, frame) != nil {
+			if len(frame) > control.MaxFrame {
 				c.failed(ctx, "stream.send")
+				return
+			}
+			started := time.Now()
+			ws.SetWriteDeadline(started.Add(4 * time.Second))
+			if err := ws.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+				writeFailed(err)
 				return
 			}
 			if stats != nil {

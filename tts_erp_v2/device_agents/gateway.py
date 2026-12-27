@@ -106,6 +106,32 @@ def clear(db, node_id, channel_id):
     )
 
 
+def _close_stream(hub, node_id, current, message):
+    stream_id = message.get("streamId")
+    stream = hub.streams.get(stream_id) if isinstance(stream_id, str) else None
+    if (
+        not stream
+        or hub.nodes.get(node_id) is not current
+        or stream.agent != node_id
+        or stream.channel != current.id
+        or stream.epoch != current.epoch
+        or str(stream.sid) != message.get("sid")
+        or stream.done.is_set()
+    ):
+        return
+    if stream.ready.is_set() and message == {
+        "type": "close",
+        "streamId": stream.id,
+        "sid": str(stream.sid),
+        "reason": "network",
+    }:
+        # A report alone is not permission to retain a lease. The relay
+        # must observe the data socket disconnect and recheck authorization.
+        stream.report_upload_failure()
+    else:
+        stream.stop(4004)
+
+
 @router.websocket("/me/channel")
 async def signal(ws: WebSocket):
     hub = ws.app.state.hub
@@ -141,14 +167,7 @@ async def signal(ws: WebSocket):
         while True:
             message = await text_frame(ws, 30)
             if message.get("type") == "close":
-                stream = hub.streams.get(message.get("streamId"))
-                if (
-                    stream
-                    and stream.agent == node_id
-                    and stream.channel == current.id
-                    and str(stream.sid) == message.get("sid")
-                ):
-                    stream.stop(4004)
+                _close_stream(hub, node_id, current, message)
                 continue
             if message != {"type": "ping"}:
                 raise ValueError
