@@ -382,6 +382,25 @@ def test_dumps_order_detail_inserted(api_client, readwrite_key, db_engine):
     assert row == ("TEST_SF123456", "顺丰速运", "广东省广州市")
 
 
+def test_detail_not_written_is_reported_to_the_collector(api_client, readwrite_key):
+    def send(at, entries):
+        body = _order_detail_response(ORDER_ID_1)
+        body["data"]["model"]["orderEntries"] = entries
+        payload = _dump_payload(
+            "order_detail", body, main_order_id=ORDER_ID_1, created_at=at
+        )
+        payload["includeWriteResult"] = True
+        r = _post_dumps(api_client, readwrite_key, payload)
+        assert r.status_code == 200
+        return r.json()["data"]
+
+    valid = [{"id": "L", "refundCount": "1", "quantity": 1}]
+    assert send("2026-12-02T10:00:00Z", valid) == {"detailWritten": True}
+    assert send("2026-12-01T10:00:00Z", valid) == {"detailWritten": False}
+    assert send("2026-12-03T10:00:00Z", []) == {"detailWritten": False}
+    assert send("2026-12-03T11:00:00Z", valid) == {"detailWritten": True}
+
+
 def test_dumps_order_detail_main_order_id_mismatch_returns_422(
     api_client, readwrite_key
 ):

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.db.models.plugin import AlibabaOrder as O
 from tts_erp_v2.db.models.plugin import AlibabaOrderDetail as D
 
-from .refund_reconciliation import reconcile_order
+from .refund_reconciliation import _claims, reconcile_order
 
 
 def detail_plan(session: Session, account: str, ids: list[str]) -> dict:
@@ -36,11 +36,16 @@ def detail_plan(session: Session, account: str, ids: list[str]) -> dict:
             detail_captured_at=detailed,
             cards=[],
         )
-        pending = any(e["status"] == "processing" for e in result["entries"])
-        carried = any(
-            isinstance(e, dict) and e.get("_erpCarriedRefundAt")
-            for e in (lines if isinstance(lines, list) else [])
+        # 同行一笔成功缺件数、另一笔在途时，整体为证据不足，仍须按号追踪在途申请。
+        entries = (
+            [e for e in lines if isinstance(e, dict)] if isinstance(lines, list) else []
         )
+        pending = any(
+            not claim.carried and claim.phase == "processing"
+            for e in entries
+            for claim in _claims(e)
+        )
+        carried = "stale_refund_evidence" in result["reasons"]
         active = status in {
             "waitbuyerreceive",
             "waitsellersend",

@@ -126,6 +126,7 @@ class DumpBodyIn(BaseModel):
 
 class DumpRequest(BaseModel):
     protocolVersion: Literal[1]
+    includeWriteResult: bool = False
     requestId: str | None = Field(default=None, min_length=1, max_length=128)
     scope: ScopeIn
     dump: DumpBodyIn
@@ -316,9 +317,9 @@ def post_dumps(
         records_ok=outcome.rows_written,
     )
 
-    data = (
-        {"recheckOrderIds": list(outcome.recheck_order_ids)}
-        if outcome.recheck_order_ids
-        else {}
-    )
+    data: dict[str, Any] = {}
+    if outcome.recheck_order_ids:
+        data["recheckOrderIds"] = list(outcome.recheck_order_ids)
+    if intake_request.domain is DumpDomain.ORDER_DETAIL and payload.includeWriteResult:
+        data["detailWritten"] = outcome.rows_written == 1
     return _ok_response(request_id=request_id, data=data)

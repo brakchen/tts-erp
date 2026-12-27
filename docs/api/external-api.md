@@ -998,6 +998,7 @@ alibaba-collector（Chrome 扩展，仓库 `plugins/alibaba-collector`）采集�
 - `order_detail`：`response.body` 为 queryorder 响应（`data.model` 为订单
   对象）；`dump.mainOrderId` 必填且必须与 `model.id` 一致，否则 422
   `PARSE_ERROR`（防止详情错挂订单）
+  详情请求在顶层指定 `includeWriteResult=true` 后，响应的 `data.detailWritten` 表示本次是否写入。详情因过旧或缺失已有证据而未写入时返回 HTTP 200 和 `false`，采集器保留重试任务。
 - `refund_list`：`response.body` 为 refundList 响应
   （`data.data.cardBlocks` 为退款卡片数组）
 - 金额一律为「分」（`BIGINT`，列名带 `_cents` 后缀）；`gmtCreate`
@@ -1018,7 +1019,7 @@ alibaba-collector（Chrome 扩展，仓库 `plugins/alibaba-collector`）采集�
   实际写入的不同业务键。同一页同键按报文顺序补正。HTTP 成功允许写入零行。
   列表日志另记源记录数、解析数、重复数、过期数、未写入的残缺单数、沿用旧退款次数和待复查单数。
 - 列表上传成功且有待复查订单时，`data.recheckOrderIds` 返回本次提交中因证据不足跳过或沿用旧退款的
-  订单号（字符串数组，去重），供插件按单复查。完整补正、单纯乱序的旧数据及其他域仍返回 `data: {}`。
+  订单号（字符串数组，去重），供插件按单复查。完整补正、单纯乱序的列表及未申请写入回执的详情返回 `data: {}`。
 
 ### 1688 订单退款核对
 

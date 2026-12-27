@@ -21,12 +21,15 @@ def test_priorities_and_stale_list_recheck(api_client, readwrite_key):
     old = (datetime.now(UTC) - timedelta(days=3)).isoformat()
     rows = []
     ids = ["full", "zero", "after", "active", "missing", "new-zero", "other-line"]
+    ids.append("mixed")
     for oid in ids:
         ext = {}
         if oid == "after":
             ext = {"refundStatusForAs": "refundsuccess", "refundIdForAs": "TQ1"}
         elif oid not in ("missing", "active"):
             ext = {"refundStatus": "refundsuccess", "refundId": "TQ2"}
+        if oid == "mixed":
+            ext.update(refundStatusForAs="waitselleragree", refundIdForAs="TQ3")
         rows.append(
             {
                 "idStr": oid,
@@ -78,13 +81,14 @@ def test_priorities_and_stale_list_recheck(api_client, readwrite_key):
     assert "refreshPlan" not in previous
     data = fetch(includeRefreshPlan=True)
     assert data["covered"] == previous["covered"]
-    assert data["recheckOrderIds"] == ["active"]
+    assert data["recheckOrderIds"] == ["active", "mixed"]
     assert {i["orderId"]: i["reason"] for i in data["refreshPlan"]} == {
         "zero": "refund",
         "after": "refund",
         "missing": "history",
         "active": "active",
         "other-line": "refund",
+        "mixed": "refund",
     }
     assert fetch(account="TEST_other", includeRefreshPlan=True)["refreshPlan"] == []
     assert fetch(includeRefreshPlan=True, ids=["missing"])["refreshPlan"] == [
