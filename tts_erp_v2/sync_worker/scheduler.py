@@ -11,7 +11,8 @@ from __future__ import annotations
 import logging
 import random
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from apscheduler.executors.pool import ThreadPoolExecutor
 from apscheduler.schedulers.blocking import BlockingScheduler
@@ -50,6 +51,8 @@ _MAX_CATCHUP_SPREAD = 300
 # Reuse APScheduler 3.x named pools (MIT), without another queue or dependency.
 # https://apscheduler.readthedocs.io/en/3.x/userguide.html#configuring-the-scheduler
 _EXECUTOR_WORKERS = {"tiktok": 3, "default": 2, "miaoshou": 2}
+_PARALLEL_JOB = "analytics.profit_parallel"
+_BEIJING = ZoneInfo("Asia/Shanghai")
 
 
 def _make_executor(
@@ -70,6 +73,15 @@ def _make_executor(
             tick_at = datetime.now(UTC)
             with session_factory() as session:
                 if not forecast_schedule.due(session, tick_at):
+                    return
+        elif spec.job_name == _PARALLEL_JOB:
+            now = datetime.now(UTC)
+            if now.astimezone(_BEIJING).time() < time(9, 15):
+                return
+            from tts_erp_v2.jobs.profit_parallel import due
+
+            with session_factory() as session:
+                if not due(session, now):
                     return
         if spec.queued:
             from .queue import Busy, submit
@@ -174,6 +186,11 @@ def build_scheduler(
             # Only the inexpensive slot check runs every five minutes. No jitter
             # and no startup-relative offset, even after several deployments.
             trigger = CronTrigger(minute="*/5", second=0, timezone=forecast_schedule.REPORTING_TIMEZONE)
+        elif name == _PARALLEL_JOB:
+            # A restart may fall after today's deadline but less than 24 h
+            # since yesterday's late run. Check the business date immediately.
+            trigger = CronTrigger(hour="9-23", minute="*/15", second=0, timezone=_BEIJING)
+            extra["next_run_time"] = now
         else:
             if first_fire is not None:
                 extra["next_run_time"] = first_fire

@@ -118,6 +118,7 @@ def test_search_caller_is_lazy_and_rejects_repeated_tokens(field):
 
 FX = "fx.sync"
 FEE = "analytics.shop_fee_rate"
+PARALLEL = "analytics.profit_parallel"
 
 
 @pytest.fixture
@@ -149,6 +150,10 @@ def pilot(monkeypatch, db_session):
         (FX, RuntimeError("TEST_uncertain"), "needs_review"),
         (FX, None, "needs_review"),
         (FX, {"status": "other"}, "needs_review"),
+        (PARALLEL, {"status": "succeeded"}, "succeeded"),
+        (PARALLEL, {"status": "skipped"}, "skipped"),
+        (PARALLEL, {"status": "other"}, "needs_review"),
+        (PARALLEL, RuntimeError("TEST_uncertain"), "needs_review"),
         (FEE, {"shops_seen": 2, "shops_upserted": 0, "shops_skipped": 2}, "succeeded"),
         (
             FEE,
@@ -213,6 +218,64 @@ def test_system_result(pilot, monkeypatch, name, value, status):
         ).all() == [
             {"run_id": "TEST_business", "queue_run_id": rid, "queue_attempt": 1}
         ]
+
+
+def test_parallel_daily_startup_and_retry_use_independent_system_queue(pilot, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import Mock
+
+    from tts_erp_v2.jobs import profit_parallel
+    from tts_erp_v2.sync_worker import scheduler
+
+    now = datetime(2099, 1, 1, 1, 14, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return now.astimezone(tz)
+
+    # This job must never use the official forecast queue's clock or data.
+    monkeypatch.setattr(scheduler, "datetime", Clock)
+    monkeypatch.setattr(scheduler, "_is_job_enabled_in_factory", lambda *_: True)
+    monkeypatch.setattr(
+        scheduler.forecast_schedule, "due", lambda *_: pytest.fail("official forecast")
+    )
+    due = Mock(return_value=True)
+    run = Mock(side_effect=[profit_parallel.ParallelError("TEST_retry"), {"status": "succeeded"}])
+    monkeypatch.setattr(profit_parallel, "due", due)
+    monkeypatch.setattr(profit_parallel, "run", run)
+
+    def runs():
+        with pilot() as session:
+            return session.execute(
+                text("SELECT source, status, targets FROM integration.sync_runs "
+                     "WHERE job_name=:job ORDER BY id"),
+                {"job": PARALLEL},
+            ).all()
+
+    tick = scheduler._make_executor(queue.JOBS[PARALLEL], pilot)
+    tick()
+    due.assert_not_called()
+    assert not runs()
+    now += timedelta(minutes=1)  # 09:15 in Beijing
+    tick()
+    assert due.call_args.args[1] == now
+    tick()
+    assert runs() == [("scheduled", "queued", ["system"])]
+    queue.dispatch(pilot, PARALLEL)
+    assert runs() == [("scheduled", "failed", ["system"])]
+
+    now += timedelta(minutes=7)
+    restart = scheduler.build_scheduler(pilot).get_job(PARALLEL)
+    assert restart.next_run_time == now
+    restart.func()
+    queue.dispatch(pilot, PARALLEL)
+    assert runs()[-1] == ("scheduled", "succeeded", ["system"])
+    due.return_value = False
+    now += timedelta(minutes=8)
+    tick()
+    assert len(runs()) == 2
+    assert run.call_count == 2
 
 
 @pytest.mark.parametrize(

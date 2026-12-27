@@ -210,6 +210,7 @@ def test_queue_registry():
         "buy_assistant.supplier_retention",
         "raw.cold_archive",
         "analytics.profit_forecast",
+        "analytics.profit_parallel",
         "token.refresh",
         "after_sales.reason_alert",
     }
