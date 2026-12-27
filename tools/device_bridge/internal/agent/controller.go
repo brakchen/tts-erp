@@ -34,6 +34,7 @@ type Controller struct {
 	Actor                                   string
 	targets                                 map[string]string
 	slots                                   map[string]*streamSlot
+	streamEnds                              map[string]streamEnd
 	mu                                      sync.Mutex
 	Policy, Verified                        bool
 	Ack                                     Receipt
@@ -54,6 +55,26 @@ type Controller struct {
 
 var bad = errors.New("INVALID_REQUEST")
 var serialPattern = regexp.MustCompile("^[A-Za-z0-9]{4,64}$")
+
+// All access is under c.mu. Keep one record per real SID for at most one
+// maximum lease. A tray click can race the loss of the old video socket.
+const maxStreamHistory = 4096
+
+type streamEnd struct {
+	until time.Time
+	local bool
+}
+
+func (c *Controller) recentStream(sid string, now time.Time) bool {
+	return now.Before(c.streamEnds[sid].until)
+}
+
+func (c *Controller) rememberEnd(sid string, local bool) {
+	if c.streamEnds == nil {
+		c.streamEnds = make(map[string]streamEnd)
+	}
+	c.streamEnds[sid] = streamEnd{time.Now().Add(90 * time.Second), local || c.streamEnds[sid].local}
+}
 
 func (c *Controller) sessionList() []streamSlot {
 	var list []streamSlot
@@ -174,13 +195,20 @@ func (c *Controller) handle(ctx context.Context, r localapi.Request) (any, error
 		if localapi.Decode(a, &args) != nil || args.SID == "" {
 			return nil, bad
 		}
+		// An ended stream can be between retries. Never allocate records
+		// from arbitrary local API input, only from a slot or known SID.
+		if c.recentStream(args.SID, time.Now()) {
+			c.rememberEnd(args.SID, true)
+		}
 		for _, slot := range c.slots {
 			if slot.SID == args.SID {
+				c.rememberEnd(slot.SID, true)
 				c.eventLocked("stream.local", slot.attempt)
 				slot.stop(args.SID)
 			}
 		}
 		if args.SID == c.SID && c.Stop != nil {
+			c.rememberEnd(c.SID, true)
 			c.Stop(c.SID)
 		}
 		return map[string]bool{"disconnected": true}, nil

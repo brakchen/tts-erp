@@ -225,7 +225,11 @@ func runConnected(ctx context.Context, dir string, m *enroll.Manager, seq *int64
 		child, stop := context.WithCancel(ctx)
 		done := make(chan struct{})
 		client := channel.Client{Start: func(ctx context.Context, id control.Identity, actor string, until time.Time) (channel.Device, error) {
-			return c.OpenStream(ctx, id, actor, until)
+			session, err := c.OpenStream(ctx, id, actor, until)
+			if err != nil {
+				return nil, err
+			}
+			return session.ForUpload(), nil
 		}, Base: m.Base(), Epoch: m.Epoch, Authorization: m.ChannelAuthorization(), Changed: worker.Trigger, Failure: c.event, State: func(id string) {
 			c.mu.Lock()
 			defer c.mu.Unlock()

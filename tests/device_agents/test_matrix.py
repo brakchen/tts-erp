@@ -26,7 +26,11 @@ from tts_erp_v2.db.models.publishing_daily import (
     DailyDeviceControlLease,
 )
 from tts_erp_v2.db.models.security import ApiKey
-from tts_erp_v2.publishing.daily.device_control import issue_session, release
+from tts_erp_v2.publishing.daily.device_control import (
+    issue_session,
+    refresh_token,
+    release,
+)
 
 
 def test_matrix(db_session, monkeypatch):
@@ -117,9 +121,13 @@ def test_matrix(db_session, monkeypatch):
                 session.commit()
                 return result
 
-        def start(serial, ch, headers):
+        def start(serial, ch, headers, retry=None):
             result = command(
-                lambda db: issue_session(db, actor, {"deviceSerial": serial})
+                lambda db: (
+                    refresh_token(db, actor, retry)
+                    if retry
+                    else issue_session(db, actor, {"deviceSerial": serial})
+                )
             )
             web = socket(viewer, {"origin": "https://test.invalid"})
             web.send_json({"type": "attach", "ticket": result["ticket"]})
@@ -146,9 +154,35 @@ def test_matrix(db_session, monkeypatch):
                 "flowControl": "ack-v1",
                 "frameSync": "probe-v1",
             }
-            return web, stream, result
+            report = {
+                "type": "close",
+                "reason": "network",
+                "streamId": opened["streamId"],
+                "sid": opened["sid"],
+            }
+            return web, stream, result, report
 
-        bw, bs, _ = start("TESTPHONE2", cb, headers_b)
+        # Loss of the upload alone can retain the lease, not the ticket.
+        aw, stream, first, report = start("TESTPHONE0", ca, headers_a)
+        ca.send_json(report)
+        stream.close(code=1006)
+        assert aw.receive()["code"] == 1001
+        assert ca.receive_json()["type"] == "close"
+        aw, stream, renewed, fresh = start("TESTPHONE0", ca, headers_a, first)
+        assert renewed["sessionId"] == first["sessionId"]
+        assert renewed["ticket"] != first["ticket"]
+        assert fresh["streamId"] != report["streamId"]
+        # Another agent, the previous stream and the wrong session cannot
+        # turn an old agent's unclassified disconnect into a retry.
+        cb.send_json(fresh)
+        ca.send_json(report)
+        ca.send_json(fresh | {"sid": str(uuid4())})
+        stream.close(code=1006)
+        assert aw.receive()["code"] == 4004
+        assert ca.receive_json()["type"] == "close"
+        assert not command(lambda db: release(db, actor, renewed))["released"]
+
+        bw, bs, _, _ = start("TESTPHONE2", cb, headers_b)
 
         # A change to publishing should not close this long-lived control stream.
         def disable_publishing(db):
@@ -160,7 +194,7 @@ def test_matrix(db_session, monkeypatch):
         for seq, cause in enumerate(
             ["pause", "disable", "unplug", "route", "force", "revoke"], 1
         ):
-            aw, stream, old = start("TESTPHONE0", ca, headers_a)
+            aw, stream, old, report = start("TESTPHONE0", ca, headers_a)
             event = {"type": "key", "key": "back", "seq": 1}
             aw.send_json(event)
             assert stream.receive_json() == event
@@ -189,6 +223,9 @@ def test_matrix(db_session, monkeypatch):
 
             t = time.monotonic()
             replacement = command(change)
+            if cause in ("pause", "unplug", "revoke"):
+                ca.send_json(report)
+                stream.close(code=1006)
             code = aw.receive()["code"]
             elapsed = time.monotonic() - t
             print(f"TEST_MATRIX {cause} {code} {elapsed:.3f}s")

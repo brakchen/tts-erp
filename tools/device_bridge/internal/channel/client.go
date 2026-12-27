@@ -20,6 +20,7 @@ import (
 
 type Client struct {
 	denied              func(openRequest)
+	network             func(openRequest, func() bool)
 	serverTime, helloAt time.Time
 	Start               Start
 	Base                string
@@ -134,9 +135,22 @@ func (c Client) connect(ctx context.Context) error {
 	defer active.stop()
 	defer c.State("")
 	var writer sync.Mutex
-	signal := func(msg any) error { writer.Lock(); defer writer.Unlock(); return send(ws, msg) }
+	signal := func(msg any, allowed func() bool) error {
+		writer.Lock()
+		defer writer.Unlock()
+		// A close, revocation or expired lease can win while waiting on a ping.
+		if allowed != nil && !allowed() {
+			return nil
+		}
+		return send(ws, msg)
+	}
 	c.denied = func(req openRequest) {
-		if signal(map[string]string{"type": "close", "sid": req.SID, "streamId": req.StreamID}) != nil {
+		if signal(map[string]string{"type": "close", "sid": req.SID, "streamId": req.StreamID}, nil) != nil {
+			ws.Close()
+		}
+	}
+	c.network = func(req openRequest, allowed func() bool) {
+		if signal(map[string]string{"type": "close", "sid": req.SID, "streamId": req.StreamID, "reason": "network"}, allowed) != nil {
 			ws.Close()
 		}
 	}
@@ -150,7 +164,7 @@ func (c Client) connect(ctx context.Context) error {
 			case <-quit:
 				return
 			case <-tick.C:
-				if signal(map[string]string{"type": "ping"}) != nil {
+				if signal(map[string]string{"type": "ping"}, nil) != nil {
 					ws.Close()
 					return
 				}

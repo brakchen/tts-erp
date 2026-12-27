@@ -113,6 +113,12 @@ class Stream:
     code: int = 4004
     outbound: asyncio.Queue = field(default_factory=lambda: asyncio.Queue(64))
     trace: _Trace | None = field(default=None, repr=False, compare=False)
+    upload_failed: asyncio.Event = field(default_factory=asyncio.Event)
+    upload_failed_at: float = 0
+
+    def report_upload_failure(self):
+        self.upload_failed_at = time.monotonic()
+        self.upload_failed.set()
 
     def stop(self, code):
         if not self.done.is_set():
@@ -752,6 +758,52 @@ def _relay_exit(s, tasks, done):
     }.get(s.code, "stopped")
 
 
+def _upload_status(db, channel, s):
+    # review checks the actor and live route. Also authenticate the exact
+    # credential that reported the failure, not just any active one.
+    node = current_agent(channel.socket, db)
+    if (node.id, node.channel_id, node.epoch) != (s.agent, s.channel, s.epoch):
+        return 4003
+    return review(db, [s])[s.id]
+
+
+async def _recover_upload(ws, s):
+    # The independent control and video sockets can arrive out of order.
+    # Never infer a network failure from the disconnect code or online state.
+    try:
+        await asyncio.wait_for(s.upload_failed.wait(), 0.3)
+    except TimeoutError:
+        return "node_video_disconnected"
+    if time.monotonic() - s.upload_failed_at > 2:
+        return "node_video_disconnected"
+
+    hub = ws.app.state.hub
+    channel = hub.nodes.get(s.agent)
+    if (
+        not channel
+        or (channel.id, channel.epoch) != (s.channel, s.epoch)
+        or s.done.is_set()
+        or not s.ready.is_set()
+    ):
+        return "upload_recovery_denied"
+    try:
+        result = await asyncio.wait_for(run_db(ws, _upload_status, channel, s), 2)
+    except FAILURES:
+        result = 4003
+    if (
+        s.done.is_set()
+        or hub.streams.get(s.id) is not s
+        or hub.nodes.get(s.agent) is not channel
+    ):
+        return "upload_recovery_denied"
+    if not isinstance(result, datetime):
+        s.stop(result if result in (4001, 4004, 4008) else 4003)
+        return "upload_recovery_denied"
+    # The existing 15s reconnect gap still requires a fresh one-use ticket.
+    s.stop(1001)
+    return "node_upload_network"
+
+
 async def relay(ws, s):
     frames = Frames()
     tasks = [
@@ -776,19 +828,33 @@ async def relay(ws, s):
             for fn in (write_node(s), video(s, frames), write_viewer(ws, frames))
         )
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        node_video = tasks[3]
+        if node_video not in done:
+            if (
+                tasks[1] in done
+                and isinstance(tasks[1].exception(), WebSocketDisconnect)
+                or tasks[-1] in done
+                and isinstance(tasks[-1].exception(), TimeoutError)
+            ):
+                s.stop(1001)
+            return _relay_exit(s, tasks, done)
+        # Proxies can normalize an abnormal transport close to 1000/1001.
+        # Protocol errors, explicit stops and concurrent failures win.
+        exc = node_video.exception()
         if (
-            tasks[1] in done
-            and isinstance(tasks[1].exception(), WebSocketDisconnect)
-            or tasks[-1] in done
-            and isinstance(tasks[-1].exception(), TimeoutError)
+            len(done) != 1
+            or not isinstance(exc, WebSocketDisconnect)
+            or exc.code not in (1000, 1001, 1005, 1006)
+            or s.done.is_set()
         ):
-            s.stop(1001)
-        return _relay_exit(s, tasks, done)
+            return _relay_exit(s, tasks, done)
     finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         frames.log(s.trace)
+    # Stop relaying input before waiting for the report and database checks.
+    return await _recover_upload(ws, s)
 
 
 @router.websocket("/me/stream")

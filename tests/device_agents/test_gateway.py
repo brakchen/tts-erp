@@ -375,6 +375,48 @@ def test_relay(db_session, monkeypatch, caplog):
         assert private not in logs
 
 
+def test_upload_recovery_requires_current_channel_and_no_stop(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from tts_erp_v2.device_agents import gateway, relay
+
+    async def run():
+        hub = gateway.Hub()
+        channel = gateway.Channel(None, 2)
+        agent = uuid4()
+        hub.nodes[agent] = channel
+        ws = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(hub=hub)))
+        stream = relay.Stream(
+            uuid4(), 1, "TEST", agent, 2, 1, channel.id, "actor", datetime.now(UTC)
+        )
+        hub.streams[stream.id] = stream
+        stream.ready.set()
+        close = {"type": "close", "sid": str(stream.sid), "streamId": stream.id}
+        report = close | {"reason": "network"}
+        channel.epoch += 1
+        gateway._close_stream(hub, agent, channel, report)
+        channel.epoch -= 1
+        hub.nodes[agent] = gateway.Channel(None, 2)
+        gateway._close_stream(hub, agent, channel, report)
+        assert not stream.upload_failed.is_set() and not stream.done.is_set()
+        hub.nodes[agent] = channel
+
+        async def review_during_stop(*args):
+            # An ordinary (legacy or deliberate) close wins during review.
+            gateway._close_stream(hub, agent, channel, close)
+            return datetime.now(UTC) + timedelta(seconds=30)
+
+        monkeypatch.setattr(relay, "run_db", review_during_stop)
+        recovery = asyncio.create_task(relay._recover_upload(ws, stream))
+        await asyncio.sleep(0)
+        gateway._close_stream(hub, agent, channel, report)
+        assert await recovery == "upload_recovery_denied"
+        assert stream.code == 4004 and stream.done.is_set()
+
+    asyncio.run(run())
+
+
 def test_relay_diagnostics_budget_and_exit_reason(monkeypatch, caplog):
     from types import SimpleNamespace
 
