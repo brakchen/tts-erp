@@ -710,6 +710,8 @@ SPU 盈利主端点是稳定的 readonly API（行内盈利查证面板及其四
 
 调用时先取 `bootstrap`，后续读取复用其 `as_of`。自定义日期最多 93 天。`all_time=true` 时省略 `start` 和 `end`。财务中心读取 `finance_next`，金额由服务端换算为人民币。不同报表的日期轴、账单修订与经营报表读源见[财务直查与并行核对](../design/finance-direct.md)。
 
+上游账单列表仍用 `GET /finance/202309/statements`，明细改用 `GET /finance/202501/statements/{statement_id}/statement_transactions`，逐页读取 `data.transactions`。每页账单号和币种须与账单一致，`data.status` 须为 `SETTLED`。按原币核对账单 `settlement_amount`、每页 `data.total_settlement_amount` 和全部明细 `settlement_amount` 之和，三者须相等。交易 ID 不得重复，总笔数须与每页 `data.total_count` 一致。非零账单不得返回空明细。
+
 范围查询使用显式父级参数：`statements` 接受 `payout_id`；`orders`、`transactions`、`components` 接受 `payout_id` 或 `statement_id`。父级参数必须搭配 `shop_pk`，两个父级参数互斥；缺少店铺或参数冲突返回 422，店铺不可见返回 404，合法范围无子记录返回空列表。父级条件与日期、币种、状态、搜索、排序及分页组合生效，范围内元信息也按同一条件计算。具体页面联动见[范围联动](../design/finance-direct.md#打款与账单范围联动)。
 
 账单详情中 `statementId` 指向保留交易明细的账单，`aliasId` 是归并的运费单列账单号，未归并时为 null。两个编号都可查，金额只计一次。归并限财务中心，详见[归并条件](../design/finance-direct.md#运费分列期间的账单核对)。

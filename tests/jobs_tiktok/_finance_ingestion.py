@@ -15,7 +15,8 @@ from tests.jobs_tiktok._finance_fixtures import (
     _statement_payload,
     _test_account_statements,
     _test_account_transactions,
-    _transaction_payload,
+    _transaction_202501,
+    _transaction_page,
 )
 from tts_erp_v2.db.models import (
     Payout,
@@ -49,15 +50,7 @@ def test_finance_payouts_statements_transactions_components(db_session) -> None:
             }
         ],
         transactions_pages=[
-            {
-                "code": 0,
-                "data": {
-                    "statement_transactions": [
-                        _transaction_payload("TX1", fee_amount="2.50")
-                    ],
-                    "next_page_token": "",
-                },
-            }
+            _transaction_page("STM1", _transaction_202501("TX1", fee_amount="2.50"))
         ],
     )
     _, result = invoke_seeded_job(run_with_sync_job,
@@ -95,11 +88,12 @@ def test_finance_payouts_statements_transactions_components(db_session) -> None:
         .scalars()
         .all()
     )
-    assert len(components) == 1
-    assert components[0].component_code == "FEE"
-    assert components[0].amount == pytest.approx(2.50)
+    assert {c.component_code: c.amount for c in components} == {
+        "FEE": pytest.approx(2.50),
+        "SETTLEMENT": 100,
+    }
     assert audit(db_session, (account.id,))["counts"] == {
-        "payouts": 1, "statements": 1, "transactions": 1, "components": 1
+        "payouts": 1, "statements": 1, "transactions": 1, "components": 2
     }
     assert seed(db_session, apply=True)["candidate_statements"] == 0
 
@@ -110,8 +104,7 @@ def test_finance_zero_amount_component_written(db_session) -> None:
     上游 53 个 *_amount 字段全部显式传输（0 = "0" 字符串）：显式零 =
     「该维度结算过但金额为 0」（如全额退款单 settlement_amount="0"），
     与字段缺失（None，仍跳过）语义不同。废弃 v3 的 17x-bloat 零跳过规则。
-    本 payload 只带 fee_amount="0"：FEE=0 必须落库，其余 52 个缺失字段
-    不得造行。"""
+    本例显式提供 fee_tax_amount="0" 和结算金额，缺失字段不得造行。"""
     account = _make_account(db_session)
     proxy = FakeProxy(
         payouts_pages=[{"code": 0, "data": {"payments": [_payout_payload("PAY2")]}}],
@@ -125,15 +118,7 @@ def test_finance_zero_amount_component_written(db_session) -> None:
             }
         ],
         transactions_pages=[
-            {
-                "code": 0,
-                "data": {
-                    "statement_transactions": [
-                        _transaction_payload("TX2", fee_amount="0")
-                    ],
-                    "next_page_token": "",
-                },
-            }
+            _transaction_page("STM2", _transaction_202501("TX2", fee_amount="0"))
         ],
     )
     _, result = invoke_seeded_job(run_with_sync_job,
@@ -160,9 +145,7 @@ def test_finance_zero_amount_component_written(db_session) -> None:
         .scalars()
         .all()
     )
-    assert len(components) == 1  # FEE=0 落库；其余缺失字段不造行
-    assert components[0].component_code == "FEE"
-    assert components[0].amount == 0
+    assert {c.component_code: c.amount for c in components} == {"FEE": 0, "SETTLEMENT": 100}
 
 
 # ─── Lane 2 regression tests ──────────────────────────────────────
@@ -183,15 +166,7 @@ def test_finance_statements_have_own_cursor(db_session) -> None:
             }
         ],
         transactions_pages=[
-            {
-                "code": 0,
-                "data": {
-                    "statement_transactions": [
-                        _transaction_payload("TX3", fee_amount="1.00")
-                    ],
-                    "next_page_token": "",
-                },
-            }
+            _transaction_page("STM3", _transaction_202501("TX3", fee_amount="1.00"))
         ],
     )
     invoke_seeded_job(run_with_sync_job,
@@ -250,15 +225,7 @@ def test_finance_statement_attaches_only_to_own_payout(db_session) -> None:
             }
         ],
         transactions_pages=[
-            {
-                "code": 0,
-                "data": {
-                    "statement_transactions": [
-                        _transaction_payload("TX_A", fee_amount="1.00")
-                    ],
-                    "next_page_token": "",
-                },
-            }
+            _transaction_page("STM_A", _transaction_202501("TX_A", fee_amount="1.00"))
         ],
     )
     invoke_seeded_job(run_with_sync_job,
@@ -302,14 +269,12 @@ def test_finance_statement_without_payment_id_ingested_with_null_payout(db_sessi
             {
                 "code": 0,
                 "data": {
-                    "statements": [_statement_payload("STM_X", payment_id=None)],
+                    "statements": [_statement_payload("STM_X", payment_id=None, amount="0")],
                     "next_page_token": "",
                 },
             }
         ],
-        # 不回 transactions：验证 statement 能入库不依赖 transactions（·
-        # 修复后即使 transactions 抓取失败，statement 本体也已在）。
-        transactions_pages=[],
+        transactions_pages=[_transaction_page("STM_X", amount="0")],
     )
     invoke_seeded_job(run_with_sync_job,
         db_session,
@@ -437,17 +402,9 @@ def test_finance_upstream_failure_on_transactions_raises(db_session) -> None:
         .limit(1)
     ).scalar_one()
     assert sync_row.status == "failed"
-    # Statement was ingested, transaction was NOT.
-    assert (
-        db_session.execute(
-            select(SettlementStatement).where(
-                SettlementStatement.external_statement_id == "STM_F"
-            )
-        )
-        .scalar_one()
-        .id
-        is not None
-    )
+    # The failed fetch must not publish the header or advance the cursor.
+    assert _cursor_value(db_session, job_name="tiktok.finance.statements", scope=account.shop_id) is None
+    assert _test_account_statements(db_session, account) == []
     assert _test_account_transactions(db_session, account) == []
 
 
@@ -486,15 +443,7 @@ def test_finance_late_statement_advances_independently(db_session) -> None:
             }
         ],
         transactions_pages=[
-            {
-                "code": 0,
-                "data": {
-                    "statement_transactions": [
-                        _transaction_payload("TX_L", fee_amount="1.00")
-                    ],
-                    "next_page_token": "",
-                },
-            }
+            _transaction_page("STM_L", _transaction_202501("TX_L", fee_amount="1.00"))
         ],
     )
     invoke_seeded_job(run_with_sync_job,
@@ -536,15 +485,7 @@ def test_finance_late_statement_advances_independently(db_session) -> None:
             }
         ],
         transactions_pages=[
-            {
-                "code": 0,
-                "data": {
-                    "statement_transactions": [
-                        _transaction_payload("TX_L_LATE", fee_amount="0.50")
-                    ],
-                    "next_page_token": "",
-                },
-            }
+            _transaction_page("STM_L_LATE", _transaction_202501("TX_L_LATE", fee_amount="0.50"))
         ],
     )
     invoke_seeded_job(run_with_sync_job,
@@ -593,12 +534,12 @@ def test_finance_statement_without_known_payout_raises_sync_issue(db_session) ->
             {
                 "code": 0,
                 "data": {
-                    "statements": [_statement_payload("STM_G", payment_id="PAY_GHOST")],
+                    "statements": [_statement_payload("STM_G", payment_id="PAY_GHOST", amount="0")],
                     "next_page_token": "",
                 },
             }
         ],
-        transactions_pages=[],
+        transactions_pages=[_transaction_page("STM_G", amount="0")],
     )
     invoke_seeded_job(run_with_sync_job,
         db_session,
@@ -643,15 +584,7 @@ def test_finance_old_legacy_cursor_name_not_written(db_session) -> None:
             }
         ],
         transactions_pages=[
-            {
-                "code": 0,
-                "data": {
-                    "statement_transactions": [
-                        _transaction_payload("TX_N", fee_amount="1.00")
-                    ],
-                    "next_page_token": "",
-                },
-            }
+            _transaction_page("STM_N", _transaction_202501("TX_N", fee_amount="1.00"))
         ],
     )
     invoke_seeded_job(run_with_sync_job,

@@ -23,6 +23,7 @@ from tts_erp_v2.db.models.finance import SettlementTransaction as Tx
 from tts_erp_v2.db.models.integration import RawRecord as Raw
 from tts_erp_v2.db.models.reporting import NextShopFeeRateEstimate, ShopFeeRateEstimate
 
+from ._settlement_ledger import transaction_endpoint
 from .settlement import _STATEMENTS, _bill, _digest, _ledger_query, _number
 
 # The six-shop experiment uses an expanding history starting at Vietnam July 14.
@@ -251,11 +252,7 @@ def _payments(
         .join(
             Raw,
             and_(
-                Raw.endpoint
-                == _STATEMENTS
-                + "/"
-                + Statement.external_statement_id
-                + "/statement_transactions",
+                transaction_endpoint(),
                 Raw.external_id == Tx.external_transaction_id,
             ),
         )

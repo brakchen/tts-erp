@@ -55,7 +55,15 @@ def _processing(bill: Bill) -> bool:
     )
 
 
-def _raw_at(endpoint, external_id, cutoff: datetime, owner):
+def transaction_endpoint():
+    """Include historical 202309 revisions and the subsequent 202501 feed."""
+    suffix = "/" + Statement.external_statement_id + "/statement_transactions"
+    return (Raw.endpoint == _STATEMENTS + suffix) | (
+        Raw.endpoint == "/finance/202501/statements" + suffix
+    )
+
+
+def _raw_at(endpoint_match, external_id, cutoff: datetime, owner):
     # Legacy finance ingestion pointed A -> B -> A back to the FIRST A.
     # Use that pointer only if the link was already visible at cutoff and
     # is newer than the last capture. Ordinary refreshes of the latest raw
@@ -82,7 +90,7 @@ def _raw_at(endpoint, external_id, cutoff: datetime, owner):
             func.greatest(Raw.synced_at, Raw.captured_at, effective_at).label("seen"),
         )
         .where(
-            Raw.endpoint == endpoint,
+            endpoint_match,
             Raw.external_id == external_id,
             Raw.synced_at < cutoff,
             Raw.captured_at < cutoff,
@@ -106,11 +114,11 @@ def _ledger_query(ids: tuple[int, ...], cutoff: datetime):
         .where(Case.order_pk.in_(ids)),
     ).subquery()
     header_alias = _raw_at(
-        _STATEMENTS, Statement.external_statement_id, cutoff, Statement
+        Raw.endpoint == _STATEMENTS, Statement.external_statement_id, cutoff, Statement
     )
     header = header_alias.c
     row_alias = _raw_at(
-        _STATEMENTS + "/" + Statement.external_statement_id + "/statement_transactions",
+        transaction_endpoint(),
         Tx.external_transaction_id,
         cutoff,
         Tx,

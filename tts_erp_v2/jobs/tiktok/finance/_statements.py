@@ -40,6 +40,7 @@ from ._persist import (
     _upsert_transaction,
     _write_components,
 )
+from ._v202501 import fetch_transactions
 
 # ─── Sub-job: statements (top-level, not nested in payouts loop) ───
 
@@ -56,8 +57,7 @@ def _persist_statement_transactions(
 ) -> int:
     """Persist one statement's transactions.
 
-    ``raw_txns`` is consumed lazily (the caller's page generator), so a
-    statement with many transactions never has to fit in memory at once.
+    All pages have already been checked against the statement total.
     """
     failed = 0
     for raw_t in raw_txns:
@@ -388,55 +388,67 @@ def _apply_statements(
                 continue
             unmatched = bool(payment_id and payout_id is None)
             upstream_id = fields["external_statement_id"]
+        # Fetch all pages outside any transaction. Even a new PAID header must
+        # not become visible if its detail is missing or its total is wrong.
+        try:
+            raw_txns = fetch_transactions(
+                proxy_call, statement=raw_s, page_size=page_size
+            )
+        except InvalidTransactionPage as exc:
+            with session.begin():
+                session.add(SyncIssue(
+                    job_name=JOB_NAME,
+                    issue_type="INVALID_TRANSACTION_PAGE",
+                    external_id=external_id,
+                    details={"shop_pk": account_id, "reason": str(exc)[:240]},
+                ))
+            if prior_id is None:
+                raise
+            # A bad historical recheck must not block the next open statement.
+            failed += 1
+            continue
+
+        seen_ids = {_parse_transaction(t)["external_transaction_id"] for t in raw_txns}
+        with session.begin():
             if not unmatched:
-                # One settlement can arrive under a second upstream id; every
-                # write stays on the statement stored under the id seen first.
                 fields["external_statement_id"] = snapshots.canonical_statement_id(
-                    session, account_id, raw_s
+                    session, account_id, raw_s, seen_ids
                 )
             if prior_id is not None and fields["external_statement_id"] != upstream_id:
-                # A recheck target under another id cannot reuse that row.
                 prior_id = None
-            stmt_id = None if unmatched else prior_id or _save_statement_header(session, fields, raw_s)
-        # Statement headers and each transaction (raw + components) are atomic
-        # source facts. No business row lock is held across child pagination.
-        raw_txns = _walk_pages(
-            proxy_call,
-            endpoint=STATEMENT_TRANSACTIONS_TEMPLATE.format(statement_id=upstream_id),
-            base_body={"page_size": page_size},
-            items_key="statement_transactions",
-        )
-        if prior_id is not None:
-            # Do not publish PAID from an empty or incomplete detail refresh.
-            with session.begin():
+            # A replay at the issuance boundary has no prior_id. The legacy
+            # writer upserts by transaction ID and never deletes old rows, so
+            # a balanced replacement with different IDs would double count.
+            if not unmatched:
                 expected_ids = set(session.scalars(
-                    select(SettlementTransaction.external_transaction_id).where(
-                        SettlementTransaction.settlement_statement_id == prior_id
+                    select(SettlementTransaction.external_transaction_id)
+                    .join(
+                        SettlementStatement,
+                        SettlementTransaction.settlement_statement_id == SettlementStatement.id,
+                    )
+                    .where(
+                        SettlementStatement.external_statement_id == fields["external_statement_id"]
                     )
                 ))
-            try:
-                raw_txns = list(raw_txns)
-            except InvalidTransactionPage:
-                # Leave this header open but let the recheck feed checkpoint.
-                failed += 1
-                with session.begin():
+                if not expected_ids.issubset(seen_ids):
                     session.add(SyncIssue(
                         job_name=JOB_NAME,
                         issue_type="INVALID_TRANSACTION_PAGE",
                         external_id=external_id,
-                        details={"shop_pk": account_id},
+                        details={
+                            "shop_pk": account_id,
+                            "reason": "Existing transaction IDs missing from refresh",
+                            "missing_count": len(expected_ids - seen_ids),
+                        },
                     ))
-                continue
-            seen_ids = {str(t.get("transaction_id") or t.get("id") or "") for t in raw_txns}
-            if not raw_txns or not expected_ids.issubset(seen_ids):
-                failed += 1
-                continue
-        raw_txns = list(raw_txns)
-        with session.begin():
+                    failed += 1
+                    continue
             if not snapshots.capture(
                 session, account_id, external_id, snapshots.statement, raw_s, raw_txns, observed
             ):
                 failed += 1
+                continue
+            stmt_id = None if unmatched else prior_id or _save_statement_header(session, fields, raw_s)
         if stmt_id is None:
             continue
         child_failures = _persist_statement_transactions(
@@ -444,7 +456,9 @@ def _apply_statements(
             raw_txns=raw_txns,
             account_id=account_id,
             stmt_id=stmt_id,
-            external_statement_id=upstream_id,
+            # Legacy evidence is resolved by canonical statement ID. The
+            # shop-scoped snapshot retains the upstream ID for traceability.
+            external_statement_id=fields["external_statement_id"],
             currency=fields.get("currency"),
             include_components=bool(payment_id),
         )

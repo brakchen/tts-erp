@@ -59,7 +59,9 @@ the workaround and the maximum the endpoint accepts.
 ``GET /finance/202309/statements`` paginates normally at any page_size ≥ 1
 (it does not share the payments defect).
 
-The 53 ``_COMPONENT_COLUMNS`` source keys mirror the upstream 202309
+The 202501 detail endpoint returns nested ``data.transactions``. We verify
+all pages and reconcile them to the 202309 header before either write path.
+The legacy ``_COMPONENT_COLUMNS`` source keys mirror the upstream 202309
 ``statement_transactions`` payload field names (same list as the archived
 ``migrate_finance.py``); each is expanded to a ``settlement_components`` row
 with ``component_code`` = field name stripped of ``_amount`` and uppercased
