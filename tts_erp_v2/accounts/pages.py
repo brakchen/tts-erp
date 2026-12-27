@@ -42,6 +42,7 @@ PAGES: tuple[PageDef, ...] = (
     # 供应商台账仅有插件接口，没有独立 HTML 页面。
     PageDef("buy-assistant-suppliers", "供", "采购助手供应商接口", "数据工具"),
     PageDef("alibaba-refunds", "核", "1688 退款核对", "数据工具"),
+    PageDef("github-download", "下", "GitHub 下载", "数据工具"),
     PageDef("daily-video", "日", "每日发布", "数据工具"),
     PageDef("daily-video-devices", "机", "设备绑定", "数据工具"),
     PageDef("media-assets", "资", "资产管理", "内容资产"),
@@ -118,7 +119,7 @@ BUILTIN_ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
     "admin": ("admin", tuple(p.page_id for p in PAGES)),
     "operator": (
         "readwrite",
-        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "daily-video", "finance", "alibaba-refunds"}),
+        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "daily-video", "finance", "alibaba-refunds", "github-download"}),
     ),
     "viewer": (
         "readonly",
@@ -141,6 +142,7 @@ BUILTIN_ROLE_NAMES: dict[str, str] = {
 
 # 页面 id → 该页面写操作所需的最低 api_tier（§7.2 提示用；只读页面无此约束）。
 PAGE_MIN_WRITE_TIER: dict[str, str] = {
+    "github-download": "admin",
     "manual-costs": "readwrite",
     "shops": "readwrite",
     "runtime-configs": "readwrite",

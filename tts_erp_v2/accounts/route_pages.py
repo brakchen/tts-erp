@@ -81,6 +81,8 @@ _DAILY_VIDEO_DEVICE_PAGES = _codes("daily-video", "daily-video-devices")
 
 
 RULES: tuple[RoutePageRule, ...] = (
+    RoutePageRule(ALL_METHODS, "/v2/github-downloads/", (), _codes("github-download"), "管理员下载及 Git 令牌"),
+    RoutePageRule(ALL_METHODS, "/v2/github-git/", (), _codes("github-download"), "Git 只读拉取"),
     RoutePageRule(READ_METHODS, "/v2/finance/", (), _codes("finance"), "财务中心只读查询"),
     # ── /v2/commerce ──────────────────────────────────────────────────
     RoutePageRule(

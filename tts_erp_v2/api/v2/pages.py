@@ -19,6 +19,7 @@ from tts_erp_v2.api.deps import require_role_at_least
 from tts_erp_v2.api.v2 import frontend_pages
 from tts_erp_v2.api.v2.alibaba_refunds import require_session
 from tts_erp_v2.api.v2.finance import require_finance
+from tts_erp_v2.api.v2.github_downloads import require_admin_session
 
 router = APIRouter(prefix="/v2/pages", tags=["pages"])
 
@@ -74,6 +75,11 @@ def manual_costs_page(request: Request) -> HTMLResponse:
 # auth (see docs/archive/browser-login-design.md).
 #
 # NOT TO ADD BACK: <details>API token (paste once; stored in localStorage)</details>
+
+
+@router.get("/github-download", response_class=HTMLResponse, dependencies=[Depends(require_admin_session)])
+def github_download_page(request: Request) -> HTMLResponse:
+  return frontend_pages.render_frontend_page(request, "github-download")
 
 
 @router.get("/finance", response_class=HTMLResponse, dependencies=[Depends(require_finance)])

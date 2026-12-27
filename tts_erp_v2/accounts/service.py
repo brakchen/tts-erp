@@ -53,6 +53,13 @@ class UserContext:
     pages: frozenset[str]  # 有效权限点（多角色并集），如 {"page:dashboard", …}
     api_tier: str  # readonly | readwrite | admin（多角色取最高）
 
+    @property
+    def session_pages(self) -> frozenset[str]:
+        """The GitHub tool follows the effective admin tier, including custom roles."""
+        if self.api_tier == "admin":
+            return self.pages | {"page:github-download"}
+        return self.pages - {"page:github-download"}
+
 
 # ── 授权装载（每请求路径；带缓存）────────────────────────────────────
 _context_cache: dict[str, tuple[UserContext | None, float]] = {}
@@ -144,6 +151,16 @@ def authenticate_session_cookie(raw_cookie: str | None):
         return authenticate_session_token(session, raw_cookie)
 
 
+def authenticate_git_token(token: str):
+    """Git sessions share expiration/revocation with web sessions, never their scope."""
+    from tts_erp_v2.db.base import get_session_factory
+
+    if not token.startswith("git.") or len(token) != 47:
+        return None
+    with get_session_factory()() as session:
+        return _session_principal(session, token, git=True)
+
+
 def authenticate_session_token(
     session: Session, raw_cookie: str | None
 ):
@@ -151,14 +168,18 @@ def authenticate_session_token(
 
     旧格式/无效格式/已吊销/已过期/用户禁用 → None（fail closed）。
     """
-    from tts_erp_v2.access._types import Role as ApiRole
-    from tts_erp_v2.access._types import UserCredential
-
     token = sessions.parse_token(raw_cookie)
     if token is None:
         return None
+    return _session_principal(session, token, git=False)
+
+
+def _session_principal(session: Session, token: str, *, git: bool):
+    from tts_erp_v2.access._types import Role as ApiRole
+    from tts_erp_v2.access._types import UserCredential
+
     row = sessions.get_session_row(session, token)
-    if row is None:
+    if row is None or row.is_git != git:
         return None
     context = load_user_context(session, row.user_id)
     if context is None:  # 用户不存在/被禁用
@@ -169,7 +190,7 @@ def authenticate_session_token(
         username=context.username,
         display_name=context.display_name,
         role=ApiRole(context.api_tier),
-        pages=context.pages,
+        pages=context.session_pages,
         session_id=row.id,
         is_builtin_admin="admin" in context.roles,
     )
@@ -333,6 +354,7 @@ def list_users(session: Session) -> list[dict]:
             select(UserSession.user_id, func.count())
             .where(
                 UserSession.user_id.in_(user_ids),
+                UserSession.is_git.is_(False),
                 UserSession.revoked_at.is_(None),
                 UserSession.expires_at > now,
             )
@@ -379,7 +401,7 @@ def list_user_sessions(session: Session, user_id: int) -> list[dict]:
     _get_user(session, user_id)
     rows = session.execute(
         select(UserSession)
-        .where(UserSession.user_id == user_id)
+        .where(UserSession.user_id == user_id, UserSession.is_git.is_(False))
         .order_by(UserSession.created_at.desc())
     ).scalars()
     now = datetime.now(UTC)
@@ -406,7 +428,7 @@ def revoke_session_for_user(
 ) -> int:
     _get_user(session, user_id)
     if session_id is None:
-        return sessions.revoke_user_sessions(session, user_id=user_id)
+        return sessions.revoke_user_sessions(session, user_id=user_id, web_only=True)
     if not sessions.revoke_session_by_id(
         session, user_id=user_id, session_id=session_id
     ):

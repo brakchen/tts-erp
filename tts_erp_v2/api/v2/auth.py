@@ -200,7 +200,7 @@ def login(body: LoginBody, request: Request) -> Response:
       "username": user.username,
       "displayName": user.display_name,
       "role": context.api_tier if context else "readonly",
-      "pages": sorted(context.pages) if context else [],
+      "pages": sorted(context.session_pages) if context else [],
     }
   )
   # Path=root_path（生产 /tts）：同域其他路径的服务收不到本 cookie。

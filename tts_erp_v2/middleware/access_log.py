@@ -179,6 +179,8 @@ class AccessLogMiddleware:
         path = scope["path"]
         raw_qs = scope.get("query_string", b"")
         full_path = path + (("?" + raw_qs.decode("latin-1")) if raw_qs else "")
+        if "/v2/github-downloads/files/" in path:
+            full_path = path.partition("/v2/github-downloads/files/")[0] + "/v2/github-downloads/files/[ticket]"
         client_ip = _client_ip(scope)
         # Preserve the peer port when the request came in directly
         # (e.g. curl in dev) — useful for log correlation. When the

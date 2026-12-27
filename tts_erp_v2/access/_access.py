@@ -18,7 +18,10 @@ from tts_erp_v2.access._types import (
     UserCredential,
 )
 from tts_erp_v2.accounts.route_pages import page_requirement
-from tts_erp_v2.accounts.service import authenticate_session_cookie
+from tts_erp_v2.accounts.service import (
+    authenticate_git_token,
+    authenticate_session_cookie,
+)
 
 _MISSING_CREDENTIAL = (
     "missing bearer token (Authorization: Bearer <key> or X-API-Key: <key>)"
@@ -30,7 +33,7 @@ _STORE_UNAVAILABLE = "auth store unavailable"
 def _grant(
     credential: Credential | UserCredential | None = None,
     *,
-    auth_method: Literal["cookie", "bearer"] | None = None,
+    auth_method: Literal["cookie", "bearer", "git"] | None = None,
 ) -> AccessGrant:
     user = credential if isinstance(credential, UserCredential) else None
     return AccessGrant(
@@ -49,7 +52,9 @@ def authorize_grant(request: AccessRequest, grant: AccessGrant) -> AccessDecisio
     if needed is None:
         # Exempt routes never inherit a caller's identity.
         return AccessDecision(effect=AccessEffect.ALLOW, grant=_grant())
-    if not grant.allows(needed):
+    if grant.auth_method == "git" and not request.route_path.startswith("/v2/github-git/"):
+        detail = "Git credential is limited to fetch"
+    elif not grant.allows(needed):
         detail = f"requires {needed.value}"
     elif grant.user is not None:
         requirement = page_requirement(
@@ -86,11 +91,18 @@ async def evaluate_access(
         )
 
     credential: Credential | UserCredential | None = None
-    auth_method: Literal["cookie", "bearer"] | None = None
+    auth_method: Literal["cookie", "bearer", "git"] | None = None
     auth_state = "none"
     attempted_key = request.bearer_key or request.api_key
 
-    if request.session_cookie:
+    if request.git_token and request.route_path.startswith("/v2/github-git/"):
+        try:
+            credential = await run_sync(authenticate_git_token, request.git_token)
+        except Exception:  # noqa: BLE001 — map auth-store failure to outcome
+            return _store_unavailable(needed)
+        auth_state = "credential" if credential else "invalid"
+        auth_method = "git" if credential else None
+    elif request.session_cookie:
         try:
             credential = await run_sync(
                 authenticate_session_cookie, request.session_cookie

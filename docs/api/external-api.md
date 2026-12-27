@@ -9,6 +9,20 @@ this document explains semantics, auth, and conventions.
 > now return 404. This guide covers only the live v2 contract. The v1-era
 > version of this document is in git history.
 
+## GitHub 下载与 Git 只读拉取
+
+管理员从 `/v2/pages/github-download` 进入。浏览器接口限登录的 admin 账号，
+POST 需要 `X-Requested-With: tts-erp`。通用 API Key 不能调用。
+
+- `POST /v2/github-downloads/resolve` 接受 `{"source":"Genymobile/scrcpy"}`、公开仓库网址、版本页或文件链接。
+  返回 repository、tag 和 files。文件包含 name、可空的 size（字节）和一小时内有效的会话专用 ticket。
+- `GET` 或 `HEAD /v2/github-downloads/files/{ticket}` 下载文件，支持单段 Range。单文件最多 512 MiB。
+- `GET /v2/github-downloads/tokens` 列出本账号有效的 Git 令牌。POST 在同一路径签发 90 天令牌，仅返回一次明文。
+  `POST /v2/github-downloads/tokens/{token_id}/revoke` 吊销令牌。账号失去 admin 权限后，授权缓存刷新即拒绝访问。
+- Git HTTPS 远端为 `/v2/github-git/{owner}/{repo}.git`。仅接受 Basic 用户名 `git` 和专用令牌，
+  支持 `GET info/refs?service=git-upload-pack` 和 `POST git-upload-pack`。每次数据响应上限 2 GiB。
+  不支持推送、私有仓库、SSH、LFS 或改写子模块地址。浏览器 Cookie 与 Git 令牌分开校验。
+
 ## TL;DR — quick reference for agents
 
 Use `https://chen.daqiangplatform.com/tts` as the production base URL. Nginx

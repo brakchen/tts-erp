@@ -102,11 +102,12 @@ def revoke_session(session, token: str) -> bool:
     return _revoke_by_hash(session, token_hash(token))
 
 
-def revoke_session_by_id(session, *, user_id: int, session_id: int) -> bool:
+def revoke_session_by_id(session, *, user_id: int, session_id: int, git: bool = False) -> bool:
     return (
         _revoke_where(
             session,
             (UserSession.user_id == user_id)
+            & (UserSession.is_git.is_(git))
             & (UserSession.id == session_id)
             & (UserSession.revoked_at.is_(None)),
         )
@@ -115,10 +116,12 @@ def revoke_session_by_id(session, *, user_id: int, session_id: int) -> bool:
 
 
 def revoke_user_sessions(
-    session, *, user_id: int, keep_session_id: int | None = None
+    session, *, user_id: int, keep_session_id: int | None = None, web_only: bool = False
 ) -> int:
     """Revoke all live sessions of one user（改密可保留当前会话）; return count."""
     condition = (UserSession.user_id == user_id) & (UserSession.revoked_at.is_(None))
+    if web_only:
+        condition &= UserSession.is_git.is_(False)
     if keep_session_id is not None:
         condition &= UserSession.id != keep_session_id
     return _revoke_where(session, condition)

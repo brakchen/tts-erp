@@ -151,6 +151,7 @@ class UserSession(Base):
         server_default=text("generate_always_as_identity()"),
     )
     token_hash: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)  # sha256
+    is_git: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     user_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         nullable=False, server_default=text("now()")

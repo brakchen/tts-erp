@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 250 |
-| 操作（method × path） | 275 |
-| 模型（components.schemas） | 161 |
+| 路径 | 257 |
+| 操作（method × path） | 284 |
+| 模型（components.schemas） | 164 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 116 / readwrite 140 / admin 12
+角色分布：公开 7 / readonly 116 / readwrite 140 / admin 21
 
 ## 端点
 
@@ -3306,6 +3306,134 @@ upstream has refreshed past the stored horizon but fx.sync has not
 refetched yet — clients should treat stale data as approximate.
 ```
 
+### `GET /v2/github-downloads/files/{ticket}` — Download
+
+- 角色：`admin`
+- 标签：GitHub
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| ticket | path | 是 | string | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `HEAD /v2/github-downloads/files/{ticket}` — Download
+
+- 角色：`admin`
+- 标签：GitHub
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| ticket | path | 是 | string | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/github-downloads/resolve` — Resolve
+
+- 角色：`admin`
+- 标签：GitHub
+
+请求体（必填）：`application/json` → `Resolve`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `Result` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/github-downloads/tokens` — Tokens
+
+- 角色：`admin`
+- 标签：GitHub
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → array<object> |
+
+### `POST /v2/github-downloads/tokens` — Issue
+
+- 角色：`admin`
+- 标签：GitHub
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+
+### `POST /v2/github-downloads/tokens/{token_id}/revoke` — Revoke
+
+- 角色：`admin`
+- 标签：GitHub
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| token_id | path | 是 | integer | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 204 | Successful Response | — |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/github-git/{owner}/{repo}.git/git-upload-pack` — Git Fetch
+
+- 角色：`admin`
+- 标签：GitHub
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| owner | path | 是 | string | — |
+| repo | path | 是 | string | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/github-git/{owner}/{repo}.git/info/refs` — Git Fetch
+
+- 角色：`admin`
+- 标签：GitHub
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| owner | path | 是 | string | — |
+| repo | path | 是 | string | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ### `GET /v2/intercept/config` — Get Config For Plugin
 
 - 角色：`readonly`
@@ -4504,6 +4632,17 @@ Digital human (persona) console: manage personas and their assets.
 ```text
 Shared React profitability page; all business values remain API-owned.
 ```
+
+### `GET /v2/pages/github-download` — Github Download Page
+
+- 角色：`admin`
+- 标签：pages
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `text/html` → string |
 
 ### `GET /v2/pages/intercept-configs` — Intercept Configs Page
 
@@ -6335,6 +6474,14 @@ Lifecycle of one digital-human (persona) record.
 | code | string | 是 | — |
 | expiresAt | string(date-time) | 是 | — |
 
+### `File`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| name | string | 是 | — |
+| size | integer nullable | 否 | — |
+| ticket | string | 是 | — |
+
 ### `FocusChangeOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -6967,6 +7114,20 @@ admin that triggered a particular change.
 | taskId | string nullable | 否 | pattern='^[A-Za-z0-9_-]{1,100}$' |
 | confirmedNotCreated | boolean | 否 | default=False |
 | note | string | 是 | minLength=1, maxLength=500 |
+
+### `Resolve`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| source | string | 是 | minLength=1, maxLength=2048 |
+
+### `Result`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| repository | string | 是 | — |
+| tag | string nullable | 是 | — |
+| files | array<`File`> | 是 | — |
 
 ### `ReviewSummary`
 

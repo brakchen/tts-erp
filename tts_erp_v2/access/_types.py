@@ -56,6 +56,7 @@ class AccessRequest:
     accepts_html: bool
     client_ip: str
     session_cookie: str | None = None
+    git_token: str | None = field(default=None, repr=False)
     bearer_key: str | None = None
     api_key: str | None = None
     # 页面门的 query 变体需要（view=management / scope=focused 等）。
@@ -92,7 +93,7 @@ class AccessGrant:
     role: Role | None = None
     key_hash: str | None = None
     scopes: tuple[str, ...] = ()
-    auth_method: Literal["cookie", "bearer"] | None = None
+    auth_method: Literal["cookie", "bearer", "git"] | None = None
     user: UserCredential | None = None  # 会话用户凭证（cookie 登录）；API key 为 None
 
     def allows(self, required: Role) -> bool:

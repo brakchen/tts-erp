@@ -71,6 +71,8 @@ def required_role(method: str, route_path: str) -> Role | None:
 
     normalized_method = method.upper()
     path = route_path.split("?", 1)[0]
+    if path.rstrip("/") == "/v2/pages/github-download" or path.startswith(("/v2/github-downloads/", "/v2/github-git/")):
+        return Role.ADMIN
     # Streamable HTTP uses POST even for discovery and read-only tool calls.
     if path == "/mcp" and normalized_method in {"POST", "GET", "HEAD"}:
         return Role.READONLY
