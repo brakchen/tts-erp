@@ -25,10 +25,22 @@ from .repository import enqueue, holds_for_action, manual_task_busy
 
 def inventory_presence(db: Session, bindings: list[DailyDeviceBinding], now: datetime) -> dict[str, bool]:
     """Only consume scoped connectivity, never expose agent identity or inherit remote permissions."""
+    from tts_erp_v2.db.models.device_agents import DeviceAgentShop
+    from tts_erp_v2.db.models.device_routes import DeviceRoute
     from tts_erp_v2.device_agents.readiness import binding_status
 
     states = binding_status(db, bindings, now, True)
-    return {serial: bool(item["online"] and item.get("lastSeenAt")
+    # A remote connection does not grant an executor access to another shop.
+    scoped = set(db.scalars(
+        select(DeviceRoute.device_serial)
+        .join(DailyDeviceBinding, DailyDeviceBinding.device_serial == DeviceRoute.device_serial)
+        .join(DeviceAgentShop, (DeviceAgentShop.agent_id == DeviceRoute.agent_id)
+              & (DeviceAgentShop.shop_pk == DailyDeviceBinding.shop_pk))
+        .where(DeviceRoute.device_serial.in_(list(states)), DailyDeviceBinding.enabled.is_(True),
+               DailyDeviceBinding.deleted_at.is_(None))
+    )) if states else set()
+    return {serial: bool((item["transport"] == "legacy" or serial in scoped)
+                         and item["online"] and item.get("lastSeenAt")
                          and datetime.fromisoformat(item["lastSeenAt"]) <= now
                          and item.get("routeState") in {"legacy", "active"}
                          and item.get("controlReason") not in {"ROUTE_PENDING", "ROUTE_CONFLICT"})

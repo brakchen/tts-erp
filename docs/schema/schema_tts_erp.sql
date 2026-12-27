@@ -3619,8 +3619,8 @@ CREATE TABLE IF NOT EXISTS publishing.device_agents (
 CREATE TABLE IF NOT EXISTS publishing.device_routes (
     device_serial text NOT NULL,
     agent_id uuid NOT NULL,
-    shop_pk bigint NOT NULL,
-    binding_version bigint NOT NULL,
+    shop_pk bigint,
+    binding_version bigint,
     generation bigint NOT NULL,
     state text NOT NULL,
     changed_by text NOT NULL,

@@ -83,7 +83,7 @@ def test_snapshots(db_session: Session):
             "serverTime": reply["serverTime"],
             "targetVersion": 8,
             "syncRequired": True,
-            "deviceRoutes": {"R58TEST01": "unconfirmed"},
+            "deviceRoutes": {"R58TEST01": "pending"},
         }
     host = db.get(DeviceAgent, nodes[1])
     seen = host.last_heartbeat_at
@@ -146,7 +146,7 @@ def test_snapshots(db_session: Session):
     assert db.get(DeviceAgentPolicy, nodes[1]).applied_version == 7
 
 
-def test_heartbeat_routes_use_current_snapshot_and_scope(db_session: Session):
+def test_heartbeat_routes_use_snapshot_independent_of_publishing(db_session: Session):
     db = db_session
     node, other = uuid4(), uuid4()
     for agent in (node, other):
@@ -170,6 +170,15 @@ def test_heartbeat_routes_use_current_snapshot_and_scope(db_session: Session):
         for name in ("TEST_heartbeat_routes", "TEST_outside")
     ]
     db.add(DeviceAgentShop(agent_id=node, shop_pk=shop))
+    db.add(
+        DeviceRoute(
+            device_serial="TESTunbound",
+            agent_id=node,
+            state="active",
+            generation=1,
+            changed_by="TEST_admin",
+        )
+    )
     for index, (serial, route_state) in enumerate(
         [
             ("TESTown", "active"),
@@ -221,13 +230,14 @@ def test_heartbeat_routes_use_current_snapshot_and_scope(db_session: Session):
         "TESTblocked": "disabled",
         "TESTconflict": "conflict",
         "TESTlegacy": "legacy",
-        "TESTstale": "pending",
+        "TESTstale": "active",
         "TESTnew": "pending",
-        "TESToutside": "unconfirmed",
-        "TESTmoved": "pending",
-        "TESTdisabled": "disabled",
-        "TESTdeleted": "unconfirmed",
-        "TESTmissing": "unconfirmed",
+        "TESToutside": "other_host",
+        "TESTmoved": "other_host",
+        "TESTdisabled": "pending",
+        "TESTdeleted": "active",
+        "TESTmissing": "pending",
+        "TESTunbound": "active",
     }
     assert _device_routes(db, node, list(expected)) == expected
-    assert _device_routes(db, other, ["TESTown"]) == {"TESTown": "unconfirmed"}
+    assert _device_routes(db, other, ["TESTown"]) == {"TESTown": "other_host"}

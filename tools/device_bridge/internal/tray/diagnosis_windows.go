@@ -36,9 +36,9 @@ func (s state) phone(d device) lineStatus {
 	}
 	switch d.RouteState {
 	case "active":
-		return lineStatus{"已分配给本机", "可从 ERP → 设备绑定 → 远程操控发起连接。实际可用性还取决于占用和操作权限。"}
+		return lineStatus{"已分配给本机", "可从 ERP → 设备绑定 → 远程操控发起连接。仅发视频时需要绑定店铺。"}
 	case "disabled":
-		return lineStatus{"绑定已停用", "请在 ERP 的设备绑定页确认手机的绑定是否启用。"}
+		return lineStatus{"远控已停用", "请在 ERP 客户机详情核对远控归属和本机远控开关。"}
 	case "other_host":
 		return lineStatus{"归属其他主机", "请在 ERP 客户机详情核对归属，不要同时连接到多台主机。"}
 	case "legacy":
@@ -48,7 +48,7 @@ func (s state) phone(d device) lineStatus {
 	case "pending":
 		return lineStatus{"等待分配", "已上报，等待 ERP 确认设备归属。若持续等待，请检查客户机详情。"}
 	case "unconfirmed":
-		return lineStatus{"检查店铺授权", "已上报，ERP 未确认归属。请核对设备绑定，再到 ERP → 客户机 → 查看详情检查店铺授权。"}
+		return lineStatus{"检查设备归属", "已上报，ERP 未确认归属。请到 ERP → 客户机 → 查看详情检查设备归属和占用情况。"}
 	}
 	return lineStatus{"归属未确认", "ERP 未返回设备归属，请在设备绑定页检查能否远控。"}
 }

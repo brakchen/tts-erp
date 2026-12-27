@@ -14,7 +14,7 @@ func TestPhoneHealthIsNotInferredFromUSB(t *testing.T) {
 		t.Fatal(got)
 	}
 	d.Reported = true
-	for route, want := range map[string]string{"active": "已分配给本机", "unconfirmed": "检查店铺授权", "legacy": "仍由旧桥接管理", "disabled": "绑定已停用", "pending": "等待分配", "conflict": "主机归属冲突", "other_host": "归属其他主机", "": "归属未确认", "unknown": "归属未确认"} {
+	for route, want := range map[string]string{"active": "已分配给本机", "unconfirmed": "检查设备归属", "legacy": "仍由旧桥接管理", "disabled": "远控已停用", "pending": "等待分配", "conflict": "主机归属冲突", "other_host": "归属其他主机", "": "归属未确认", "unknown": "归属未确认"} {
 		d.RouteState = route
 		if got := s.phone(d); got.label != want || got.advice == "" {
 			t.Errorf("%s: %+v", route, got)
@@ -54,7 +54,7 @@ func TestNativeConnectionAdviceAndFilters(t *testing.T) {
 
 	p.rows([]string{"A", "B"}, 1)
 	p.selectionChanged()
-	if !strings.Contains(p.text("advice"), "检查店铺授权") || !strings.Contains(p.text("report"), "待核对归属") {
+	if !strings.Contains(p.text("advice"), "检查设备归属") || !strings.Contains(p.text("report"), "待核对归属") {
 		t.Fatal(p.text("advice"), p.text("report"))
 	}
 	p.send = func(r localapi.Request) {}

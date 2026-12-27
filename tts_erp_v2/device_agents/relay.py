@@ -18,25 +18,22 @@ from uuid import UUID, uuid4
 
 import anyio
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from tts_erp_v2.accounts.models import Role, RolePermission, User, UserRole
-from tts_erp_v2.commerce.shop_access import authorized_shop_clause
-from tts_erp_v2.db.models.commerce import ChannelAccount
 from tts_erp_v2.db.models.device_agents import DeviceAgent
 from tts_erp_v2.db.models.device_routes import (
     DeviceAgentCredential,
     DeviceAgentEvent,
     DeviceRoute,
 )
-from tts_erp_v2.db.models.publishing_daily import DailyDeviceBinding
 from tts_erp_v2.db.models.publishing_daily import DailyDeviceControlLease as Lease
 from tts_erp_v2.db.models.security import ApiKey
 from tts_erp_v2.device_agents import tickets
 from tts_erp_v2.device_agents.auth import current_agent
 from tts_erp_v2.device_agents.gateway import node_headers, run_db, text_frame
-from tts_erp_v2.device_agents.readiness import binding_status
+from tts_erp_v2.device_agents.readiness import control_status
 from tts_erp_v2.middleware.rate_limit import SlidingWindow
 from tts_erp_v2.publishing.daily.repository import database_now
 from tts_erp_v2.publishing.device_lock import _lock_device_slot
@@ -236,16 +233,7 @@ def check_node(db, ws, s):
 def review(db, streams):
     now = database_now(db)
     serials = [s.serial for s in streams]
-    rows = db.scalars(
-        select(DailyDeviceBinding)
-        .join(ChannelAccount, ChannelAccount.id == DailyDeviceBinding.shop_pk)
-        .where(
-            text(authorized_shop_clause()),
-            DailyDeviceBinding.device_serial.in_(serials),
-            DailyDeviceBinding.deleted_at.is_(None),
-        )
-    ).all()
-    status = binding_status(db, rows, now, True, ongoing=True)
+    status = control_status(db, serials, now, True, ongoing=True)
     current = {
         lease.device_serial: (lease, route, node)
         for lease, route, node in db.execute(
@@ -257,6 +245,7 @@ def review(db, streams):
             )
             .where(
                 Lease.device_serial.in_(serials),
+                DeviceRoute.state == "active",
                 DeviceAgentCredential.revoked_at.is_(None),
                 DeviceAgentCredential.expires_at > now,
             )

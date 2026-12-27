@@ -37,7 +37,7 @@ var eventLabels = map[string]string{
 	"scan.fail":      "ADB 扫描失败 · 未获得完整设备列表，请检查 ADB 服务和连接",
 	"scan.limit":     "ADB 扫描失败 · 超过 200 台设备上限",
 	"scan.back":      "ADB 扫描恢复 · 发现 %d 台设备",
-	"report.ok":      "设备上报 · ERP 收到 %d 台，归属本机 %d 台，待核对绑定或店铺授权 %d 台，其他 %d 台",
+	"report.ok":      "设备上报 · ERP 收到 %d 台，归属本机 %d 台，待核对归属 %d 台，其他 %d 台",
 	"report.old":     "设备上报 · ERP 收到 %d 台，未返回设备归属",
 	"report.fail":    "心跳上报失败 · HTTP 状态 %d，等待重试",
 	"report.timeout": "心跳上报失败 · 请求超时，请检查 ERP 网络",

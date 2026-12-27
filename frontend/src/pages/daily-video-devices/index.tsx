@@ -12,12 +12,15 @@ import { errorCopy, isNetworkError } from '../../shared/api/error-copy';
 import type { PageProps } from '../../shared/contracts';
 import { useOperationToast } from '../../shared/operation-toast';
 import { useRealtimeRead } from '../../shared/realtime';
-import { decodeBindingList, decodeShopOptions, type DeviceBinding, type ShopOption } from './contracts';
+import { decodeBindingList, decodeShopOptions, type Device, type DeviceBinding, type ShopOption } from './contracts';
 
 interface Draft { deviceSerial: string; shopPk: string; machineLabel: string; machineIndex: string }
-type Dialog = { kind: 'create' } | { kind: 'edit'; binding: DeviceBinding };
+type Dialog = { kind: 'create'; deviceSerial?: string } | { kind: 'edit'; binding: DeviceBinding };
 type FieldKey = keyof Draft;
 
+const columns = [
+  ['选择', 56], ['手机', 175], ['在线', 215], ['操作', 320], ['发布绑定', 205],
+] as const;
 const SERIAL_PATTERN = /^[A-Za-z0-9]{4,64}$/;
 const fieldLabels: Record<FieldKey, string> = {
   deviceSerial: '设备序列号', shopPk: '绑定店铺', machineLabel: '机号标签', machineIndex: '机号',
@@ -28,7 +31,7 @@ function localTime(value: string) {
   return Number.isFinite(time.getTime()) ? time.toLocaleString('zh-CN') : value;
 }
 
-function Readiness({binding}: {binding: DeviceBinding}) {
+function Readiness({binding}: {binding: Device}) {
   const labels: Record<string, string> = {DEVICE_BRIDGE_NOT_CONFIGURED: '远控未配置', OCCUPIED: '设备被占用',
     OFFLINE: '设备离线', DISABLED: '已停用', leased: '执行占用', quarantined: '隔离中', remote: '远控中', idle: '空闲',
     precheck_device: '账号预检', publish_one: '发布视频', verify_submission: '作品核验',
@@ -36,7 +39,7 @@ function Readiness({binding}: {binding: DeviceBinding}) {
   const state = binding.currentOperation || binding.resourceState;
   return <div className="erp-table-meta space-y-1">
     <p>{binding.connectionHost || '主机未上报'} · {state ? labels[state] ?? state : '占用未知'}</p>
-    <p>{binding.publishAuthorized ? '发布已授权，仍需预检' : '无发布授权'}</p>
+    {binding.enabled && <p>{binding.publishAuthorized ? '发布已授权，仍需预检' : '无发布授权'}</p>}
     {binding.canControl && <p>可申请远控</p>}
     {binding.lastSeenAt && <p>最近上报 {localTime(binding.lastSeenAt)}</p>}
   </div>;
@@ -45,16 +48,16 @@ function Readiness({binding}: {binding: DeviceBinding}) {
 const reasons: Record<string, string> = {
   OFFLINE: '旧版桥接未检测到在线手机', DEVICE_BRIDGE_NOT_CONFIGURED: '旧版桥接未配置',
   INVENTORY_BUSY: '每日发布占用，等待安全交还', DEVICE_BUSY: '自动任务占用，可申请强抢', DEVICE_CONTROL_OCCUPIED: '有人操控，可申请强抢',
-  NO_PERMISSION: '无远控权限', BINDING_DISABLED: '绑定已停用', ROUTE_PENDING: '等待设备归属同步',
+  NO_PERMISSION: '无远控权限', BINDING_DISABLED: '旧版桥接的设备绑定已停用', ROUTE_PENDING: '等待设备归属同步',
   ROUTE_CONFLICT: '归属冲突', HOST_OFFLINE: '主机离线', SCAN_FAILED: '扫描失败',
-  DEVICE_UNAUTHORIZED: '设备未授权', DEVICE_OFFLINE: '设备离线', POLICY_PENDING: '等待策略生效',
+  DEVICE_UNAUTHORIZED: '请在手机上允许 USB 调试', AGENT_UPDATING: '助手更新中，请稍后重试', DEVICE_OFFLINE: '设备离线', POLICY_PENDING: '等待策略生效',
   POLICY_DISABLED: '策略已禁用', LOCAL_PAUSED: '本机暂停', CHANNEL_OFFLINE: '通道离线',
 };
-function ControlReason({ binding }: { binding: DeviceBinding }) {
+function ControlReason({ binding }: { binding: Device }) {
   return binding.canControl === false
     ? <small className="block">{reasons[binding.controlReason ?? ''] ?? '当前不可远控'}</small> : null;
 }
-function PresenceChip({ binding }: { binding: DeviceBinding }) {
+function PresenceChip({ binding }: { binding: Device }) {
   if (binding.online) return <Chip size="sm" variant="soft" color="success">在线</Chip>;
   if (binding.adbState === 'unauthorized') return <Chip size="sm" variant="soft" color="warning">未授权</Chip>;
   if (binding.adbState) return <Chip size="sm" variant="soft" color="default">离线</Chip>;
@@ -70,48 +73,78 @@ function validate(draft: Draft, editing: boolean): Record<string, string> {
   return errors;
 }
 
-// The control API accepts either page. The device list supplies the current binding's capabilities.
-function controlDisabled(binding: DeviceBinding, canWrite: boolean, pending: boolean) {
-  return !canWrite || pending || !binding.enabled || (!binding.canControl && !binding.canForce);
+function controlDisabled(device: Device, canWrite: boolean, pending: boolean) {
+  const legacyDisabled = device.transport !== 'agent-stream-v1' && !device.enabled;
+  return !canWrite || pending || legacyDisabled || (!device.canControl && !device.canForce);
 }
 
-function DeviceBindingCard({ binding, canWrite, pending, selected, shopName, onSelect, onControl, onEdit, onToggle, onDelete }: {
-  binding: DeviceBinding; canWrite: boolean; pending: boolean; selected: boolean;
-  shopName: (shopPk: number) => string;
-  onSelect: (selected: boolean) => void;
-  onControl: (binding: DeviceBinding) => void;
+function deviceName(device: Device) {
+  return device.shopPk === null ? '手机 ' + device.deviceSerial : `${device.machineIndex} 号机 ${device.machineLabel}`;
+}
+
+function PublishStatus({ device }: { device: Device }) {
+  return <Chip size="sm" variant="soft" color={device.enabled ? 'success' : 'default'}>
+    {device.shopPk === null ? '未绑定' : device.enabled ? '已启用' : '已停用'}
+  </Chip>;
+}
+
+interface DeviceActions {
+  canWrite: boolean;
+  pending: boolean;
+  onControl: (device: Device) => void;
+  onBind: (serial: string) => void;
   onEdit: (binding: DeviceBinding) => void;
   onToggle: (binding: DeviceBinding) => void;
   onDelete: (binding: DeviceBinding) => void;
+}
+
+function Actions({ device, actions, mobile }: { device: Device; actions: DeviceActions; mobile?: boolean }) {
+  const { canWrite, pending } = actions;
+  const size = mobile ? 'md' : 'sm';
+  const button = mobile ? 'h-11 w-full' : undefined;
+  return <div className={mobile ? 'grid grid-cols-2 gap-2' : 'flex flex-wrap gap-2'}>
+    <Button size={size} className={button} isDisabled={controlDisabled(device, canWrite, pending)}
+      onPress={() => actions.onControl(device)}>远程操控</Button>
+    {device.shopPk === null
+      ? <Button size={size} className={button} variant="secondary" isDisabled={!canWrite || pending} onPress={() => actions.onBind(device.deviceSerial)}>去绑定</Button>
+      : <>
+        <Button size={size} className={button} variant="secondary" isDisabled={!canWrite || pending} onPress={() => actions.onEdit(device)}>编辑</Button>
+        <Button size={size} className={button} variant={device.enabled ? 'danger' : 'secondary'} isDisabled={!canWrite || pending}
+          onPress={() => actions.onToggle(device)}>{device.enabled ? '停用发布' : '启用发布'}</Button>
+        <Button size={size} className={button} variant="danger" isDisabled={!canWrite || pending} onPress={() => actions.onDelete(device)}>删除</Button>
+      </>}
+  </div>;
+}
+
+function DeviceCard({ device, actions, selected, shopName, onSelect }: {
+  device: Device; actions: DeviceActions; selected: boolean;
+  shopName: (shopPk: number) => string;
+  onSelect: (selected: boolean) => void;
 }) {
-  return <article aria-label={`${binding.machineIndex} 号机 ${binding.machineLabel}`} className="min-w-0 space-y-4 rounded-xl border border-default p-4">
+  return <article aria-label={deviceName(device)} className="min-w-0 space-y-3 rounded-xl border border-default p-4 [overflow-wrap:anywhere]">
     <div className="flex items-start justify-between gap-3">
       <div className="flex min-w-0 items-start gap-2">
-        <Checkbox slot={null} aria-label={`选择设备绑定 ${binding.deviceSerial}`} isSelected={selected} onChange={onSelect}>
+        {device.shopPk !== null && <Checkbox slot={null} aria-label={`选择设备绑定 ${device.deviceSerial}`} isSelected={selected} onChange={onSelect}>
           <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
-        </Checkbox>
+        </Checkbox>}
         <div className="min-w-0">
-          <p className="erp-table-primary">{binding.machineIndex} 号机</p>
-          <p className="erp-table-meta break-words">{binding.machineLabel}</p>
+          <p className="erp-table-primary">{device.shopPk === null ? '助手接入的手机' : device.machineIndex + ' 号机 · ' + device.machineLabel}</p>
+          <p className="erp-table-id break-all">{device.deviceSerial}</p>
         </div>
       </div>
-      <div className="flex flex-wrap justify-end gap-2">
-        <Chip size="sm" variant="soft" color={binding.enabled ? 'success' : 'default'}>{binding.enabled ? '启用中' : '已停用'}</Chip>
-        <PresenceChip binding={binding} /><ControlReason binding={binding} />
-      </div>
+      <PresenceChip binding={device} />
     </div>
-    <dl className="grid grid-cols-1 gap-3 text-sm">
-      <div className="min-w-0"><dt className="text-xs text-muted">设备序列号</dt><dd className="erp-table-id break-all">{binding.deviceSerial}</dd></div>
-      <div className="min-w-0"><dt className="text-xs text-muted">店铺</dt><dd className="break-words">{shopName(binding.shopPk)}<span className="erp-table-meta"> · shopPk {binding.shopPk}</span></dd></div>
-      <div className="min-w-0"><dt className="text-xs text-muted">最近更新</dt><dd className="erp-table-meta">{localTime(binding.updatedAt)}</dd></div>
-      <div><dt className="text-xs text-muted">当前能力</dt><dd><Readiness binding={binding} /></dd></div>
-    </dl>
-    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-      <Button variant="secondary" className="h-11 w-full" isDisabled={controlDisabled(binding, canWrite, pending)} onPress={() => onControl(binding)}>远程操控</Button>
-      <Button variant="secondary" className="h-11 w-full" isDisabled={!canWrite || pending} onPress={() => onEdit(binding)}>编辑</Button>
-      <Button variant={binding.enabled ? 'danger' : 'secondary'} className="h-11 w-full" isDisabled={!canWrite || pending} onPress={() => onToggle(binding)}>{binding.enabled ? '停用解绑' : '重新启用'}</Button>
-      <Button variant="danger" className="h-11 w-full" isDisabled={!canWrite || pending} onPress={() => onDelete(binding)}>删除</Button>
+    <div className="space-y-1">
+      <Readiness binding={device} />
+      <ControlReason binding={device} />
     </div>
+    <div className="flex flex-wrap items-center gap-2 border-t pt-3 text-sm">
+      <span className="text-muted">视频发布</span>
+      <PublishStatus device={device} />
+      {device.shopPk === null ? <span className="erp-table-meta">远控无需绑定</span> : <span>{shopName(device.shopPk)}</span>}
+    </div>
+    {device.updatedAt && <p className="erp-table-meta">绑定更新 {localTime(device.updatedAt)}</p>}
+    <Actions actions={actions} device={device} mobile />
   </article>;
 }
 
@@ -119,7 +152,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
   const [agentsOpen, showAgents] = useState(false);
   const canWrite = bootstrap.roleCapabilities?.readwrite === true;
   const [refresh, setRefresh] = useState(0);
-  const list = useRealtimeRead<DeviceBinding[]>({
+  const list = useRealtimeRead<Device[]>({
     root: bootstrap.rootPath, path: '/v2/daily-video/device-bindings', decode: (value) => decodeBindingList(value),
     revision: refresh, intervalMs: 30_000, message: errorCopy,
   });
@@ -157,14 +190,24 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
 
   const shopByPk = new Map((shops.options ?? []).map((shop) => [shop.id, shop]));
   const shopName = (shopPk: number) => displayShopName(shopByPk.get(shopPk), `shopPk ${shopPk}`);
-  const items = (list.data ?? []).filter((binding) => shopFilter === 'all' || binding.shopPk === Number(shopFilter));
-  const selectedRows = items.filter((binding) => selected.includes(binding.deviceSerial));
-
-  function openCreate() {
+  const devices = list.data ?? [];
+  const items = devices.filter(device => shopFilter === 'all'
+    || (shopFilter === 'unbound' ? device.shopPk === null : device.shopPk === Number(shopFilter)));
+  const bindings = items.filter((device): device is DeviceBinding => device.shopPk !== null);
+  const selectedRows = bindings.filter(binding => selected.includes(binding.deviceSerial));
+  const actions: DeviceActions = {
+    canWrite, pending, onBind: openCreate, onEdit: openEdit, onToggle: openToggle, onDelete: row => openDelete([row]),
+    onControl: row => setControl({ deviceSerial: row.deviceSerial, title: deviceName(row) + ' 远程操控' }),
+  };
+  const emptyMessage = shopFilter === 'all' ? '暂无手机。请将手机接入运行设备助手的电脑，允许 USB 调试后刷新。' : '没有符合当前筛选条件的手机。';
+  function selectBinding(serial: string, checked: boolean) {
+    setSelected(previous => checked ? [...previous, serial] : previous.filter(s => s !== serial));
+  }
+  function openCreate(deviceSerial?: string) {
     if (!canWrite || pending) return;
     requestId.current = crypto.randomUUID();
     setFieldErrors({});
-    setDialog({ kind: 'create' });
+    setDialog({ kind: 'create', deviceSerial });
   }
   function openEdit(binding: DeviceBinding) {
     if (!canWrite || pending) return;
@@ -256,7 +299,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
       machineIndex: toggle.machineIndex,
       enabled: !toggle.enabled,
       expectedVersion: toggle.rowVersion,
-    }, toggle.enabled ? '设备已停用解绑' : '设备已重新启用');
+    }, toggle.enabled ? '发布绑定已停用' : '发布绑定已启用');
   }
 
   async function confirmDelete() {
@@ -295,31 +338,33 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
   if (agentsOpen && bootstrap.roleCapabilities?.admin) return <div className="erp-page">
     <PageIntro eyebrow="DAILY VIDEO" title="客户机管理" description="配对设备助手，检查主机健康与设备归属。" />
     {tabs}
-    <AgentsPanel editConfig={bootstrap.pageCapabilities?.runtimeConfigs === true} root={bootstrap.rootPath} shops={shops.options ?? []} changed={() => list.retry()} />
+    <AgentsPanel editConfig={bootstrap.pageCapabilities?.runtimeConfigs === true} root={bootstrap.rootPath} changed={() => list.retry()} />
   </div>;
   return <div className="erp-page">
-    <PageIntro eyebrow="DAILY VIDEO" title="设备绑定管理" description="维护每日发布任务使用的店铺与设备序列号绑定。停用即解绑，绑定记录保留用于审计；删除为软删除，会从列表隐藏并释放机号。">
-      <div className="erp-device-intro-actions flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+    <PageIntro eyebrow="DAILY VIDEO" title="设备绑定管理" description="设备助手接入手机后即可远控。只有发视频时才需要绑定店铺，停用发布绑定不影响助手远控。">
+      <div className="erp-device-intro-actions grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
         <Button variant="secondary" className="h-11 w-full sm:w-auto" isDisabled={list.loading} onPress={() => list.retry()}>刷新</Button>
-        <Button className="h-11 w-full sm:w-auto" isDisabled={!canWrite || pending} onPress={openCreate}>新增绑定</Button>
+        <Button className="h-11 w-full sm:w-auto" isDisabled={!canWrite || pending} onPress={() => openCreate()}>新增绑定</Button>
       </div>
     </PageIntro>
     {tabs}
-    <div className="erp-filters erp-device-filters">
+    <div className="erp-filter-row">
       <Select fullWidth selectedKey={shopFilter} onSelectionChange={(key) => setShopFilter(key == null ? 'all' : String(key))} className="w-full max-w-full sm:w-72">
         <Label>店铺筛选</Label>
         <Select.Trigger className="h-11"><Select.Value /><Select.Indicator /></Select.Trigger>
         <Select.Popover><ListBox>
-          <ListBox.Item key="all" id="all" textValue="全部店铺">全部店铺<ListBox.ItemIndicator /></ListBox.Item>
+          <ListBox.Item key="all" id="all" textValue="全部设备">全部设备<ListBox.ItemIndicator /></ListBox.Item>
+          <ListBox.Item key="unbound" id="unbound" textValue="未绑定店铺">未绑定店铺<ListBox.ItemIndicator /></ListBox.Item>
           {(shops.options ?? []).map((shop) => <ListBox.Item key={shop.id} id={String(shop.id)} textValue={displayShopName(shop, shop.shop_id)}>{displayShopName(shop, shop.shop_id)}<ListBox.ItemIndicator /></ListBox.Item>)}
         </ListBox></Select.Popover>
       </Select>
+      <p className="erp-table-meta">共 {items.length} 台 · 在线 {items.filter(d => d.online).length} 台 · 可远控 {items.filter(d => canWrite && d.canControl).length} 台</p>
     </div>
     {!canWrite && <p className="erp-table-meta">当前为只读权限，远程操控和修改绑定需要写入权限。</p>}
-    <div className="erp-toolbar">
+    {bindings.length > 0 && <div className={selectedRows.length ? undefined : 'hidden md:block'}><div className="erp-toolbar">
       <p role="status">已选 {selectedRows.length} 条</p>
       <Button variant="danger" className="h-11" isDisabled={!canWrite || pending || selectedRows.length === 0} onPress={() => openDelete(selectedRows)}>批量删除</Button>
-    </div>
+    </div></div>}
     <ReadToast loading={pending} title="正在更新设备绑定…" />
     <ReadToast loading={shops.loading} title="正在读取店铺…" />
     <ReadToast title="店铺列表读取失败" error={shops.error && `${shops.error} 绑定列表仍可查看，新增与改绑需要店铺列表。`} />
@@ -328,40 +373,40 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
       <ReadToast loading={list.loading && !list.background} title="正在读取设备绑定…" />
       {list.data && <>
         <div className="grid gap-3 md:hidden">
-          {items.length === 0 && <p className="erp-table-empty">暂无设备绑定。点击「新增绑定」登记发布设备。</p>}
-          {items.map((binding) => <DeviceBindingCard key={binding.deviceSerial} binding={binding} canWrite={canWrite} pending={pending} shopName={shopName}
-            selected={selected.includes(binding.deviceSerial)}
-            onSelect={(checked) => setSelected((previous) => checked ? [...previous, binding.deviceSerial] : previous.filter((serial) => serial !== binding.deviceSerial))}
-            onControl={(row) => setControl({ deviceSerial: row.deviceSerial, title: `${row.machineIndex} 号机 ${row.machineLabel} 远程操控` })}
-            onEdit={openEdit} onToggle={openToggle} onDelete={(row) => openDelete([row])} />)}
+          {items.length === 0 && <p className="erp-table-empty">{emptyMessage}</p>}
+          {items.map(device => <DeviceCard key={device.deviceSerial} device={device} shopName={shopName} actions={actions}
+            selected={selected.includes(device.deviceSerial)}
+            onSelect={checked => selectBinding(device.deviceSerial, checked)} />)}
         </div>
         <div className="hidden md:block">
-          <VirtualizedTable variant="secondary" className="erp-table" aria-label="设备绑定列表" contentClassName="erp-table-content min-w-[76rem]" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '设备绑定表格', tabIndex: 0 }}><Table.Header className="erp-table-head">
-        {['选择', '机号', '设备序列号', '店铺', '状态', '在线', '最近更新', '操作'].map((name) => <Table.Column className="erp-table-column" key={name} isRowHeader={name === '机号'} minWidth={({ 选择: 56, 机号: 92, 设备序列号: 100, 店铺: 188, 状态: 88, 在线: 212, 最近更新: 152, 操作: 316 } as Record<string, number>)[name]}>{name === '选择'
-          ? <Checkbox slot={null} aria-label="选择全部设备绑定" isSelected={items.length > 0 && selectedRows.length === items.length}
-              onChange={(checked) => setSelected(checked ? items.map((binding) => binding.deviceSerial) : [])}>
-              <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
-            </Checkbox>
-          : name}</Table.Column>)}
-      </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无设备绑定。点击右上角「新增绑定」登记发布设备。</div>}>{items.map((binding) => <Table.Row className="erp-table-row" key={binding.deviceSerial} id={binding.deviceSerial}>
-        <Table.Cell className="erp-table-cell" focusMode="child">
-          <Checkbox slot={null} aria-label={`选择设备绑定 ${binding.deviceSerial}`} isSelected={selected.includes(binding.deviceSerial)}
-            onChange={(checked) => setSelected((previous) => checked ? [...previous, binding.deviceSerial] : previous.filter((serial) => serial !== binding.deviceSerial))}>
+          <VirtualizedTable variant="secondary" className="erp-table" aria-label="设备绑定列表" contentClassName="erp-table-content min-w-[61rem]" scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': '设备绑定表格', tabIndex: 0 }}><Table.Header className="erp-table-head">
+        {columns.map(([name, width]) =>
+          <Table.Column className="erp-table-column" key={name} isRowHeader={name === '手机'} minWidth={width}>{name === '选择'
+            ? <Checkbox slot={null} aria-label="选择全部设备绑定" isDisabled={!bindings.length} isSelected={bindings.length > 0 && selectedRows.length === bindings.length}
+                onChange={(checked) => setSelected(checked ? bindings.map(binding => binding.deviceSerial) : [])}>
+                <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
+              </Checkbox>
+            : name}</Table.Column>)}
+      </Table.Header><Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">{emptyMessage}</div>}>{items.map(device => <Table.Row className="erp-table-row" key={device.deviceSerial} id={device.deviceSerial}>
+        <Table.Cell className="erp-table-cell" focusMode={device.shopPk === null ? 'cell' : 'child'}>
+          {device.shopPk !== null && <Checkbox slot={null} aria-label={`选择设备绑定 ${device.deviceSerial}`} isSelected={selected.includes(device.deviceSerial)}
+            onChange={checked => selectBinding(device.deviceSerial, checked)}>
             <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
-          </Checkbox>
+          </Checkbox>}
         </Table.Cell>
-        <Table.Cell className="erp-table-cell"><p className="erp-table-primary">{binding.machineIndex} 号机</p><p className="erp-table-meta">{binding.machineLabel}</p></Table.Cell>
-        <Table.Cell className="erp-table-cell"><p className="erp-table-id">{binding.deviceSerial}</p></Table.Cell>
-        <Table.Cell className="erp-table-cell"><p className="font-medium">{shopName(binding.shopPk)}</p><p className="erp-table-meta">shopPk {binding.shopPk}</p></Table.Cell>
-        <Table.Cell className="erp-table-cell"><Chip size="sm" variant="soft" color={binding.enabled ? 'success' : 'default'}>{binding.enabled ? '启用中' : '已停用'}</Chip></Table.Cell>
-        <Table.Cell className="erp-table-cell"><PresenceChip binding={binding} /><Readiness binding={binding} /><ControlReason binding={binding} /></Table.Cell>
-        <Table.Cell className="erp-table-cell"><p className="erp-table-meta">{localTime(binding.updatedAt)}</p></Table.Cell>
-        <Table.Cell className="erp-table-cell" focusMode="child"><div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="sm" isDisabled={controlDisabled(binding, canWrite, pending)} onPress={() => setControl({ deviceSerial: binding.deviceSerial, title: `${binding.machineIndex} 号机 ${binding.machineLabel} 远程操控` })}>远程操控</Button>
-          <Button variant="secondary" size="sm" isDisabled={!canWrite || pending} onPress={() => openEdit(binding)}>编辑</Button>
-          <Button variant={binding.enabled ? 'danger' : 'secondary'} size="sm" isDisabled={!canWrite || pending} onPress={() => openToggle(binding)}>{binding.enabled ? '停用解绑' : '重新启用'}</Button>
-          <Button variant="danger" size="sm" isDisabled={!canWrite || pending} onPress={() => openDelete([binding])}>删除</Button>
-        </div></Table.Cell>
+        <Table.Cell className="erp-table-cell">
+          <p className="erp-table-primary">{device.shopPk === null ? '助手接入的手机' : device.machineIndex + ' 号机 · ' + device.machineLabel}</p>
+          <p className="erp-table-id">{device.deviceSerial}</p>
+        </Table.Cell>
+        <Table.Cell className="erp-table-cell"><PresenceChip binding={device} /><Readiness binding={device} /><ControlReason binding={device} /></Table.Cell>
+        <Table.Cell className="erp-table-cell" focusMode="child"><Actions actions={actions} device={device} /></Table.Cell>
+        <Table.Cell className="erp-table-cell">
+          <PublishStatus device={device} />
+          {device.shopPk === null ? <p className="erp-table-meta">仅发视频需绑定</p> : <>
+            <p className="font-medium">{shopName(device.shopPk)}</p>
+            <p className="erp-table-meta">更新 {localTime(device.updatedAt)}</p>
+          </>}
+        </Table.Cell>
       </Table.Row>)}</Table.Body></VirtualizedTable>
         </div>
       </>}
@@ -374,11 +419,12 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
         onSubmit={(draft) => { void save(draft); }} onCancel={closeDialog} />}</Modal.Body>
     </Modal.Dialog></Modal.Container></Modal.Backdrop>
     <Modal.Backdrop isOpen={toggle !== undefined} isDismissable={!pending} isKeyboardDismissDisabled={pending} onOpenChange={(isOpen) => { if (!isOpen) closeDialog(); }}><Modal.Container size="sm"><Modal.Dialog>
-      <Modal.Header><Modal.Heading>{toggle?.enabled ? '停用并解绑这台设备？' : '重新启用这台设备？'}</Modal.Heading></Modal.Header>
+      <Modal.Header><Modal.Heading>{toggle?.enabled ? '停用这台设备的发布绑定？' : '启用这台设备的发布绑定？'}</Modal.Heading></Modal.Header>
       <Modal.Body className="space-y-3">{toggle && <>
         <p>{toggle.enabled
           ? `停用后，${shopName(toggle.shopPk)} 的每日发布任务不会再分发到 ${toggle.machineIndex} 号机（${toggle.machineLabel}）。绑定记录保留，可随时重新启用。`
           : `启用后，${shopName(toggle.shopPk)} 的每日发布任务可继续分发到 ${toggle.machineIndex} 号机（${toggle.machineLabel}）。`}</p>
+        {toggle.transport === 'agent-stream-v1' && <p>设备助手仍可远控这台手机。</p>}
         <p className="erp-table-meta">设备序列号 {toggle.deviceSerial}</p>
       </>}</Modal.Body>
       <Modal.Footer>
@@ -389,7 +435,7 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
     <Modal.Backdrop isOpen={deleteTargets !== undefined} isDismissable={!pending} isKeyboardDismissDisabled={pending} onOpenChange={(isOpen) => { if (!isOpen) closeDialog(); }}><Modal.Container size="sm"><Modal.Dialog>
       <Modal.Header><Modal.Heading>确认删除 {deleteTargets?.length ?? 0} 台设备绑定？</Modal.Heading></Modal.Header>
       <Modal.Body className="space-y-3">{deleteTargets && <>
-        <p>删除为软删除：绑定记录与审计事件保留，但会立即从列表隐藏，每日发布任务不再分发到这些设备；该店铺的机号可被其他设备重新使用。</p>
+        <p>删除为软删除，保留绑定与审计记录，停止向这些设备分发发布任务并释放店铺机号。助手接入的手机仍可在未绑定列表中远控。</p>
         <ul className="space-y-1 break-all">{deleteTargets.map((binding) => <li key={binding.deviceSerial}>
           {binding.machineIndex} 号机 · {binding.machineLabel} · {binding.deviceSerial} · {shopName(binding.shopPk)}
         </li>)}</ul>
@@ -408,8 +454,9 @@ function BindingForm({ dialog, shops, pending, errors, onSubmit, onCancel, onFie
   onSubmit: (draft: Draft) => void; onCancel: () => void; onFieldEdit: (field: FieldKey) => void;
 }) {
   const editing = dialog.kind === 'edit' ? dialog.binding : undefined;
+  const serial = dialog.kind === 'edit' ? dialog.binding.deviceSerial : dialog.deviceSerial;
   const [draft, setDraft] = useState<Draft>({
-    deviceSerial: editing?.deviceSerial ?? '',
+    deviceSerial: serial ?? '',
     shopPk: editing ? String(editing.shopPk) : '',
     machineLabel: editing?.machineLabel ?? '',
     machineIndex: editing ? String(editing.machineIndex) : '',
@@ -424,7 +471,7 @@ function BindingForm({ dialog, shops, pending, errors, onSubmit, onCancel, onFie
   const errorText = Object.values(errors).filter(Boolean).join('；');
   return <form aria-label="设备绑定表单" className="erp-device-form space-y-4" onSubmit={(event) => { event.preventDefault(); if (!pending) onSubmit(draft); }}>
     <NoticeToast source="device-binding-validation" title={errorText ? '请检查设备绑定' : ''} description={errorText} tone="warning" timeout={0} />
-    <TextField className="min-w-0" name="deviceSerial" value={draft.deviceSerial} isRequired isReadOnly={editing !== undefined} isDisabled={pending} isInvalid={Boolean(errors.deviceSerial)} onChange={(value) => edit('deviceSerial', value)}>
+    <TextField className="min-w-0" name="deviceSerial" value={draft.deviceSerial} isRequired isReadOnly={serial !== undefined} isDisabled={pending} isInvalid={Boolean(errors.deviceSerial)} onChange={(value) => edit('deviceSerial', value)}>
       <Label>{fieldLabels.deviceSerial}</Label>
       <Input fullWidth className="h-11" autoComplete="off" maxLength={64} placeholder="例如 73d44fe9" />
     </TextField>
@@ -441,7 +488,7 @@ function BindingForm({ dialog, shops, pending, errors, onSubmit, onCancel, onFie
       <Label>{fieldLabels.machineIndex}</Label>
       <Input fullWidth className="h-11" autoComplete="off" inputMode="numeric" placeholder="同一店铺内唯一，从 1 开始" />
     </TextField>
-    {editing === undefined && <p className="erp-table-meta">新设备默认启用；序列号创建后只读。</p>}
+    {editing === undefined && <p className="erp-table-meta">保存后默认启用视频发布绑定，设备序列号不可修改。</p>}
     <div className="flex flex-wrap gap-3">
       <Button type="button" variant="secondary" className="h-11" isDisabled={pending} onPress={onCancel}>取消</Button>
       <Button type="submit" className="h-11" isDisabled={pending}>保存</Button>
