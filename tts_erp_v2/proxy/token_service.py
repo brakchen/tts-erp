@@ -133,6 +133,25 @@ def decrypt(blob: bytes) -> str:
         raise DecryptionError(f"Fernet decryption failed: {e}") from e
 
 
+def github_ticket(session_id: int, url: str) -> str:
+    """Opaque, session-bound file selector. Never carry signed CDN URLs."""
+    return encrypt(f"github-download:{session_id}:{url}").decode("ascii")
+
+
+def github_ticket_url(session_id: int, ticket: str) -> str:
+    f = _get_fernet()
+    if f is None:
+        raise SigningError("TTS_ERP_FERNET_KEY not configured")
+    try:
+        value = f.decrypt(ticket.encode(), ttl=3600).decode()
+    except InvalidToken:
+        raise DecryptionError("Invalid GitHub download ticket") from None
+    prefix = f"github-download:{session_id}:"
+    if not value.startswith(prefix):
+        raise DecryptionError("Invalid GitHub download ticket")
+    return value[len(prefix):]
+
+
 def mask_secret(secret: str) -> str:
     """Display-safe mask: keep prefix and suffix, replace middle with '...'."""
     if not secret or len(secret) <= 12:

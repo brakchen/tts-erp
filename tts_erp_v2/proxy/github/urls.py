@@ -49,7 +49,10 @@ def parse_target(value: str) -> Target:
         if len(rest) < 2:
             raise ValueError
     elif rest in ([], ["releases"], ["releases", "latest"]):
-        return Target(repo.removesuffix(".git"))
+        repo = repo.removesuffix(".git")
+        if repo.split("/")[1] in {"", ".", ".."}:
+            raise ValueError
+        return Target(repo)
     elif rest[:2] == ["releases", "tag"] and len(rest) >= 3:
         return Target(repo, tag="/".join(rest[2:]))
     elif rest[0] in {"blob", "raw"} and len(rest) >= 3:

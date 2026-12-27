@@ -35,6 +35,7 @@ def test_file_paths(path: str) -> None:
     "https://github.com@127.0.0.1/cli/cli/archive/trunk.zip",
     BASE + "issues/1", BASE + "archive/foo.exe", BASE + "blob/main/%2e%2e/file",
     BASE + REFS, BASE + "git-upload-pack", BASE + "git-receive-pack",
+    "https://github.com/cli/..git",
 ])
 def test_unmatched_urls(url: str) -> None:
     with pytest.raises(ValueError):
@@ -114,10 +115,12 @@ def test_bad_cdn_and_size_fail_closed(api_client, ua_user_factory, github):
     replies.extend([
         (302, {"Location": "https://localhost/TEST"}, b""),
         (200, {"Content-Length": str(transport.FILE_LIMIT + 1)}, b""),
+        (206, {"Content-Range": "bytes 0-1/5", "Content-Length": "2"}, b"ok"),
     ])
     assert api_client.get(path).status_code == 502
     assert api_client.get(path).status_code == 413
-    assert len(seen) == 2 and seen[0].url.path == "/cli/cli/raw/main/test.svg"
+    assert api_client.get(path, headers={"Range": "bytes=1-2"}).status_code == 502
+    assert len(seen) == 3 and seen[0].url.path == "/cli/cli/raw/main/test.svg"
 
 
 def test_smart_http_read_only_and_revocation(api_client, ua_user_factory, github):

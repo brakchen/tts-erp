@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import json
 import secrets
-import time
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from urllib.parse import quote, unquote
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
@@ -78,7 +78,7 @@ async def _metadata(stack: AsyncExitStack, path: str) -> dict:
         raise HTTPException(502, "无法查询 GitHub")
     try:
         data = json.loads(b"".join([part async for part in bounded(response.aiter_raw(), 2**21)]))
-    except ValueError:
+    except (ValueError, httpx.HTTPError):
         data = None
     if not isinstance(data, dict):
         raise HTTPException(502, "GitHub 响应格式错误")
@@ -118,7 +118,6 @@ async def resolve(request: Request, data: Resolve, stack: Stack) -> Result:
         raise HTTPException(422, "请输入公开仓库名或 GitHub 文件链接") from None
     tag, entries = await _files(stack, target)
     sid = request.scope["access_grant"].user.session_id
-    expires = int(time.time()) + 3600
     files = []
     for url, size in entries:
         try:
@@ -126,7 +125,7 @@ async def resolve(request: Request, data: Resolve, stack: Stack) -> Result:
                 raise ValueError
         except ValueError:
             raise HTTPException(502, "GitHub 返回了无效文件地址") from None
-        ticket = token_service.encrypt(json.dumps(["github", sid, expires, url])).decode()
+        ticket = token_service.github_ticket(sid, url)
         files.append(File(name=unquote(url.rsplit("/", 1)[-1]), size=size, ticket=ticket))
     return Result(repository=target.repo, tag=tag, files=files)
 
@@ -135,9 +134,8 @@ async def resolve(request: Request, data: Resolve, stack: Stack) -> Result:
 @router.get("/files/{ticket}")
 async def download(request: Request, ticket: str, stack: Stack) -> StreamingResponse:
     try:
-        kind, sid, expires, url = json.loads(token_service.decrypt(ticket.encode()))
-        if (kind != "github" or sid != request.scope["access_grant"].user.session_id
-                or expires <= time.time() or not parse_target(url).url):
+        url = token_service.github_ticket_url(request.scope["access_grant"].user.session_id, ticket)
+        if not parse_target(url).url:
             raise ValueError
     except (DecryptionError, ValueError, TypeError):
         raise HTTPException(403, "链接无效或已过期，请重新解析") from None
@@ -167,10 +165,8 @@ def issue(request: Request, db: SessionDep) -> dict:
 
 @router.post("/tokens/{token_id}/revoke", status_code=204)
 def revoke(request: Request, token_id: int, db: SessionDep) -> None:
-    row = db.get(UserSession, token_id)
-    if not row or not row.is_git or row.user_id != request.scope["user_id"]:
+    if not sessions.revoke_session_by_id(db, user_id=request.scope["user_id"], session_id=token_id, git=True):
         raise HTTPException(404, "令牌不存在")
-    sessions.revoke_session_by_id(db, user_id=row.user_id, session_id=token_id)
 
 
 @git_router.get("/{owner}/{repo}.git/info/refs")

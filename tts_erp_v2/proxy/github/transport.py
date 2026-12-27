@@ -80,10 +80,12 @@ async def round_trip(
     raise HTTPException(502, "GitHub 跳转地址不可用")
 
 
-async def bounded(chunks: AsyncIterator[bytes], limit: int) -> AsyncIterator[bytes]:
+async def bounded(chunks: AsyncIterator[bytes], limit: int, *, started: bool = False) -> AsyncIterator[bytes]:
     async for chunk in chunks:
         limit -= len(chunk)
         if limit < 0:
+            if started:
+                raise RuntimeError("GitHub stream exceeded its size limit")
             raise HTTPException(413, "超过传输上限")
         yield chunk
 
@@ -118,7 +120,7 @@ async def relay(
                     raise HTTPException(415, "Invalid Git encoding")
                 headers["Content-Encoding"] = encoding
     elif byte_range := request.headers.get("range"):
-        if not re.fullmatch(r"bytes=(?:\d+-\d*|-\d+)", byte_range):
+        if not re.fullmatch(r"bytes=(?:[0-9]{1,18}-[0-9]{0,18}|-[0-9]{1,18})", byte_range):
             raise HTTPException(416, "仅支持单段续传")
         headers["Range"] = byte_range
         if validator := request.headers.get("if-range"):
@@ -151,6 +153,11 @@ async def relay(
             if not match or "Range" not in headers:
                 raise HTTPException(502, "GitHub 返回了无效的续传范围")
             start, end, total = map(int, match.groups())
+            first, last = headers["Range"][6:].split("-")
+            expected = int(first) if first else max(0, total - int(last))
+            final = min(total - 1, int(last)) if first and last else total - 1
+            if (start, end) != (expected, final):
+                raise HTTPException(502, "GitHub 返回了不匹配的续传范围")
             if total > limit or not start <= end < total or end - start + 1 != int(size):
                 raise HTTPException(416, "续传范围不可用")
         media = "application/octet-stream"
@@ -159,5 +166,5 @@ async def relay(
             if name in src:
                 out[name] = src[name]
     return StreamingResponse(
-        bounded(response.aiter_raw(), limit), status_code=status, media_type=media, headers=out,
+        bounded(response.aiter_raw(), limit, started=True), status_code=status, media_type=media, headers=out,
     )

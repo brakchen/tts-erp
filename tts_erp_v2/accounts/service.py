@@ -349,6 +349,7 @@ def list_users(session: Session) -> list[dict]:
             select(UserSession.user_id, func.count())
             .where(
                 UserSession.user_id.in_(user_ids),
+                UserSession.is_git.is_(False),
                 UserSession.revoked_at.is_(None),
                 UserSession.expires_at > now,
             )
@@ -395,7 +396,7 @@ def list_user_sessions(session: Session, user_id: int) -> list[dict]:
     _get_user(session, user_id)
     rows = session.execute(
         select(UserSession)
-        .where(UserSession.user_id == user_id)
+        .where(UserSession.user_id == user_id, UserSession.is_git.is_(False))
         .order_by(UserSession.created_at.desc())
     ).scalars()
     now = datetime.now(UTC)
@@ -422,7 +423,7 @@ def revoke_session_for_user(
 ) -> int:
     _get_user(session, user_id)
     if session_id is None:
-        return sessions.revoke_user_sessions(session, user_id=user_id)
+        return sessions.revoke_user_sessions(session, user_id=user_id, web_only=True)
     if not sessions.revoke_session_by_id(
         session, user_id=user_id, session_id=session_id
     ):
