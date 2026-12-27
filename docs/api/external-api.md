@@ -983,6 +983,7 @@ alibaba-collector（Chrome 扩展，仓库 `plugins/alibaba-collector`）采集�
 - `domain` ∈ `{orders, order_details, refunds}`；`ids` 1–500 个非空字符串
 - 响应 `data`：`{"domain": "...", "covered": {"id": true|false}}`
 - `covered=true` 只代表存在，不代表数据新鲜。扩展可对已存在的订单重新采集列表和详情
+- 仅 `order_details` 可加 `"includeRefreshPlan": true`。响应增加 `refreshPlan` 与 `recheckOrderIds`，仅包含请求账号及提交的单号。前者为 `{"orderId":"…","reason":"refund|active|history"}` 组成的数组，分别表示售后或退款件数需要核实、活跃订单详情到期、历史单缺详情。后者为须按单号复查订单列表的字符串数组。旧版 ERP 缺少这两个字段时，插件继续执行本地队列。
 
 #### `POST /v2/alibaba-sync/dumps`
 
