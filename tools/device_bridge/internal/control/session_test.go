@@ -146,7 +146,7 @@ func TestWakeAndroid(t *testing.T) {
 func TestScrcpyCommand(t *testing.T) {
 	path := "/data/local/tmp/tts-01234567.jar"
 	cmd := scrcpyCommand(path, "01234567")
-	want := "shell:CLASSPATH=" + path + " app_process / com.genymobile.scrcpy.Server " + Version + " scid=01234567 tunnel_forward=true audio=false control=true clipboard_autosync=false video_codec=h264 max_size=1024 video_bit_rate=4000000 send_device_meta=false send_codec_meta=false send_frame_meta=true send_dummy_byte=true"
+	want := "shell:CLASSPATH=" + path + " app_process / com.genymobile.scrcpy.Server " + Version + " scid=01234567 tunnel_forward=true audio=false control=true clipboard_autosync=false video_codec=h264 max_size=960 video_bit_rate=900000 max_fps=20 video_codec_options=frame-rate=20,i-frame-interval=1 send_device_meta=false send_codec_meta=false send_frame_meta=true send_dummy_byte=true"
 	if cmd != want {
 		t.Fatal(cmd)
 	}
@@ -168,6 +168,16 @@ func TestTruncatedDisconnect(t *testing.T) {
 	other.SetReadDeadline(time.Now().Add(time.Second))
 	if _, e := other.Read(make([]byte, 1)); e != io.EOF {
 		t.Fatal(e)
+	}
+}
+
+func TestUploadStats(t *testing.T) {
+	var s Session
+	s.RecordUpload(8, false, time.Millisecond)
+	s.RecordUpload(2048, true, 47*time.Millisecond)
+	s.RecordUpload(1016, false, 11*time.Millisecond)
+	if kib, keys, peak := s.UploadStats(); kib != 3 || keys != 1 || peak != 47 {
+		t.Fatal(kib, keys, peak)
 	}
 }
 

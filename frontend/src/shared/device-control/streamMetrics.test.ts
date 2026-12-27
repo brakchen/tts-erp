@@ -43,3 +43,17 @@ it('重连后清空旧画面和未响应提示，保留首次出画耗时和重�
   now = 5000;
   expect(meter.sample()).toMatchObject({ rate: '0 kbps', fps: 0, firstMs: 1140, retries: 1, warning: '', display: '' });
 });
+it('静屏保留最近帧额外延迟，换屏和重连清除旧采样', () => {
+  let now = 0;
+  const meter = new StreamMetrics(() => now);
+  meter.onDisplay(400, 800, true);
+  meter.onFrame(48.6);
+  now = 16000;
+  expect(meter.sample()).toMatchObject({ extraDelayMs: 49, flowControl: true, age: 16 });
+  meter.onDisplay(800, 400);
+  expect(meter.sample()).toMatchObject({ extraDelayMs: undefined, flowControl: false, age: undefined });
+  meter.onFrame(0);
+  expect(meter.sample().extraDelayMs).toBe(0);
+  meter.reconnect();
+  expect(meter.sample()).toMatchObject({ extraDelayMs: undefined, flowControl: undefined });
+});

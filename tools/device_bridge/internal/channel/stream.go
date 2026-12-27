@@ -136,6 +136,9 @@ func (c Client) stream(parent context.Context, req openRequest) {
 			}
 		}
 	}()
+	stats, _ := device.(interface {
+		RecordUpload(int, bool, time.Duration)
+	})
 	for ctx.Err() == nil {
 		meta, frame, e := device.Read()
 		if e != nil {
@@ -146,10 +149,14 @@ func (c Client) stream(parent context.Context, req openRequest) {
 			return
 		}
 		if len(frame) > 0 {
-			ws.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			started := time.Now()
+			ws.SetWriteDeadline(started.Add(2 * time.Second))
 			if len(frame) > control.MaxFrame || ws.WriteMessage(websocket.BinaryMessage, frame) != nil {
 				c.failed(ctx, "stream.send")
 				return
+			}
+			if stats != nil {
+				stats.RecordUpload(len(frame), frame[0] == 2, time.Since(started))
 			}
 		}
 	}

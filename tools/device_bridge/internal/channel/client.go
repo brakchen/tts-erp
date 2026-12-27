@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"io"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -41,13 +42,42 @@ func (c Client) failed(ctx context.Context, stage string, status ...int) {
 	}
 }
 
+func retryableHandshake(err error) bool {
+	var cert *tls.CertificateVerificationError
+	if err == nil || errors.Is(err, context.Canceled) || errors.As(err, &cert) {
+		return false
+	}
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return dns.IsTimeout || dns.IsTemporary
+	}
+	var network net.Error
+	var op *net.OpError
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		(errors.As(err, &network) && network.Timeout()) ||
+		(errors.As(err, &op) && (op.Op == "read" || op.Op == "write"))
+}
+
 func (c Client) dial(ctx context.Context, suffix string) (*websocket.Conn, error) {
 	if !erp.ValidBase(c.Base) || c.Epoch <= 0 {
 		return nil, invalid
 	}
 	url := "wss" + strings.TrimSuffix(strings.TrimPrefix(c.Base, "https"), "/") + "/v2/device-agents/me/" + suffix
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second, TLSClientConfig: c.TLS}
-	ws, res, err := dialer.DialContext(ctx, url, http.Header{"Authorization": []string{c.Authorization()}})
+	// The gateway allows 15s for phone startup and binding. Budget at most
+	// 8s across both stream handshakes, without retrying HTTP rejections or
+	// replaying a bind. The long-lived channel already has its own backoff.
+	dialCtx := ctx
+	if suffix == "stream" {
+		var cancel context.CancelFunc
+		dialCtx, cancel = context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+	}
+	header := http.Header{"Authorization": []string{c.Authorization()}}
+	ws, res, err := dialer.DialContext(dialCtx, url, header)
+	if suffix == "stream" && res == nil && dialCtx.Err() == nil && retryableHandshake(err) {
+		ws, res, err = dialer.DialContext(dialCtx, url, header)
+	}
 	if err != nil {
 		var network net.Error
 		if res != nil {

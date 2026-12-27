@@ -57,6 +57,7 @@ var eventLabels = map[string]string{
 	"stream.request":  "远控 #%d · 收到请求，正在连接手机",
 	"stream.ready":    "远控 #%d · 手机通道就绪，耗时 %d 毫秒",
 	"stream.finish":   "远控 #%d · 会话结束，持续 %d 秒，收到 %d 个视频帧",
+	"stream.upload":   "远控 #%d · 已写入视频通道 %d KiB，关键帧 %d 个，最长写入 %d 毫秒",
 	"stream.busy":     "远控 #%d · 该手机已有正在进行的会话",
 	"stream.policy":   "远控 #%d · ERP 状态或策略未就绪，请检查同步状态",
 	"stream.blocked":  "远控 #%d · 本机已暂停、未上报或未允许远控",

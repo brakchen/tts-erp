@@ -9,6 +9,7 @@ import math
 import os
 import re
 import time
+from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -56,6 +57,7 @@ FAILURES = (
 # The standalone service disables uvicorn.access. Use its configured stderr
 # logger and a separate, process-local log budget, never the handshake quota.
 _logger = logging.getLogger("uvicorn.error.device_relay")
+_flow_logger = logging.getLogger("uvicorn.error.device_flow")
 _attempts = count(1)
 _log_budget = SlidingWindow(60, 60)
 
@@ -389,11 +391,17 @@ class Rate:
         return self.remaining >= 0
 
 
-async def inputs(ws, s):
+async def inputs(ws, s, frames):
     rate = Rate(120)
+    ack_rate = Rate(240)
     seq = 0
     while True:
         msg = await text_frame(ws, None)
+        if msg.get("type") == "videoAck":
+            if not s.ready.is_set() or not ack_rate.accept(1):
+                raise ValueError
+            frames.window.ack(msg)
+            continue
         if (
             not s.ready.is_set()
             or not allow_input(msg)
@@ -427,6 +435,54 @@ def valid_meta(m):
     )
 
 
+class ViewerWindow:
+    """Per viewer socket, across display changes. Legacy viewers never ACK."""
+
+    def __init__(self):
+        self.sent = self.acked = self.bytes = 0
+        self.peak_frames = self.peak_bytes = 0
+        self.ack_ms = self.peak_ack_ms = 0
+        self.updated = asyncio.Event()
+        self.flight = deque()
+
+    def full(self, size):
+        # Even a large IDR must be able to go through on its own.
+        return (
+            self.acked
+            and self.sent > self.acked
+            and (self.sent - self.acked >= 8 or self.bytes + size > 96 * 1024)
+        )
+
+    def sending(self, size):
+        self.sent += 1
+        # Keep bounded accounting even when an old client streams for hours.
+        if len(self.flight) >= 128:
+            self.bytes -= self.flight.popleft()[1]
+        self.flight.append((self.sent, size, time.monotonic()))
+        self.bytes += size
+        if self.acked:
+            self.peak_frames = max(self.peak_frames, self.sent - self.acked)
+            self.peak_bytes = max(self.peak_bytes, self.bytes)
+
+    def ack(self, msg):
+        number = msg.get("count")
+        if (
+            set(msg) != {"type", "count"}
+            or msg["type"] != "videoAck"
+            or type(number) is not int
+            or not self.acked < number <= self.sent
+        ):
+            raise ValueError
+        self.acked = number
+        while self.flight and self.flight[0][0] <= number:
+            index, size, sent = self.flight.popleft()
+            self.bytes -= size
+            if index == number:
+                self.ack_ms = int((time.monotonic() - sent) * 1000)
+                self.peak_ack_ms = max(self.peak_ack_ms, self.ack_ms)
+        self.updated.set()
+
+
 class Frames:
     def __init__(self):
         self.q = asyncio.Queue(128)
@@ -434,6 +490,60 @@ class Frames:
         self.config = None
         self.waiting = True
         self.drops = 0
+        self.window = ViewerWindow()
+        self.revision = self.queued = self.discarded = self.received = 0
+        self.last_pts = self.baseline = None
+        self.upload_peak_ms = 0
+
+    def observe(self, data):
+        # Relative extra time from the capture clock to gateway ingress.
+        # Never compare wall clocks or log source timestamps.
+        self.received += 1
+        pts = int.from_bytes(data[1:9], "big")
+        if pts == self.last_pts:
+            return
+        offset = time.monotonic() - pts / 1_000_000
+        if self.last_pts is None or pts < self.last_pts:
+            self.baseline = offset
+        self.last_pts = pts
+        self.baseline = min(self.baseline, offset)
+        self.upload_peak_ms = max(
+            self.upload_peak_ms, int((offset - self.baseline) * 1000)
+        )
+
+    def log(self, trace):
+        if not trace or not self.received or _log_budget.hit("flow"):
+            return
+        w = self.window
+        _flow_logger.info(
+            "device_flow attempt=%d rx=%d sent=%d acked=%d dropped=%d queued=%d "
+            "inflight_peak=%d bytes_peak=%d upload_peak_ms=%d ack_ms=%d ack_peak_ms=%d",
+            trace.number,
+            self.received,
+            w.sent,
+            w.acked,
+            self.discarded,
+            self.queued,
+            w.peak_frames,
+            w.peak_bytes,
+            self.upload_peak_ms,
+            w.ack_ms,
+            w.peak_ack_ms,
+        )
+
+    async def reserve(self, size):
+        revision = self.revision
+        w = self.window
+        while w.full(size):
+            # Waiting on a browser must never stall lease renewals, inputs or
+            # the node reader. A fresh IDR may replace this entire queued GOP.
+            w.updated.clear()
+            timeout = w.flight[0][2] + 8 - time.monotonic()
+            await asyncio.wait_for(w.updated.wait(), timeout)
+            if self.revision != revision:
+                return False
+        self.queued -= 1
+        return True
 
     def push(self, data):
         if (
@@ -447,7 +557,13 @@ class Frames:
         if data[0] == 1:
             self.config = data
             self.waiting = True
+            self.last_pts = None
             return
+        self.observe(data)
+        if self.window.acked and self.queued and data[0] == 2:
+            pending_meta = self.reset()
+            if pending_meta:
+                self.put(pending_meta)
         if (
             self.size
             + len(data)
@@ -463,12 +579,18 @@ class Frames:
                 raise ValueError
         if self.waiting:
             if data[0] != 2 or not self.config:
+                self.discarded += 1
                 return
             self.put(self.config)
             self.waiting = False
         self.put(data)
+        self.queued += 1
 
     def reset(self):
+        self.revision += 1
+        self.discarded += self.queued
+        self.queued = 0
+        self.window.updated.set()
         meta = None
         while not self.q.empty():
             item = self.q.get_nowait()
@@ -506,7 +628,7 @@ async def video(s, frames):
             version = meta["displayVersion"]
             frames.reset()
             frames.config = None
-            frames.put(text)
+            frames.put(json.dumps(meta | {"flowControl": "ack-v1"}))
         else:
             data = packet["bytes"]
             if not version or not rate.accept(len(data)):
@@ -515,11 +637,26 @@ async def video(s, frames):
 
 
 async def write_viewer(ws, frames):
+    config = None
     while True:
         data = await frames.q.get()
         frames.size -= len(data)
-        send = ws.send_text if isinstance(data, str) else ws.send_bytes
-        await asyncio.wait_for(send(data), 2)
+        if isinstance(data, str):
+            config = None
+            await asyncio.wait_for(ws.send_text(data), 2)
+        elif data[0] == 1:
+            config = data
+        else:
+            # Config travels with the key it describes, but only video frames
+            # advance the cumulative ACK count.
+            size = len(data) + (len(config) if config else 0)
+            reserved = await frames.reserve(size)
+            if reserved:
+                if config:
+                    await asyncio.wait_for(ws.send_bytes(config), 2)
+                frames.window.sending(size)
+                await asyncio.wait_for(ws.send_bytes(data), 2)
+            config = None
 
 
 def _relay_exit(s, tasks, done):
@@ -543,7 +680,8 @@ def _relay_exit(s, tasks, done):
 async def relay(ws, s):
     frames = Frames()
     tasks = [
-        asyncio.create_task(fn) for fn in (s.done.wait(), inputs(ws, s), s.ready.wait())
+        asyncio.create_task(fn)
+        for fn in (s.done.wait(), inputs(ws, s, frames), s.ready.wait())
     ]
     try:
         done, _ = await asyncio.wait(
@@ -563,13 +701,19 @@ async def relay(ws, s):
             for fn in (write_node(s), video(s, frames), write_viewer(ws, frames))
         )
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        if tasks[1] in done and isinstance(tasks[1].exception(), WebSocketDisconnect):
+        if (
+            tasks[1] in done
+            and isinstance(tasks[1].exception(), WebSocketDisconnect)
+            or tasks[-1] in done
+            and isinstance(tasks[-1].exception(), TimeoutError)
+        ):
             s.stop(1001)
         return _relay_exit(s, tasks, done)
     finally:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        frames.log(s.trace)
 
 
 @router.websocket("/me/stream")

@@ -84,7 +84,7 @@ class Socket {
 }
 afterEach(() => { vi.useRealTimers(); toastQueue.clear(); Socket.all = []; vi.unstubAllGlobals(); });
 
-function openStream(firstTimestamp = 0) {
+function openStream(firstTimestamp = 0, flowControl?: string) {
   vi.useFakeTimers();
   vi.stubGlobal('WebSocket', Socket);
   const decoders: Decoder[] = [];
@@ -122,8 +122,8 @@ function openStream(firstTimestamp = 0) {
   const result = stream.run(session, host, started, events);
   const socket = Socket.all[0];
   socket.onopen?.();
-  const display = (displayVersion: number) => socket.onmessage?.({ data: JSON.stringify({
-    type: 'meta', width: 400, height: 800, displayVersion, codec: 'avc1.42c01e', rotation: 0,
+  const display = (displayVersion: number, mode = flowControl) => socket.onmessage?.({ data: JSON.stringify({
+    type: 'meta', width: 400, height: 800, displayVersion, codec: 'avc1.42c01e', rotation: 0, flowControl: mode,
   }) });
   const packet = (type: number, timestamp = 0, payloadSize = 4) => {
     const data = new Uint8Array(9 + payloadSize);
@@ -140,7 +140,7 @@ function openStream(firstTimestamp = 0) {
 
 it('只统计有效视频包、已绘制帧和已发送输入，静止画面保持连接', async () => {
   const { stream, host, result, events, started, socket, decoders, packet } = openStream();
-  expect(events.onDisplay).toHaveBeenCalledWith(400, 800);
+  expect(events.onDisplay).toHaveBeenCalledWith(400, 800, false);
   expect(events.onBytes.mock.calls).toEqual([[13], [13]]);
   expect(events.onFrame).not.toHaveBeenCalled();
   expect(stream.text('尚未就绪')).toBe(false);
@@ -162,6 +162,49 @@ it('只统计有效视频包、已绘制帧和已发送输入，静止画面保�
   expect(events.onFrame).toHaveBeenCalledTimes(2);
 });
 
+it('协商后只确认视频帧，收帧计数跨旋转延续且与输入序号独立', () => {
+  const { stream, events, socket, decoders, packet, display } = openStream(0, 'ack-v1');
+  expect(events.onDisplay).toHaveBeenCalledWith(400, 800, true);
+  expect(JSON.parse(socket.send.mock.calls[1][0])).toEqual({ type: 'videoAck', count: 1 });
+  expect(events.onInput).not.toHaveBeenCalled();
+  expect(events.onFrame).not.toHaveBeenCalled();
+  decoders[0].paint(0);
+  stream.key('home');
+  packet(3, 10);
+  display(2);
+  packet(1);
+  packet(2, 20);
+  decoders[1].paint(20);
+  stream.key('back');
+  expect(socket.send.mock.calls.slice(1).map(([body]) => JSON.parse(body))).toEqual([
+    { type: 'videoAck', count: 1 },
+    { type: 'key', key: 'home', seq: 1 },
+    { type: 'videoAck', count: 2 },
+    { type: 'videoAck', count: 3 },
+    { type: 'key', key: 'back', seq: 2 },
+  ]);
+  expect(events.onInput).toHaveBeenCalledTimes(2);
+  stream.close();
+});
+
+it('不向旧网关或未知流控版本发送视频回执', () => {
+  const { socket, display, packet, stream } = openStream();
+  packet(3);
+  display(2, 'unknown');
+  packet(1);
+  packet(2);
+  packet(3);
+  expect(socket.send).toHaveBeenCalledOnce();
+  stream.close();
+});
+
+it('视频回执发送失败走网络恢复流程', async () => {
+  const { socket, packet, result } = openStream(0, 'ack-v1');
+  socket.send.mockImplementationOnce(() => { throw new Error('offline'); });
+  packet(3);
+  expect(await result).toBe(1006);
+});
+
 function openTimedStream() {
   const state = openStream(10_000_000);
   state.decoders[0].paint(10_000_000);
@@ -174,15 +217,18 @@ function openTimedStream() {
 
 it('相对最低延迟多出三秒后取消手势并暂停输入，追到一秒内恢复操控', () => {
   const { stream, socket, frame, events, started } = openTimedStream();
+  expect(events.onFrame).toHaveBeenLastCalledWith(undefined);
   vi.advanceTimersByTime(100);
   frame(11_100_000); // 比首帧快 1 秒，此后以这个偏移为准。
   vi.advanceTimersByTime(3100);
   frame(11_200_000);
+  expect(events.onFrame).toHaveBeenLastCalledWith(3000);
   expect(events.onLag).not.toHaveBeenCalled();
   vi.advanceTimersByTime(101);
   stream.touch('down', 1, 100, 100);
   stream.touch('move', 1, 120, 120);
   frame(11_300_000);
+  expect(events.onFrame).toHaveBeenLastCalledWith(3001);
   expect(events.onLag).toHaveBeenCalledOnce();
   expect(JSON.parse(socket.send.mock.calls.at(-1)![0])).toMatchObject({ type: 'touch', phase: 'cancel' });
   const sent = socket.send.mock.calls.length;
@@ -227,6 +273,7 @@ it('静止无帧不误报，切换显示代后首帧使用新的时间基准', (
   display(2);
   packet(1);
   frame(70_100_000, 2);
+  expect(events.onFrame).toHaveBeenLastCalledWith(undefined);
   expect(events.onLag).not.toHaveBeenCalled();
   expect(socket.close).not.toHaveBeenCalled();
   expect(stream.text('新画面')).toBe(true);

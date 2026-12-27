@@ -160,7 +160,10 @@ func (t transport) wake(ctx context.Context) error {
 func scrcpyCommand(path, id string) string {
 	// Run as shell (uid 2000), not root: Android 9 ClipboardService rejects
 	// clipboard reads/writes whose binder uid does not own com.android.shell.
-	return "shell:CLASSPATH=" + path + " app_process / com.genymobile.scrcpy.Server " + Version + " scid=" + id + " tunnel_forward=true audio=false control=true clipboard_autosync=false video_codec=h264 max_size=1024 video_bit_rate=4000000 send_device_meta=false send_codec_meta=false send_frame_meta=true send_dummy_byte=true"
+	// Limit traffic before it enters ADB or TCP. Set the codec's nominal FPS
+	// too: older encoders derive the keyframe interval from this value.
+	const video = "video_codec=h264 max_size=960 video_bit_rate=900000 max_fps=20 video_codec_options=frame-rate=20,i-frame-interval=1"
+	return "shell:CLASSPATH=" + path + " app_process / com.genymobile.scrcpy.Server " + Version + " scid=" + id + " tunnel_forward=true audio=false control=true clipboard_autosync=false " + video + " send_device_meta=false send_codec_meta=false send_frame_meta=true send_dummy_byte=true"
 }
 
 type Session struct {
@@ -171,10 +174,29 @@ type Session struct {
 	frames                *bufio.Reader
 	done                  chan struct{}
 	frameCount            atomic.Uint32
+	sentBytes             atomic.Uint64
+	keyframes             atomic.Uint32
+	peakWriteMS           atomic.Uint32
 }
 
 // FrameCount counts actual video frames, excluding codec configuration.
 func (s *Session) FrameCount() int { return int(s.frameCount.Load()) }
+
+// The stream has one writer. Teardown may read the counters concurrently.
+// A successful socket write does not imply the viewer painted this frame.
+func (s *Session) RecordUpload(size int, key bool, elapsed time.Duration) {
+	s.sentBytes.Add(uint64(size))
+	if key {
+		s.keyframes.Add(1)
+	}
+	if ms := uint32(elapsed.Milliseconds()); ms > s.peakWriteMS.Load() {
+		s.peakWriteMS.Store(ms)
+	}
+}
+
+func (s *Session) UploadStats() (kib, keys, peakMS int) {
+	return int(s.sentBytes.Load() >> 10), int(s.keyframes.Load()), int(s.peakWriteMS.Load())
+}
 
 func (s *Session) Close() {
 	s.closed.Store(true)

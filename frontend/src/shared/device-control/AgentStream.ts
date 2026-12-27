@@ -3,9 +3,9 @@ import { textChunks, type AgentKey } from './keyboard';
 import { AgentVideo, type Display } from './AgentVideo';
 
 export interface AgentStreamEvents {
-  onDisplay?: (width: number, height: number) => void;
+  onDisplay?: (width: number, height: number, flowControl: boolean) => void;
   onBytes?: (bytes: number) => void;
-  onFrame?: () => void;
+  onFrame?: (extraDelayMs?: number) => void;
   onLag?: () => void;
   onInput?: () => void;
 }
@@ -46,6 +46,7 @@ export class AgentStream {
     window.addEventListener('blur', this.cancel);
     return new Promise(resolve => {
       let video: AgentVideo | undefined;
+      let receivedFrames = 0;
       const timeout = () => this.finish?.(1006);
       let timer = setTimeout(timeout, 16000);
       this.finish = code => {
@@ -97,13 +98,17 @@ export class AgentStream {
             let previous = -1;
             let syncing = false;
             video = new AgentVideo(meta, context, timestamp => {
-              events.onFrame?.();
+              let lag: number | undefined;
               if (Number.isSafeInteger(timestamp) && timestamp >= 0 && timestamp !== previous) {
                 if (timestamp < previous) baseline = Infinity;
                 previous = timestamp;
                 const offset = performance.now() - timestamp / 1000;
+                const hasBaseline = Number.isFinite(baseline);
                 baseline = Math.min(baseline, offset);
-                const lag = offset - baseline;
+                if (hasBaseline) lag = offset - baseline;
+              }
+              events.onFrame?.(lag);
+              if (lag !== undefined) {
                 if (this.visible && lag > 3000) {
                   // Never accept a new gesture against a known stale image.
                   // A burst can catch up in place. Otherwise get a fresh
@@ -122,13 +127,19 @@ export class AgentStream {
                 started();
               }
             }, code => this.finish?.(code));
-            events.onDisplay?.(meta.width, meta.height);
+            events.onDisplay?.(meta.width, meta.height, meta.flowControl === 'ack-v1');
             return;
           }
           const b = new Uint8Array(event.data as ArrayBuffer);
           if (!video || b.length < 13 || b.length > 4194304 || ![1, 2, 3].includes(b[0])) throw new Error();
           events.onBytes?.(b.length);
           video.push(b);
+          // Receipt is independent of rendering, input sequence and rotation.
+          // A legacy gateway rejects any message other than an input command.
+          if (b[0] !== 1 && this.meta?.flowControl === 'ack-v1') {
+            try { ws.send(JSON.stringify({ type: 'videoAck', count: ++receivedFrames })); }
+            catch { this.finish?.(1006); }
+          }
         } catch { this.finish?.(4010); }
       };
     });

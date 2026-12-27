@@ -11,6 +11,8 @@ export class StreamMetrics {
   private lastFrame?: number;
   private firstMs?: number;
   private display = '';
+  private extraDelayMs?: number;
+  private flowControl?: boolean;
   private rtt?: number;
   private retries = 0;
   heartbeatFailed = false;
@@ -20,11 +22,16 @@ export class StreamMetrics {
     this.previous = this.started = now();
   }
 
-  onDisplay = (width: number, height: number) => { this.display = width + ' × ' + height; };
+  onDisplay = (width: number, height: number, flowControl = false) => {
+    this.display = width + ' × ' + height;
+    this.flowControl = flowControl;
+    this.extraDelayMs = this.lastFrame = undefined;
+  };
   onBytes = (size: number) => { this.bytes += size; };
   onInput = () => { this.pending ??= this.now(); };
-  onFrame = () => {
+  onFrame = (extraDelayMs?: number) => {
     this.frames++;
+    this.extraDelayMs = extraDelayMs === undefined ? undefined : Math.round(extraDelayMs);
     this.lastFrame = this.now();
     this.firstMs ??= Math.round(this.lastFrame - this.started);
     if (this.pending !== undefined) this.nextFrameMs = Math.round(this.lastFrame - this.pending);
@@ -41,6 +48,7 @@ export class StreamMetrics {
     this.pending = this.lastFrame = undefined;
     this.nextFrameMs = undefined;
     this.display = '';
+    this.flowControl = this.extraDelayMs = undefined;
     this.frames = this.bytes = 0;
     this.previous = this.now();
   }
@@ -57,6 +65,7 @@ export class StreamMetrics {
       rate: kbps >= 1000 ? (kbps / 1000).toFixed(2) + ' Mbps' : Math.round(kbps) + ' kbps',
       age: this.lastFrame === undefined ? undefined : Math.floor((now - this.lastFrame) / 1000),
       display: this.display, firstMs: this.firstMs, retries: this.retries, nextFrameMs: this.nextFrameMs,
+      extraDelayMs: this.extraDelayMs, flowControl: this.flowControl,
       rtt: this.heartbeatFailed ? undefined : this.rtt,
       warning: this.heartbeatFailed ? 'ERP 心跳失败，正在重试' :
         this.pending !== undefined && now - this.pending >= 2000 ? '操作后画面未更新，若无响应可重连' : '',
