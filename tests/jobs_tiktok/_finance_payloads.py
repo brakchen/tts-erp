@@ -22,6 +22,7 @@ from tests.jobs_tiktok._finance_fixtures import (
 )
 from tts_erp_v2.db.models import (
     Payout,
+    RawRecord,
     SettlementComponent,
     SettlementTransaction,
     SyncIssue,
@@ -473,6 +474,8 @@ def test_finance_job_stores_reissued_statement_once(db_session) -> None:
         {"pk": account.id},
     ) == 1
     assert len(_test_account_statements(db_session, account)) == 1
-    assert len(_test_account_transactions(db_session, account)) == 1
+    (transaction,) = _test_account_transactions(db_session, account)
+    raw = db_session.get(RawRecord, transaction.raw_record_id)
+    assert raw.endpoint == "/finance/202501/statements/TEST_STMT_FIRST/statement_transactions"
     scope = Scope((account.id,), db_session.scalar(text("SELECT clock_timestamp()")))
     assert len(list(query(db_session, "statements", scope))) == 1

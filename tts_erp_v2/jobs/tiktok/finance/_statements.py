@@ -416,21 +416,39 @@ def _apply_statements(
                 )
             if prior_id is not None and fields["external_statement_id"] != upstream_id:
                 prior_id = None
-            if prior_id is not None:
+            # A replay at the issuance boundary has no prior_id. The legacy
+            # writer upserts by transaction ID and never deletes old rows, so
+            # a balanced replacement with different IDs would double count.
+            if not unmatched:
                 expected_ids = set(session.scalars(
-                    select(SettlementTransaction.external_transaction_id).where(
-                        SettlementTransaction.settlement_statement_id == prior_id
+                    select(SettlementTransaction.external_transaction_id)
+                    .join(
+                        SettlementStatement,
+                        SettlementTransaction.settlement_statement_id == SettlementStatement.id,
+                    )
+                    .where(
+                        SettlementStatement.external_statement_id == fields["external_statement_id"]
                     )
                 ))
                 if not expected_ids.issubset(seen_ids):
+                    session.add(SyncIssue(
+                        job_name=JOB_NAME,
+                        issue_type="INVALID_TRANSACTION_PAGE",
+                        external_id=external_id,
+                        details={
+                            "shop_pk": account_id,
+                            "reason": "Existing transaction IDs missing from refresh",
+                            "missing_count": len(expected_ids - seen_ids),
+                        },
+                    ))
                     failed += 1
                     continue
-            stmt_id = None if unmatched else prior_id or _save_statement_header(session, fields, raw_s)
-        with session.begin():
             if not snapshots.capture(
                 session, account_id, external_id, snapshots.statement, raw_s, raw_txns, observed
             ):
                 failed += 1
+                continue
+            stmt_id = None if unmatched else prior_id or _save_statement_header(session, fields, raw_s)
         if stmt_id is None:
             continue
         child_failures = _persist_statement_transactions(
@@ -438,7 +456,9 @@ def _apply_statements(
             raw_txns=raw_txns,
             account_id=account_id,
             stmt_id=stmt_id,
-            external_statement_id=upstream_id,
+            # Legacy evidence is resolved by canonical statement ID. The
+            # shop-scoped snapshot retains the upstream ID for traceability.
+            external_statement_id=fields["external_statement_id"],
             currency=fields.get("currency"),
             include_components=bool(payment_id),
         )

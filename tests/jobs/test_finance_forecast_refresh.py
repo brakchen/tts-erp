@@ -372,3 +372,99 @@ def test_invalid_last_page_keeps_issuance_unpublished_then_reruns_once(
                 )
             )
             assert sorted(amounts) == [-25, 125]
+
+
+def test_replay_cannot_replace_202309_transaction_id_with_balanced_202501_row(
+    db_session, owner, monkeypatch
+) -> None:
+    """A changed ID would double the old ledger even though both totals balance."""
+    from datetime import UTC, datetime
+
+    from tests.jobs_tiktok._finance_fixtures import (
+        _statement_transaction_payload_202309,
+    )
+
+    sid = "TEST_REPLAY_BILL"
+    stamp = WINDOW + 60
+    original = _statement_transaction_payload_202309(
+        "TEST_OLD_TX", order_id="TEST_REPLAY_ORDER", settlement_amount="100"
+    )
+    old_path = "/finance/202309/statements/{statement_id}/statement_transactions"
+    with monkeypatch.context() as legacy, db_session.begin():
+        legacy.setattr(finance, "STATEMENT_TRANSACTIONS_TEMPLATE", old_path)
+        order = SalesOrder(
+            shop_pk=owner[0], order_id=original["order_id"], currency="VND"
+        )
+        db_session.add(order)
+        stmt_id = _seed(db_session, owner[1], sid, stamp)
+        old_raw = finance._store_raw(
+            db_session,
+            endpoint=old_path.format(statement_id=sid),
+            external_id=original["id"],
+            payload=original,
+        )
+        tx_id = finance._upsert_transaction(
+            db_session,
+            stmt_id=stmt_id,
+            fields={**finance._parse_transaction(original), "order_pk": order.id},
+            raw_record_id=old_raw.id,
+        )
+        finance._write_components(db_session, transaction_id=tx_id, raw=original)
+        finance.snapshots.statement(
+            db_session,
+            owner[0],
+            _header(sid, stamp, "PROCESSING"),
+            [original],
+            datetime.now(UTC),
+        )
+
+    def proxy(method: str, path: str, *, body: dict) -> dict:
+        assert method == "GET" and not db_session.in_transaction()
+        if path == "/finance/202309/statements":
+            assert "statement_time_lt" not in body
+            return _page(statements=[_header(sid, stamp)])
+        assert path == f"/finance/202501/statements/{sid}/statement_transactions"
+        return _transaction_page(
+            sid,
+            _transaction_202501("TEST_NEW_TX", order_id=original["order_id"]),
+            currency="VND",
+        )
+
+    result = _tick(db_session, owner, proxy)
+    assert (result.rows_failed, result.rows_inserted) == (1, 0)
+    assert (
+        watermarks.get_cursor(
+            db_session, job_name=finance.STATEMENTS_JOB_NAME, scope=SCOPE
+        )
+        == WINDOW * 1000
+    )
+    assert (
+        db_session.scalar(
+            select(SyncIssue.issue_type).where(SyncIssue.external_id == sid)
+        )
+        == "INVALID_TRANSACTION_PAGE"
+    )
+    assert _state(db_session, sid) == "PROCESSING"
+    assert db_session.execute(
+        select(
+            SettlementTransaction.external_transaction_id, SettlementComponent.amount
+        )
+        .join(
+            SettlementComponent,
+            SettlementComponent.transaction_id == SettlementTransaction.id,
+        )
+        .where(
+            SettlementTransaction.settlement_statement_id == stmt_id,
+            SettlementComponent.component_code == "SETTLEMENT",
+        )
+    ).all() == [("TEST_OLD_TX", 100)]
+    assert db_session.execute(
+        text("""
+            SELECT s.payment_status, t.external_transaction_id, c.amount
+            FROM finance_next.settlement_statements s
+            JOIN finance_next.settlement_transactions t ON t.statement_version_id=s.id
+            JOIN finance_next.settlement_components c ON c.transaction_id=t.id
+            WHERE s.shop_pk=:pk AND s.external_statement_id=:sid AND c.component_code='SETTLEMENT'
+        """),
+        {"pk": owner[0], "sid": sid},
+    ).all() == [("PROCESSING", "TEST_OLD_TX", 100)]

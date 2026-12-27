@@ -33,6 +33,7 @@ SQLAlchemy Session；`sync_worker.execution` 使用 `with session_factory() as s
 财务明细未通过[金额和笔数校验](../api/external-api.md#财务中心)时记录 `INVALID_TRANSACTION_PAGE`，不发布该账单的新版本。
 新出账同步抛出 `InvalidTransactionPage`，出账游标不推进。旧账单复查保留原状态，计入 `rows_failed` 并继续复查下一张，
 不回退已提交的出账游标。上游请求失败仍向上传播。
+重取同一账单时，即使金额对平，也不得丢失已存交易 ID。发现缺失则记录失败并保留旧版，防止新旧流水重复入账。
 
 完成单元先提交、最终游标随后提交：若进程在两者之间退出，下次会重放旧窗口。
 订单、商品、包裹和财务写入复用既有自然键 upsert；游标不会领先于事实。
