@@ -82,6 +82,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
   const [typing, setTyping] = useState(false);
   const viewport = useRef<HTMLDivElement | null>(null);
   const dialog = useRef<HTMLDivElement | null>(null);
+  const surface = useRef<HTMLDivElement | null>(null);
   const manual = useRef<HTMLInputElement | null>(null);
   const keyboardInputRef = useRef<HTMLInputElement | null>(null);
   const inputQueue = useRef<Promise<void>>(Promise.resolve());
@@ -96,24 +97,32 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
   }, [open, key]);
   useEffect(() => {
     const node = dialog.current;
-    if (!open || !node) return;
+    const frame = surface.current;
+    if (!open || !node || !frame) return;
     const previous = document.activeElement;
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     node.focus({ preventScroll: true });
-    // On Android the keyboard shrinks the visual viewport but not 100dvh.
+    // Chrome fixes the fullscreen element to the layout viewport. Only its
+    // child can follow the area left visible above the Android keyboard.
     const screen = window.visualViewport;
     const size = () => {
-      if (!screen) return;
-      node.style.height = screen.height + 'px';
-      node.style.top = screen.offsetTop + 'px';
+      if (!screen?.height || !screen.width) return;
+      frame.style.height = screen.height + 'px';
+      frame.style.width = screen.width + 'px';
+      frame.style.top = screen.offsetTop + 'px';
+      frame.style.left = screen.offsetLeft + 'px';
     };
     size();
     screen?.addEventListener('resize', size);
     screen?.addEventListener('scroll', size);
+    document.addEventListener('fullscreenchange', size);
+    window.addEventListener('resize', size);
     return () => {
       screen?.removeEventListener('resize', size);
       screen?.removeEventListener('scroll', size);
+      document.removeEventListener('fullscreenchange', size);
+      window.removeEventListener('resize', size);
       document.body.style.overflow = overflow;
       if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
     };
@@ -195,8 +204,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
   }
 
 
-  return createPortal(<div ref={dialog} className="rc-dialog" tabIndex={-1}
-    role="dialog" aria-modal="true" aria-label={title ?? '远程操控设备'}>
+  const content = <>
     <header className="rc-header">
       <div className="rc-title">
         <h2>{title ?? '远程操控设备'}</h2>
@@ -267,5 +275,10 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
         <Button variant="secondary" className="rc-retry" isDisabled={!streaming} onPress={() => retry()}>重连</Button>
       </div>
     </main>
+  </>;
+
+  return createPortal(<div ref={dialog} className="rc-dialog" tabIndex={-1}
+    role="dialog" aria-modal="true" aria-label={title ?? '远程操控设备'}>
+    <div ref={surface} className="rc-surface">{content}</div>
   </div>, document.body);
 }

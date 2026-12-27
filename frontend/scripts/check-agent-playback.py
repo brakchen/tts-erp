@@ -4,7 +4,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 dist = Path("dist")
 main = json.loads((dist / ".vite/manifest.json").read_text())["src/main.tsx"]
@@ -151,6 +151,53 @@ def picture(w, h, version):
         )
 
 
+def check_fullscreen_keyboard(page):
+    page.set_viewport_size({"width": 360, "height": 640})
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("button", name="连接详情").tap()
+    dialog.get_by_role("button", name="全屏", exact=True).tap()
+    page.wait_for_function("() => document.fullscreenElement?.matches('.rc-dialog')")
+    dialog.get_by_role("button", name="文字", exact=True).tap()
+    field = dialog.get_by_label("发送文字到手机")
+    expect(field).to_be_focused()
+    field.fill("测试")
+    send = dialog.get_by_role("button", name="发送文字", exact=True)
+    initial = send.bounding_box()
+    assert initial["y"] > 372, initial
+
+    # Android's keyboard changes the visual viewport only. Keep the real UA
+    # fullscreen rule and the 640px layout viewport in effect throughout.
+    page.evaluate("""() => {
+        Object.defineProperty(visualViewport, 'height', {value: 372, configurable: true});
+        visualViewport.dispatchEvent(new Event('resize'));
+    }""")
+    page.wait_for_function("""() => {
+        const rect = document.querySelector('.rc-compose button').getBoundingClientRect();
+        return rect.height > 0 && rect.bottom <= visualViewport.height + 1;
+    }""")
+    assert dialog.bounding_box()["height"] == 640
+    for control in (dialog.get_by_role("button", name="收起", exact=True), field, send):
+        box = control.bounding_box()
+        assert 0 <= box["y"] < box["y"] + box["height"] <= 373, box
+        assert 0 <= box["x"] < box["x"] + box["width"] <= 361, box
+
+    field.blur()
+    page.evaluate("""() => {
+        delete visualViewport.height;
+        visualViewport.dispatchEvent(new Event('resize'));
+    }""")
+    page.wait_for_function(
+        """y => Math.abs(document.querySelector('.rc-compose button')
+            .getBoundingClientRect().y - y) < 1""",
+        arg=initial["y"],
+    )
+    expect(field).to_have_value("测试")
+    dialog.get_by_role("button", name="连接详情").tap()
+    dialog.get_by_role("button", name="退出全屏", exact=True).tap()
+    page.wait_for_function("() => !document.fullscreenElement")
+    print("Fullscreen text controls visible at 360x640 -> 360x372 -> 360x640")
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch(channel="msedge")
     page = browser.new_page(
@@ -180,6 +227,10 @@ with sync_playwright() as p:
             messages[-1]["phase"] == "up" and messages[-1]["displayVersion"] == version
         )
         assert abs(messages[-1]["x"] - 0.5) < 0.02
+        # Touch gestures leave the local keyboard closed. A desktop click
+        # focuses the keyboard bridge before we test physical key input.
+        page.mouse.click(rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
+        expect(page.get_by_label("手机键盘输入")).to_be_focused()
         page.keyboard.type("a")
         page.wait_for_timeout(100)
         assert messages[-1]["type"] == "text" and messages[-1]["text"] == "a"
@@ -238,15 +289,18 @@ with sync_playwright() as p:
         page.wait_for_timeout(100)
         chunks = [m["text"] for m in messages[before:] if m.get("type") == "text"]
         assert chunks == ["🙂" * 300, "🙂"], chunks
+        page.get_by_role("button", name="文字", exact=True).tap()
         page.get_by_label("发送文字到手机").fill("批量 文字")
         page.get_by_role("button", name="发送文字", exact=True).click()
         assert messages[-1]["type"] == "text" and messages[-1]["text"] == "批量 文字"
+        page.get_by_role("button", name="收起", exact=True).tap()
         page.get_by_role("button", name="返回", exact=True).first.tap()
         page.wait_for_timeout(100)
         assert messages[-1]["key"] == "back"
         if evidence := os.environ.get("ASTRA_EVIDENCE"):
             page.screenshot(path=Path(evidence) / f"E12-synthetic-{w}x{h}.png")
         print(w, h, "decoded and touched")
+    check_fullscreen_keyboard(page)
     page.get_by_role("button", name="关闭", exact=True).first.tap()
     page.wait_for_timeout(300)
     assert released
