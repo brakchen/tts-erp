@@ -382,7 +382,9 @@ def test_dumps_order_detail_inserted(api_client, readwrite_key, db_engine):
     assert row == ("TEST_SF123456", "顺丰速运", "广东省广州市")
 
 
-def test_dumps_order_detail_main_order_id_mismatch_returns_422(api_client, readwrite_key):
+def test_dumps_order_detail_main_order_id_mismatch_returns_422(
+    api_client, readwrite_key
+):
     """详情 model.id 与 mainOrderId 不一致必须拒绝，防止错挂订单。"""
     r = _post_dumps(
         api_client,
