@@ -33,6 +33,7 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | Browser CSP violation reports | `POST /v2/browser-security/reports` | public，限制 16 KiB 并限流；只记录脱敏指令和来源，不保存原始报告或查询串 |
 | Auto-generated schema | `GET /openapi.json`, `/docs`, `/redoc` | Exempt from ERP key checks. HTTP Basic Auth applies when both documentation credentials are configured. |
 | LLM-oriented system + data dictionary | `GET /v2/llm-context` | readonly |
+| MCP Streamable HTTP | `POST /mcp` | readonly — [ERP 会话或 API Key，按目标 GET 重新检查权限](../guides/mcp-server.md) |
 | List queryable database tables | `GET /v2/db/tables` | readonly — 白名单表与列元数据，敏感表和敏感列已排除；见[通用只读表查询](#通用只读表查询v2db)与 [MCP 服务器](../guides/mcp-server.md) |
 | Query one database table | `GET /v2/db/query/{schema}/{table}` | readonly — 单表等值过滤、排序、分页（默认 100 / 最大 500）；不支持 raw SQL 或写操作；见[通用只读表查询](#通用只读表查询v2db) |
 | Register an Android device agent or list eligible shops | `POST /v2/device-agents/register`, `GET /v2/device-agents/register/shops` | **readwrite** or admin API key only. Existing seller scope applies. Agent administration still requires an admin session and device page access. |
@@ -630,7 +631,7 @@ returns `text/markdown`; `?format=json` returns
 
 ### 通用只读表查询（`/v2/db/*`）
 
-供外部 MCP 服务器（`tts_erp_v2/mcp_server`）及 readonly 客户端按白名单浏览和查询数据库表。详细说明、MCP 工具、Nginx 与客户端配置见 [`docs/guides/mcp-server.md`](../guides/mcp-server.md)。
+供 ERP 内置 MCP 服务（`tts_erp_v2/mcp_server`）及 readonly 客户端按白名单浏览和查询数据库表。详细说明、MCP 工具、部署与客户端配置见 [`docs/guides/mcp-server.md`](../guides/mcp-server.md)。
 
 | Endpoint | Role | Notes |
 | --- | --- | --- |

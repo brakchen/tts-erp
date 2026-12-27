@@ -1,135 +1,52 @@
 # tts-erp MCP 服务器
 
-`tts_erp_v2/mcp_server` 是独立的只读 MCP（Model Context Protocol）服务器，把现有 v2 HTTP API 包装成 MCP 工具，供外部 MCP 客户端（桌面 AI 客户端、IDE 插件、通用 Streamable HTTP 客户端）查询 tts-erp 数据。控制台脚本为 `tts-erp-mcp`。
+## 连接 ERP
 
-本仓库提供服务器代码、配置契约与测试；生产是否已部署、以何种入口暴露，以生产机实际配置为准，不在本文档中声明已上线。
+ERP API 启动时提供 Streamable HTTP 端点 `/mcp`。本地示例为 `http://127.0.0.1:9877/mcp`，使用生产的 `/tts` 部署前缀时为 `https://chen.daqiangplatform.com/tts/mcp`。这里说明的是代码配置，实际可用性取决于部署版本。
 
-## 架构
-
-```text
-MCP 客户端
-  ├─ stdio（默认）：本机子进程启动 tts-erp-mcp / python -m tts_erp_v2.mcp_server
-  └─ Streamable HTTP（可选）：HTTPS / Nginx → 127.0.0.1:9879/mcp（Bearer 鉴权）
-        ↓
-tts-erp MCP 服务器（tts_erp_v2/mcp_server）
-  - tools.py：21 个只读工具，仅转发显式参数
-  - client.py：httpx 异步 GET 客户端，注入 ERP API Key，30s 超时，响应超过 50,000 字符截断
-        ↓ Authorization: Bearer <TTS_ERP_API_KEY>
-tts-erp v2 HTTP API（默认 http://127.0.0.1:9877；生产 https://chen.daqiangplatform.com/tts）
-        ↓
-PostgreSQL / 同步数据
-```
-
-- MCP 服务器**不直连数据库**，所有工具调用都走既有 v2 API，角色校验、限流与访问策略仍由 ERP API 统一负责。
-- 服务器只发出 GET 请求，所有工具都是只读的；业务公式、日期窗口、阈值和权限保留在后端。
-- 工具把后端返回值作为文本原样返回（仅压缩 JSON 空白和超长截断），不在 MCP 侧重算财务口径。
-- HTTP 传输为 stateless JSON（`stateless_http=True`、`json_response=True`），请求路径固定为 `/mcp`，不需要会话粘性或 SSE 长连接缓冲。
-- 启动提示与配置错误写到 stderr；stdio 模式不在 stdout 输出额外日志，避免污染协议流。
-
-## 鉴权边界
-
-MCP 服务器涉及两套彼此独立的凭据，**不要混用**：
-
-| 凭据 | 环境变量 | 谁校验 | 用途 |
-| --- | --- | --- | --- |
-| MCP 访问令牌 | `TTS_ERP_MCP_TOKEN` | MCP 服务器自身（`BearerTokenMiddleware`） | 仅用于 Streamable HTTP 模式。客户端必须发送 `Authorization: Bearer <token>`；缺失或错误返回 `401 {"detail":"unauthorized"}` 并带 `WWW-Authenticate: Bearer`。未设置该变量时 HTTP 模式拒绝启动（退出码 2）。 |
-| ERP API Key | `TTS_ERP_API_KEY`（回退 `TTS_ERP_SERVICE_KEY`） | tts-erp v2 API | MCP 服务器进程调用 ERP API 时使用，由服务器注入到发往 ERP 的请求头。建议使用 **readonly** 角色 key；权限不足的接口会以工具错误返回 403。 |
-
-- 客户端只持有 MCP token；ERP API Key 只存在于 MCP 服务器进程环境中，不转发给客户端，也不得放进客户端配置。
-- MCP token 只用于进入 MCP 服务器，不会发往 ERP API。
-- HTTP 模式支持 `--host 0.0.0.0` 外网绑定，但**推荐只绑定回环地址 `127.0.0.1`，由 Nginx 终止 HTTPS 后反向代理**；直接暴露明文 HTTP 会让 MCP token 和 ERP 数据在链路上裸传。
-- 传输层不依赖 SDK 的 localhost DNS rebinding 过滤（因已有 Bearer 门禁而关闭）；未携带有效 token 的请求不会进入 MCP 处理逻辑。
-
-## 启动方式
-
-### stdio（默认）
-
-```bash
-# 在项目根目录或已安装环境中
-.venv/bin/python -m tts_erp_v2.mcp_server
-
-# 或使用控制台脚本
-tts-erp-mcp
-```
-
-需要设置 `TTS_ERP_API_KEY`（或 `TTS_ERP_SERVICE_KEY`），缺省时进程打印错误并以退出码 2 结束。
-
-### Streamable HTTP（可选）
-
-```bash
-export TTS_ERP_API_KEY="ttserp_ro_..."
-export TTS_ERP_MCP_TOKEN="<random-mcp-token>"
-.venv/bin/python -m tts_erp_v2.mcp_server --transport streamable-http --host 127.0.0.1 --port 9879
-```
-
-- 默认监听 `127.0.0.1:9879`，端点 `/mcp`。
-- 必须设置非空 `TTS_ERP_MCP_TOKEN`，否则退出码 2。
-- 可用 `TTS_ERP_MCP_TRANSPORT=streamable-http` 作为 `--transport` 的默认值；命令行参数优先。
-
-### 外网 HTTPS / Nginx 示例
-
-推荐让 MCP 只监听回环，由 Nginx 在 443 端口提供 HTTPS：
-
-```nginx
-server {
-    listen 443 ssl http2;
-    server_name mcp.example.com;
-
-    ssl_certificate     /etc/letsencrypt/live/mcp.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/mcp.example.com/privkey.pem;
-
-    location = /mcp {
-        proxy_pass http://127.0.0.1:9879/mcp;
-        proxy_http_version 1.1;
-
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        # 显式透传 MCP 客户端的 Authorization: Bearer <TTS_ERP_MCP_TOKEN>
-        proxy_set_header Authorization $http_authorization;
-
-        proxy_buffering off;
-        proxy_read_timeout 300s;
-        proxy_send_timeout 300s;
-        client_max_body_size 4m;
-    }
-}
-```
-
-要点：`proxy_pass` 必须指向 `127.0.0.1:9879/mcp`；保留 `Authorization` 请求头（不要被 Nginx 其他规则清空或改写成 ERP key）；为慢查询留足超时。MCP 路径 `/mcp` 与 ERP 的 `/tts` 前缀互不影响，建议使用独立域名或路径并在 Nginx 侧限制来源 IP（如需要）。
-
-### 通用 Streamable HTTP 客户端配置
-
-所有密钥使用占位符，实际值来自客户端密钥管理或环境变量，不要写入仓库或文档。
+在支持自定义请求头的 MCP 客户端中填写 URL 和自己的 ERP API Key。优先使用 readonly Key，并通过客户端的密钥管理功能注入。示例中的占位符不可原样发送。
 
 ```json
 {
   "mcpServers": {
     "tts-erp": {
       "type": "http",
-      "url": "https://mcp.example.com/mcp",
-      "headers": {
-        "Authorization": "Bearer <TTS_ERP_MCP_TOKEN>"
-      }
+      "url": "https://chen.daqiangplatform.com/tts/mcp",
+      "headers": {"Authorization": "Bearer <ERP_API_KEY>"}
     }
   }
 }
 ```
 
-部分客户端把 `type` 称为 `streamable-http`；按客户端支持的类型填写，URL 路径保持 `/mcp`。
+**已有客户端迁移**　把原来的独立 MCP 地址改到 ERP 的 `/mcp`，把共享 MCP token 换成调用者自己的 ERP Key。移除服务端 `TTS_ERP_MCP_TOKEN` 和专为 MCP 设置的代理 Key。其他 ERP 作业可能仍依赖 `TTS_ERP_SERVICE_KEY`，请保留它们的配置。HTTP 模式无需单独启动 MCP 进程，stdio 配置不变。
 
-### stdio 客户端配置
+### 授权和查询
+
+1. 每个 HTTP 请求由 ERP 按[现有访问规则](../design/access-policy-module.md)鉴权。有效的 `tts_erp_session` 优先，其次是 `Authorization: Bearer <key>`，再其次是 `X-API-Key`。同源浏览器可使用已登录的会话。桌面客户端不会自动继承浏览器 Cookie。这里使用 ERP 自有凭据，未提供 OAuth 2.1 授权服务器或自动发现。
+2. ERP 对 `POST /mcp` 要求 readonly 及以上，按调用者限流。工具清单描述全部 21 个只读工具。每次调用仍按目标 GET 的实际路径、查询参数、角色、页面权限和处理器规则检查。有效的低权限会话无法通过同时携带高权限 Key 提权。API Key 与原系统一样不持有页面权限，通用查表等页面豁免也保持原规则。
+3. [官方 Python SDK](https://github.com/modelcontextprotocol/python-sdk)（MIT，`mcp>=2.3,<3`）负责协议处理。ERP [管理 SDK 生命周期](https://py.sdk.modelcontextprotocol.io/run/asgi/)，使用无状态 JSON 响应。每条消息发往同一个 [Streamable HTTP](https://modelcontextprotocol.io/specification/latest/basic/transports/streamable-http) 地址，GET 不开长连接，返回 405。
+4. 工具只发出预定义的 v2 GET。HTTP 模式通过进程内 ASGI 调用同一个 ERP 应用，仅传递当前请求的授权结果。不会转发调用者的明文凭据，不读取外部 API 地址或服务 Key，内部 GET 不重复消耗限流额度。stdio 适配器通过 HTTP 调用 ERP。两种模式共用工具定义和响应格式，不直连数据库，不重算财务指标。
+
+### 部署
+
+部署前在 ERP API 的虚拟环境中确认已安装 `pyproject.toml` 声明的 `mcp>=2.3,<3`。部署脚本默认不更新依赖。SDK 缺失或站点源配置不合法时，已认证的 MCP 请求会收到 503，其余 ERP 路由仍可用。
+
+沿用 ERP 的 HTTPS 入口和反向代理。代理需保留部署前缀、原始 Host、Origin、Authorization 及 MCP 协议请求头。默认接受本机回环地址和 `https://chen.daqiangplatform.com`。使用其他公网域名时将 `TTS_ERP_MCP_ORIGIN` 设为该站点源，例如 `https://erp.example.com`，不含路径。未携带 Origin 的桌面客户端仍须通过 Host 和 ERP 身份校验。
+
+已有独立监听端口的部署仍可运行 `tts-erp-mcp --transport streamable-http --host 127.0.0.1 --port 9879`，仅暴露 `/mcp`。这个兼容入口加载同一 ERP 应用，需要完整的 ERP 服务环境和数据库配置。原来只配远端地址和共享 Key 的代理请改连 ERP 主入口。避免向公网暴露明文 HTTP。
+
+### 本地 stdio
+
+支持子进程的客户端可以使用 `tts-erp-mcp` 或 `python -m tts_erp_v2.mcp_server`。默认传输为 `stdio`，也可通过 `--transport` 指定，优先于 `TTS_ERP_MCP_TRANSPORT`。
 
 ```json
 {
   "mcpServers": {
     "tts-erp": {
-      "command": "/opt/tts-erp/.venv/bin/python",
-      "args": ["-m", "tts_erp_v2.mcp_server"],
-      "cwd": "/opt/tts-erp",
+      "command": "tts-erp-mcp",
+      "args": ["--transport", "stdio"],
       "env": {
-        "TTS_ERP_API_KEY": "<readonly ERP API key>",
+        "TTS_ERP_API_KEY": "<ERP_API_KEY>",
         "TTS_ERP_BASE_URL": "http://127.0.0.1:9877"
       }
     }
@@ -137,19 +54,7 @@ server {
 }
 ```
 
-本地开发可把 `command` 换成仓库内 `.venv/bin/python` 或 `tts-erp-mcp`，`cwd` 指向仓库根目录。若客户端不展开环境变量占位符，请从其密钥配置中注入真实值。
-
-## 环境变量
-
-| 变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `TTS_ERP_API_KEY` | —（必需） | MCP 服务器调用 ERP v2 API 的 API Key，建议 `readonly`。 |
-| `TTS_ERP_SERVICE_KEY` | — | `TTS_ERP_API_KEY` 未设置时的回退 key。 |
-| `TTS_ERP_BASE_URL` | `http://127.0.0.1:9877` | ERP v2 API 基地址；生产示例 `https://chen.daqiangplatform.com/tts`。 |
-| `TTS_ERP_MCP_TRANSPORT` | `stdio` | 默认传输方式，`stdio` 或 `streamable-http`；可被 `--transport` 覆盖。 |
-| `TTS_ERP_MCP_TOKEN` | — | Streamable HTTP 模式必需；所有 HTTP 请求须带 `Authorization: Bearer <token>`。 |
-
-命令行参数：`--transport {stdio,streamable-http}`、`--host`（默认 `127.0.0.1`）、`--port`（默认 `9879`）。
+仅 stdio 读取 `TTS_ERP_API_KEY`，为空时兼容 `TTS_ERP_SERVICE_KEY`。两者都未设置时退出码为 2。`TTS_ERP_BASE_URL` 默认为本机 `http://127.0.0.1:9877`，远程使用可信的 ERP HTTPS 基地址（含部署前缀，不含 `/mcp`）。请求超时 30 秒。
 
 ## 工具列表（共 21 个，全部只读）
 
@@ -252,53 +157,29 @@ MCP 中等价的 `query_database_table` 调用参数示例：
 
 完整端点语义见 [`docs/api/external-api.md`](../api/external-api.md#通用只读表查询v2db)。
 
-## 健康检查与排错
+## 验证与排错
 
-服务器启动成功时 stderr 会输出监听地址（HTTP 模式），例如 `tts-erp-mcp: streamable-http listening on 127.0.0.1:9879/mcp (Bearer token required)`。可用带 token 的 MCP `initialize` 请求验证端到端：
+用支持握手的客户端检查 `initialize`、`tools/list`，再调用 `list_shops` 验证数据访问。也可对本机执行以下请求，凭据从环境注入。
 
 ```bash
-# 缺少 token 应返回 401 {"detail":"unauthorized"}
-curl -i -X POST http://127.0.0.1:9879/mcp \
+curl -i http://127.0.0.1:9877/mcp \
+  -H "Authorization: Bearer $TTS_ERP_API_KEY" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}'
-
-# 带正确 token 应返回 MCP initialize 结果
-curl -sS -X POST http://127.0.0.1:9879/mcp \
-  -H "Authorization: Bearer $TTS_ERP_MCP_TOKEN" \
-  -H "Content-Type: application/json" \
-  -H "Accept: application/json, text/event-stream" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}'
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}'
 ```
-
-常见现象：
 
 | 现象 | 排查方向 |
 | --- | --- |
-| 进程退出码 2，提示缺少 API Key | 设置 `TTS_ERP_API_KEY` 或 `TTS_ERP_SERVICE_KEY`。 |
-| 进程退出码 2，提示必须设置 `TTS_ERP_MCP_TOKEN` | Streamable HTTP 模式未配置 MCP token。 |
-| HTTP 请求返回 401 `unauthorized` | 客户端未发送或发错 `Authorization: Bearer <TTS_ERP_MCP_TOKEN>`；检查 Nginx 是否透传 Authorization 头。 |
-| 工具返回 `认证失败(401)` | ERP API Key 无效、被禁用或过期，检查 `TTS_ERP_API_KEY`。 |
-| 工具返回 `权限不足(403)` | ERP API Key 角色不足；为 MCP 服务改用 readonly key 并确认接口允许 readonly。 |
-| 工具返回 `无法连接 tts-erp API` | 检查 `TTS_ERP_BASE_URL`、ERP API 服务状态和网络连通性。 |
-| 工具返回 429 | 触发 ERP API 限流，降低调用频率或检查共享同一 ERP key 的其他客户端。 |
-| 工具文本末尾提示「响应过长已截断」 | 单次响应超过 50,000 字符；缩小 `limit`、增加过滤条件或改用分页。 |
-| 查询表返回 404 | 表不存在、属于排除 schema/schema 不可见，或命中敏感表排除（如 `integration.credentials`）；先调用 `list_database_tables` 确认可查清单。 |
-| 查询表返回 422 | 过滤列或 `order_by` 不在可见列中（含敏感隐藏列）、列值类型不匹配、分页参数非法、游标与 offset 同用、游标失效/上下文变化或表不支持游标。 |
-| stdio 客户端无法完成握手 | 确认 stdout 未被额外日志污染；启动错误在 stderr；确认 `cwd` 和 Python 路径正确。 |
+| HTTP 401 | 未携带 ERP 凭据、凭据失效或仍在使用旧 MCP token。检查代理是否透传请求头。 |
+| HTTP 403 或 421 | 核对浏览器 Origin、代理 Host 和站点域名。 |
+| 工具返回 403 | 核对相同 v2 GET 的角色与页面权限，以及是否有优先使用的浏览器会话。 |
+| HTTP 429 | 命中 ERP 限流，按 `Retry-After` 等待。 |
+| 查表工具返回 404 或 422 | 先核对 `list_database_tables` 白名单，再检查过滤列、排序和分页参数。 |
+| 响应过长已截断 | 最多返回 50,000 字符正文，过长时缩小查询范围或分页。 |
 
-## 测试说明
-
-测试位于 `tests/mcp_server/`：
-
-- `test_mcp_client.py`：ERP 客户端环境变量优先级（`TTS_ERP_API_KEY` 优先于 `TTS_ERP_SERVICE_KEY`）、默认 base URL、Bearer 注入、空参数过滤、JSON 压缩、超长响应免重解析截断、401/403/404/422/网络错误映射、非 JSON 文本透传。
-- `test_server.py`：21 个工具到 v2 端点的参数映射（含 `list_database_tables` / `query_database_table` 的 `filters` 合并、游标和可选总数）、工具 schema 不泄露密钥、后端错误转为 MCP `ToolError`、Bearer 中间件拒绝缺失/错误 token、缺少 API Key 或 MCP token 时退出码为 2、允许带 token 的 `--host 0.0.0.0` 外网绑定、stdio 握手与工具列表。
-- `tests/api/test_db_query.py`：`/v2/db/*` 端点契约，覆盖 readonly key 访问、元数据字段与 TTL 缓存、敏感表/列排除、过滤/offset/游标分页、跳过总数、排序、索引、404/422 边界与类型序列化。
-
-按仓库测试规则，测试须通过隔离入口运行，不得直接调用裸 pytest，也不要对生产形态数据库运行：
+按[测试指南](agent-testing.md)通过隔离入口检查协议、鉴权和工具映射。
 
 ```bash
-bash scripts/test_isolated.sh
+bash scripts/test_isolated.sh fast tests/mcp_server tests/api/test_mcp_http.py tests/api/test_db_query.py tests/access
 ```
-
-测试只使用 mock transport 和本地 stdio 子进程，不访问生产数据。

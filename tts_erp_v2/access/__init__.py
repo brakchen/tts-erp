@@ -1,5 +1,6 @@
 """Public interface for deployment-path and access decisions."""
 
+from tts_erp_v2.access._access import authorize_grant as authorize_grant
 from tts_erp_v2.access._access import evaluate_access as evaluate_access
 from tts_erp_v2.access._credentials import authenticate_hash as authenticate_hash
 from tts_erp_v2.access._credentials import authenticate_key as authenticate_key
@@ -33,6 +34,7 @@ __all__ = [
     "UserCredential",
     "authenticate_hash",
     "authenticate_key",
+    "authorize_grant",
     "canonicalize_path",
     "clear_credential_cache",
     "evaluate_access",

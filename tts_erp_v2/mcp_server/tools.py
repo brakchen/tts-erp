@@ -13,11 +13,11 @@ from urllib.parse import quote
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from tts_erp_v2.mcp_server.client import ErpClient, ErpError
+from tts_erp_v2.mcp_server.client import ErpError, ErpReader
 
 
 async def _get(
-    client: ErpClient, path: str, params: dict[str, Any] | None = None
+    client: ErpReader, path: str, params: dict[str, Any] | None = None
 ) -> str:
     try:
         return await client.get(path, params)
@@ -25,7 +25,7 @@ async def _get(
         raise ToolError(str(exc)) from exc
 
 
-def build_tools(client: ErpClient) -> list[Callable[..., Any]]:
+def build_tools(client: ErpReader) -> list[Callable[..., Any]]:
     """Build the tool callables bound to one ERP client."""
 
     async def get_llm_context(output_format: str = "md") -> str:

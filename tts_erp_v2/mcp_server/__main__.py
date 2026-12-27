@@ -1,19 +1,16 @@
-"""CLI entry point for the tts-erp MCP server.
-
-Default transport is stdio. The optional streamable HTTP transport requires
-TTS_ERP_MCP_TOKEN for every request and can bind any interface for external
-access behind HTTPS (or directly when the operator accepts that risk).
-"""
+"""Run the stdio adapter or serve just the ERP application's MCP route."""
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 
 from tts_erp_v2.mcp_server.client import ErpClient, ErpConfigError
-from tts_erp_v2.mcp_server.server import create_http_app, create_server
+from tts_erp_v2.mcp_server.server import create_server
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -31,36 +28,42 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+async def _stdio(client: ErpClient) -> None:
+    try:
+        await create_server(client).run_stdio_async()
+    finally:
+        await client.aclose()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.transport == "streamable-http":
+        import uvicorn
+        from starlette.applications import Starlette
+        from starlette.routing import Route
+
+        from tts_erp_v2.app import app
+
+        @asynccontextmanager
+        async def lifespan(_: Starlette) -> AsyncIterator[None]:
+            async with app.router.lifespan_context(app):
+                yield
+
+        # Compatibility listener: never publish the other ERP routes on this port.
+        listener = Starlette(
+            routes=[Route("/mcp", app)],
+            lifespan=lifespan,
+        )
+        uvicorn.run(listener, host=args.host, port=args.port, log_level="warning")
+        return 0
+
     try:
         client = ErpClient.from_env(os.environ)
     except ErpConfigError as exc:
         print(f"tts-erp-mcp: {exc}", file=sys.stderr)
         return 2
 
-    server = create_server(client)
-    if args.transport == "stdio":
-        server.run(transport="stdio")
-        return 0
-
-    token = os.environ.get("TTS_ERP_MCP_TOKEN", "").strip()
-    if not token:
-        print(
-            "tts-erp-mcp: streamable-http 模式必须设置 TTS_ERP_MCP_TOKEN",
-            file=sys.stderr,
-        )
-        return 2
-
-    import uvicorn
-
-    app = create_http_app(server, token=token, host=args.host)
-    print(
-        f"tts-erp-mcp: streamable-http listening on {args.host}:{args.port}/mcp "
-        "(Bearer token required)",
-        file=sys.stderr,
-    )
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    asyncio.run(_stdio(client))
     return 0
 
 

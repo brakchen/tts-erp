@@ -11,16 +11,11 @@ import pytest
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.server.mcpserver.exceptions import ToolError
-from starlette.applications import Starlette
-from starlette.responses import PlainTextResponse
-from starlette.routing import Route
+from starlette.testclient import TestClient
 
 from tts_erp_v2.mcp_server.__main__ import main
 from tts_erp_v2.mcp_server.client import ErpClient
-from tts_erp_v2.mcp_server.server import (
-    BearerTokenMiddleware,
-    create_server,
-)
+from tts_erp_v2.mcp_server.server import create_server
 from tts_erp_v2.mcp_server.tools import build_tools
 
 pytestmark = [pytest.mark.domain_api, pytest.mark.layer_unit]
@@ -206,6 +201,7 @@ async def test_server_exposes_tool_schemas_without_sensitive_defaults():
     assert {"get_llm_context", "list_shops", "spu_roi", "business_cockpit"} <= names
     assert {"list_database_tables", "query_database_table"} <= names
     assert len(tools) == 21
+    assert all(tool.annotations and tool.annotations.read_only_hint for tool in tools)
     spu_tool = next(tool for tool in tools if tool.name == "spu_roi")
     assert spu_tool.description and "shop_pk" in spu_tool.description
     assert "shop_pk" in spu_tool.input_schema["properties"]
@@ -227,59 +223,29 @@ async def test_tool_surfaces_api_error_as_tool_error():
     assert "forbidden" in str(info.value)
 
 
-@pytest.mark.asyncio
-async def test_bearer_middleware_rejects_missing_or_wrong_token():
-    async def ok(request):
-        return PlainTextResponse("ok")
-
-    gated = BearerTokenMiddleware(
-        Starlette(routes=[Route("/mcp", ok, methods=["POST"])]),
-        token="TEST_mcp_token",
-    )
-    async with httpx.AsyncClient(
-        base_url="http://mcp.test", transport=httpx.ASGITransport(app=gated)
-    ) as http:
-        missing = await http.post("/mcp")
-        wrong = await http.post("/mcp", headers={"Authorization": "Bearer nope"})
-        allowed = await http.post(
-            "/mcp", headers={"Authorization": "Bearer TEST_mcp_token"}
-        )
-
-    assert missing.status_code == 401
-    assert missing.headers["www-authenticate"] == "Bearer"
-    assert wrong.status_code == 401
-    assert allowed.status_code == 200
-    assert allowed.text == "ok"
-
-
 def test_main_requires_api_key(monkeypatch):
     monkeypatch.delenv("TTS_ERP_API_KEY", raising=False)
     monkeypatch.delenv("TTS_ERP_SERVICE_KEY", raising=False)
     assert main([]) == 2
 
 
-def test_http_mode_requires_mcp_token(monkeypatch):
-    monkeypatch.setenv("TTS_ERP_API_KEY", "TEST_key")
-    monkeypatch.delenv("TTS_ERP_MCP_TOKEN", raising=False)
-    assert main(["--transport", "streamable-http"]) == 2
-
-
-def test_http_mode_allows_external_bind_with_token(monkeypatch):
+def test_compat_http_listener_only_serves_mcp(monkeypatch):
     import uvicorn
 
-    monkeypatch.setenv("TTS_ERP_API_KEY", "TEST_key")
-    monkeypatch.setenv("TTS_ERP_MCP_TOKEN", "TEST_mcp_token")
-    called: dict[str, object] = {}
+    for name in ("TTS_ERP_API_KEY", "TTS_ERP_SERVICE_KEY", "TTS_ERP_MCP_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    called = {}
 
     def fake_run(app, **kwargs):
         called.update(kwargs)
+        with TestClient(app, base_url="http://127.0.0.1:9999") as http:
+            assert http.post("/mcp").status_code == 401
+            assert http.get("/healthz").status_code == 404
+            assert http.get("/v2/db/tables").status_code == 404
 
     monkeypatch.setattr(uvicorn, "run", fake_run)
-    assert (
-        main(["--transport", "streamable-http", "--host", "0.0.0.0", "--port", "9999"])
-        == 0
-    )
-    assert called == {"host": "0.0.0.0", "port": 9999, "log_level": "warning"}
+    assert main(["--transport", "streamable-http", "--port", "9999"]) == 0
+    assert called == {"host": "127.0.0.1", "port": 9999, "log_level": "warning"}
 
 
 @pytest.mark.asyncio

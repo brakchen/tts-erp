@@ -26,7 +26,7 @@
 | 路径 | 248 |
 | 操作（method × path） | 273 |
 | 模型（components.schemas） | 160 |
-| 未进入 OpenAPI 的路由 | 10 |
+| 未进入 OpenAPI 的路由 | 11 |
 
 角色分布：公开 7 / readonly 115 / readwrite 140 / admin 11
 
@@ -5807,6 +5807,7 @@ Live read-through to TikTok Shop Partner API's
 | GET | `/openapi.json` | 公开（豁免） |
 | GET | `/redoc` | 公开（豁免） |
 | GET | `/v2/reporting/manual-costs` | `readonly` |
+| POST | `/mcp` | `readonly` |
 | POST | `/v2/reporting/manual-costs` | `readwrite` |
 | POST | `/v2/reporting/manual-costs/import` | `readwrite` |
 | POST | `/v2/reporting/manual-costs/import/confirm` | `readwrite` |

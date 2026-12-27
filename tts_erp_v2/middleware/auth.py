@@ -14,11 +14,13 @@ from urllib.parse import parse_qsl
 
 from tts_erp_v2.access import (
     AccessEffect,
+    AccessGrant,
     AccessRequest,
     DeploymentPathInput,
     Role,
     authenticate_hash,
     authenticate_key,
+    authorize_grant,
     canonicalize_path,
     clear_credential_cache,
     evaluate_access,
@@ -91,7 +93,9 @@ def _accept_text_html(scope: dict) -> bool:
 
 
 def _prefix_of(key: str | None) -> str:
-    return key[:16] if key else "-"
+    from tts_erp_v2.middleware.access_log import key_prefix
+
+    return key_prefix(key) if key else "-"
 
 
 def _query_params(scope: dict) -> dict[str, str]:
@@ -150,20 +154,29 @@ class AuthMiddleware:
 
         bearer_key, api_key = _extract_keys(scope)
         client = str((scope.get("client") or ("?",))[0])
-        decision = await evaluate_access(
-            AccessRequest(
-                method=scope["method"],
-                route_path=canonical.route_path,
-                accepts_html=_accept_text_html(scope),
-                client_ip=client,
-                session_cookie=_extract_cookie(
-                    scope, session_auth.SESSION_COOKIE_NAME
-                ),
-                bearer_key=bearer_key,
-                api_key=api_key,
-                query=_query_params(scope),
-            ),
+        request = AccessRequest(
+            method=scope["method"],
+            route_path=canonical.route_path,
+            accepts_html=_accept_text_html(scope),
+            client_ip=client,
+            session_cookie=_extract_cookie(scope, session_auth.SESSION_COOKIE_NAME),
+            bearer_key=bearer_key,
+            api_key=api_key,
+            query=_query_params(scope),
         )
+        # Only an in-process ASGI subrequest can carry this object. Never
+        # derive it from a header, cookie, query parameter or MCP argument.
+        parent = scope.pop("erp.parent_grant", None)
+        if (
+            isinstance(parent, AccessGrant)
+            and parent.key_hash
+            and request.method == "GET"
+            and request.route_path.startswith("/v2/")
+        ):
+            decision = authorize_grant(request, parent)
+            scope["erp.rate_counted"] = True
+        else:
+            decision = await evaluate_access(request)
 
         grant = decision.grant
         scope["access_grant"] = grant
