@@ -32,7 +32,7 @@
 | [外部 API 契约](../../../api/external-api.md#runtime-configuration-v2configruntime) | readwrite 角色、现有 endpoint 与兼容边界；实施时更新该权威文档 |
 | [架构概览](../../../architecture/architecture-overview.md) | 配置存储、同源路径、凭证单一实现 |
 | [安全规则](../../../guides/agent-safety.md) | 隔离测试、凭证处理、生产操作边界 |
-| [测试指南](../../../guides/agent-testing.md)、[Git 工作流](../../../guides/agent-git-workflow.md) | 实施和交付证据要求 |
+| [测试指南](../../../guides/agent-testing.md)、[Git 工作流](https://github.com/brakchen/tts-erp/blob/30710f84afeaf6218748b6feb17b1c7b873de10b/docs/guides/agent-git-workflow.md) | 实施和交付证据要求 |
 
 本文只拥有本次交互改造设计，不替代现行运行契约，也不把计划状态写成已上线状态。
 

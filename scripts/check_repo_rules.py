@@ -23,7 +23,7 @@ from importlib.util import resolve_name
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 #: 扫描 Python 文件时整体跳过的目录名。plugins/ 与 uiautomator2/ 是外部子模块；
-#: docs/ 是文档与历史归档（AGENTS.md 明确不得执行归档代码）；dist/build 是
+#: docs/ 是文档与历史归档；dist/build 是
 #: 前端构建产物（node_modules 已在其中）。
 EXCLUDED_DIR_NAMES = frozenset(
     {

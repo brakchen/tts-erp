@@ -5,7 +5,7 @@
 > - 8 张业务表 `log_id` FK 已删除
 > - 本文档 §3.2 raw_log 相关内容已失效
 > - **当前契约以 [`docs/api/dumps-data-contract.md`](../api/dumps-data-contract.md) 为准**
-> - 当前改造方案以 [`docs/plans/dumps-tts-erp-refactor-proposal.md`](../plans/dumps-tts-erp-refactor-proposal.md) 为准
+> - 当前改造方案以 [`docs/plans/dumps-tts-erp-refactor-proposal.md`](https://github.com/brakchen/tts-erp/blob/30710f84afeaf6218748b6feb17b1c7b873de10b/docs/plans/dumps-tts-erp-refactor-proposal.md) 为准
 
 > Date: 2026-09-08. Reference: `analytics/dump-architecture.md` (canonical pattern),
 > `chrome-plugins/ads-data-sync/docs/HANDOFF-2026-09-08.md` (plugin side).

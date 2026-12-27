@@ -75,8 +75,8 @@
   `ProfitabilityTable.tsx`）。Tom Select / JSONEditor / uPlot 的 vendored 副本已删除，
   React 侧改用 npm 依赖 `uplot`/`uplot-react`/`vanilla-jsoneditor`/`lossless-json` 与
   HeroUI `Select`。
-- [测试指南](../../../guides/agent-testing.md)、[测试域](../../../guides/test-domains.md)、
-  [浏览器布局巡检](../../../guides/browser-ui-layout-audit.md)；迁移期的本地 mock 浏览器夹具现已退役。
+- [测试指南](../../../guides/agent-testing.md)、[测试域](https://github.com/brakchen/tts-erp/blob/30710f84afeaf6218748b6feb17b1c7b873de10b/docs/guides/test-domains.md)、
+  [浏览器布局巡检](https://github.com/brakchen/tts-erp/blob/30710f84afeaf6218748b6feb17b1c7b873de10b/docs/guides/browser-ui-layout-audit.md)；迁移期的本地 mock 浏览器夹具现已退役。
 
 现状还没有根级前端 package.json、TypeScript/Vite 工程。新工程是新的展示/构建 owner，不是
 新增业务规则 owner。禁止把当前源码注释中的“no SPA framework”“旧皮肤”等历史选择当成
