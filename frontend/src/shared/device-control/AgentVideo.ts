@@ -29,7 +29,7 @@ export class AgentVideo {
   constructor(
     private readonly display: Display,
     private readonly context: CanvasRenderingContext2D,
-    private readonly painted: () => void,
+    private readonly painted: (timestamp: number) => void,
     private readonly stop: (code: number) => void,
   ) {}
 
@@ -46,7 +46,7 @@ export class AgentVideo {
           clearTimeout(this.watchdog);
           this.watchdog = undefined;
           if (this.pending.length || decoder.decodeQueueSize) this.arm();
-          this.painted();
+          this.painted(frame.timestamp);
         } catch {
           this.stop(1006);
         } finally { frame.close(); }

@@ -84,7 +84,7 @@ class Socket {
 }
 afterEach(() => { vi.useRealTimers(); toastQueue.clear(); Socket.all = []; vi.unstubAllGlobals(); });
 
-function openStream() {
+function openStream(firstTimestamp = 0) {
   vi.useFakeTimers();
   vi.stubGlobal('WebSocket', Socket);
   const decoders: Decoder[] = [];
@@ -103,10 +103,10 @@ function openStream() {
       this.decodeQueueSize = 0;
       this.ondequeue?.(new Event('dequeue'));
     }
-    paint() {
+    paint(timestamp?: number) {
       this.decodeQueueSize = 0;
       const close = vi.fn();
-      this.callbacks.output({ close } as unknown as VideoFrame);
+      this.callbacks.output({ close, timestamp } as unknown as VideoFrame);
       expect(close).toHaveBeenCalledOnce();
     }
   }
@@ -117,7 +117,7 @@ function openStream() {
   vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 800));
   const stream = new AgentStream();
   const host = document.createElement('div');
-  const events = { onFrame: vi.fn(), onInput: vi.fn(), onBytes: vi.fn(), onDisplay: vi.fn() };
+  const events = { onFrame: vi.fn(), onInput: vi.fn(), onBytes: vi.fn(), onDisplay: vi.fn(), onLag: vi.fn() };
   const started = vi.fn();
   const result = stream.run(session, host, started, events);
   const socket = Socket.all[0];
@@ -134,7 +134,7 @@ function openStream() {
   };
   display(1);
   packet(1);
-  packet(2);
+  packet(2, firstTimestamp);
   return { stream, host, result, events, started, socket, decoders, display, packet, drawImage };
 }
 
@@ -160,6 +160,92 @@ it('只统计有效视频包、已绘制帧和已发送输入，静止画面保�
   expect(stream.text('已关闭')).toBe(false);
   decoders[0].paint();
   expect(events.onFrame).toHaveBeenCalledTimes(2);
+});
+
+function openTimedStream() {
+  const state = openStream(10_000_000);
+  state.decoders[0].paint(10_000_000);
+  const frame = (timestamp: number, type = 3) => {
+    state.packet(type, timestamp);
+    state.decoders.at(-1)!.paint(timestamp);
+  };
+  return { ...state, frame };
+}
+
+it('相对最低延迟多出三秒后取消手势并暂停输入，追到一秒内恢复操控', () => {
+  const { stream, socket, frame, events, started } = openTimedStream();
+  vi.advanceTimersByTime(100);
+  frame(11_100_000); // 比首帧快 1 秒，此后以这个偏移为准。
+  vi.advanceTimersByTime(3100);
+  frame(11_200_000);
+  expect(events.onLag).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(101);
+  stream.touch('down', 1, 100, 100);
+  stream.touch('move', 1, 120, 120);
+  frame(11_300_000);
+  expect(events.onLag).toHaveBeenCalledOnce();
+  expect(JSON.parse(socket.send.mock.calls.at(-1)![0])).toMatchObject({ type: 'touch', phase: 'cancel' });
+  const sent = socket.send.mock.calls.length;
+  stream.touch('up', 1, 120, 120);
+  stream.touch('down', 2, 100, 100);
+  stream.key('home');
+  expect(stream.text('未追上')).toBe(false);
+  vi.advanceTimersByTime(700);
+  frame(13_900_000); // 仍落后 1101 ms。
+  expect(started).toHaveBeenCalledOnce();
+  expect(socket.send).toHaveBeenCalledTimes(sent);
+  vi.advanceTimersByTime(200);
+  frame(14_500_000);
+  expect(started).toHaveBeenCalledTimes(2);
+  expect(stream.text('已追上')).toBe(true);
+  vi.advanceTimersByTime(5000);
+  expect(socket.close).not.toHaveBeenCalled();
+  stream.close();
+});
+
+it('旧帧和同一显示代的关键帧不能延长积压恢复窗口，1500ms 后重连', async () => {
+  const { socket, frame, result, events } = openTimedStream();
+  vi.advanceTimersByTime(5000);
+  frame(11_000_000);
+  expect(events.onLag).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(1000);
+  frame(12_000_000, 2);
+  vi.advanceTimersByTime(499);
+  frame(12_100_000);
+  expect(events.onLag).toHaveBeenCalledOnce();
+  expect(socket.close).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(socket.close).toHaveBeenCalledOnce();
+  expect(await result).toBe(1006);
+});
+
+it('静止无帧不误报，切换显示代后首帧使用新的时间基准', () => {
+  const { stream, frame, events, socket, display, packet } = openTimedStream();
+  vi.advanceTimersByTime(60_000);
+  frame(70_000_000);
+  vi.advanceTimersByTime(5000);
+  display(2);
+  packet(1);
+  frame(70_100_000, 2);
+  expect(events.onLag).not.toHaveBeenCalled();
+  expect(socket.close).not.toHaveBeenCalled();
+  expect(stream.text('新画面')).toBe(true);
+  stream.close();
+});
+
+it('输出时间戳无效、重复或重新开始时不误判为延迟', () => {
+  const { stream, frame, events, decoders, socket } = openTimedStream();
+  vi.advanceTimersByTime(5000);
+  frame(10_000_000);
+  decoders[0].paint(Number.NaN);
+  decoders[0].paint();
+  frame(100_000);
+  vi.advanceTimersByTime(20);
+  frame(120_000);
+  vi.advanceTimersByTime(2000);
+  expect(events.onLag).not.toHaveBeenCalled();
+  expect(socket.close).not.toHaveBeenCalled();
+  stream.close();
 });
 
 it('旋转后拒绝旧帧与旧手势，未收到新首帧时交给重连流程', async () => {

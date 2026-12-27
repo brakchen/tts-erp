@@ -228,7 +228,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
         <div ref={canvasHost} className="rc-canvas" />
         <input ref={keyboardInputRef} className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
           aria-label="手机键盘输入" inputMode="none" tabIndex={-1} autoComplete="off" spellCheck={false} readOnly={!streaming} />
-        {connecting && <div className="rc-message" role="status">{PHASE_LABEL[phase]}</div>}
+        {(connecting || phase === 'syncing') && <div className="rc-message" role="status">{PHASE_LABEL[phase]}</div>}
         {phase === 'error' && <div role="alert" className="rc-message">
           <p>{error}</p><Button variant="secondary" onPress={() => retry()}>重新连接</Button>
         </div>}
