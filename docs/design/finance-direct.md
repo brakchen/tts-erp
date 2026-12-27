@@ -4,7 +4,7 @@
 
 | 要回答的问题 | 数据来源 | 生效条件 |
 | --- | --- | --- |
-| 新数据是否还在采集 | [财务同步](../../tts_erp_v2/jobs/tiktok/finance.py)与[账单快照](../../tts_erp_v2/jobs/tiktok/finance_snapshots.py) | Worker 每次同步都同时写入新旧表，双写恒开（原 `TTS_ERP_FINANCE_PARALLEL` 开关已移除），旧路径照常运行。 |
+| 新数据是否还在采集 | [财务同步](../../tts_erp_v2/jobs/tiktok/finance/)与[账单快照](../../tts_erp_v2/jobs/tiktok/finance_snapshots.py) | Worker 每次同步都同时写入新旧表，双写恒开（原 `TTS_ERP_FINANCE_PARALLEL` 开关已移除），旧路径照常运行。 |
 | 财务中心能查到什么 | [财务中心查询](../../tts_erp_v2/analytics/finance/queries.py)直接读 `finance_next` | 页面不自动回退旧表。先检查平台授权、已采集范围、账单核实状态和查询截点。 |
 | 经营报表按哪个版本算 | [共享读源](../../tts_erp_v2/analytics/finance/source.py) | `TTS_ERP_FINANCE_NEXT_READ=1` 选择新表，其他值使用旧读源。读开关独立于双写。 |
 
@@ -60,7 +60,7 @@
 
 ### 验证
 
-验收时使用隔离库 tests/jobs_tiktok/test_finance_job.py 中 test_finance_center_read_models 核对跨期差额、分页与 93 天窗口，test_finance_center_parent_scopes 核对打款/账单范围、组合筛选、费用汇总及游标。tests/api/test_finance_bootstrap.py 覆盖参数及空库，tests/api/test_frontend_pages.py 覆盖会话角色。前端组件和构建契约由[隔离入口](../guides/commands-reference.md)验证。路由字段见[端点清单](../api/_generated/endpoints.md)。
+验收时使用隔离库 tests/jobs_tiktok/test_finance_job.py 中 test_finance_center_read_models 核对跨期差额、分页与 93 天窗口，test_finance_center_parent_scopes 核对打款/账单范围、组合筛选、费用汇总及游标。tests/api/test_finance_bootstrap.py 覆盖参数及空库，tests/api/test_frontend_pages.py 覆盖会话角色。前端组件和构建契约由[隔离入口](../../scripts/test_isolated.sh)验证。路由字段见[端点清单](../api/_generated/endpoints.md)。
 
 ## 经营报表切换
 

@@ -1,10 +1,10 @@
 # 每日视频控制系统部署、切换与回退
 
-本手册描述待执行的上线步骤，不是已上线证明。生产迁移/重启、实际通知渠道、线上 skill/harness、旧 cron 停用和真机实发均需人工完成并记录。隔离测试通过、配置预览成功或 CLI 退出 0 不替代这些事实。用户明确将独立权限隔离延期；当前按现有角色和 executor grant 工作，不宣称规划凭据与执行凭据已被技术隔离。
+本手册描述待执行的上线步骤，不是已上线证明。生产部署回执、实际通知渠道、线上 skill/harness、旧 cron 停用和真机实发均需核实并记录。隔离测试通过、配置预览成功或 CLI 退出 0 不替代这些事实。用户明确将独立权限隔离延期；当前按现有角色和 executor grant 工作，不宣称规划凭据与执行凭据已被技术隔离。
 
 ## 1. 发布前准备
 
-1. 固定仓库提交和 frontend build；在唯一[隔离入口](../../guides/agent-testing.md)验证所选版本，保留结果。确认目标单 head 是 `0079_daily_ads_merge`，覆盖既有 `0078_ad_campaign_status` 与每日发布链。
+1. 固定仓库提交和 frontend build；在唯一[隔离入口](../../guides/agent-testing.md)验证所选版本，保留结果。从目标提交的 `alembic heads` 获取唯一预期版本。
 2. 备份生产数据库并记录回退应用版本。迁移为 additive，不能通过 downgrade 删除每日台账；生产迁移由部署流水线在正向部署且 `alembic/versions` 有变化时自动执行（重启服务前 `alembic upgrade head`），服务重启同链路完成，见[部署手册](../../ops/tts-erp.md)。
 3. 准备 Windows 私有 venv、完整 skill 包、node 配置、固定版本手机树及工具路径，步骤见 [skill-integration.md](skill-integration.md#windows-节点准备)。记录素材 sourceId→目录映射、账号 identity、设备资源，不在记录里保存 token。
 4. 先进行本地配置检查、manifest 和系统原生进程树诊断。`scripts/probe_daily_video_process_tree.py` 只验证所属测试子进程的管理，不调用 ERP/ADB/店铺。通过本地诊断不代表手机 UI、平台读取或真实投稿已经验证。

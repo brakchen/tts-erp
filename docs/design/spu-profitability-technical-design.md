@@ -34,7 +34,7 @@
 
 ## 从代码定位偏差
 
-1. [前端请求](../../frontend/src/pages/spu-profitability/query.ts)组装店铺、日期、范围和模型参数。[HTTP 入口](../../tts_erp_v2/analytics/spu_roi.py)检查组合、解析排序并序列化金额。
+1. [前端请求](../../frontend/src/pages/spu-profitability/query.ts)组装店铺、日期、范围和模型参数。[HTTP 入口](../../tts_erp_v2/analytics/spu_roi/)检查组合、解析排序并序列化金额。
 2. [领域入口](../../tts_erp_v2/analytics/spu_profitability/__init__.py)分别调用 `read_overview` 与 `read_listing`。一次读取在[一致性快照](../../tts_erp_v2/analytics/spu_profitability/_snapshot.py)内完成，跨请求比较还须核对计算时点。
 3. [窗口查询](../../tts_erp_v2/analytics/spu_profitability/_window_query.py)装配业务事实。[模型归属](../../tts_erp_v2/analytics/spu_profitability/_model_profit.py)把订单贡献分摊给商品，整店广告费与商品广告费各在自己的范围扣除。
 4. 结算差异检查[财务读源](finance-direct.md)，估值批次差异检查[预测核对](../business/profit-forecast-audit.md)。整店汇总保留未关联商品的份额，明细之和可能不同。

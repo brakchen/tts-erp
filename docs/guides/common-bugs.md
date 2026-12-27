@@ -7,7 +7,7 @@
 
 | 症状 | 原因 | 修复 |
 | --- | --- | --- |
-| `106001 invalid sign` | 签名格式错（最常见） | `TTS_DEBUG_SIGN=1` 看 canonical，对比 §2.1 |
+| `106001 invalid sign` | 请求与签名输入不一致 | 见 §2.1 |
 | `105005 Access denied` | app 没勾 scope | Partner Center 改 app scope + 重新授权 |
 | `36009004 PageSize is required` | body 字段名/格式错 | 查 TikTok API 文档 Request Body 章节 |
 | v2 端点传 `?shop_id=` 没过滤 | v2 只认内部 id，静默忽略 | 先查 `shop_pk`（§2.4） |
@@ -18,14 +18,7 @@
 
 ### 2.1 签名错误（106001 invalid sign）
 
-**原因**：签名格式错（最常见）
-
-**修复**：
-
-1. 只在本地隔离环境使用虚构凭据与测试请求，设置 `TTS_DEBUG_SIGN=1`。不要共享原始调试输出
-2. 查看 stderr 输出的 canonical 字符串
-3. 对比 `docs/reference/tiktok-hmac-signing.md` 中的规范
-4. 检查 keys 是否按字母序、shop_cipher 是否在 query、body 是否 URL-encode 了
+在本地使用虚构凭据，按[签名测试向量](../../tests/proxy/test_tts_signing.py)和[客户端请求测试](../../tests/proxy/test_tts_shop_client.py)逐项比对。调试输出可能包含密钥，勿分享原文。
 
 ### 2.2 权限错误（105005 Access denied）
 

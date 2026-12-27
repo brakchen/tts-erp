@@ -5,7 +5,6 @@
 #
 # 依据：
 #   docs/guides/agent-testing.md    测试入口与隔离机制
-#   docs/guides/commands-reference.md 命令速查
 #   scripts/test_isolated.sh     唯一标准测试入口（克隆 tts_erp_test_template 跑临时库）
 #
 # 用法：

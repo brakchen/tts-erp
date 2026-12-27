@@ -10,7 +10,7 @@
 
 ## 3. 浏览器凭据
 
-登录后使用 `tts_erp_session`。生产 Cookie 使用 Secure、HttpOnly 和 SameSite=Lax，路径跟随服务前缀。仅本地回环 HTTP 可按[调试指引](../../AGENTS.md)设置本地例外。旧的 API key 浏览器登录已停用。
+登录后使用 `tts_erp_session`。生产 Cookie 使用 Secure、HttpOnly 和 SameSite=Lax，路径跟随服务前缀。仅本地回环 HTTP 可按[调试指引](../guides/agent-testing.md#62-跑回环实例页面与接口手动验证)设置本地例外。旧的 API key 浏览器登录已停用。
 
 ## 4. 数据模型
 
