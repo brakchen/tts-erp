@@ -1027,6 +1027,11 @@ alibaba-collector（Chrome 扩展，仓库 `plugins/alibaba-collector`）采集�
 
 - `entries` 以列表 `entryId` 和详情 `id` 配对，保留 `entryId`、下单件数 `quantity`、
   `refundId`、`refundStatus`、`refundCount`、行级 `status` 和 `reasons`。
+  识别常规退款和售后退款。存在售后申请时同时返回 `refundIdForAs`、`refundStatusForAs`。
+  仅有售后时，`refundId`、`refundStatus` 兼容返回这对售后字段。两类申请并存时，
+  这两个字段保留常规申请的值，按各自退款号核对卡片，每行只计一次退款件数。
+  `refundclose` 和 `refundclosed` 均表示申请关闭。状态显示成功但缺件数仍需补采。
+  沿用旧退款证据时标记 `stale_refund_evidence`，不得当作本次采集已核实的状态。
 - `cards` 包含同账号同单的 `refundId`、`titleType`、`capturedAt`，只按同一退款号比较状态。
   旧的处理中卡片与更新的成功行相遇时保留卡片并提示 `stale_card`。缺卡提示 `missing_card`，
   两者均不单独否定件数已证实的退款。同账号同退款号的卡片缺少订单号时提示

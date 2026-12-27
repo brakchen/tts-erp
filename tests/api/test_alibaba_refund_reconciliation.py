@@ -325,3 +325,29 @@ def test_delayed_dumps_cannot_reverse_reconciliation(wire, readwrite_key):
             "capturedAt": "2026-12-18T07:45:00+08:00",
         }
     ]
+
+
+def test_after_sale_cards_match_by_account_and_both_ids(wire, db_engine):
+    client, token = wire
+    client.cookies.set(SESSION_COOKIE_NAME, token)
+    order = _order(A, ORDER, "TEST_standard")
+    order.order_entries[0]["entryExtension"].update(
+        refundIdForAs="TEST_after_sale", refundStatusForAs="waitselleragree"
+    )
+    with Session(db_engine) as session:
+        session.add_all(
+            [
+                order,
+                _detail(A, ORDER, LATE, (LINE, 2, 1)),
+                _card(A, "TEST_wrong_order", "TEST_after_sale", LATE),
+                _card(B, ORDER, "TEST_after_sale", LATE),
+            ]
+        )
+        session.commit()
+    (record,) = _data(client, accountId=A, orderId=ORDER)["records"]
+    assert not record["cards"]
+    (entry,) = record["entries"]
+    assert entry["refundId"] == "TEST_standard"
+    assert entry["refundIdForAs"] == "TEST_after_sale"
+    assert record["status"] == entry["status"] == "conflict"
+    assert "card_order_conflict" in record["reasons"]
