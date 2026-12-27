@@ -13,7 +13,7 @@ export type DeviceControlTarget =
   | { deviceSerial: string };
 
 
-type Phase = 'idle' | 'authorizing' | 'connecting' | 'reconnecting' | 'occupied' | 'streaming' | 'error';
+type Phase = 'idle' | 'authorizing' | 'connecting' | 'reconnecting' | 'syncing' | 'occupied' | 'streaming' | 'error';
 interface Occupied { code: 'DEVICE_CONTROL_OCCUPIED' | 'DEVICE_BUSY' }
 
 export const PHASE_LABEL: Record<Phase, string> = {
@@ -21,6 +21,7 @@ export const PHASE_LABEL: Record<Phase, string> = {
   authorizing: '正在申请操控权限…',
   connecting: '正在连接设备…',
   reconnecting: '连接中断，正在重连…',
+  syncing: '画面延迟，正在同步…',
   occupied: '设备已被占用',
   streaming: '已连接',
   error: '连接失败',
@@ -268,6 +269,7 @@ export function useControlSession(rootPath: string, open: boolean, target?: Devi
                 if (!abort.signal.aborted) setPhase('connecting');
               },
               onBytes: stats.onBytes, onFrame: stats.onFrame, onInput: stats.onInput,
+              onLag() { if (!abort.signal.aborted) setPhase('syncing'); },
             });
             if (abort.signal.aborted) return;
             agent.current = undefined;

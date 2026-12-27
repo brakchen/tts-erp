@@ -6,6 +6,7 @@ export interface AgentStreamEvents {
   onDisplay?: (width: number, height: number) => void;
   onBytes?: (bytes: number) => void;
   onFrame?: () => void;
+  onLag?: () => void;
   onInput?: () => void;
 }
 
@@ -79,7 +80,7 @@ export class AgentStream {
             // The agent released the old touch before changing displayVersion.
             // Never send a queued move or cancel to the retired display.
             this.clearPointer();
-            if (this.visible) {
+            if (this.meta) {
               clearTimeout(timer);
               timer = setTimeout(timeout, 6000);
             }
@@ -90,9 +91,36 @@ export class AgentStream {
             this.canvas.height = meta.height;
             const context = this.canvas.getContext('2d');
             if (!context) throw new Error();
-            video = new AgentVideo(meta, context, () => {
-              if (!this.visible) { this.visible = true; clearTimeout(timer); started(); }
+            // scrcpy PTS is in microseconds on the phone's clock. The smallest
+            // observed offset gives a baseline per display, not absolute RTT.
+            let baseline = Infinity;
+            let previous = -1;
+            let syncing = false;
+            video = new AgentVideo(meta, context, timestamp => {
               events.onFrame?.();
+              if (Number.isSafeInteger(timestamp) && timestamp >= 0 && timestamp !== previous) {
+                if (timestamp < previous) baseline = Infinity;
+                previous = timestamp;
+                const offset = performance.now() - timestamp / 1000;
+                baseline = Math.min(baseline, offset);
+                const lag = offset - baseline;
+                if (this.visible && lag > 3000) {
+                  // Never accept a new gesture against a known stale image.
+                  // A burst can catch up in place. Otherwise get a fresh
+                  // keyframe via the existing leased reconnect path.
+                  this.cancel();
+                  this.visible = false;
+                  syncing = true;
+                  events.onLag?.();
+                  timer = setTimeout(timeout, 1500);
+                }
+                if (lag < 1000) syncing = false;
+              }
+              if (!this.visible && !syncing) {
+                this.visible = true;
+                clearTimeout(timer);
+                started();
+              }
             }, code => this.finish?.(code));
             events.onDisplay?.(meta.width, meta.height);
             return;
