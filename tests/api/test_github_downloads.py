@@ -42,10 +42,11 @@ def test_unmatched_urls(url: str) -> None:
         parse_target(url)
 
 
-def _login(client, factory, role="admin", name="test_ua_github") -> None:
+def _login(client, factory, role="admin", name="test_ua_github") -> int:
     user = factory(name, roles=(role,))
     result = client.post("/v2/auth/login", json={"username": user.username, "password": user.password})
     assert result.status_code == 200
+    return user.user_id
 
 
 @pytest.fixture
@@ -121,6 +122,22 @@ def test_bad_cdn_and_size_fail_closed(api_client, ua_user_factory, github):
     assert api_client.get(path).status_code == 413
     assert api_client.get(path, headers={"Range": "bytes=1-2"}).status_code == 502
     assert len(seen) == 3 and seen[0].url.path == "/cli/cli/raw/main/test.svg"
+
+
+def test_git_token_is_private_even_between_admins(api_client, ua_user_factory, ua_role_factory):
+    first = _login(api_client, ua_user_factory)
+    issued = api_client.post(API + "/tokens", headers=CSRF).json()
+    api_client.cookies.clear()
+    assert api_client.get(API + "/tokens", auth=("git", issued["token"])).status_code == 401
+    _login(api_client, ua_user_factory, name="test_ua_github_other")
+    assert api_client.get(API + "/tokens").json() == []
+    assert api_client.post(f"{API}/tokens/{issued['id']}/revoke", headers=CSRF).status_code == 404
+    rows = api_client.get(f"/v2/users/{first}/sessions").json()["sessions"]
+    assert all(row["id"] != issued["id"] for row in rows)
+    api_client.cookies.clear()
+    role = ua_role_factory("test_ua_github_role", api_tier="admin")
+    _login(api_client, ua_user_factory, role=role, name="test_ua_github_custom")
+    assert api_client.get(API + "/tokens").status_code == 200
 
 
 def test_smart_http_read_only_and_revocation(api_client, ua_user_factory, github):

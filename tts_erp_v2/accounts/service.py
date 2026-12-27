@@ -53,6 +53,13 @@ class UserContext:
     pages: frozenset[str]  # 有效权限点（多角色并集），如 {"page:dashboard", …}
     api_tier: str  # readonly | readwrite | admin（多角色取最高）
 
+    @property
+    def session_pages(self) -> frozenset[str]:
+        """The GitHub tool follows the effective admin tier, including custom roles."""
+        if self.api_tier == "admin":
+            return self.pages | {"page:github-download"}
+        return self.pages - {"page:github-download"}
+
 
 # ── 授权装载（每请求路径；带缓存）────────────────────────────────────
 _context_cache: dict[str, tuple[UserContext | None, float]] = {}
@@ -183,9 +190,7 @@ def _session_principal(session: Session, token: str, *, git: bool):
         username=context.username,
         display_name=context.display_name,
         role=ApiRole(context.api_tier),
-        # This tool follows the effective admin tier, including custom admin roles.
-        pages=(context.pages | {"page:github-download"} if context.api_tier == "admin"
-               else context.pages - {"page:github-download"}),
+        pages=context.session_pages,
         session_id=row.id,
         is_builtin_admin="admin" in context.roles,
     )
