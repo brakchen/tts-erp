@@ -41,8 +41,10 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.routing import Route
 
 from tts_erp_v2.access import DeploymentPathInput, canonicalize_path
+from tts_erp_v2.api.mcp import McpEndpoint, mcp_lifespan
 from tts_erp_v2.api.v2 import (
     ad_daily,
     admin,
@@ -91,6 +93,9 @@ DEFAULT_CORS_ALLOW_HEADERS = [
     "X-API-Key",
     "X-Request-Id",
     "X-Protocol-Version",
+    "MCP-Protocol-Version",
+    "Mcp-Method",
+    "Mcp-Name",
     "X-Plugin-Version",
     "X-Plugin-Instance-Id",
     "X-Collection-Generation",
@@ -278,6 +283,7 @@ def build_app() -> FastAPI:
         version="2.0.0",
         description="Refactored tts-erp API — see docs/archive/refactor-tech-plan-v2.md",
         root_path=root_path,
+        lifespan=mcp_lifespan,
     )
     # --- OpenAPI 3.1 → 3.0.3 down-conversion ---
     # Pydantic v2 + FastAPI 0.141 default to OpenAPI 3.1 which uses
@@ -339,6 +345,8 @@ def build_app() -> FastAPI:
     # request with every field an operator needs.
     app.add_middleware(AccessLogMiddleware)
 
+    # Exact ASGI route. The SDK owns JSON-RPC and the Streamable HTTP response.
+    app.router.routes.append(Route("/mcp", McpEndpoint(), methods=["POST"], name="mcp"))
     _build_routes(app)
     _register_public_routes(app)
     return app

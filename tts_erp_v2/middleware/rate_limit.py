@@ -229,7 +229,8 @@ class RateLimitMiddleware:
             return
 
         key_id = scope.get("api_key_hash")
-        if key_id is None:
+        # An internal GET shares the authenticated outer request's budget.
+        if key_id is None or scope.get("erp.rate_counted"):
             await self.app(scope, receive, send)
             return
 

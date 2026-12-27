@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 
@@ -49,10 +49,50 @@ def _format_error(response: httpx.Response) -> str:
     detail = _error_detail(response)
     status = response.status_code
     if status == 401:
-        return f"认证失败(401)：请检查 TTS_ERP_API_KEY 是否有效。detail={detail}"
+        return f"认证失败(401)：请检查 ERP 登录状态或 API Key。detail={detail}"
     if status == 403:
-        return f"权限不足(403)：当前 API Key 角色不足以调用该接口。detail={detail}"
+        return f"权限不足(403)：当前身份无权访问该接口。detail={detail}"
     return f"tts-erp API 返回 {status}: {detail}"
+
+
+class ErpReader(Protocol):
+    async def get(self, path: str, params: Mapping[str, Any] | None = None) -> str: ...
+
+
+async def get_text(
+    http: httpx.AsyncClient,
+    path: str,
+    params: Mapping[str, Any] | None,
+    max_chars: int = DEFAULT_MAX_RESPONSE_CHARS,
+) -> str:
+    filtered = {
+        key: value
+        for key, value in (params or {}).items()
+        if value is not None and value != ""
+    }
+    try:
+        response = await http.get(path, params=filtered)
+    except httpx.HTTPError as exc:
+        raise ErpError(
+            0, f"无法连接 tts-erp API ({type(exc).__name__}): {exc}"
+        ) from exc
+    if not response.is_success:
+        raise ErpError(response.status_code, _format_error(response))
+    text = response.text
+    content_type = response.headers.get("content-type", "")
+    if "json" in content_type and len(text) <= max_chars:
+        try:
+            text = json.dumps(
+                response.json(), ensure_ascii=False, separators=(",", ":")
+            )
+        except ValueError:
+            pass
+    if len(text) <= max_chars:
+        return text
+    return (
+        text[:max_chars]
+        + f"\n...[响应过长已截断：原始 {len(text)} 字符，上限 {max_chars}]"
+    )
 
 
 class ErpClient:
@@ -99,37 +139,7 @@ class ErpClient:
         return cls(base_url=base_url, api_key=api_key, transport=transport)
 
     async def get(self, path: str, params: Mapping[str, Any] | None = None) -> str:
-        filtered = {
-            key: value
-            for key, value in (params or {}).items()
-            if value is not None and value != ""
-        }
-        try:
-            response = await self._client.get(path, params=filtered)
-        except httpx.HTTPError as exc:
-            raise ErpError(
-                0, f"无法连接 tts-erp API ({type(exc).__name__}): {exc}"
-            ) from exc
-        if response.status_code >= 400:
-            raise ErpError(response.status_code, _format_error(response))
-        text = response.text
-        content_type = response.headers.get("content-type", "")
-        if "json" in content_type and len(text) <= self.max_chars:
-            try:
-                text = json.dumps(
-                    response.json(), ensure_ascii=False, separators=(",", ":")
-                )
-            except ValueError:
-                pass
-        return self._truncate(text)
-
-    def _truncate(self, text: str) -> str:
-        if len(text) <= self.max_chars:
-            return text
-        return (
-            text[: self.max_chars]
-            + f"\n...[响应过长已截断：原始 {len(text)} 字符，上限 {self.max_chars}]"
-        )
+        return await get_text(self._client, path, params, self.max_chars)
 
     async def aclose(self) -> None:
         await self._client.aclose()

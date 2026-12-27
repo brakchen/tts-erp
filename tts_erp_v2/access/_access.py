@@ -42,6 +42,37 @@ def _grant(
     )
 
 
+def authorize_grant(request: AccessRequest, grant: AccessGrant) -> AccessDecision:
+    """Check the target route for an already authenticated principal."""
+    needed = required_role(request.method, request.route_path)
+    detail = None
+    if needed is None:
+        # Exempt routes never inherit a caller's identity.
+        return AccessDecision(effect=AccessEffect.ALLOW, grant=_grant())
+    if not grant.allows(needed):
+        detail = f"requires {needed.value}"
+    elif grant.user is not None:
+        requirement = page_requirement(
+            request.method, request.route_path, request.query
+        )
+        if (
+            requirement
+            and requirement.pages
+            and grant.user.pages.isdisjoint(requirement.pages)
+        ):
+            detail = f"requires {' or '.join(requirement.pages)}"
+
+    if detail is not None:
+        return AccessDecision(
+            effect=AccessEffect.DENY,
+            grant=grant,
+            required_role=needed,
+            status=403,
+            detail=detail,
+        )
+    return AccessDecision(effect=AccessEffect.ALLOW, grant=grant, required_role=needed)
+
+
 async def evaluate_access(
     request: AccessRequest,
 ) -> AccessDecision:
@@ -95,29 +126,12 @@ async def evaluate_access(
     elif auth_state == "invalid":
         denied_status = 401
         detail = _INVALID_CREDENTIAL
-    elif credential is not None and not grant.allows(needed):
-        denied_status = 403
-        detail = f"requires {needed.value}"
     else:
-        # 页面权限只约束 session user。API key 不持有 page permission。
-        requirement = page_requirement(
-            request.method, request.route_path, request.query
-        )
-        if (
-            requirement is not None
-            and requirement.pages
-            and isinstance(credential, UserCredential)
-            and not any(page in credential.pages for page in requirement.pages)
-        ):
-            detail = f"requires {' or '.join(requirement.pages)}"
-            denied_status = 403
+        decision = authorize_grant(request, grant)
+        if decision.effect is AccessEffect.ALLOW:
+            return decision
+        denied_status, detail = decision.status, decision.detail
 
-    if denied_status is None:
-        return AccessDecision(
-            effect=AccessEffect.ALLOW,
-            grant=grant,
-            required_role=needed,
-        )
     from tts_erp_v2.middleware import rate_limit
 
     bucket_id = _denied_bucket(

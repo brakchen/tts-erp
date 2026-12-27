@@ -71,6 +71,9 @@ def required_role(method: str, route_path: str) -> Role | None:
 
     normalized_method = method.upper()
     path = route_path.split("?", 1)[0]
+    # Streamable HTTP uses POST even for discovery and read-only tool calls.
+    if path == "/mcp" and normalized_method in {"POST", "GET", "HEAD"}:
+        return Role.READONLY
     if normalized_method == "GET" and (path == "/v2/alibaba/refunds" or path.startswith("/v2/alibaba/refunds/")):
         return Role.READONLY
     if path in _EXEMPT_PATHS or path.startswith("/static/"):

@@ -15,6 +15,10 @@
 
 财务双写、读源切换与历史账单核实见[财务设计](../design/finance-direct.md)和[上线观察清单](rollout-followups.md)。不要从某个版本已合并推断旧财务链路已停写。
 
+### MCP 接入检查
+
+ERP API 启动时加载只读 [MCP 服务](../guides/mcp-server.md)。发布前在 API 虚拟环境核对 `mcp>=2.3,<3`，默认发布不会同步依赖。确认反向代理保留原始 Host、Origin 和授权头。发布后用 readonly Key 在 `/tts/mcp` 验证 `initialize` 和 `tools/list`。只检查 `/healthz` 无法确认 MCP 是否可用。原独立进程的迁移见接入指南。
+
 ## 中断批次核查与恢复
 
 1. 先暂停该任务未来的定时提交，协调停止手动触发。打开批次详情，记录任务名、批次号、worker_instance（主机、父进程号、实例 UUID）、claim_id、child_pid、最后心跳与进度。子进程约每 15 秒独立写心跳。无心跳、心跳变旧、父进程消失或进度停滞都不能单独证明执行已停止。

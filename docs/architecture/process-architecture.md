@@ -17,6 +17,8 @@
   不在 API lifespan 内启动。安装、健康检查和切换见[每日发布运维手册](../video-publish/daily/rollout.md)；
   模板存在不表示生产服务已启用。
 
+[MCP 的 Streamable HTTP 入口](../guides/mcp-server.md)由 ERP API 托管，跟随部署前缀和 ERP 鉴权。无需另起服务或维护共享令牌。
+
 日志、轮转、开机自启与服务检查见 [部署手册](../ops/tts-erp.md#运行状态与日志)。
 
 ## 2. 目录结构
@@ -25,6 +27,7 @@
 tts_erp_v2/
 ├── app.py               # FastAPI build_app() 工厂（中间件顺序见 §3.1）
 ├── accounts/ access/ middleware/  # 页面权限、角色、会话与访问策略
+├── mcp_server/                    # API 内置 /mcp 与本地 stdio，共用只读工具
 ├── api/v2/                        # 页面、业务 API、插件接入和管理操作
 ├── proxy/                         # TikTok、妙手、汇率与凭证
 ├── sync_worker/ jobs/             # 注册、调度、领取、执行和业务同步
