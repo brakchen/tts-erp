@@ -35,6 +35,7 @@ EXPECTED_JOB_INTERVALS = {
     "fx.sync": 3600,
     "analytics.shop_fee_rate": 86400,
     "analytics.profit_forecast": 3600,
+    "analytics.profit_parallel": 86400,
     "raw.cold_archive": 1800,
     "buy_assistant.supplier_retention": 3600,
     "after_sales.reason_alert": 900,
@@ -42,8 +43,8 @@ EXPECTED_JOB_INTERVALS = {
 
 
 def test_jobs_registry_has_expected_count() -> None:
-    """The registry contains 6 TikTok jobs and 12 system jobs."""
-    assert len(JOBS) == 18
+    """The registry contains 6 TikTok jobs and 13 system jobs."""
+    assert len(JOBS) == 19
 
 
 def test_legacy_threshold_alert_job_stays_unregistered() -> None:
@@ -148,6 +149,14 @@ def test_build_scheduler_interval_trigger_uses_spec_seconds(
             start = datetime(2026, 12, 14, 17, 4, 55, tzinfo=UTC)
             assert trigger.get_next_fire_time(None, start) == start + timedelta(seconds=5)
             assert trigger.get_next_fire_time(None, start + timedelta(minutes=55)) == start + timedelta(minutes=55, seconds=5)
+            continue
+        if name == "analytics.profit_parallel":
+            assert str(trigger.timezone) == "Asia/Shanghai"
+            assert trigger.jitter is None
+            start = datetime(2026, 12, 28, 1, 14, 55, tzinfo=UTC)
+            first = trigger.get_next_fire_time(None, start)
+            assert first == start + timedelta(seconds=5)
+            assert trigger.get_next_fire_time(first, first) == first + timedelta(minutes=15)
             continue
         assert trigger.interval.total_seconds() == spec.interval_seconds
         assert trigger.jitter == 42

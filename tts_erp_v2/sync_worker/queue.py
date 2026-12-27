@@ -168,6 +168,8 @@ def _system_status(name: str, result: object) -> str:
         from .forecast_schedule import result_status
 
         return result_status(result)
+    if name == "analytics.profit_parallel":
+        return status if status in ("succeeded", "skipped") else "needs_review"
     if name == "fx.sync":
         if status in ("fetched", "upstream_unchanged"):
             return "succeeded"
@@ -233,6 +235,11 @@ def _execute_system(spec: JobSpec, factory, run_id: int, targets: list[str]) -> 
             from tts_erp_v2.jobs.profit_forecast import ForecastStageError
 
             if isinstance(exc, ForecastStageError):
+                return "failed"
+        if spec.job_name == "analytics.profit_parallel":
+            from tts_erp_v2.jobs.profit_parallel import ParallelError
+
+            if isinstance(exc, ParallelError):
                 return "failed"
         if isinstance(
             exc, (ValueError, ExchangeRateAPIError, MissingAPIKeyError)

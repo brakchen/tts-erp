@@ -28,6 +28,7 @@ JOB_GROUPS = {
         "spu.image_mirror",
         "analytics.shop_fee_rate",
         "analytics.profit_forecast",
+        "analytics.profit_parallel",
         "raw.cold_archive",
         "buy_assistant.supplier_retention",
         "after_sales.reason_alert",

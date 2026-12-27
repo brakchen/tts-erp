@@ -195,3 +195,36 @@ class ProfitForecastOutcome(_Timestamps, Base):
     cost_cny: Mapped[Decimal | None] = mapped_column(Numeric())
     fx_vnd_per_cny: Mapped[Decimal | None] = mapped_column(Numeric())
     evidence: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class ProfitParallelDay(_Timestamps, Base):
+    """One sealed daily observation shared by the variants in an experiment plan."""
+
+    __tablename__ = "profit_parallel_days"
+    __table_args__ = (
+        CheckConstraint(
+            "jsonb_typeof(seal) = 'object'", name="ck_profit_parallel_days_seal"
+        ),
+        {"schema": "reporting"},
+    )
+
+    plan_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    snapshot_date: Mapped[date] = mapped_column(primary_key=True)
+    seal: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class ProfitParallelReport(_Timestamps, Base):
+    """Latest aggregate report for a plan and observation date."""
+
+    __tablename__ = "profit_parallel_reports"
+    __table_args__ = (
+        CheckConstraint(
+            "jsonb_typeof(report) = 'object'", name="ck_profit_parallel_reports_report"
+        ),
+        {"schema": "reporting"},
+    )
+
+    plan_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    observed_on: Mapped[date] = mapped_column(primary_key=True)
+    observed_at: Mapped[datetime]
+    report: Mapped[dict[str, Any]] = mapped_column(JSONB)

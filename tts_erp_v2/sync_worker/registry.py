@@ -142,6 +142,14 @@ JOBS: dict[str, JobSpec] = {
         is_tiktok=False,
         entrypoint="run_scheduled",
     ),
+    # Daily shadow comparison. The watchdog tracks publication, not retry ticks.
+    "analytics.profit_parallel": JobSpec(
+        job_name="analytics.profit_parallel",
+        queued=True,
+        module_path="tts_erp_v2.jobs.profit_parallel",
+        interval_seconds=86400,
+        is_tiktok=False,
+    ),
     # Upload + pointer only; payload NULLing is a separate guarded CLI.
     "raw.cold_archive": JobSpec(
         job_name="raw.cold_archive",
