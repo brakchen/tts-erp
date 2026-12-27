@@ -2,6 +2,10 @@ package channel
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -10,6 +14,62 @@ import (
 
 	"github.com/gorilla/websocket"
 )
+
+func TestStreamHandshakeRetriesOnlyBeforeBind(t *testing.T) {
+	for _, tc := range []struct {
+		name, path     string
+		failures, want int32
+	}{
+		{"transient", "stream", 1, 2},
+		{"persistent", "stream", 2, 2},
+		{"control uses outer reconnect", "channel", 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) <= tc.failures {
+					// Simulate a broken connection before the upgrade response.
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					conn.Close()
+					return
+				}
+				upgrader := websocket.Upgrader{}
+				ws, err := upgrader.Upgrade(w, r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				ws.Close()
+			}))
+			defer s.Close()
+			c := Client{Base: s.URL, Epoch: 1, TLS: s.Client().Transport.(*http.Transport).TLSClientConfig, Authorization: func() string { return "Bearer TEST" }}
+			ws, err := c.dial(t.Context(), tc.path)
+			if ws != nil {
+				ws.Close()
+			}
+			if (err == nil) != (tc.failures < tc.want) || calls.Load() != tc.want {
+				t.Fatalf("calls %d, err %v", calls.Load(), err)
+			}
+		})
+	}
+}
+
+func TestRetryableHandshake(t *testing.T) {
+	for _, e := range []error{io.EOF, io.ErrUnexpectedEOF, context.DeadlineExceeded, &net.DNSError{IsTemporary: true}} {
+		if !retryableHandshake(e) {
+			t.Errorf("expected transient error: %T", e)
+		}
+	}
+	for _, e := range []error{nil, errors.New("failure"), context.Canceled, websocket.ErrBadHandshake, &tls.CertificateVerificationError{Err: io.EOF}, &net.DNSError{IsNotFound: true}} {
+		if retryableHandshake(e) {
+			t.Errorf("expected terminal error: %T", e)
+		}
+	}
+}
 
 func TestReconnect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
@@ -54,7 +114,11 @@ func TestReconnect(t *testing.T) {
 }
 
 func TestHandshakeDiagnosticIsBounded(t *testing.T) {
-	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "PRIVATE", http.StatusForbidden) }))
+	var requests atomic.Int32
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Error(w, "PRIVATE", http.StatusForbidden)
+	}))
 	defer s.Close()
 	count := 0
 	c := Client{Base: s.URL, Epoch: 2, TLS: s.Client().Transport.(*http.Transport).TLSClientConfig, Authorization: func() string { return "Bearer PRIVATE" }}
@@ -72,7 +136,7 @@ func TestHandshakeDiagnosticIsBounded(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	c.failed(ctx, "channel.timeout")
-	if count != 2 {
-		t.Fatal(count)
+	if count != 2 || requests.Load() != 2 {
+		t.Fatal(count, requests.Load())
 	}
 }

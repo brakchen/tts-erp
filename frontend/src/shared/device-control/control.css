@@ -61,8 +61,8 @@
 .rc-warning { background: #382b1c; color: #ffe2a5; border-color: #986f3e; justify-content: space-between; padding: 6px 10px; }
 .rc-details dl { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
 .rc-details dd { text-align: right; color: white; }
-.rc-details p { margin: 10px 0; }
-.rc-detail-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.rc-details p { margin-top: 8px; }
+.rc-detail-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
 .rc-body { min-height: 0; flex: 1; display: flex; }
 .rc-view {
   position: relative;

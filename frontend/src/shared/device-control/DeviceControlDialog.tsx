@@ -52,15 +52,6 @@ function ConnectionStatus({ meter, retry, streaming }: { meter: StreamMetrics; r
       <Button size="sm" variant="secondary" onPress={retry}>重连</Button>
     </div>}
     {details && <section className="rc-details" aria-label="连接统计">
-      <dl>
-        <dt>画面分辨率</dt><dd>{data?.display || '—'}</dd>
-        <dt>首次出画</dt><dd>{data?.firstMs == null ? '—' : data.firstMs + ' ms'}</dd>
-        <dt>操作后首帧</dt><dd>{data?.nextFrameMs == null ? '—' : data.nextFrameMs + ' ms'}</dd>
-        <dt>上次画面更新</dt><dd>{!streaming || data?.age == null ? '—' : data.age + ' 秒前'}</dd>
-        <dt>自动重连</dt><dd>{data?.retries ?? 0} 次</dd>
-      </dl>
-      <p>静止时帧率和速率可降至零。操作后首帧表示发送到下一帧绘制的间隔，不能确认手机已执行。ERP 耗时取最近一次授权、续签或心跳。</p>
-      {fullScreenError && <p role="status">浏览器未允许全屏，可以继续在当前窗口操控。</p>}
       <div className="rc-detail-actions">
         <Button size="sm" variant="secondary" onPress={() => setDetails(false)}>收起详情</Button>
         {document.fullscreenEnabled && <Button size="sm" variant="secondary" onPress={event => {
@@ -71,6 +62,18 @@ function ConnectionStatus({ meter, retry, streaming }: { meter: StreamMetrics; r
         }}>{fullScreen ? '退出全屏' : '全屏'}</Button>}
         {streaming && <Button size="sm" variant="secondary" onPress={() => { setDetails(false); retry(); }}>重新连接</Button>}
       </div>
+      {fullScreenError && <p role="status">浏览器未允许全屏，可以继续在当前窗口操控。</p>}
+      <dl>
+        <dt>画面分辨率</dt><dd>{data?.display || '—'}</dd>
+        <dt>首次出画</dt><dd>{data?.firstMs == null ? '—' : data.firstMs + ' ms'}</dd>
+        <dt>操作后首帧</dt><dd>{data?.nextFrameMs == null ? '—' : data.nextFrameMs + ' ms'}</dd>
+        <dt>上次画面更新</dt><dd>{!streaming || data?.age == null ? '—' : data.age + ' 秒前'}</dd>
+        <dt>自动重连</dt><dd>{data?.retries ?? 0} 次</dd>
+        <dt>视频流控</dt><dd>{data?.flowControl == null ? '—' : data.flowControl ? '已启用' : '兼容模式'}</dd>
+        <dt>画面额外延迟</dt><dd>{data?.extraDelayMs == null ? '—' : '最近帧 ' + data.extraDelayMs + ' ms'}</dd>
+      </dl>
+      <p>额外延迟以本段视频中最快的一帧为基准，无法反映端到端总耗时。静止时帧率和速率可降至零。</p>
+      <p>操作后首帧只说明画面已更新。ERP 耗时取最近一次授权、续签或心跳。</p>
     </section>}
   </div>;
 }

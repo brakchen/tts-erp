@@ -303,11 +303,13 @@ def test_relay(db_session, monkeypatch, caplog):
                     "displayVersion": 1,
                 }
                 phone.send_json(meta)
-                assert browser.receive_json() == meta
+                assert browser.receive_json() == meta | {"flowControl": "ack-v1"}
                 phone.send_bytes(CONFIG)
                 phone.send_bytes(KEY)
                 assert browser.receive_bytes() == CONFIG
                 assert browser.receive_bytes() == KEY
+                browser.send_json({"type": "videoAck", "count": 1})
+                # ACKs are local to this viewer and do not use input seq.
                 key = {"type": "key", "key": "back", "seq": 1}
                 browser.send_json(key)
                 assert phone.receive_json() == key
@@ -395,6 +397,123 @@ def test_relay_diagnostics_budget_and_exit_reason(monkeypatch, caplog):
 CONFIG = b"\1" + bytes(8) + b"\0\0\0\1\x67"
 KEY = b"\2" + bytes(8) + b"\0\0\0\1\x65"
 DELTA = b"\3" + bytes(8) + b"\0\0\0\1\x41"
+
+
+def test_viewer_ack_legacy_and_strict_credit():
+    from tts_erp_v2.device_agents.relay import ViewerWindow
+
+    window = ViewerWindow()
+    ack = {"type": "videoAck", "count": 1}
+    with pytest.raises(ValueError):
+        window.ack(ack)
+    for _ in range(512):
+        assert not window.full(100_000)
+        window.sending(100_000)
+    assert len(window.flight) == 128
+    for invalid in (
+        ack | {"seq": 1},
+        {"type": "videoAck"},
+        *(ack | {"count": n} for n in (True, 0, -1, "1", 1.0, 513)),
+    ):
+        with pytest.raises(ValueError):
+            window.ack(invalid)
+    window.ack(ack | {"count": 510})
+    assert window.bytes == 200_000 and window.full(1)
+    with pytest.raises(ValueError):
+        window.ack(ack | {"count": 510})
+    window.ack(ack | {"count": 512})
+    assert not window.full(200_000)
+    window.sending(200_000)
+    assert window.full(1)
+    window.ack(ack | {"count": 513})
+    window.sending(64 * 1024)
+    assert not window.full(32 * 1024)
+    assert window.full(32 * 1024 + 1)
+
+
+def test_slow_viewer_keeps_latest_chain_and_credit_across_rotation():
+    import asyncio
+    from types import SimpleNamespace
+
+    from tts_erp_v2.device_agents.relay import Frames, write_viewer
+
+    async def run():
+        frames = Frames()
+        packets = asyncio.Queue()
+        ws = SimpleNamespace(send_bytes=packets.put, send_text=packets.put)
+        writer = asyncio.create_task(write_viewer(ws, frames))
+
+        async def receive(*expected):
+            for packet in expected:
+                assert await asyncio.wait_for(packets.get(), 1) == packet
+
+        def ack(count):
+            frames.window.ack({"type": "videoAck", "count": count})
+
+        try:
+            frames.push(CONFIG)
+            frames.push(KEY)
+            await receive(CONFIG, KEY)
+            ack(1)
+            for _ in range(10):
+                frames.push(DELTA)
+            await receive(*[DELTA] * 8)
+            await asyncio.sleep(0)
+            assert frames.window.sent == 9 and frames.queued == 2
+            # Replace even the delta currently waiting for browser credit.
+            frames.push(KEY + b"new")
+            frames.push(DELTA + b"final")
+            assert frames.discarded == 2
+            ack(9)
+            await receive(CONFIG, KEY + b"new", DELTA + b"final")
+            assert frames.queued == 0
+            # A large keyframe must wait for all previous data to drain.
+            frames.reset()
+            frames.put("rotated")
+            frames.push(CONFIG + b"2")
+            large = KEY + bytes(100_000)
+            frames.push(large)
+            frames.push(DELTA)
+            await receive("rotated")
+            ack(11)
+            await receive(CONFIG + b"2", large)
+            assert frames.window.full(len(DELTA))
+            ack(12)
+            await receive(DELTA)
+            assert frames.window.sent == 13 and frames.window.peak_frames == 8
+        finally:
+            writer.cancel()
+            await asyncio.gather(writer, return_exceptions=True)
+
+    asyncio.run(run())
+
+
+def test_viewer_ack_timeout_and_anonymous_flow_log(monkeypatch, caplog):
+    import asyncio
+    from types import SimpleNamespace
+
+    from tts_erp_v2.device_agents import relay
+
+    now = 10
+    monkeypatch.setattr(relay, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(relay, "_log_budget", relay.SlidingWindow(1, 60))
+    caplog.set_level(logging.INFO, logger=relay._flow_logger.name)
+    frames = relay.Frames()
+    frames.push(CONFIG)
+    frames.push(KEY)
+    frames.window.sending(len(KEY))
+    now += 0.25
+    frames.window.ack({"type": "videoAck", "count": 1})
+    frames.window.sending(100_000)
+    now += 9
+    frames.push(b"\3" + (250_000).to_bytes(8, "big") + DELTA[9:] + b"TEST_PRIVATE")
+    with pytest.raises(TimeoutError):
+        asyncio.run(frames.reserve(len(DELTA)))
+    frames.log(SimpleNamespace(number=17))
+    assert "device_flow attempt=17" in caplog.text
+    assert "upload_peak_ms=9000" in caplog.text
+    assert "ack_peak_ms=250" in caplog.text
+    assert "TEST_PRIVATE" not in caplog.text
 
 
 def test_input_whitelist():

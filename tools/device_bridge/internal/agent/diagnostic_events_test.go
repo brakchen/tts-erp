@@ -112,11 +112,12 @@ func TestStreamLogRejectsPrivateFieldsAndSurvivesRestart(t *testing.T) {
 		t.Fatal("slot leaked")
 	}
 	c.event("stream.ready", 3, 401)
+	c.event("stream.upload", 3, 912, 12, 47)
 	c.event("stream.finish", 3, 10, 37)
 	c.event("INVALID PRIVATEUSER")
 	c = &Controller{Dir: c.Dir}
 	text := readLog(t, c)
-	for _, want := range []string{"远控 #1", "本机已暂停", "远控 #2", "ADB 设备核验失败", "401 毫秒", "10 秒", "37 个视频帧"} {
+	for _, want := range []string{"远控 #1", "本机已暂停", "远控 #2", "ADB 设备核验失败", "401 毫秒", "912 KiB", "关键帧 12 个", "最长写入 47 毫秒", "10 秒", "37 个视频帧"} {
 		if !strings.Contains(text, want) {
 			t.Fatal(want, text)
 		}

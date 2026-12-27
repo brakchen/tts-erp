@@ -142,7 +142,7 @@ def test_matrix(db_session, monkeypatch):
                 "displayVersion": 1,
             }
             stream.send_json(meta)
-            assert web.receive_json() == meta
+            assert web.receive_json() == meta | {"flowControl": "ack-v1"}
             return web, stream, result
 
         bw, bs, _ = start("TESTPHONE2", cb, headers_b)

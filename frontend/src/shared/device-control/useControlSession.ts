@@ -264,8 +264,8 @@ export function useControlSession(rootPath: string, open: boolean, target?: Devi
           if (current.transport === 'agent-stream-v1') {
             const stream = agent.current = new AgentStream();
             const code = await stream.run(current, host, ready, {
-              onDisplay(width, height) {
-                stats.onDisplay(width, height);
+              onDisplay(width, height, flowControl) {
+                stats.onDisplay(width, height, flowControl);
                 if (!abort.signal.aborted) setPhase('connecting');
               },
               onBytes: stats.onBytes, onFrame: stats.onFrame, onInput: stats.onInput,

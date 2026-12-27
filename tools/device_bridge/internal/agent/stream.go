@@ -127,6 +127,9 @@ func (c *Controller) OpenStream(parent context.Context, id control.Identity, act
 		if session != nil {
 			session.Close()
 			if ready {
+				if kib, keys, peak := session.UploadStats(); keys > 0 {
+					c.eventLocked("stream.upload", attempt, kib, keys, peak)
+				}
 				c.eventLocked("stream.finish", attempt, int(time.Since(start)/time.Second), session.FrameCount())
 			}
 		}

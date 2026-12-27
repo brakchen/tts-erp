@@ -136,6 +136,7 @@ def picture(w, h, version):
             {
                 "type": "meta",
                 "displayVersion": version,
+                "flowControl": "ack-v1",
                 "width": w,
                 "height": h,
                 "codec": "avc1." + sps[1:4].hex(),
@@ -217,6 +218,9 @@ with sync_playwright() as p:
             "w=>{const c=document.querySelector('canvas');return c?.width===w && c.getContext('2d').getImageData(1,1,1,1).data[0]>200}",
             arg=w,
         )
+        assert [m for m in messages if m["type"] == "videoAck"] == [
+            {"type": "videoAck", "count": n} for n in range(1, version + 1)
+        ]
         canvas = page.locator("canvas").first
         rect = canvas.bounding_box()
         page.touchscreen.tap(
