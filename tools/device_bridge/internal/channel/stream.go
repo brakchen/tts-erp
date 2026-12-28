@@ -122,6 +122,13 @@ func (c Client) stream(parent context.Context, req openRequest) {
 	bound = true
 	var writer sync.Mutex
 	var path videoPath
+	input := device.Input
+	if taps, ok := device.(interface {
+		InputWithTap(control.Identity, []byte) error
+	}); ok && c.atomicTap {
+		input = taps.InputWithTap
+		path.atomicTap = true
+	}
 	if addr, ok := ws.LocalAddr().(*net.TCPAddr); ok && c.directVideo && addr.IP.To4() != nil && addr.IP.IsPrivate() {
 		path.local = addr.IP
 	}
@@ -187,7 +194,7 @@ func (c Client) stream(parent context.Context, req openRequest) {
 					return
 				}
 				lease.Store(&until)
-			} else if device.Input(id, raw) != nil && !warned {
+			} else if input(id, raw) != nil && !warned {
 				c.failed(ctx, "stream.rejected")
 				warned = true
 			}

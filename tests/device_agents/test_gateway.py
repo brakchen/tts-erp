@@ -94,6 +94,7 @@ def test_channel(db_session):
                 new.send_json(HELLO)
                 ready = new.receive_json()
                 assert ready["directVideo"] == "rtc-v1"
+                assert ready["atomicTap"] == "tap-v1"
                 assert first.receive()["code"] == 4001
                 clear(db, node.id, stale)
                 db.commit()
@@ -298,6 +299,7 @@ def test_relay(db_session, monkeypatch, caplog):
                 meta = {
                     "type": "meta",
                     "directVideo": "rtc-v1",
+                    "atomicTap": "tap-v1",
                     "codec": "avc1.64001e",
                     "width": 640,
                     "height": 360,
@@ -338,7 +340,24 @@ def test_relay(db_session, monkeypatch, caplog):
                 text = {"type": "text", "text": "A闹🙂", "seq": 3}
                 browser.send_json(text)
                 assert phone.receive_json() == text
-                browser.send_json(key | {"seq": 4, "serial": "TESTPHONE1"})
+                first = TAP | {"seq": 4}
+                browser.send_json(first)
+                assert phone.receive_json() == first
+                # Rotation retires direct video but can negotiate taps again.
+                rotated = meta | {"rotation": 90, "displayVersion": 2}
+                del rotated["directVideo"]
+                phone.send_json(rotated)
+                assert browser.receive_json() == rotated | {
+                    "flowControl": "ack-v1",
+                    "frameSync": "probe-v1",
+                }
+                second = TAP | {"seq": 5, "displayVersion": 2}
+                browser.send_json(second)
+                assert phone.receive_json() == second
+                del rotated["atomicTap"]
+                phone.send_json(rotated | {"displayVersion": 3, "rotation": 180})
+                assert "atomicTap" not in browser.receive_json()
+                browser.send_json(TAP | {"seq": 6, "displayVersion": 3})
                 assert browser.receive()["code"] == 4004
                 assert channel.receive_json()["type"] == "close"
             with app.state.gateway_db() as db:
@@ -467,6 +486,7 @@ MEDIA = (
 HOST = "a=candidate:123 1 udp 1234567 192.168.10.12 50000 typ host ufrag test generation 0\r\n"
 OFFER = {"type": "rtcOffer", "sdp": "v=0\r\n" + MEDIA}
 ANSWER = {"type": "rtcAnswer", "sdp": "v=0\r\na=ice-lite\r\n" + MEDIA + HOST}
+TAP = {"type": "touch", "phase": "tap", "x": 0.5, "y": 0, "displayVersion": 1, "seq": 1}
 
 
 def test_direct_signaling_data_only_and_private_candidates():
@@ -481,6 +501,9 @@ def test_direct_signaling_data_only_and_private_candidates():
         "rotation": 0,
     }
     assert valid_meta(meta) and valid_meta(meta | {"directVideo": "rtc-v1"})
+    assert valid_meta(meta | {"atomicTap": "tap-v1"})
+    for invalid in (True, None, 1, "tap-v2", ["tap-v1"]):
+        assert not valid_meta(meta | {"atomicTap": invalid})
     assert not valid_meta(meta | {"directVideo": "rtc-v2"})
     assert not valid_meta(meta | {"directVideo": "rtc-v1", "extra": True})
     for msg, answer in ((OFFER, False), (ANSWER, True)):
@@ -833,6 +856,63 @@ def test_video_probe_requires_fully_drained_current_display():
     frames.q.put_nowait(confirm)
     assert frames.reset() is None
     assert frames.size == 0 and frames.q.empty()
+
+
+def test_atomic_tap_requires_current_display_and_strict_coordinates():
+    from tts_erp_v2.device_agents.relay import allow_input
+
+    assert not allow_input(TAP)
+    assert not allow_input(TAP, tap_version=2)
+    assert allow_input(TAP, tap_version=1)
+    assert allow_input(TAP | {"x": 1, "y": 1.0}, tap_version=1)
+    for phase in ("down", "move", "up", "cancel"):
+        assert allow_input(TAP | {"phase": phase})
+    for invalid in (
+        {"x": False},
+        {"x": -0.1},
+        {"y": 1.01},
+        {"y": float("nan")},
+        {"y": float("inf")},
+        {"seq": True},
+        {"displayVersion": True},
+        {"displayVersion": 1.0},
+        {"serial": "TESTPHONE1"},
+        {"atomicTap": "tap-v1"},
+    ):
+        assert not allow_input(TAP | invalid, tap_version=1)
+
+
+def test_atomic_tap_consumes_two_actions_and_one_sequence(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from tts_erp_v2.device_agents import relay
+
+    monkeypatch.setattr(relay, "time", SimpleNamespace(monotonic=lambda: 10))
+
+    async def rejected_after(packets, accepted, tap_version):
+        frames = relay.Frames()
+        frames.tap_version = tap_version
+        stream = SimpleNamespace(ready=asyncio.Event(), outbound=asyncio.Queue())
+        stream.ready.set()
+        pending = asyncio.Queue()
+        for packet in packets:
+            pending.put_nowait(
+                {"type": "websocket.receive", "text": json.dumps(packet)}
+            )
+        ws = SimpleNamespace(receive=pending.get)
+        with pytest.raises(ValueError):
+            await asyncio.wait_for(relay.inputs(ws, stream, frames), 1)
+        assert stream.outbound.qsize() == accepted
+        assert [stream.outbound.get_nowait() for _ in range(accepted)] == packets[
+            :accepted
+        ]
+
+    asyncio.run(rejected_after([TAP], 0, None))
+    asyncio.run(rejected_after([TAP], 0, 2))
+    asyncio.run(rejected_after([TAP, TAP], 1, 1))
+    asyncio.run(rejected_after([TAP | {"seq": n} for n in range(1, 62)], 60, 1))
 
 
 def test_input_whitelist():

@@ -19,6 +19,7 @@ type videoSender interface {
 // The optional peer has a single producer and only carries H.264 packets.
 type videoPath struct {
 	local                            net.IP
+	atomicTap                        bool
 	peer                             atomic.Pointer[direct.Peer]
 	sender                           videoSender
 	config                           []byte
@@ -44,17 +45,25 @@ func (p *videoPath) close() {
 }
 
 func (p *videoPath) display(m *control.Meta) any {
+	var direct, tap string
 	if p.local != nil && m.DisplayVersion == 1 {
-		return struct {
-			*control.Meta
-			DirectVideo string `json:"directVideo"`
-		}{m, "rtc-v1"}
+		direct = "rtc-v1"
+	} else {
+		// Rotation retires the peer but keeps negotiated WSS input features.
+		p.retired, p.active, p.waitKey = true, false, false
+		p.config = nil
 	}
-	// Rotation is a hard boundary. Let the new WS meta retire the old
-	// data channel at the viewer before it starts the new decoder.
-	p.retired, p.active, p.waitKey = true, false, false
-	p.config = nil
-	return m
+	if p.atomicTap {
+		tap = "tap-v1"
+	}
+	if direct == "" && tap == "" {
+		return m
+	}
+	return struct {
+		*control.Meta
+		DirectVideo string `json:"directVideo,omitempty"`
+		AtomicTap   string `json:"atomicTap,omitempty"`
+	}{m, direct, tap}
 }
 
 // route reports whether this packet should be withheld from the relay.
