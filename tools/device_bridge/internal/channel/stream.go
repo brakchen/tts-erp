@@ -6,8 +6,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"runtime"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/brakchen/tts-erp/tools/device_bridge/internal/control"
@@ -82,8 +84,29 @@ func (s *streams) handle(ctx context.Context, c Client, channelID string, raw []
 	return nil
 }
 
-// Only a failed socket write can request network recovery. In particular
-// gorilla's ErrCloseSent can follow an explicit gateway close.
+// Never retry a close frame or protocol failure. Gorilla synthesizes this
+// specific 1006 on a truncated socket; it is not a legal wire close code.
+func networkReadError(err error) bool {
+	if errors.Is(err, net.ErrClosed) || errors.Is(err, context.Canceled) || errors.Is(err, websocket.ErrReadLimit) {
+		return false
+	}
+	var closeErr *websocket.CloseError
+	if errors.As(err, &closeErr) {
+		return closeErr.Code == websocket.CloseAbnormalClosure && closeErr.Text == io.ErrUnexpectedEOF.Error()
+	}
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op != "read" {
+		return false
+	}
+	var network net.Error
+	return errors.Is(err, io.ErrUnexpectedEOF) || (errors.As(err, &network) && network.Timeout()) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNABORTED) ||
+		// Winsock uses WSAECONNABORTED, WSAECONNRESET and WSAETIMEDOUT.
+		(runtime.GOOS == "windows" && (errors.Is(err, syscall.Errno(10053)) ||
+			errors.Is(err, syscall.Errno(10054)) || errors.Is(err, syscall.Errno(10060))))
+}
+
+// Gorilla's ErrCloseSent can follow an explicit gateway close.
 func networkWriteError(err error) bool {
 	if errors.Is(err, net.ErrClosed) || errors.Is(err, context.Canceled) {
 		return false
@@ -93,6 +116,15 @@ func networkWriteError(err error) bool {
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrShortWrite) ||
 		(errors.As(err, &op) && op.Op == "write") ||
 		(errors.As(err, &network) && network.Timeout())
+}
+
+// WriteControl can time out before obtaining gorilla's writer lock. In
+// v1.5.3 only that local timeout stays temporary; writeFatal wraps socket
+// timeouts with hideTempErr. Always honor a concrete OS write error.
+func pingLockTimeout(err error) bool {
+	var op *net.OpError
+	var network net.Error
+	return !errors.As(err, &op) && errors.As(err, &network) && network.Timeout() && network.Temporary()
 }
 
 func (c Client) stream(parent context.Context, req openRequest) {
@@ -121,6 +153,7 @@ func (c Client) stream(parent context.Context, req openRequest) {
 	}
 	bound = true
 	var writer sync.Mutex
+	lastWrite := time.Now()
 	var path videoPath
 	input := device.Input
 	if taps, ok := device.(interface {
@@ -144,11 +177,30 @@ func (c Client) stream(parent context.Context, req openRequest) {
 			return ctx.Err() == nil && until != nil && time.Now().Before(*until)
 		}
 	}
+	// Stop direct video before waiting on the separate authenticated channel.
+	// Keep the original context and lease available for its final check.
+	media, stopMedia := context.WithCancel(ctx)
+	defer stopMedia()
+	var reported sync.Once
+	report := func(stage string) {
+		reported.Do(func() {
+			if !allowed() {
+				return
+			}
+			stopMedia()
+			if c.network != nil {
+				c.network(req, allowed)
+			}
+			c.failed(ctx, stage)
+			cancel()
+		})
+	}
 	writeFailed := func(err error) {
-		if c.network != nil && networkWriteError(err) && allowed() {
-			c.network(req, allowed)
+		if networkWriteError(err) {
+			report("stream.send")
+		} else {
+			c.failed(ctx, "stream.send")
 		}
-		c.failed(ctx, "stream.send")
 	}
 	go func() {
 		select {
@@ -159,12 +211,50 @@ func (c Client) stream(parent context.Context, req openRequest) {
 		device.Close()
 	}()
 	go func() {
+		// A direct or static screen can leave /stream without application
+		// writes. Ping the transport, never time out an absent frame or pong.
+		const interval = 7 * time.Second
+		tick := time.NewTicker(interval)
+		defer tick.Stop()
+		for {
+			select {
+			case <-media.Done():
+				return
+			case <-tick.C:
+				if !writer.TryLock() {
+					continue
+				}
+				var err error
+				if time.Since(lastWrite) >= 5*time.Second && media.Err() == nil && allowed() {
+					err = ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(4*time.Second))
+				}
+				writer.Unlock()
+				if err != nil {
+					if pingLockTimeout(err) {
+						continue
+					}
+					if networkWriteError(err) {
+						report("stream.keepalive")
+					}
+					return
+				}
+			}
+		}
+	}()
+	go func() {
 		defer cancel()
 		warned := false
 		offered := false
 		for {
 			raw, e := read(ws)
 			if e != nil {
+				if networkReadError(e) {
+					report("stream.receive")
+				}
+				return
+			}
+			if media.Err() != nil {
+				<-ctx.Done()
 				return
 			}
 			var msg struct {
@@ -178,10 +268,11 @@ func (c Client) stream(parent context.Context, req openRequest) {
 				var offer struct{ Type, SDP string }
 				if !offered && path.local != nil && allowed() && localapi.Decode(raw, &offer) == nil {
 					offered = true
-					go path.answer(ctx, offer.SDP, func(answer string) bool {
+					go path.answer(media, offer.SDP, func(answer string) bool {
 						writer.Lock()
 						defer writer.Unlock()
-						return allowed() && send(ws, map[string]string{"type": "rtcAnswer", "sdp": answer}) == nil
+						lastWrite = time.Now()
+						return media.Err() == nil && allowed() && send(ws, map[string]string{"type": "rtcAnswer", "sdp": answer}) == nil
 					})
 				}
 				continue
@@ -209,9 +300,14 @@ func (c Client) stream(parent context.Context, req openRequest) {
 		if e != nil {
 			return
 		}
+		if media.Err() != nil {
+			<-ctx.Done()
+			return
+		}
 		if meta != nil {
 			writer.Lock()
 			err := send(ws, path.display(meta))
+			lastWrite = time.Now()
 			writer.Unlock()
 			if err != nil {
 				writeFailed(err)
@@ -236,6 +332,7 @@ func (c Client) stream(parent context.Context, req openRequest) {
 			writer.Lock()
 			ws.SetWriteDeadline(started.Add(4 * time.Second))
 			err := ws.WriteMessage(websocket.BinaryMessage, frame)
+			lastWrite = time.Now()
 			writer.Unlock()
 			if err != nil {
 				writeFailed(err)

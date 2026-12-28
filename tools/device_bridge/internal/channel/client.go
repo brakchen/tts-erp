@@ -102,7 +102,10 @@ func send(ws *websocket.Conn, body any) error {
 }
 func read(ws *websocket.Conn) ([]byte, error) {
 	kind, b, e := ws.ReadMessage()
-	if e != nil || kind != websocket.TextMessage || !json.Valid(b) {
+	if e != nil {
+		return nil, e
+	}
+	if kind != websocket.TextMessage || !json.Valid(b) {
 		return nil, invalid
 	}
 	return b, nil
