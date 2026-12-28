@@ -172,6 +172,19 @@ func TestJournalBoundsAndValidation(t *testing.T) {
 	}
 }
 
+func TestStreamDiagnosticsDistinguishNetworkStages(t *testing.T) {
+	c := &Controller{Dir: t.TempDir()}
+	c.event("stream.receive")
+	c.event("stream.keepalive")
+	c.event("stream.send")
+	log := readLog(t, c)
+	for _, description := range []string{"接收指令或续租", "发送保活消息", "发送画面失败"} {
+		if strings.Count(log, description) != 1 {
+			t.Fatal(log)
+		}
+	}
+}
+
 func TestGatewayFailuresLogTransitionsOnly(t *testing.T) {
 	c := &Controller{Dir: t.TempDir()}
 	c.event("channel.http", 403)

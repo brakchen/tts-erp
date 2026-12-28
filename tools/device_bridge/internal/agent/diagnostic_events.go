@@ -77,6 +77,9 @@ var eventLabels = map[string]string{
 	"stream.input":    "远控 #%d · 手机控制通道连接失败",
 	"stream.bind":     "远控 #%d · 会话绑定或唤醒屏幕失败",
 	"stream.local":    "远控 #%d · 已从本机断开",
+
+	"stream.receive":   "远控指令 · 从网关接收指令或续租时网络中断",
+	"stream.keepalive": "远控指令 · 无法向网关发送保活消息，请检查网络",
 }
 
 func localEvent(line string) string {
