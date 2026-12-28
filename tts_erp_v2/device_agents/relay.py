@@ -354,7 +354,7 @@ KEYS = frozenset(
 )
 
 
-def allow_input(msg):
+def allow_input(msg, *, tap_version=None):
     seq = msg.get("seq")
     if type(seq) is not int or not 0 < seq <= 2**53 - 1:
         return False
@@ -373,9 +373,12 @@ def allow_input(msg):
     return (
         set(msg) == {"type", "seq", "phase", "x", "y", "displayVersion"}
         and kind == "touch"
-        and msg["phase"] in ("down", "move", "up", "cancel")
         and type(msg["displayVersion"]) is int
         and msg["displayVersion"] > 0
+        and (
+            msg["phase"] in ("down", "move", "up", "cancel")
+            or (msg["phase"] == "tap" and msg["displayVersion"] == tap_version)
+        )
         and all(
             type(msg[k]) in (int, float) and 0 <= msg[k] <= 1 and math.isfinite(msg[k])
             for k in ("x", "y")
@@ -499,9 +502,9 @@ async def inputs(ws, s, frames):
             continue
         if (
             not s.ready.is_set()
-            or not allow_input(msg)
+            or not allow_input(msg, tap_version=frames.tap_version)
             or msg["seq"] <= seq
-            or not rate.accept(1)
+            or not rate.accept(2 if msg.get("phase") == "tap" else 1)
             or s.outbound.full()
         ):
             raise ValueError
@@ -518,9 +521,10 @@ async def write_node(s):
 def valid_meta(m):
     return (
         isinstance(m, dict)
-        and set(m) - {"directVideo"}
+        and set(m) - {"directVideo", "atomicTap"}
         == {"type", "width", "height", "codec", "rotation", "displayVersion"}
         and ("directVideo" not in m or m["directVideo"] == "rtc-v1")
+        and ("atomicTap" not in m or m["atomicTap"] == "tap-v1")
         and m["type"] == "meta"
         and isinstance(m["codec"], str)
         and re.fullmatch("avc1[.][0-9a-fA-F]{6}", m["codec"])
@@ -622,6 +626,7 @@ class Frames:
         self.last_pts = self.baseline = None
         self.upload_ms = self.upload_peak_ms = 0
         self.display_version = self.confirmed = 0
+        self.tap_version = None
         self.writing_config = False
         self.direct = self.answer = None
 
@@ -805,6 +810,8 @@ async def video(s, frames):
             frames.reset()
             frames.config = None
             frames.display_version = version
+            # Re-negotiate on every display change, independently of video transport.
+            frames.tap_version = version if "atomicTap" in meta else None
             frames.put(
                 json.dumps(meta | {"flowControl": "ack-v1", "frameSync": "probe-v1"})
             )

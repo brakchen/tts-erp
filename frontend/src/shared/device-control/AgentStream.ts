@@ -14,6 +14,9 @@ export interface AgentStreamEvents {
 }
 
 type Point = { x: number; y: number };
+const TAP_MS = 150;
+const TAP_RADIUS_CSS_PX = 2;
+type Pointer = { id: number; point: Point; held?: { origin: Point; timer: ReturnType<typeof setTimeout>; deadline: number } };
 export function contentPoint(box: DOMRect, w: number, h: number, x: number, y: number): Point | undefined {
   const scale = Math.min(box.width / w, box.height / h);
   if (!(scale > 0)) return;
@@ -33,7 +36,7 @@ export class AgentStream {
   private meta?: Display;
   private onInput?: () => void;
   private seq = 0;
-  private pointer?: { id: number; point: Point };
+  private pointer?: Pointer;
   private pendingMove?: ReturnType<typeof setTimeout>;
   private finish?: (code: number) => void;
   private canvas = document.createElement('canvas');
@@ -47,6 +50,10 @@ export class AgentStream {
     this.canvas.style.cssText = 'width:100%;height:100%;object-fit:contain;display:block;pointer-events:none';
     node.replaceChildren(this.canvas);
     window.addEventListener('blur', this.cancel);
+    const hide = () => { if (this.pointer?.held) this.cancel(); };
+    const visibility = () => { if (document.hidden) hide(); };
+    window.addEventListener('pagehide', hide);
+    document.addEventListener('visibilitychange', visibility);
     return new Promise(resolve => {
       let video: AgentVideo | undefined;
       let peer: DirectVideo | undefined;
@@ -70,6 +77,8 @@ export class AgentStream {
         peer?.close();
         peer = undefined;
         window.removeEventListener('blur', this.cancel);
+        window.removeEventListener('pagehide', hide);
+        document.removeEventListener('visibilitychange', visibility);
         this.onInput = undefined;
         this.cancel();
         this.visible = false;
@@ -86,6 +95,7 @@ export class AgentStream {
         catch { this.finish?.(1006); }
       };
       ws.onclose = event => this.finish?.(event.code);
+      ws.onerror = hide;
       ws.onmessage = event => {
         try {
           if (typeof event.data === 'string') {
@@ -247,14 +257,35 @@ export class AgentStream {
     this.onInput?.();
     return true;
   }
-  key(key: AgentKey) { this.send({ type: 'key', key }); }
+  key(key: AgentKey) {
+    if (this.beforeKeyboard()) this.send({ type: 'key', key });
+  }
   text(text: string): boolean {
     // The relay ends the session on malformed UTF-16, NUL or queue overflow.
     if (!text || /[\u0000\uD800-\uDFFF]/u.test(text)) return false;
     const chunks = textChunks(text);
-    return chunks.length < 64 && chunks.every(chunk => this.send({ type: 'text', text: chunk }));
+    return chunks.length < 64 && this.beforeKeyboard() && chunks.every(chunk => this.send({ type: 'text', text: chunk }));
+  }
+  // A key or text must not overtake the touch that preceded it.
+  private beforeKeyboard() {
+    if (this.meta?.atomicTap !== 'tap-v1') return true;
+    if (!this.press()) return false;
+    if (this.pendingMove !== undefined) this.flushMove();
+    return true;
+  }
+  private press() {
+    const pointer = this.pointer;
+    if (!pointer?.held) return true;
+    clearTimeout(pointer.held.timer);
+    if (!this.send({ type: 'touch', phase: 'down', ...pointer.point, displayVersion: this.meta?.displayVersion })) {
+      this.clearPointer();
+      return false;
+    }
+    pointer.held = undefined;
+    return this.pointer === pointer;
   }
   private clearPointer() {
+    clearTimeout(this.pointer?.held?.timer);
     clearTimeout(this.pendingMove);
     this.pendingMove = undefined;
     this.pointer = undefined;
@@ -262,7 +293,7 @@ export class AgentStream {
   cancel = () => {
     const pointer = this.pointer;
     this.clearPointer();
-    if (pointer) this.send({ type: 'touch', phase: 'cancel', ...pointer.point, displayVersion: this.meta?.displayVersion });
+    if (pointer && !pointer.held) this.send({ type: 'touch', phase: 'cancel', ...pointer.point, displayVersion: this.meta?.displayVersion });
   };
   private flushMove = () => {
     clearTimeout(this.pendingMove);
@@ -274,6 +305,33 @@ export class AgentStream {
     if (!m || !this.visible || (phase === 'down' ? !!this.pointer : this.pointer?.id !== id)) return;
     const point = contentPoint(this.canvas.getBoundingClientRect(), m.width, m.height, x, y);
     if (!point) { if (phase === 'up') this.cancel(); return; }
+    // A short stationary tap stays local until release. Otherwise network
+    // jitter between separate down and up messages can create a long press.
+    if (phase === 'down' && id >= 0 && m.atomicTap === 'tap-v1') {
+      const pointer: Pointer = { id, point };
+      this.pointer = pointer;
+      pointer.held = {
+        origin: { x, y },
+        deadline: performance.now() + TAP_MS,
+        timer: setTimeout(() => {
+          if (this.pointer === pointer && this.meta === m) this.press();
+        }, TAP_MS),
+      };
+      return;
+    }
+    const pointer = this.pointer;
+    if (pointer?.held) {
+      // Measure in CSS pixels from the original press, never from the last
+      // move. Finger jitter is common; a slow drag must still cross the limit.
+      const { origin, deadline } = pointer.held;
+      if (performance.now() < deadline && Math.hypot(x - origin.x, y - origin.y) <= TAP_RADIUS_CSS_PX) {
+        if (phase === 'move') return;
+        this.clearPointer();
+        this.send({ type: 'touch', phase: 'tap', ...pointer.point, displayVersion: m.displayVersion });
+        return;
+      }
+      if (!this.press()) return;
+    }
     if (phase === 'move') {
       // 120+ Hz touchscreens can exceed the relay's 120 input/s limit.
       this.pointer = { id, point };

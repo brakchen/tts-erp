@@ -1,4 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useRef } from 'react';
+import { useRemoteInput } from './useRemoteInput';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Toast, toastQueue } from '@heroui/react';
@@ -85,7 +87,7 @@ class Socket {
 }
 afterEach(() => { vi.useRealTimers(); toastQueue.clear(); Socket.all = []; vi.unstubAllGlobals(); });
 
-function openStream(firstTimestamp = 0, flowControl?: string, frameSync?: string) {
+function openStream(firstTimestamp = 0, flowControl?: string, frameSync?: string, atomicTap?: string) {
   vi.useFakeTimers();
   vi.stubGlobal('WebSocket', Socket);
   const decoders: Decoder[] = [];
@@ -123,7 +125,8 @@ function openStream(firstTimestamp = 0, flowControl?: string, frameSync?: string
   const result = stream.run(session, host, started, events);
   const socket = Socket.all[0];
   socket.onopen?.();
-  const display = (displayVersion: number, mode = flowControl) => socket.onmessage?.({ data: JSON.stringify({
+  const display = (displayVersion: number, mode = flowControl, tap = atomicTap) => socket.onmessage?.({ data: JSON.stringify({
+    atomicTap: tap,
     directVideo: displayVersion === 1 && frameSync === 'test-direct' ? 'rtc-v1' : undefined,
     type: 'meta', width: 400, height: 800, displayVersion, codec: 'avc1.42c01e', rotation: 0, flowControl: mode, frameSync,
   }) });
@@ -568,6 +571,151 @@ it('首帧解码异常只尝试一次软件解码并补回关键帧，忽略旧�
   expect(events.onFrame).toHaveBeenCalledOnce();
   stream.close();
   expect(await result).toBe(1000);
+});
+
+function tapStream() {
+  const state = openStream(0, undefined, undefined, 'tap-v1');
+  state.decoders[0].paint(0);
+  const inputs = () => state.socket.send.mock.calls.slice(1).map(([raw]) => JSON.parse(raw));
+  return { ...state, inputs };
+}
+
+it.each(['touch', 'mouse'])('%s 短按只在抬起时发送一次 tap，捕获丢失不补发', pointerType => {
+  const { stream, host, inputs, events } = tapStream();
+  function View() {
+    const viewport = useRef<HTMLDivElement>(null);
+    const keyboardInputRef = useRef<HTMLInputElement>(null);
+    const input = useRemoteInput({ enabled: true, viewport, keyboardInputRef,
+      agent: { current: stream }, runtime: { current: undefined }, onNavigate: vi.fn() });
+    return <div ref={viewport} {...input.pointerProps} />;
+  }
+  const view = render(<View />);
+  const node = view.container.firstElementChild as HTMLElement;
+  node.append(host);
+  node.setPointerCapture = vi.fn();
+  const event = { pointerType, pointerId: 8, button: 0, clientX: 100, clientY: 400 };
+  fireEvent.pointerDown(node, event);
+  vi.advanceTimersByTime(105);
+  expect(inputs()).toEqual([]);
+  fireEvent.pointerUp(node, event);
+  fireEvent.lostPointerCapture(node, event);
+  vi.advanceTimersByTime(500);
+  expect(inputs()).toEqual([{ type: 'touch', phase: 'tap', x: .25, y: .5, displayVersion: 1, seq: 1 }]);
+  expect(events.onInput).toHaveBeenCalledOnce();
+  view.unmount();
+  stream.close();
+});
+
+it('短按容许原点两像素半径内抖动，连续小步拖动不会累计放宽', () => {
+  const { stream, inputs } = tapStream();
+  stream.touch('down', 1, 100, 400);
+  stream.touch('move', 1, 101, 399);
+  stream.touch('move', 1, 98, 400);
+  expect(inputs()).toHaveLength(0);
+  stream.touch('up', 1, 100.5, 401.5);
+  expect(inputs()).toMatchObject([{ phase: 'tap', x: .25, y: .5 }]);
+  stream.touch('down', 2, 100, 400);
+  stream.touch('move', 2, 101, 401);
+  stream.touch('move', 2, 101.5, 401.5);
+  expect(inputs().at(-1)).toMatchObject({ phase: 'down', x: .25, y: .5 });
+  stream.touch('up', 2, 100, 400);
+  expect(inputs().map(x => x.phase)).toEqual(['tap', 'down', 'move', 'up']);
+  stream.close();
+});
+
+it('开始移动时立即发送原始按下点，合并移动并在抬起前送出最终坐标', () => {
+  const { stream, inputs } = tapStream();
+  stream.touch('down', 1, 50, 100);
+  stream.touch('move', 1, 50, 240);
+  expect(inputs()).toMatchObject([{ phase: 'down', x: .125, y: .125, seq: 1 }]);
+  stream.touch('move', 1, 50, 400);
+  stream.touch('up', 1, 50, 100);
+  vi.advanceTimersByTime(500);
+  expect(inputs()).toMatchObject([{ phase: 'down' }, { phase: 'move', y: .5, seq: 2 }, { phase: 'up', seq: 3 }]);
+  stream.touch('down', 2, 50, 100);
+  stream.touch('up', 2, 50, 400);
+  expect(inputs().slice(-2)).toMatchObject([{ phase: 'down', y: .125 }, { phase: 'up', y: .5 }]);
+  stream.close();
+});
+
+it('长按达到窗口时发出 down，松手和取消保持原手势语义', () => {
+  const { stream, inputs } = tapStream();
+  stream.touch('down', 1, 50, 100);
+  vi.advanceTimersByTime(149);
+  expect(inputs()).toHaveLength(0);
+  vi.advanceTimersByTime(1);
+  expect(inputs()).toMatchObject([{ phase: 'down' }]);
+  vi.advanceTimersByTime(800);
+  stream.touch('up', 1, 50, 100);
+  stream.touch('down', 1, 50, 100);
+  vi.advanceTimersByTime(250);
+  stream.cancel();
+  expect(inputs().map(x => x.phase)).toEqual(['down', 'up', 'down', 'cancel']);
+  stream.close();
+});
+
+it('按键和文字均不能越过先前的按下或未发出的移动', () => {
+  const { stream, inputs } = tapStream();
+  stream.touch('down', 1, 50, 100);
+  stream.key('back');
+  stream.touch('move', 1, 50, 400);
+  expect(stream.text('文字')).toBe(true);
+  stream.touch('up', 1, 50, 400);
+  stream.touch('down', 1, 50, 100);
+  expect(stream.text('后续')).toBe(true);
+  stream.touch('up', 1, 50, 100);
+  vi.advanceTimersByTime(500);
+  expect(inputs().map(x => x.phase ?? x.type)).toEqual(['down', 'key', 'move', 'text', 'up', 'down', 'text', 'up']);
+  expect(inputs().map(x => x.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  stream.close();
+});
+
+it.each(['blur', 'pagehide', 'cancel', 'close', 'disconnect', 'rotation', 'lag', 'outside'])(
+  '%s 后不发送尚未开始的触控，旧抬手与定时器均失效', cause => {
+    const { stream, socket, display, decoders, packet, inputs } = tapStream();
+    vi.advanceTimersByTime(4000);
+    stream.touch('down', 1, 50, 100);
+    switch (cause) {
+      case 'blur': case 'pagehide': window.dispatchEvent(new Event(cause)); break;
+      case 'cancel': stream.cancel(); break;
+      case 'close': stream.close(); break;
+      case 'disconnect': socket.onclose?.({ code: 1006 }); break;
+      case 'rotation': display(2); packet(1); packet(2); decoders[1].paint(); break;
+      case 'lag': packet(3, 1000); decoders[0].paint(1000); break;
+      case 'outside': stream.touch('up', 1, -50, 100); break;
+    }
+    stream.touch('up', 1, 50, 100);
+    vi.advanceTimersByTime(500);
+    expect(inputs()).toEqual([]);
+    stream.close();
+  },
+);
+
+it('换代重新协商，未知能力和滚轮仍立即发出 down', () => {
+  const { stream, display, decoders, packet, inputs } = tapStream();
+  stream.touch('down', -1, 50, 100);
+  expect(inputs()).toMatchObject([{ phase: 'down' }]);
+  stream.cancel();
+  display(2, undefined, 'future');
+  packet(1); packet(2); decoders[1].paint();
+  stream.touch('down', 1, 50, 100);
+  expect(inputs().at(-1)).toMatchObject({ phase: 'down', displayVersion: 2 });
+  stream.touch('up', 1, 50, 100);
+  expect(inputs().at(-1)).toMatchObject({ phase: 'up', displayVersion: 2 });
+  stream.close();
+});
+
+it.each(['tap', 'drag', 'hold', 'keyboard'])('发送 %s 失败后不重放触控或后续输入', async cause => {
+  const { stream, socket, result, events } = tapStream();
+  stream.touch('down', 1, 50, 100);
+  socket.send.mockClear().mockImplementationOnce(() => { throw new Error(); });
+  if (cause === 'tap') stream.touch('up', 1, 50, 100);
+  if (cause === 'drag') stream.touch('move', 1, 50, 200);
+  if (cause === 'keyboard') expect(stream.text('后续')).toBe(false);
+  vi.advanceTimersByTime(500);
+  expect(await result).toBe(1006);
+  expect(socket.send).toHaveBeenCalledOnce();
+  expect(events.onInput).not.toHaveBeenCalled();
 });
 
 it('高刷屏移动合并，保留最后坐标和抬手，取消后不补发旧坐标', () => {

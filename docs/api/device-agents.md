@@ -15,6 +15,12 @@ ERP 管理面使用现有会话与页面权限，见[生成的 ERP 契约](_gene
 
 详细字段见[节点协议](../video-publish/daily/device-agent-api.md)、[配置闭环](../video-publish/daily/device-agent-policy-loop.md)、[租约](../video-publish/daily/device-agent-leases.md)与[试点手册](../video-publish/daily/device-agent-pilot.md)。
 
+## 短点合并
+
+网关在助手主通道的 `ready` 声明 `atomicTap: "tap-v1"`。支持此能力的助手可在每个显示周期的 `meta` 声明同一字段。仅在当前显示周期协商成功时，浏览器才可发送 `{"type":"touch","phase":"tap","x":0.5,"y":0.5,"displayVersion":1,"seq":1}`。一条短点占一个序号，按两次触控计算速率。坐标范围、权限、路由、租约和显示版本校验沿用触控规则。
+
+助手在同一次写入中向手机发送同点的按下和抬起。已有手指按下时拒绝额外的短点。持续按压和移动仍按原来的触控事件传输。切换画面、断线和取消手势时不能补发未完成的短点。缺少能力声明的任一旧端沿用原分步触控。此能力与视频是否直连无关。
+
 ## 可选局域网视频直连
 
 网关在助手主通道的 `ready` 中声明 `directVideo: "rtc-v1"`。支持直连且 ERP 连接使用私网 IPv4 的助手在首个显示代的 `meta` 中声明同一能力。旧端缺少任一条件时，原有 WSS 视频和输入协议不变。

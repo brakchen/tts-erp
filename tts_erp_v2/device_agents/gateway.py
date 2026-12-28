@@ -163,6 +163,7 @@ async def signal(ws: WebSocket):
                 "epoch": epoch,
                 "serverTime": current.server_time,
                 "directVideo": "rtc-v1",
+                "atomicTap": "tap-v1",
             }
         )
         while True:

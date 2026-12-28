@@ -79,19 +79,23 @@ func (s *Session) Renew(id Identity, until time.Time) error {
 	return s.schedule(until)
 }
 func (s *Session) write(b []byte) error {
+	_, err := s.writeCount(b)
+	return err
+}
+func (s *Session) writeCount(b []byte) (int, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	s.input.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
 	n, e := s.input.Write(b)
 	if e != nil || n != len(b) {
-		return errTarget
+		return n, errTarget
 	}
-	return nil
+	return n, nil
 }
 func (s *Session) wakeDisplay() error {
 	return s.write([]byte{10, 1})
 }
-func (s *Session) touch(action byte) error {
+func (s *Session) touchPacket(action byte) [32]byte {
 	var b [32]byte
 	b[0], b[1] = 2, action
 	be := binary.BigEndian
@@ -100,11 +104,30 @@ func (s *Session) touch(action byte) error {
 	be.PutUint32(b[14:], s.y)
 	be.PutUint16(b[18:], uint16(s.display.Width))
 	be.PutUint16(b[20:], uint16(s.display.Height))
-	s.down = action == 0 || action == 2
-	if s.down {
+	if action == 0 || action == 2 {
 		be.PutUint16(b[22:], 65535)
 	}
+	return b
+}
+func (s *Session) touch(action byte) error {
+	b := s.touchPacket(action)
+	s.down = action == 0 || action == 2
 	return s.write(b[:])
+}
+func (s *Session) tap() error {
+	// Keep DOWN and UP in a single write, using the same display and point.
+	down, up := s.touchPacket(0), s.touchPacket(1)
+	var pair [64]byte
+	copy(pair[:32], down[:])
+	copy(pair[32:], up[:])
+	n, err := s.writeCount(pair[:])
+	if err != nil {
+		// Only a complete DOWN without any UP bytes leaves a safe boundary
+		// for Close to send CANCEL. Never append to a partial control packet.
+		s.down = n == len(down)
+		s.closed.Store(true)
+	}
+	return err
 }
 func (s *Session) release() error {
 	if s.down {
@@ -146,8 +169,17 @@ func needsPaste(s string) bool {
 	return false
 }
 
-// Never enqueue inputs. Re-check the lease and stream inside the write lock.
 func (s *Session) Input(id Identity, raw []byte) error {
+	return s.applyInput(id, raw, false)
+}
+
+// InputWithTap is selected only for streams negotiated with a tap-v1 gateway.
+func (s *Session) InputWithTap(id Identity, raw []byte) error {
+	return s.applyInput(id, raw, true)
+}
+
+// Never enqueue inputs. Re-check the lease and stream inside the write lock.
+func (s *Session) applyInput(id Identity, raw []byte, allowTap bool) error {
 	if len(raw) > 8192 || !utf8.Valid(raw) {
 		return ErrInput
 	}
@@ -187,6 +219,10 @@ func (s *Session) Input(id Identity, raw []byte) error {
 		err = s.write(pair[:])
 	case "touch":
 		action, ok := map[string]byte{"down": 0, "move": 2, "up": 1, "cancel": 3}[msg.Phase]
+		tap := allowTap && msg.Phase == "tap"
+		if tap {
+			action, ok = 0, true
+		}
 		if !ok || msg.Key != "" || msg.Text != nil || msg.DisplayVersion != s.display.DisplayVersion || msg.X == nil || msg.Y == nil || (action == 0) == s.down {
 			s.mu.Unlock()
 			return ErrInput
@@ -202,7 +238,11 @@ func (s *Session) Input(id Identity, raw []byte) error {
 			s.x = uint32(math.Round(x * float64(s.display.Width-1)))
 			s.y = uint32(math.Round(y * float64(s.display.Height-1)))
 		}
-		err = s.touch(action)
+		if tap {
+			err = s.tap()
+		} else {
+			err = s.touch(action)
+		}
 	case "text":
 		if msg.Text == nil || msg.Key != "" || msg.Phase != "" || msg.X != nil || msg.Y != nil || msg.DisplayVersion != 0 {
 			s.mu.Unlock()
