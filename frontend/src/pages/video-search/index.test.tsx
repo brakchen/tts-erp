@@ -1,0 +1,111 @@
+import { Toast, toastQueue } from '@heroui/react';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PageProps } from '../../shared/contracts';
+import VideoSearch from './index';
+
+const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'video-search', navigation: [], releaseId: 'TEST' } };
+const items = Array.from({ length: 100 }, (_, rank) => ({
+  rank: rank + 1,
+  awemeId: String(100000 + rank),
+  videoPk: 500 + rank,
+  similarity: 0.99 - rank * 0.001,
+  confirmedAllowed: rank < 20,
+  replacedByFeedback: false,
+}));
+const initial = {
+  datasetId: 'sq_v1', author: 'TEST 博主', throughPk: 599, totalWorks: 240,
+  distinctFiles: 220, candidateCount: 219, nearThreshold: null, rankerVersion: '1.0.0',
+  ranking: 'frozen', confirmedCount: 0, driveIndexUrl: 'https://drive.google.com/drive/folders/TEST', items,
+};
+const dynamic = {
+  ...initial, confirmedCount: 2,
+  items: items.map((item) => item.rank === 42 ? { ...item, replacedByFeedback: true } : item),
+};
+const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
+
+afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe('video search workflow', () => {
+  it('searches, applies confirmations, switches rankings and copies IDs', async () => {
+    const user = userEvent.setup();
+    const calls: [string, RequestInit][] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+      calls.push([path, init]);
+      if (path.endsWith('/rank')) return json(dynamic);
+      return json(initial);
+    }));
+    const writeText = vi.fn(async () => {});
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<><VideoSearch {...props} /><Toast.Provider /></>);
+    await user.type(screen.getByLabelText('作品号'), '7627984850598792475');
+    await user.click(screen.getByRole('button', { name: '开始检索' }));
+    expect(await screen.findByText('TEST 博主')).toBeVisible();
+    expect(screen.getByText('快照行 599')).toBeVisible();
+    expect(screen.getAllByRole('checkbox', { name: /确认作品/ })).toHaveLength(20);
+    await user.click(screen.getByRole('button', { name: '全选首屏' }));
+    await user.click(screen.getByRole('button', { name: '清空确认' }));
+    await user.click(screen.getByRole('checkbox', { name: '确认作品 100000' }));
+    await user.click(screen.getByRole('checkbox', { name: '确认作品 100001' }));
+    await user.click(screen.getByRole('button', { name: '应用确认并生成 100 条' }));
+    expect(await screen.findAllByText('反馈补入')).not.toHaveLength(0);
+    const body = JSON.parse(String(calls.at(-1)?.[1].body));
+    expect(body).toMatchObject({ awemeId: '7627984850598792475', throughPk: 599, near: false,
+      confirmed: ['100000', '100001'] });
+    await user.click(screen.getByRole('button', { name: '原排序' }));
+    expect(screen.queryByText('反馈补入')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '冻结版 1.0.0' }));
+    expect(await screen.findByText('反馈补入')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '复制作品号 100000' }));
+    expect(writeText).toHaveBeenCalledWith('100000');
+    expect(screen.getByRole('link', { name: '打开原片索引' })).toHaveAttribute('href', initial.driveIndexUrl);
+    expect(calls[0][0]).toContain('/v2/video-search/seed?awemeId=7627984850598792475&near=false');
+  });
+
+  it('keeps failures out of the empty state and supports retry', async () => {
+    const user = userEvent.setup();
+    let allowed = false;
+    vi.stubGlobal('fetch', vi.fn(async () => allowed ? json(initial) : json({ detail: 'not found' }, 404)));
+    render(<><VideoSearch {...props} /><Toast.Provider /></>);
+    await user.type(screen.getByLabelText('作品号'), '123');
+    await user.click(screen.getByRole('button', { name: '开始检索' }));
+    expect(await screen.findByText('未找到该作品或所属数据集')).toBeVisible();
+    expect(screen.queryByText('没有可展示的候选视频')).toBeNull();
+    allowed = true;
+    await user.click(screen.getByRole('button', { name: '重试检索' }));
+    expect(await screen.findByText('TEST 博主')).toBeVisible();
+  });
+
+  it('drops stale confirmations and does not issue a write for a new seed', async () => {
+    const user = userEvent.setup();
+    const calls: [string, RequestInit][] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+      calls.push([path, init]);
+      return json(initial);
+    }));
+    render(<><VideoSearch {...props} /><Toast.Provider /></>);
+    await user.type(screen.getByLabelText('作品号'), '123');
+    await user.click(screen.getByRole('button', { name: '开始检索' }));
+    await screen.findByText('TEST 博主');
+    await user.click(screen.getByRole('checkbox', { name: '确认作品 100000' }));
+    await user.clear(screen.getByLabelText('作品号'));
+    await user.type(screen.getByLabelText('作品号'), '456');
+    await user.click(screen.getByRole('button', { name: '开始检索' }));
+    expect(screen.getAllByRole('checkbox', { name: /确认作品/ }).every((box) => !box.checked)).toBe(true);
+    expect(calls.filter(([, init]) => (init.method ?? 'GET') !== 'GET')).toHaveLength(0);
+  });
+
+  it('shows small-pool facts without confirmation controls', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ...initial,
+      ranking: 'base-small-pool', candidateCount: 7, nearThreshold: 0.99,
+      items: items.slice(0, 7).map((item) => ({ ...item, confirmedAllowed: false })),
+    })));
+    render(<><VideoSearch {...props} /><Toast.Provider /></>);
+    await userEvent.type(screen.getByLabelText('作品号'), '123');
+    await userEvent.click(screen.getByRole('button', { name: '开始检索' }));
+    expect(await screen.findByText('候选不足 101 个不同文件，返回原始排序')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '应用确认并生成 100 条' })).toBeNull();
+    expect(screen.queryAllByRole('checkbox', { name: /确认作品/ })).toHaveLength(0);
+  });
+});
