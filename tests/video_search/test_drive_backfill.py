@@ -21,7 +21,7 @@ class _Session:
             return _Response("博主,明细索引文件ID\nTEST_author,detail-file-1\n")
         if url.endswith("/detail-file-1"):
             return _Response(
-                "作品ID,Drive文件ID\n100000,drive-file-1\n100001,existing-file-1\n100002,drive-file-2\n"
+                "作品ID,Drive文件ID\n100000,drive-file-1\n100001,existing-file-1\n100002,drive-file-2\n100003,drive-file-3\n"
             )
         raise AssertionError(url)
 
