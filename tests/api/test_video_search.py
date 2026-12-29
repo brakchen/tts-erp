@@ -220,6 +220,7 @@ def test_upload_collapses_identical_files(tmp_path, db_url: str, api_client, rea
 
 def test_upload_maps_encoder_failures(api_client, readonly_key: str, monkeypatch) -> None:
     module = importlib.import_module("tts_erp_v2.api.v2.video_search")
+    headers = {"X-API-Key": readonly_key}
     errors = importlib.import_module("tts_erp_v2.video_search.encoder_client")
     monkeypatch.setattr(module, "encode_media", lambda data, kind: (_ for _ in ()).throw(errors.MediaEncodingError()), raising=False)
     invalid = api_client.post(

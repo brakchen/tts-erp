@@ -114,9 +114,8 @@ def test_worker_bounds_concurrent_admission() -> None:
             return super().prepare_bytes(data)
 
     encoder = module.MediaEncoder(SlowAdapter())
-    with _running_server(module, encoder) as url:
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            statuses = list(pool.map(_post, [url] * 3))
+    with _running_server(module, encoder) as url, ThreadPoolExecutor(max_workers=3) as pool:
+        statuses = list(pool.map(_post, [url] * 3))
 
     assert statuses.count(200) == 2
     assert statuses.count(429) == 1
