@@ -6,11 +6,12 @@ import pytest
 
 
 class _Response:
-    def __init__(self, status_code, body, text=""):
+    def __init__(self, status_code, body, text="", headers=None):
         self.status_code = status_code
         self._body = body
         self.text = text
         self.content = text.encode()
+        self.headers = headers or {}
 
     def json(self):
         return self._body
@@ -30,9 +31,12 @@ class _Session:
         if url.endswith("/drive-file-1"):
             return _Response(200, {
                 "id": "drive-file-1", "webViewLink": "https://drive.google.com/file/d/drive-file-1/view",
+                "thumbnailLink": "https://lh3.googleusercontent.com/TEST",
                 "capabilities": {"canShare": True},
                 "permissions": [{"type": "anyone", "role": "reader"}] if self.public else [],
             })
+        if url == "https://lh3.googleusercontent.com/TEST":
+            return _Response(200, None, "TEST image", {"Content-Type": "image/jpeg"})
         raise AssertionError(url)
 
     def post(self, url, **kwargs):
@@ -88,3 +92,11 @@ def test_drive_client_reads_only_the_selected_file_metadata() -> None:
 
     assert result["permissionCreated"] is False
     assert [call[1] for call in session.calls] == ["https://www.googleapis.com/drive/v3/files/drive-file-1"]
+
+
+def test_drive_client_downloads_a_thumbnail() -> None:
+    module = importlib.import_module("tts_erp_v2.video_search.drive_client")
+    session = _Session()
+    client = module.DriveClient(session=session)
+
+    assert client.thumbnail("drive-file-1") == (b"TEST image", "image/jpeg")

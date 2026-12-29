@@ -85,6 +85,8 @@ describe('video search workflow', () => {
     await user.click(screen.getByRole('button', { name: '上传并检索' }));
     expect(await screen.findByText('全库视频')).toBeVisible();
     expect(screen.getByText('TEST 博主 0')).toBeVisible();
+    expect(screen.getByRole('img', { name: '视频预览 100000' }))
+      .toHaveAttribute('src', '/tts/v2/video-search/thumbnail?awemeId=100000');
     expect(screen.queryAllByRole('checkbox', { name: /确认作品/ })).toHaveLength(0);
     expect(calls).toHaveLength(1);
     expect(calls[0][0]).toContain('/v2/video-search/upload?datasetId=sq_v1');
