@@ -97,6 +97,10 @@ def required_role(method: str, route_path: str) -> Role | None:
         return Role.READWRITE
     # 售后管理页数据 API：查询只读；"已处理"人工标注为写操作（页面权限
     # 由 route_pages 的 page:after-sales 门约束）。
+    if path.startswith("/v2/video-qc/nodes/"):
+        return Role.ADMIN
+    if path.startswith("/v2/video-qc/"):
+        return Role.READONLY if normalized_method in {"GET", "HEAD", "OPTIONS"} else Role.READWRITE
     if path.startswith("/v2/after-sales/"):
         if normalized_method in {"GET", "HEAD", "OPTIONS"}:
             return Role.READONLY

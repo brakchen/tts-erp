@@ -217,6 +217,11 @@ def media_assets_page(request: Request) -> HTMLResponse:
   return frontend_pages.render_frontend_page(request, "media-assets")
 
 
+@router.get("/video-qc", response_class=HTMLResponse)
+def video_qc_page(request: Request) -> HTMLResponse:
+    return frontend_pages.render_frontend_page(request, "video-qc")
+
+
 @router.get("/video-search", response_class=HTMLResponse)
 def video_search_page(request: Request) -> HTMLResponse:
     return frontend_pages.render_frontend_page(request, "video-search")

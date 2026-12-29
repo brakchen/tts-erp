@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 263 |
-| 操作（method × path） | 290 |
-| 模型（components.schemas） | 166 |
+| 路径 | 275 |
+| 操作（method × path） | 302 |
+| 模型（components.schemas） | 177 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 122 / readwrite 141 / admin 20
+角色分布：公开 7 / readonly 125 / readwrite 149 / admin 21
 
 ## 端点
 
@@ -4860,6 +4860,17 @@ Shared React profitability page; all business values remain API-owned.
 frontend/src/pages/users/，数据 API 为 /v2/users* 与 /v2/roles*。
 ```
 
+### `GET /v2/pages/video-qc` — Video Qc Page
+
+- 角色：`readonly`
+- 标签：pages
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `text/html` → string |
+
 ### `GET /v2/pages/video-search` — Video Search Page
 
 - 角色：`readonly`
@@ -6000,6 +6011,201 @@ Live read-through to TikTok Shop Partner API's
 | 200 | Successful Response | `application/json` → any |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
+### `POST /v2/video-qc/claim` — Claim
+
+- 角色：`readwrite`
+- 标签：video-qc
+
+请求体（必填）：`application/json` → `Bind`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-qc/dashboard` — Dashboard
+
+- 角色：`readonly`
+- 标签：video-qc
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| state | query | 否 | string enum[queued, running, error, done, expired] nullable | — |
+| verdict | query | 否 | string enum[通过, 可修复, 不通过] nullable | — |
+| offset | query | 否 | integer | default=0, min=0 |
+| limit | query | 否 | integer | default=40, min=1, max=100 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-qc/heartbeat` — Heartbeat
+
+- 角色：`readwrite`
+- 标签：video-qc
+
+请求体（必填）：`application/json` → `Heartbeat`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-qc/jobs` — Submit
+
+- 角色：`readwrite`
+- 标签：video-qc
+
+请求体（必填）：`application/json` → `Submit`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-qc/jobs/{jid}/failure` — Failure
+
+- 角色：`readwrite`
+- 标签：video-qc
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| jid | path | 是 | string | — |
+
+请求体（必填）：`application/json` → `Failure`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-qc/jobs/{jid}/finish` — Finish
+
+- 角色：`readwrite`
+- 标签：video-qc
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| jid | path | 是 | string | — |
+
+请求体（必填）：`application/json` → `Finish`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-qc/jobs/{jid}/preview` — Preview
+
+- 角色：`readonly`
+- 标签：video-qc
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| jid | path | 是 | string | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-qc/jobs/{jid}/review` — Review
+
+- 角色：`readwrite`
+- 标签：video-qc
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| jid | path | 是 | string | — |
+
+请求体（必填）：`application/json` → `Review`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-qc/jobs/{jid}/upload` — Upload
+
+- 角色：`readwrite`
+- 标签：video-qc
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| jid | path | 是 | string | — |
+
+请求体（必填）：`application/json` → `Finish`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-qc/local` — Local
+
+- 角色：`readwrite`
+- 标签：video-qc
+
+请求体（必填）：`application/json` → `Local`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-qc/nodes/{node_id}` — Toggle
+
+- 角色：`admin`
+- 标签：video-qc
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| node_id | path | 是 | string | — |
+
+请求体（必填）：`application/json` → `Toggle`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ### `POST /v2/video-search/drive-link` — Create Drive Link
 
 - 角色：`readwrite`
@@ -6294,11 +6500,17 @@ size mismatched; the row is kept for operator inspection.
 | mode | string enum[dry-run, live] | 否 | default='dry-run' |
 | instructions | object | 否 | — |
 
+### `Bind`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| nodeId | string | 是 | pattern='^[a-f0-9]{32}$' |
+
 ### `Body_search_upload_v2_video_search_upload_post`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
-| file | string(binary) | 是 | — |
+| file | string | 是 | — |
 
 ### `Bootstrap`
 
@@ -6596,6 +6808,14 @@ Lifecycle of one digital-human (persona) record.
 | code | string | 是 | — |
 | expiresAt | string(date-time) | 是 | — |
 
+### `Failure`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| nodeId | string | 是 | pattern='^[a-f0-9]{32}$' |
+| lease | string | 是 | pattern='^[a-f0-9]{32}$' |
+| message | string | 是 | minLength=1, maxLength=300 |
+
 ### `File`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -6603,6 +6823,14 @@ Lifecycle of one digital-human (persona) record.
 | name | string | 是 | — |
 | size | integer nullable | 否 | — |
 | ticket | string | 是 | — |
+
+### `Finish`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| nodeId | string | 是 | pattern='^[a-f0-9]{32}$' |
+| lease | string | 是 | pattern='^[a-f0-9]{32}$' |
+| result | `QCResult` | 是 | — |
 
 ### `FocusChangeOut`
 
@@ -6723,6 +6951,20 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | --- | --- | --- | --- |
 | detail | array<`ValidationError`> | 否 | — |
 
+### `Heartbeat`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| nodeId | string | 是 | pattern='^[a-f0-9]{32}$' |
+| name | string | 是 | minLength=1, maxLength=80 |
+| gpu | string | 是 | maxLength=120 |
+| freeMiB | integer | 是 | min=0.0, max=1000000.0 |
+| pending | integer | 是 | min=0.0, max=1000000.0 |
+| status | string | 是 | maxLength=120 |
+| version | string | 是 | maxLength=60 |
+| jobId | string nullable | 否 | pattern='^[a-f0-9]{32}$' |
+| lease | string nullable | 否 | pattern='^[a-f0-9]{32}$' |
+
 ### `Hit`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -6768,6 +7010,14 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | uploaded_by_key_prefix | string nullable | 否 | — |
 | url | string nullable | 否 | — |
 | url_expires_at | string(date-time) nullable | 否 | — |
+
+### `Incident`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| start | number | 是 | min=0.0, max=3600.0 |
+| end | number | 是 | max=3600.0, exclusiveMin=0.0 |
+| reason | string | 是 | minLength=1, maxLength=120 |
 
 ### `InterceptConfigBatch`
 
@@ -6894,6 +7144,15 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
 | assetId | integer | 是 | min=1.0 |
+
+### `Local`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| nodeId | string | 是 | pattern='^[a-f0-9]{32}$' |
+| jobId | string | 是 | pattern='^[a-f0-9]{32}$' |
+| name | string | 是 | minLength=1, maxLength=255, pattern='^[^/\\\\]+$' |
+| settings | `Settings` | 是 | — |
 
 ### `LoginBody`
 
@@ -7154,6 +7413,22 @@ New submissions preserve history by closing the prior effective row.
 | created_at | string(date-time) nullable | 否 | — |
 | updated_at | string(date-time) nullable | 否 | — |
 
+### `QCResult`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| initial | string enum[通过, 可修复, 不通过] | 是 | — |
+| final | string enum[通过, 可修复, 不通过] | 是 | — |
+| rechecked | boolean | 是 | — |
+| duration | number | 是 | max=3600.0, exclusiveMin=0.0 |
+| retained | number | 是 | min=0.0, max=3600.0 |
+| seconds | number | 是 | min=0.0, max=604800.0 |
+| reason | string | 是 | minLength=1, maxLength=2000 |
+| incidents | array<`Incident`> | 是 | maxItems=100 |
+| sha256 | string | 是 | pattern='^[a-f0-9]{64}$' |
+| version | string | 是 | minLength=1, maxLength=60 |
+| hasReference | boolean | 是 | — |
+
 ### `RankRequest`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -7260,6 +7535,14 @@ admin that triggered a particular change.
 | repository | string | 是 | — |
 | tag | string nullable | 是 | — |
 | files | array<`File`> | 是 | — |
+
+### `Review`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| verdict | string enum[通过, 可修复, 不通过] | 是 | — |
+| note | string | 否 | default='', maxLength=500 |
+| revision | integer | 是 | min=0.0 |
 
 ### `ReviewSummary`
 
@@ -7435,6 +7718,15 @@ admin that triggered a particular change.
 | tabUrl | string nullable | 否 | — |
 | startedAt | string(date-time) | 是 | — |
 
+### `Settings`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| minimum | number | 否 | default=8, min=1.0, max=120.0 |
+| maxJoins | integer | 否 | default=1, min=0.0, max=1.0 |
+| requireReference | boolean | 否 | default=False |
+| autoRepair | boolean | 否 | default=True |
+
 ### `Shop`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -7599,6 +7891,16 @@ POST body for ``/v2/admin/shops/register``.
 | --- | --- | --- | --- |
 | shop | `Shop` | 是 | — |
 | totals | `Metrics` | 是 | — |
+
+### `Submit`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| jobId | string | 是 | pattern='^[a-f0-9]{32}$' |
+| videoId | integer | 是 | exclusiveMin=0.0 |
+| referenceId | integer nullable | 否 | exclusiveMin=0.0 |
+| target | string nullable | 否 | pattern='^[a-f0-9]{32}$' |
+| settings | `Settings` | 否 | — |
 
 ### `SupplierRecordInBody`
 
@@ -7788,6 +8090,12 @@ TikTok shop that can be selected for a per-shop manual run.
 | requestId | string nullable | 否 | minLength=1, maxLength=128 |
 | scope | `ScopeIn` | 是 | — |
 | run | `TodayRunStartIn` | 是 | — |
+
+### `Toggle`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| enabled | boolean | 是 | — |
 
 ### `TokenRegistration`
 
