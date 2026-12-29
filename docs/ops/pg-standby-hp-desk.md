@@ -62,6 +62,8 @@
 
 云 PG 主机 ED25519 指纹变化导致 HP desk 隧道反复退出、复制进入 `source_unreachable`。经负责人带外确认新指纹后，已更新本机、生产 API 机与 HP desk 的旧 `known_hosts` 条目并重启隧道；恢复时复制槽仍为 `extended`，备库从断点继续追赶。主机密钥再次变化时必须先带外核验，不能直接关闭严格检查。
 
+08:28 UTC 最终核验：主备均为 `vector 0.8.7`，`vector_dims('[1,2,3]'::vector) = 3`；备库 `streaming`、`lag_bytes=0`，看门狗 `level=ok`，生产 API 本机和公网健康检查均通过。
+
 ## 日常检查
 
 在 HP desk（ssh chen.daqiangplatform.com，用户 schan）执行：
