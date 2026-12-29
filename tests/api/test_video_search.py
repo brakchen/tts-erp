@@ -49,7 +49,7 @@ def test_seed_and_frozen_rank_contract(tmp_path, db_url: str, api_client, readon
 
     confirmed = [item["awemeId"] for item in payload["items"][:8]]
     response = _post(api_client, readonly_key, "/v2/video-search/rank", {
-        "awemeId": "100000", "throughPk": 249, "near": False,
+        "datasetId": dataset, "awemeId": "100000", "throughPk": 249, "near": False,
         "confirmed": confirmed,
     })
     assert response.status_code == 200
@@ -67,7 +67,7 @@ def test_seed_and_frozen_rank_contract(tmp_path, db_url: str, api_client, readon
 def test_near_filter_and_small_pool_fallback(tmp_path, db_url: str, api_client, readonly_key: str) -> None:
     dataset = "TEST_api_near"
     _import_dataset(tmp_path, db_url, dataset, count=8)
-    response = _get(api_client, readonly_key, "/v2/video-search/seed?awemeId=100000&near=true")
+    response = _get(api_client, readonly_key, f"/v2/video-search/seed?awemeId=100000&near=true&datasetId={dataset}")
     assert response.status_code == 200
     payload = response.json()
     assert payload["nearThreshold"] == 0.99
@@ -82,12 +82,12 @@ def test_search_errors_are_explicit(tmp_path, db_url: str, api_client, readonly_
     _import_dataset(tmp_path, db_url, dataset)
     assert _get(api_client, readonly_key, "/v2/video-search/seed?awemeId=999999999").status_code == 404
     stale = _post(api_client, readonly_key, "/v2/video-search/rank", {
-        "awemeId": "100001", "throughPk": 0, "near": False, "confirmed": [],
+        "datasetId": dataset, "awemeId": "100001", "throughPk": 0, "near": False, "confirmed": [],
     })
     assert stale.status_code == 409
-    initial = _get(api_client, readonly_key, "/v2/video-search/seed?awemeId=100000&near=false").json()
+    initial = _get(api_client, readonly_key, f"/v2/video-search/seed?awemeId=100000&near=false&datasetId={dataset}").json()
     invalid = _post(api_client, readonly_key, "/v2/video-search/rank", {
-        "awemeId": "100000", "throughPk": 249, "near": False,
+        "datasetId": dataset, "awemeId": "100000", "throughPk": 249, "near": False,
         "confirmed": [initial["items"][20]["awemeId"]],
     })
     assert invalid.status_code == 422

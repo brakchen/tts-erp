@@ -12,7 +12,7 @@
 
 ## API
 
-`GET /v2/video-search/seed?awemeId=<作品号>&near=<bool>` 与 `POST /v2/video-search/rank` 均为只读操作，要求 `readonly` tier 和 `page:video-search`。POST 不持久化查询或点击。
+`GET /v2/video-search/seed?awemeId=<作品号>&near=<bool>&datasetId=<数据集>` 与 `POST /v2/video-search/rank` 均为只读操作，要求 `readonly` tier 和 `page:video-search`。`datasetId` 默认 `sq_v1`，POST 不持久化查询或点击。
 
 统一响应：
 

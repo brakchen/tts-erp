@@ -1589,7 +1589,7 @@ and retained `miaoshou.purchase_prices` history never become purchase prices.
 
 ### 同款视频检索
 
-`GET /v2/video-search/seed?awemeId=<作品号>&near=<bool>` 返回同博主、同一快照的原排序前 100 条。`POST /v2/video-search/rank` 接收 `{awemeId, throughPk, near, confirmed}`，其中 `confirmed` 最多 20 个首屏作品号，服务端重建原榜与反馈榜并应用冻结 v1.0.0。POST 不持久化查询或点击，两个接口均要求 readonly tier 和 `page:video-search`。
+`GET /v2/video-search/seed?awemeId=<作品号>&near=<bool>&datasetId=<数据集>` 返回同博主、同一快照的原排序前 100 条，`datasetId` 默认 `sq_v1`。`POST /v2/video-search/rank` 接收 `{datasetId, awemeId, throughPk, near, confirmed}`，其中 `confirmed` 最多 20 个首屏作品号，服务端重建原榜与反馈榜并应用冻结 v1.0.0。POST 不持久化查询或点击，两个接口均要求 readonly tier 和 `page:video-search`。
 
 统一响应包含 `datasetId`、`author`、`throughPk`、`totalWorks`、`distinctFiles`、`candidateCount`、`nearThreshold`、`rankerVersion`、`ranking`、`confirmedCount`、`driveIndexUrl` 和 `items[]`。每项含 `rank`、`awemeId`、`videoPk`、`similarity`、`confirmedAllowed`、`replacedByFeedback`。`confirmedAllowed` 仅首屏前 20 条为真，`replacedByFeedback` 标记冻结合并中由反馈榜补入的作品。候选不足 101 个不同文件时 `ranking=base-small-pool`，返回全部原始排序，不应用反馈模型。
 

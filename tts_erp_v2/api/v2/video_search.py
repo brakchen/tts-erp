@@ -19,6 +19,7 @@ DRIVE_INDEX_URL = "https://drive.google.com/drive/folders/1JuoPCHU7PRgO_KQ_591s1
 
 
 class RankRequest(BaseModel):
+    datasetId: str = Field(default="sq_v1", pattern="^[A-Za-z0-9_-]{1,64}$")
     awemeId: str = Field(pattern="^[0-9]+$", min_length=1, max_length=32)
     throughPk: int = Field(ge=0)
     near: bool = False
@@ -91,12 +92,13 @@ def _call(dataset_id: str, aweme_id: str, through_pk: int | None, near: bool, co
 async def search_seed(
     awemeId: Annotated[str, Query(pattern="^[0-9]+$", min_length=1, max_length=32)],
     near: bool = False,
+    datasetId: Annotated[str, Query(pattern="^[A-Za-z0-9_-]{1,64}$")] = "sq_v1",
 ):
-    return await run_in_threadpool(_call, "sq_v1", awemeId, None, near, [])
+    return await run_in_threadpool(_call, datasetId, awemeId, None, near, [])
 
 
 @router.post("/rank")
 async def rank_seed(body: RankRequest):
     return await run_in_threadpool(
-        _call, "sq_v1", body.awemeId, body.throughPk, body.near, body.confirmed
+        _call, body.datasetId, body.awemeId, body.throughPk, body.near, body.confirmed
     )

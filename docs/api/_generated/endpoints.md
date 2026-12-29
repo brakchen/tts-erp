@@ -6025,6 +6025,7 @@ Live read-through to TikTok Shop Partner API's
 | --- | --- | --- | --- | --- |
 | awemeId | query | 是 | string | minLength=1, maxLength=32, pattern='^[0-9]+$' |
 | near | query | 否 | boolean | default=False |
+| datasetId | query | 否 | string | default='sq_v1', pattern='^[A-Za-z0-9_-]{1,64}$' |
 
 响应：
 
@@ -7087,6 +7088,7 @@ New submissions preserve history by closing the prior effective row.
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
+| datasetId | string | 否 | default='sq_v1', pattern='^[A-Za-z0-9_-]{1,64}$' |
 | awemeId | string | 是 | minLength=1, maxLength=32, pattern='^[0-9]+$' |
 | throughPk | integer | 是 | min=0.0 |
 | near | boolean | 否 | default=False |
