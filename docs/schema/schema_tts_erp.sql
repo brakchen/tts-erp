@@ -118,7 +118,16 @@ CREATE SCHEMA runninghub;
 CREATE SCHEMA security;
 
 
+-- Name: video_search; Type: SCHEMA; Schema: -; Owner: -
 
+CREATE SCHEMA video_search;
+
+
+
+
+
+
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
 
 
 -- Name: currency_code; Type: DOMAIN; Schema: finance_next; Owner: -
@@ -831,35 +840,6 @@ ALTER TABLE commerce.sales_orders ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTI
     NO MAXVALUE
     CACHE 1
 );
-
-
--- Name: enum_map; Type: TABLE; Schema: config; Owner: -
-
-CREATE TABLE IF NOT EXISTS config.enum_map (
-    id integer NOT NULL,
-    enum_type character varying(64) NOT NULL,
-    enum_value character varying(128) NOT NULL,
-    label_zh character varying(256) NOT NULL,
-    sort_order integer DEFAULT 0 NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
-
--- Name: enum_map_id_seq; Type: SEQUENCE; Schema: config; Owner: -
-
-CREATE SEQUENCE IF NOT EXISTS config.enum_map_id_seq
-    AS integer
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
--- Name: enum_map_id_seq; Type: SEQUENCE OWNED BY; Schema: config; Owner: -
-
-ALTER SEQUENCE config.enum_map_id_seq OWNED BY config.enum_map.id;
 
 
 -- Name: runtime_config_items; Type: TABLE; Schema: config; Owner: -
@@ -1686,6 +1666,8 @@ CREATE TABLE IF NOT EXISTS media.media_assets (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     is_portrait boolean DEFAULT false NOT NULL,
+    caption_object_key text,
+    caption_language text,
     CONSTRAINT media_asset_kind_check CHECK ((kind = ANY (ARRAY['image'::text, 'video'::text]))),
     CONSTRAINT media_asset_size_check CHECK ((size_bytes > 0)),
     CONSTRAINT media_asset_status_check CHECK ((status = ANY (ARRAY['awaiting_upload'::text, 'ready'::text, 'failed'::text])))
@@ -2009,6 +1991,47 @@ CREATE TABLE IF NOT EXISTS miaoshou.sync_issues (
 
 ALTER TABLE miaoshou.sync_issues ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
     SEQUENCE NAME miaoshou.sync_issues_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+-- Name: tiktok_purchase_order_links; Type: TABLE; Schema: miaoshou; Owner: -
+
+CREATE TABLE IF NOT EXISTS miaoshou.tiktok_purchase_order_links (
+    id bigint NOT NULL,
+    credential_id bigint,
+    raw_record_id bigint NOT NULL,
+    purchase_order_sn text NOT NULL,
+    platform_order_sn text NOT NULL,
+    order_pk bigint,
+    shop_pk bigint,
+    purchase_platform text,
+    purchase_order_status text,
+    relate_status text,
+    shop_name text,
+    source_purchase_at timestamp with time zone,
+    source_endpoint text,
+    payload_hash text,
+    active boolean DEFAULT true NOT NULL,
+    removed_at timestamp with time zone,
+    first_seen_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_seen_at timestamp with time zone DEFAULT now() NOT NULL,
+    synced_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_miaoshou_tiktok_po_links_platform_sn_nonempty CHECK ((length(btrim(platform_order_sn)) > 0)),
+    CONSTRAINT ck_miaoshou_tiktok_po_links_purchase_sn_nonempty CHECK ((length(btrim(purchase_order_sn)) > 0))
+);
+
+
+-- Name: tiktok_purchase_order_links_id_seq; Type: SEQUENCE; Schema: miaoshou; Owner: -
+
+ALTER TABLE miaoshou.tiktok_purchase_order_links ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME miaoshou.tiktok_purchase_order_links_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -3080,6 +3103,65 @@ ALTER TABLE procurement.spu_images ALTER COLUMN id ADD GENERATED ALWAYS AS IDENT
 
 CREATE TABLE IF NOT EXISTS public.alembic_version (
     version_num character varying(32) NOT NULL
+);
+
+
+-- Name: agent_maintenance; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.agent_maintenance (
+    serial text NOT NULL,
+    agent_id uuid NOT NULL,
+    expires_at timestamp with time zone NOT NULL
+);
+
+
+-- Name: agent_rollouts; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.agent_rollouts (
+    generation bigint NOT NULL,
+    request_id uuid NOT NULL,
+    actor text NOT NULL,
+    version text NOT NULL,
+    digest text NOT NULL,
+    state text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL
+);
+
+
+-- Name: agent_rollouts_generation_seq; Type: SEQUENCE; Schema: publishing; Owner: -
+
+ALTER TABLE publishing.agent_rollouts ALTER COLUMN generation ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME publishing.agent_rollouts_generation_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+-- Name: agent_update_events; Type: TABLE; Schema: publishing; Owner: -
+
+CREATE TABLE IF NOT EXISTS publishing.agent_update_events (
+    id bigint NOT NULL,
+    agent_id uuid NOT NULL,
+    request_id uuid NOT NULL,
+    generation bigint NOT NULL,
+    stage text NOT NULL,
+    version text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL
+);
+
+
+-- Name: agent_update_events_id_seq; Type: SEQUENCE; Schema: publishing; Owner: -
+
+ALTER TABLE publishing.agent_update_events ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME publishing.agent_update_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -4218,6 +4300,31 @@ ALTER TABLE reporting.profit_forecast_purchase_versions ALTER COLUMN id ADD GENE
 );
 
 
+-- Name: profit_parallel_days; Type: TABLE; Schema: reporting; Owner: -
+
+CREATE TABLE IF NOT EXISTS reporting.profit_parallel_days (
+    plan_id text NOT NULL,
+    snapshot_date date NOT NULL,
+    seal jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_profit_parallel_days_seal CHECK ((jsonb_typeof(seal) = 'object'::text))
+);
+
+
+-- Name: profit_parallel_reports; Type: TABLE; Schema: reporting; Owner: -
+
+CREATE TABLE IF NOT EXISTS reporting.profit_parallel_reports (
+    plan_id text NOT NULL,
+    observed_on date NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    report jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_profit_parallel_reports_report CHECK ((jsonb_typeof(report) = 'object'::text))
+);
+
+
 -- Name: shop_fee_rate_estimates; Type: TABLE; Schema: reporting; Owner: -
 
 CREATE TABLE IF NOT EXISTS reporting.shop_fee_rate_estimates (
@@ -4264,6 +4371,8 @@ CREATE TABLE IF NOT EXISTS runninghub.artifacts (
     object_key text NOT NULL,
     sha256 text NOT NULL,
     spec jsonb NOT NULL,
+    caption_object_key text,
+    caption_language text,
     CONSTRAINT artifacts_kind_check CHECK ((kind = ANY (ARRAY['raw'::text, 'final'::text])))
 );
 
@@ -4471,7 +4580,8 @@ CREATE TABLE IF NOT EXISTS security.user_sessions (
     last_seen_at timestamp with time zone,
     revoked_at timestamp with time zone,
     ip text,
-    user_agent text
+    user_agent text,
+    is_git boolean DEFAULT false NOT NULL
 );
 
 
@@ -4515,9 +4625,47 @@ ALTER TABLE security.users ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
 );
 
 
--- Name: enum_map id; Type: DEFAULT; Schema: config; Owner: -
+-- Name: datasets; Type: TABLE; Schema: video_search; Owner: -
 
-ALTER TABLE ONLY config.enum_map ALTER COLUMN id SET DEFAULT nextval('config.enum_map_id_seq'::regclass);
+CREATE TABLE IF NOT EXISTS video_search.datasets (
+    id text NOT NULL,
+    model text NOT NULL,
+    dimension integer NOT NULL,
+    dtype text NOT NULL,
+    frame_fractions jsonb NOT NULL,
+    ranker_version text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT datasets_dimension_check CHECK ((dimension = 768)),
+    CONSTRAINT datasets_dtype_check CHECK ((dtype = '<f4'::text))
+);
+
+
+-- Name: videos; Type: TABLE; Schema: video_search; Owner: -
+
+CREATE TABLE IF NOT EXISTS video_search.videos (
+    dataset_id text NOT NULL,
+    video_pk bigint NOT NULL,
+    aweme_id text NOT NULL,
+    author_name text NOT NULL,
+    sha256 text NOT NULL,
+    size_bytes bigint NOT NULL,
+    original_path text NOT NULL,
+    local_path text NOT NULL,
+    source text NOT NULL,
+    source_completed_at text NOT NULL,
+    embedding public.vector(768) NOT NULL,
+    imported_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_video_search_unit_norm CHECK ((abs((public.vector_norm(embedding) - (1.0)::double precision)) <= (0.001)::double precision)),
+    CONSTRAINT videos_author_name_check CHECK ((length(author_name) > 0)),
+    CONSTRAINT videos_aweme_id_check CHECK ((aweme_id ~ '^[0-9]+$'::text)),
+    CONSTRAINT videos_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT videos_size_bytes_check CHECK ((size_bytes > 0)),
+    CONSTRAINT videos_video_pk_check CHECK ((video_pk >= 0))
+);
+ALTER TABLE ONLY video_search.videos ALTER COLUMN embedding SET STORAGE PLAIN;
 
 
 -- Name: runtime_config_revisions id; Type: DEFAULT; Schema: config; Owner: -
@@ -4710,12 +4858,6 @@ ALTER TABLE ONLY commerce.sales_order_line_price_observations
     ADD CONSTRAINT uq_solpo_line_semantic UNIQUE (shop_pk, order_pk, external_line_id, semantic_observation_hash);
 
 
--- Name: enum_map enum_map_pkey; Type: CONSTRAINT; Schema: config; Owner: -
-
-ALTER TABLE ONLY config.enum_map
-    ADD CONSTRAINT enum_map_pkey PRIMARY KEY (id);
-
-
 -- Name: runtime_config_items runtime_config_items_pkey; Type: CONSTRAINT; Schema: config; Owner: -
 
 ALTER TABLE ONLY config.runtime_config_items
@@ -4732,12 +4874,6 @@ ALTER TABLE ONLY config.runtime_config_revisions
 
 ALTER TABLE ONLY config.runtime_config_secrets
     ADD CONSTRAINT runtime_config_secrets_pkey PRIMARY KEY (name);
-
-
--- Name: enum_map uq_enum_map_type_value; Type: CONSTRAINT; Schema: config; Owner: -
-
-ALTER TABLE ONLY config.enum_map
-    ADD CONSTRAINT uq_enum_map_type_value UNIQUE (enum_type, enum_value);
 
 
 -- Name: runtime_config_revisions uq_runtime_config_revision; Type: CONSTRAINT; Schema: config; Owner: -
@@ -5112,6 +5248,12 @@ ALTER TABLE ONLY miaoshou.sync_issues
     ADD CONSTRAINT sync_issues_pkey PRIMARY KEY (id);
 
 
+-- Name: tiktok_purchase_order_links tiktok_purchase_order_links_pkey; Type: CONSTRAINT; Schema: miaoshou; Owner: -
+
+ALTER TABLE ONLY miaoshou.tiktok_purchase_order_links
+    ADD CONSTRAINT tiktok_purchase_order_links_pkey PRIMARY KEY (id);
+
+
 -- Name: package_gift_items uq_miaoshou_package_gifts_package_external; Type: CONSTRAINT; Schema: miaoshou; Owner: -
 
 ALTER TABLE ONLY miaoshou.package_gift_items
@@ -5146,6 +5288,12 @@ ALTER TABLE ONLY miaoshou.purchase_order_raw_records
 
 ALTER TABLE ONLY miaoshou.sync_cursors
     ADD CONSTRAINT uq_miaoshou_sync_cursors_credential_resource UNIQUE (credential_id, resource);
+
+
+-- Name: tiktok_purchase_order_links uq_miaoshou_tiktok_purchase_order_links_pair; Type: CONSTRAINT; Schema: miaoshou; Owner: -
+
+ALTER TABLE ONLY miaoshou.tiktok_purchase_order_links
+    ADD CONSTRAINT uq_miaoshou_tiktok_purchase_order_links_pair UNIQUE (purchase_order_sn, platform_order_sn);
 
 
 -- Name: ad_campaigns ad_campaigns_pkey; Type: CONSTRAINT; Schema: plugin; Owner: -
@@ -5506,6 +5654,36 @@ ALTER TABLE ONLY procurement.procurement_products
 
 ALTER TABLE ONLY public.alembic_version
     ADD CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num);
+
+
+-- Name: agent_maintenance agent_maintenance_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.agent_maintenance
+    ADD CONSTRAINT agent_maintenance_pkey PRIMARY KEY (serial);
+
+
+-- Name: agent_rollouts agent_rollouts_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.agent_rollouts
+    ADD CONSTRAINT agent_rollouts_pkey PRIMARY KEY (generation);
+
+
+-- Name: agent_rollouts agent_rollouts_request_id_key; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.agent_rollouts
+    ADD CONSTRAINT agent_rollouts_request_id_key UNIQUE (request_id);
+
+
+-- Name: agent_update_events agent_update_events_agent_id_request_id_key; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.agent_update_events
+    ADD CONSTRAINT agent_update_events_agent_id_request_id_key UNIQUE (agent_id, request_id);
+
+
+-- Name: agent_update_events agent_update_events_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.agent_update_events
+    ADD CONSTRAINT agent_update_events_pkey PRIMARY KEY (id);
 
 
 -- Name: daily_actions daily_actions_pkey; Type: CONSTRAINT; Schema: publishing; Owner: -
@@ -5886,6 +6064,18 @@ ALTER TABLE ONLY reporting.profit_forecast_runs
     ADD CONSTRAINT profit_forecast_runs_pkey PRIMARY KEY (run_id);
 
 
+-- Name: profit_parallel_days profit_parallel_days_pkey; Type: CONSTRAINT; Schema: reporting; Owner: -
+
+ALTER TABLE ONLY reporting.profit_parallel_days
+    ADD CONSTRAINT profit_parallel_days_pkey PRIMARY KEY (plan_id, snapshot_date);
+
+
+-- Name: profit_parallel_reports profit_parallel_reports_pkey; Type: CONSTRAINT; Schema: reporting; Owner: -
+
+ALTER TABLE ONLY reporting.profit_parallel_reports
+    ADD CONSTRAINT profit_parallel_reports_pkey PRIMARY KEY (plan_id, observed_on);
+
+
 -- Name: shop_fee_rate_estimates shop_fee_rate_estimates_pkey; Type: CONSTRAINT; Schema: reporting; Owner: -
 
 ALTER TABLE ONLY reporting.shop_fee_rate_estimates
@@ -6060,6 +6250,24 @@ ALTER TABLE ONLY security.users
     ADD CONSTRAINT users_username_key UNIQUE (username);
 
 
+-- Name: datasets datasets_pkey; Type: CONSTRAINT; Schema: video_search; Owner: -
+
+ALTER TABLE ONLY video_search.datasets
+    ADD CONSTRAINT datasets_pkey PRIMARY KEY (id);
+
+
+-- Name: videos uq_video_search_aweme; Type: CONSTRAINT; Schema: video_search; Owner: -
+
+ALTER TABLE ONLY video_search.videos
+    ADD CONSTRAINT uq_video_search_aweme UNIQUE (dataset_id, aweme_id);
+
+
+-- Name: videos videos_pkey; Type: CONSTRAINT; Schema: video_search; Owner: -
+
+ALTER TABLE ONLY video_search.videos
+    ADD CONSTRAINT videos_pkey PRIMARY KEY (dataset_id, video_pk);
+
+
 -- Name: ix_case_lines_sales_order_line; Type: INDEX; Schema: after_sales; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_case_lines_sales_order_line ON after_sales.case_lines USING btree (sales_order_line_id);
@@ -6198,11 +6406,6 @@ CREATE INDEX IF NOT EXISTS ix_solpo_line_version ON commerce.sales_order_line_pr
 -- Name: ix_solpo_spu_capture; Type: INDEX; Schema: commerce; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_solpo_spu_capture ON commerce.sales_order_line_price_observations USING btree (shop_pk, spu_pk, source_captured_at);
-
-
--- Name: ix_enum_map_type; Type: INDEX; Schema: config; Owner: -
-
-CREATE INDEX IF NOT EXISTS ix_enum_map_type ON config.enum_map USING btree (enum_type);
 
 
 -- Name: ix_runtime_config_items_active; Type: INDEX; Schema: config; Owner: -
@@ -6370,6 +6573,11 @@ CREATE INDEX IF NOT EXISTS ix_sync_jobs_extra_shop_id ON integration.sync_jobs U
 CREATE INDEX IF NOT EXISTS ix_sync_jobs_name_started ON integration.sync_jobs USING btree (job_name, started_at);
 
 
+-- Name: ix_sync_jobs_name_status_started_id; Type: INDEX; Schema: integration; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_sync_jobs_name_status_started_id ON integration.sync_jobs USING btree (job_name, status, started_at DESC, id DESC);
+
+
 -- Name: ix_tiktok_app_credentials_shop_service_revision; Type: INDEX; Schema: integration; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_tiktok_app_credentials_shop_service_revision ON integration.tiktok_app_credentials USING btree (shop_pk, service_id, revision);
@@ -6503,6 +6711,21 @@ CREATE INDEX IF NOT EXISTS ix_miaoshou_purchase_raw_order ON miaoshou.purchase_o
 -- Name: ix_miaoshou_sync_issues_resource_resolved; Type: INDEX; Schema: miaoshou; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_miaoshou_sync_issues_resource_resolved ON miaoshou.sync_issues USING btree (resource, resolved_at);
+
+
+-- Name: ix_miaoshou_tiktok_purchase_order_links_active; Type: INDEX; Schema: miaoshou; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_miaoshou_tiktok_purchase_order_links_active ON miaoshou.tiktok_purchase_order_links USING btree (active);
+
+
+-- Name: ix_miaoshou_tiktok_purchase_order_links_platform_order_sn; Type: INDEX; Schema: miaoshou; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_miaoshou_tiktok_purchase_order_links_platform_order_sn ON miaoshou.tiktok_purchase_order_links USING btree (platform_order_sn);
+
+
+-- Name: ix_miaoshou_tiktok_purchase_order_links_raw_record_id; Type: INDEX; Schema: miaoshou; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_miaoshou_tiktok_purchase_order_links_raw_record_id ON miaoshou.tiktok_purchase_order_links USING btree (raw_record_id);
 
 
 -- Name: idx_ad_coverage_daily_coverage; Type: INDEX; Schema: plugin; Owner: -
@@ -6775,6 +6998,11 @@ CREATE INDEX IF NOT EXISTS ix_spu_images_product_status ON procurement.spu_image
 CREATE UNIQUE INDEX IF NOT EXISTS uq_manual_costs_one_open ON procurement.manual_product_costs USING btree (spu_pk) WHERE (valid_to IS NULL);
 
 
+-- Name: agent_updates_latest; Type: INDEX; Schema: publishing; Owner: -
+
+CREATE INDEX IF NOT EXISTS agent_updates_latest ON publishing.agent_update_events USING btree (agent_id, id DESC);
+
+
 -- Name: ix_daily_actions_lease; Type: INDEX; Schema: publishing; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_daily_actions_lease ON publishing.daily_actions USING btree (lease_expires_at) WHERE (status = ANY (ARRAY['leased'::text, 'inflight'::text]));
@@ -6980,6 +7208,16 @@ CREATE INDEX IF NOT EXISTS ix_user_sessions_user ON security.user_sessions USING
 CREATE INDEX IF NOT EXISTS ix_users_username ON security.users USING btree (username);
 
 
+-- Name: ix_video_search_author_snapshot; Type: INDEX; Schema: video_search; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_video_search_author_snapshot ON video_search.videos USING btree (dataset_id, author_name, video_pk);
+
+
+-- Name: ix_video_search_hash; Type: INDEX; Schema: video_search; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_video_search_hash ON video_search.videos USING btree (dataset_id, sha256, video_pk);
+
+
 -- Name: case_lines trg_after_sales_case_lines_touch; Type: TRIGGER; Schema: after_sales; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_after_sales_case_lines_touch BEFORE UPDATE ON after_sales.case_lines FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
@@ -7053,11 +7291,6 @@ CREATE OR REPLACE TRIGGER trg_commerce_sales_order_lines_touch BEFORE UPDATE ON 
 -- Name: sales_orders trg_commerce_sales_orders_touch; Type: TRIGGER; Schema: commerce; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_commerce_sales_orders_touch BEFORE UPDATE ON commerce.sales_orders FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
-
-
--- Name: enum_map trg_enum_map_updated_at; Type: TRIGGER; Schema: config; Owner: -
-
-CREATE OR REPLACE TRIGGER trg_enum_map_updated_at BEFORE UPDATE ON config.enum_map FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
 -- Name: runtime_config_items trg_runtime_config_items_updated_at; Type: TRIGGER; Schema: config; Owner: -
@@ -7225,6 +7458,11 @@ CREATE OR REPLACE TRIGGER trg_miaoshou_sync_cursors_touch BEFORE UPDATE ON miaos
 CREATE OR REPLACE TRIGGER trg_miaoshou_sync_issues_touch BEFORE UPDATE ON miaoshou.sync_issues FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
+-- Name: tiktok_purchase_order_links trg_miaoshou_tiktok_purchase_order_links_touch; Type: TRIGGER; Schema: miaoshou; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_miaoshou_tiktok_purchase_order_links_touch BEFORE UPDATE ON miaoshou.tiktok_purchase_order_links FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
 -- Name: purchase_prices trg_pf_capture_purchase; Type: TRIGGER; Schema: miaoshou; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_pf_capture_purchase AFTER INSERT OR DELETE OR UPDATE ON miaoshou.purchase_prices FOR EACH ROW EXECUTE FUNCTION reporting.fn_pf_capture_purchase();
@@ -7330,6 +7568,16 @@ CREATE OR REPLACE TRIGGER trg_video_publish_tasks_touch BEFORE UPDATE ON publish
 CREATE OR REPLACE TRIGGER trg_worker_heartbeats_touch BEFORE UPDATE ON publishing.worker_heartbeats FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
+-- Name: profit_parallel_days trg_profit_parallel_days_touch; Type: TRIGGER; Schema: reporting; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_profit_parallel_days_touch BEFORE UPDATE ON reporting.profit_parallel_days FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: profit_parallel_reports trg_profit_parallel_reports_touch; Type: TRIGGER; Schema: reporting; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_profit_parallel_reports_touch BEFORE UPDATE ON reporting.profit_parallel_reports FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
 -- Name: focused_spus trg_reporting_focused_spus_touch; Type: TRIGGER; Schema: reporting; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_reporting_focused_spus_touch BEFORE UPDATE ON reporting.focused_spus FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
@@ -7423,6 +7671,16 @@ CREATE OR REPLACE TRIGGER trg_user_sessions_touch BEFORE UPDATE ON security.user
 -- Name: users trg_users_touch; Type: TRIGGER; Schema: security; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_users_touch BEFORE UPDATE ON security.users FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: datasets trg_video_search_datasets_touch; Type: TRIGGER; Schema: video_search; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_video_search_datasets_touch BEFORE UPDATE ON video_search.datasets FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: videos trg_video_search_videos_touch; Type: TRIGGER; Schema: video_search; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_video_search_videos_touch BEFORE UPDATE ON video_search.videos FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
 -- Name: case_lines case_lines_case_id_fkey; Type: FK CONSTRAINT; Schema: after_sales; Owner: -
@@ -7875,6 +8133,30 @@ ALTER TABLE ONLY miaoshou.sync_issues
     ADD CONSTRAINT sync_issues_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES integration.credentials(id) ON DELETE CASCADE;
 
 
+-- Name: tiktok_purchase_order_links tiktok_purchase_order_links_credential_id_fkey; Type: FK CONSTRAINT; Schema: miaoshou; Owner: -
+
+ALTER TABLE ONLY miaoshou.tiktok_purchase_order_links
+    ADD CONSTRAINT tiktok_purchase_order_links_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES integration.credentials(id) ON DELETE SET NULL;
+
+
+-- Name: tiktok_purchase_order_links tiktok_purchase_order_links_order_pk_fkey; Type: FK CONSTRAINT; Schema: miaoshou; Owner: -
+
+ALTER TABLE ONLY miaoshou.tiktok_purchase_order_links
+    ADD CONSTRAINT tiktok_purchase_order_links_order_pk_fkey FOREIGN KEY (order_pk) REFERENCES commerce.sales_orders(id) ON DELETE SET NULL;
+
+
+-- Name: tiktok_purchase_order_links tiktok_purchase_order_links_raw_record_id_fkey; Type: FK CONSTRAINT; Schema: miaoshou; Owner: -
+
+ALTER TABLE ONLY miaoshou.tiktok_purchase_order_links
+    ADD CONSTRAINT tiktok_purchase_order_links_raw_record_id_fkey FOREIGN KEY (raw_record_id) REFERENCES miaoshou.purchase_order_raw_records(id) ON DELETE RESTRICT;
+
+
+-- Name: tiktok_purchase_order_links tiktok_purchase_order_links_shop_pk_fkey; Type: FK CONSTRAINT; Schema: miaoshou; Owner: -
+
+ALTER TABLE ONLY miaoshou.tiktok_purchase_order_links
+    ADD CONSTRAINT tiktok_purchase_order_links_shop_pk_fkey FOREIGN KEY (shop_pk) REFERENCES commerce.shops(id) ON DELETE SET NULL;
+
+
 -- Name: buy_assistant_supplier_logs buy_assistant_supplier_logs_supplier_id_fkey; Type: FK CONSTRAINT; Schema: plugin; Owner: -
 
 ALTER TABLE ONLY plugin.buy_assistant_supplier_logs
@@ -7921,6 +8203,18 @@ ALTER TABLE ONLY procurement.spu_images
 
 ALTER TABLE ONLY procurement.spu_images
     ADD CONSTRAINT spu_images_uploaded_by_key_id_fkey FOREIGN KEY (uploaded_by_key_id) REFERENCES security.api_keys(id) ON DELETE SET NULL;
+
+
+-- Name: agent_maintenance agent_maintenance_agent_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.agent_maintenance
+    ADD CONSTRAINT agent_maintenance_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES publishing.device_agents(id);
+
+
+-- Name: agent_update_events agent_update_events_agent_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
+
+ALTER TABLE ONLY publishing.agent_update_events
+    ADD CONSTRAINT agent_update_events_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES publishing.device_agents(id);
 
 
 -- Name: daily_actions daily_actions_batch_id_fkey; Type: FK CONSTRAINT; Schema: publishing; Owner: -
@@ -8275,6 +8569,12 @@ ALTER TABLE ONLY security.user_roles
 
 ALTER TABLE ONLY security.user_sessions
     ADD CONSTRAINT user_sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES security.users(id) ON DELETE CASCADE;
+
+
+-- Name: videos videos_dataset_id_fkey; Type: FK CONSTRAINT; Schema: video_search; Owner: -
+
+ALTER TABLE ONLY video_search.videos
+    ADD CONSTRAINT videos_dataset_id_fkey FOREIGN KEY (dataset_id) REFERENCES video_search.datasets(id) ON DELETE RESTRICT;
 
 
 -- PostgreSQL database dump complete
