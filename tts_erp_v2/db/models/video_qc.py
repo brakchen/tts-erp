@@ -18,6 +18,10 @@ class QCNode(Base):
     enabled: Mapped[bool] = mapped_column(server_default=text("false"))
     info: Mapped[dict] = mapped_column(JSONB)
     seen: Mapped[datetime]
+    created_at: Mapped[datetime] = mapped_column(server_default=text("now()"))
+    updated_at: Mapped[datetime] = mapped_column(
+        server_default=text("now()"), onupdate=text("now()")
+    )
 
 
 class QCJob(Base):
@@ -26,7 +30,7 @@ class QCJob(Base):
         CheckConstraint(
             "state IN ('queued','running','done','error')", name="qc_job_state"
         ),
-        Index("ix_qc_queue", "state", "created"),
+        Index("ix_qc_queue", "state", "created_at"),
         {"schema": "media"},
     )
     id: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -43,7 +47,7 @@ class QCJob(Base):
     attempts: Mapped[int] = mapped_column(server_default=text("0"))
     result: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     review: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
-    created: Mapped[datetime] = mapped_column(server_default=text("now()"))
-    updated: Mapped[datetime] = mapped_column(
+    created_at: Mapped[datetime] = mapped_column(server_default=text("now()"))
+    updated_at: Mapped[datetime] = mapped_column(
         server_default=text("now()"), onupdate=text("now()")
     )

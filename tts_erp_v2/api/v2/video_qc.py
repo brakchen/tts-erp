@@ -282,7 +282,7 @@ def dashboard(
         query = query.where(QCJob.result["final"].astext == verdict)
     total = s.scalar(select(func.count()).select_from(query.subquery()))
     records = s.scalars(
-        query.order_by(QCJob.created.desc(), QCJob.id).offset(offset).limit(limit)
+        query.order_by(QCJob.created_at.desc(), QCJob.id).offset(offset).limit(limit)
     )
     final = QCJob.result["final"].astext
     counts = {

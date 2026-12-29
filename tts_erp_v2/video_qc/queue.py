@@ -102,7 +102,7 @@ def claim(s: Session, nid: str) -> QCJob | None:
                     (QCJob.state == "running") & (QCJob.expires <= now()),
                 ),
             )
-            .order_by(QCJob.created, QCJob.id)
+            .order_by(QCJob.created_at, QCJob.id)
             .with_for_update(skip_locked=True)
             .limit(1)
         )
@@ -148,6 +148,6 @@ def summary(j: QCJob) -> dict:
         "settings": j.settings,
         "result": j.result,
         "review": j.review,
-        "created": j.created,
-        "updated": j.updated,
+        "created": j.created_at,
+        "updated": j.updated_at,
     }

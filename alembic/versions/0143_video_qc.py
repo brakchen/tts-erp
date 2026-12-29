@@ -14,7 +14,8 @@ def upgrade() -> None:
     op.execute("""
         CREATE TABLE media.qc_nodes (
             id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL,
-            enabled BOOLEAN NOT NULL DEFAULT FALSE, info JSONB NOT NULL, seen TIMESTAMPTZ NOT NULL
+            enabled BOOLEAN NOT NULL DEFAULT FALSE, info JSONB NOT NULL, seen TIMESTAMPTZ NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )
     """)
     op.execute("""
@@ -24,11 +25,19 @@ def upgrade() -> None:
             target TEXT REFERENCES media.qc_nodes(id), node TEXT REFERENCES media.qc_nodes(id),
             state TEXT NOT NULL CONSTRAINT qc_job_state CHECK (state IN ('queued','running','done','error')),
             settings JSONB NOT NULL, lease TEXT, expires TIMESTAMPTZ, attempts INTEGER NOT NULL DEFAULT 0,
-            result JSONB, review JSONB, created TIMESTAMPTZ NOT NULL DEFAULT now(),
-            updated TIMESTAMPTZ NOT NULL DEFAULT now()
+            result JSONB, review JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )
     """)
-    op.execute("CREATE INDEX ix_qc_queue ON media.qc_jobs(state,created)")
+    op.execute("""
+        CREATE TRIGGER trg_qc_nodes_touch BEFORE UPDATE ON media.qc_nodes
+        FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at()
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_qc_jobs_touch BEFORE UPDATE ON media.qc_jobs
+        FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at()
+    """)
+    op.execute("CREATE INDEX ix_qc_queue ON media.qc_jobs(state,created_at)")
     op.execute("""
         INSERT INTO security.permissions(code,kind,name) VALUES ('page:video-qc','page','视频质检')
         ON CONFLICT DO NOTHING
