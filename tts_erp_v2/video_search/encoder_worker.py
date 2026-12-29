@@ -20,11 +20,14 @@ def prepare_image(data: bytes):
     from PIL import Image, ImageOps
 
     Image.MAX_IMAGE_PIXELS = _MAX_IMAGE_PIXELS
-    with Image.open(io.BytesIO(data)) as source:
-        if source.format not in {"JPEG", "PNG", "WEBP"}:
-            raise ValueError("unsupported image")
-        image = ImageOps.exif_transpose(source).convert("RGB")
-    frame = np.asarray(image.resize((224, 224), Image.Resampling.BICUBIC))
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            if source.format not in {"JPEG", "PNG", "WEBP"}:
+                raise ValueError("unsupported image")
+            image = ImageOps.exif_transpose(source).convert("RGB")
+        frame = np.asarray(image.resize((224, 224), Image.Resampling.BICUBIC))
+    except (OSError, ValueError, IndexError, Image.DecompressionBombError) as exc:
+        raise ValueError("unable to decode image") from exc
     return np.stack([frame] * 8), np.ones(8, dtype=bool)
 
 
@@ -52,7 +55,10 @@ class MediaEncoder:
         with self._lock:
             if self.adapter is None:
                 self.adapter = self._load_adapter()
-            prepared = self.adapter.prepare_bytes(data) if media_kind == "video" else prepare_image(data)
+            try:
+                prepared = self.adapter.prepare_bytes(data) if media_kind == "video" else prepare_image(data)
+            except (OSError, ValueError, IndexError) as exc:
+                raise ValueError("unable to decode media") from exc
             if self.model is None:
                 self.model = self.adapter.load()
             result = self.adapter.infer(self.model, [prepared])[0]
@@ -74,11 +80,13 @@ class MediaEncoder:
 
 class EncoderServer(ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 4
 
     def __init__(self, address: tuple[str, int], encoder: MediaEncoder, max_bytes: int):
         super().__init__(address, EncoderHandler)
         self.encoder = encoder
         self.max_bytes = max_bytes
+        self.admission = threading.BoundedSemaphore(2)
 
 
 class EncoderHandler(BaseHTTPRequestHandler):
@@ -106,6 +114,15 @@ class EncoderHandler(BaseHTTPRequestHandler):
         self._reply(200, {"status": "ok", "modelLoaded": self.server.encoder.model_loaded})
 
     def do_POST(self) -> None:
+        if not self.server.admission.acquire(blocking=False):
+            self._reply(429, {"detail": "encoder busy"})
+            return
+        try:
+            self._handle_post()
+        finally:
+            self.server.admission.release()
+
+    def _handle_post(self) -> None:
         if self.path != "/encode":
             self._reply(404, {"detail": "not found"})
             return

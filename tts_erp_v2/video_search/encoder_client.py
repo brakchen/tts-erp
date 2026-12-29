@@ -16,6 +16,14 @@ class EncoderUnavailableError(RuntimeError):
     pass
 
 
+class UploadTooLargeError(ValueError):
+    pass
+
+
+class EncoderBusyError(RuntimeError):
+    pass
+
+
 def encode_media(data: bytes, media_kind: str) -> list[float]:
     url = os.environ.get("TTS_ERP_VIDEO_ENCODER_URL", "http://127.0.0.1:9765/encode")
     try:
@@ -29,6 +37,10 @@ def encode_media(data: bytes, media_kind: str) -> list[float]:
         raise EncoderUnavailableError from exc
     if response.status_code in {400, 415, 422}:
         raise MediaEncodingError
+    if response.status_code == 413:
+        raise UploadTooLargeError
+    if response.status_code == 429:
+        raise EncoderBusyError
     if response.status_code != 200:
         raise EncoderUnavailableError
     try:

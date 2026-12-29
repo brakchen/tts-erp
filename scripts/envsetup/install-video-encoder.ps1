@@ -2,6 +2,8 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Check', 'DryRun', 'Apply')][string]$Mode = 'Check',
+    [Alias('dry-run')][switch]$DryRun,
+    [switch]$Check,
     [string]$RepositoryRoot,
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'TtsErpVideoEncoder'),
     [string]$Python = 'F:\MiniMax Work Result\video-same-style-search\demo\.venv-gpu\Scripts\pythonw.exe',
@@ -11,6 +13,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($DryRun) { $Mode = 'DryRun' } elseif ($Check) { $Mode = 'Check' }
 if (-not $RepositoryRoot) { $RepositoryRoot = Join-Path $PSScriptRoot '../..' }
 $repo = [IO.Path]::GetFullPath($RepositoryRoot)
 $source = Join-Path $repo 'tts_erp_v2/video_search/encoder_worker.py'
@@ -23,8 +26,8 @@ $workerArgs = '-B -u "{0}" --app "{1}" --port {2}' -f $installed, $EncoderApp, $
 $tunnelArgs = '-N -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -R 127.0.0.1:{0}:127.0.0.1:{0} {1}' -f $Port, $SshTarget
 $workerCommand = '"{0}" {1}' -f $Python, $workerArgs
 $tunnelCommand = '"{0}" {1}' -f $ssh, $tunnelArgs
-$workerLauncherContent = "@echo off`r`ncd /d `"$InstallDir`"`r`nstart `"`" $workerCommand`r`n"
-$tunnelLauncherContent = "@echo off`r`ncd /d `"$InstallDir`"`r`nstart `"`" $tunnelCommand`r`n"
+$workerLauncherContent = "@echo off`r`ncd /d `"$InstallDir`"`r`n:restart`r`n$workerCommand`r`ntimeout /t 5 /nobreak >nul`r`ngoto restart`r`n"
+$tunnelLauncherContent = "@echo off`r`ncd /d `"$InstallDir`"`r`n:restart`r`n$tunnelCommand`r`ntimeout /t 5 /nobreak >nul`r`ngoto restart`r`n"
 $plan = [pscustomobject]@{
     mode = $Mode; source = $source; installDir = $InstallDir; python = $Python
     encoderApp = $EncoderApp; sshTarget = $SshTarget; port = $Port
@@ -51,8 +54,10 @@ if ($Mode -eq 'Apply') {
     Copy-Item -LiteralPath $source -Destination $installed -Force
     [IO.File]::WriteAllText($workerLauncher, $workerLauncherContent, [Text.Encoding]::ASCII)
     [IO.File]::WriteAllText($tunnelLauncher, $tunnelLauncherContent, [Text.Encoding]::ASCII)
-    Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $workerCommand; CurrentDirectory = $InstallDir } | Out-Null
-    Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $tunnelCommand; CurrentDirectory = $InstallDir } | Out-Null
+    $workerCreate = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $workerCommand; CurrentDirectory = $InstallDir }
+    if ($workerCreate.ReturnValue -ne 0) { throw "WORKER_CREATE_FAILED_$($workerCreate.ReturnValue)" }
+    $tunnelCreate = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $tunnelCommand; CurrentDirectory = $InstallDir }
+    if ($tunnelCreate.ReturnValue -ne 0) { throw "TUNNEL_CREATE_FAILED_$($tunnelCreate.ReturnValue)" }
 }
 $issues = [Collections.Generic.List[string]]::new()
 foreach ($path in @($installed, $Python, $ssh, $workerLauncher, $tunnelLauncher)) {

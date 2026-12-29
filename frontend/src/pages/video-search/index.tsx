@@ -59,12 +59,13 @@ function errorMessage(error: unknown): string {
   return '检索服务暂时不可用，请重试';
 }
 
-function ResultCard({ item, confirmed, onConfirm, onCopy, onDriveLink }: {
+function ResultCard({ item, confirmed, onConfirm, onCopy, onDriveLink, canShare }: {
   item: SearchItem;
   confirmed: boolean;
   onConfirm?: () => void;
   onCopy: (value: string, kind?: string) => void;
   onDriveLink: (id: string) => Promise<DriveLinkResponse>;
+  canShare: boolean;
 }) {
   const notify = useOperationToast();
   const [drive, setDrive] = useState<DriveLinkResponse>();
@@ -93,13 +94,14 @@ function ResultCard({ item, confirmed, onConfirm, onCopy, onDriveLink }: {
             <a className="video-share-link" href={drive.driveUrl} target="_blank" rel="noopener noreferrer">打开分享链接</a>
             <Button size="sm" variant="ghost" aria-label={`复制分享链接 ${item.awemeId}`} onPress={() => onCopy(drive.driveUrl, '分享链接')}>复制链接</Button>
           </>
-        : <Button size="sm" variant="ghost" aria-label={`生成分享链接 ${item.awemeId}`} isPending={creating} onPress={createLink}>生成分享链接</Button>}
+        : canShare && <Button size="sm" variant="ghost" aria-label={`创建公开链接 ${item.awemeId}`} isPending={creating} onPress={createLink}>创建公开链接</Button>}
     </div>
   </li>;
 }
 
 export default function VideoSearch({ bootstrap }: PageProps) {
   const root = bootstrap.rootPath;
+  const canShare = Boolean(bootstrap.roleCapabilities?.readwrite);
   const notify = useOperationToast();
   const [file, setFile] = useState<File>();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -161,6 +163,9 @@ export default function VideoSearch({ bootstrap }: PageProps) {
     ++requestId.current;
     activeRequest.current?.abort();
     activeUpload.current?.abort();
+    setLoading(false);
+    setApplying(false);
+    setError(undefined);
     const controller = new AbortController();
     activeUpload.current = controller;
     setUploading(true);
@@ -329,7 +334,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
       {upload.items.length === 0 && <p className="video-pool-note">没有可展示的候选视频</p>}
       <ol className="video-result-list" aria-label="上传视频检索结果">
         {upload.items.map((item) => <ResultCard key={item.awemeId} item={item}
-          confirmed={false} onCopy={copy} onDriveLink={driveLink} />)}
+          confirmed={false} onCopy={copy} onDriveLink={driveLink} canShare={canShare} />)}
       </ol>
     </section>}
     {base && <section className="video-search-summary" aria-label="检索范围">
@@ -357,7 +362,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
       {current && current.items.length === 0 && <p className="video-pool-note">没有可展示的候选视频</p>}
       <ol className="video-result-list" aria-label="视频检索结果">
         {current?.items.map((item) => <ResultCard key={item.awemeId} item={item}
-          confirmed={confirmed.has(item.awemeId)} onConfirm={() => toggleConfirmation(item.awemeId)} onCopy={copy} onDriveLink={driveLink} />)}
+          confirmed={confirmed.has(item.awemeId)} onConfirm={() => toggleConfirmation(item.awemeId)} onCopy={copy} onDriveLink={driveLink} canShare={canShare} />)}
       </ol>
     </section>}
   </div>;

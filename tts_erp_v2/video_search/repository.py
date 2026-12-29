@@ -229,6 +229,7 @@ def vector_candidates(
         raise ValueError("invalid query vector")
     with psycopg.connect(_plain_url(db_url)) as conn:
         register_vector(conn)
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         stats = conn.execute(
             """SELECT count(*),count(DISTINCT sha256),max(video_pk)
             FROM video_search.videos WHERE dataset_id=%s""",
@@ -243,9 +244,9 @@ def vector_candidates(
             rows = conn.execute(
                 """SELECT aweme_id,video_pk,author_name,sha256,
                     -(embedding <#> %s::vector) AS similarity
-                FROM video_search.videos WHERE dataset_id=%s
+                FROM video_search.videos WHERE dataset_id=%s AND video_pk<=%s
                 ORDER BY embedding <#> %s::vector,video_pk ASC LIMIT %s""",
-                (vector, dataset_id, vector, fetch_size),
+                (vector, dataset_id, stats[2], vector, fetch_size),
             ).fetchall()
             for row in rows:
                 if row[3] in seen:

@@ -15,8 +15,10 @@ from tts_erp_v2.video_search.drive_client import (
     DriveUnavailableError,
 )
 from tts_erp_v2.video_search.encoder_client import (
+    EncoderBusyError,
     EncoderUnavailableError,
     MediaEncodingError,
+    UploadTooLargeError,
     encode_media,
 )
 from tts_erp_v2.video_search.repository import (
@@ -141,6 +143,10 @@ def _upload_call(dataset_id: str, data: bytes, media_kind: str):
         )
     except MediaEncodingError as exc:
         raise HTTPException(status_code=422, detail="无法解码该图片或视频") from exc
+    except UploadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail="图片或视频不能超过 64 MiB") from exc
+    except EncoderBusyError as exc:
+        raise HTTPException(status_code=429, detail="同时处理的文件较多，请稍后重试") from exc
     except EncoderUnavailableError as exc:
         raise HTTPException(status_code=503, detail="向量化服务暂时不可用，请稍后重试") from exc
     except SeedNotFoundError as exc:

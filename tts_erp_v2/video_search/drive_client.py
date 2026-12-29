@@ -34,21 +34,24 @@ class DriveUnavailableError(RuntimeError):
 
 def _authorized_session():
     path = os.environ.get("TTS_ERP_DRIVE_OAUTH_DB", "/var/lib/tts-drive-oauth/oauth.sqlite")
-    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
-        row = conn.execute("SELECT data FROM settings WHERE id=1").fetchone()
-    if row is None:
-        raise DriveUnavailableError
-    data = json.loads(row[0])
-    grant = data["grant"]
-    client = data["client"]
-    return AuthorizedSession(Credentials(
-        None,
-        refresh_token=grant["refresh_token"],
-        client_id=client["client_id"],
-        client_secret=client["client_secret"],
-        token_uri="https://oauth2.googleapis.com/token",
-        scopes=[grant["scope"]],
-    ))
+    try:
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
+            row = conn.execute("SELECT data FROM settings WHERE id=1").fetchone()
+        if row is None:
+            raise DriveUnavailableError
+        data = json.loads(row[0])
+        grant = data["grant"]
+        client = data["client"]
+        return AuthorizedSession(Credentials(
+            None,
+            refresh_token=grant["refresh_token"],
+            client_id=client["client_id"],
+            client_secret=client["client_secret"],
+            token_uri="https://oauth2.googleapis.com/token",
+            scopes=[grant["scope"]],
+        ))
+    except (sqlite3.Error, KeyError, TypeError, ValueError, GoogleAuthError) as exc:
+        raise DriveUnavailableError from exc
 
 
 class DriveClient:
@@ -70,17 +73,20 @@ class DriveClient:
             f"https://www.googleapis.com/drive/v3/files/{file_id}",
             params={"alt": "media"},
         )
-        return list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
+        try:
+            return list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
+        except (UnicodeError, csv.Error) as exc:
+            raise DriveUnavailableError from exc
 
     def create_share_link(self, aweme_id: str, author: str) -> dict:
         authors = self._rows(self.summary_id)
-        indexed = next(
-            (row for row in authors if row.get("博主") == author and row.get("明细索引文件ID")),
-            None,
-        )
-        if indexed is None:
+        indexes = [row for row in authors if row.get("博主") == author and row.get("明细索引文件ID")]
+        if not indexes:
             raise DriveNotFoundError(author)
-        detail_id = indexed["明细索引文件ID"]
+        detail_ids = {row["明细索引文件ID"] for row in indexes}
+        if len(detail_ids) != 1:
+            raise DriveConflictError(author)
+        detail_id = detail_ids.pop()
         if not _FILE_ID.fullmatch(detail_id):
             raise DriveConflictError(author)
         matches = [row for row in self._rows(detail_id) if row.get("作品ID") == aweme_id]
@@ -91,10 +97,13 @@ class DriveClient:
         file_id = matches[0].get("Drive文件ID", "")
         if not _FILE_ID.fullmatch(file_id):
             raise DriveConflictError(aweme_id)
-        metadata = self._get(
-            f"https://www.googleapis.com/drive/v3/files/{file_id}",
-            params={"fields": "id,name,webViewLink,capabilities,permissions(type,role)"},
-        ).json()
+        try:
+            metadata = self._get(
+                f"https://www.googleapis.com/drive/v3/files/{file_id}",
+                params={"fields": "id,name,webViewLink,capabilities,permissions(type,role)"},
+            ).json()
+        except ValueError as exc:
+            raise DriveUnavailableError from exc
         if metadata.get("capabilities", {}).get("canShare") is not True:
             raise DriveAuthorizationError(aweme_id)
         public = any(
@@ -110,6 +119,8 @@ class DriveClient:
                 )
             except (requests.RequestException, GoogleAuthError) as exc:
                 raise DriveUnavailableError from exc
+            if response.status_code == 403:
+                raise DriveAuthorizationError(aweme_id)
             if response.status_code != 200:
                 raise DriveUnavailableError
         return {
