@@ -255,14 +255,31 @@ def Base_metadata_api_keys():
     return Base.metadata.tables["security.api_keys"]
 
 
-@pytest.fixture()
-def api_client(db_engine) -> Iterator[TestClient]:
-    """Yield a FastAPI TestClient wired against the migrated schema."""
+def _reset_api_client_state(client: TestClient) -> None:
+    client.cookies.clear()
+    client.auth = None
+    client.follow_redirects = True
+    client.headers = client._test_default_headers.copy()
+    client.app.openapi_schema = None
+
+
+@pytest.fixture(scope="session")
+def _shared_api_client(db_engine) -> Iterator[TestClient]:
     from tts_erp_v2.app import build_app
 
     app = build_app()
     with TestClient(app) as client:
+        client._test_default_headers = client.headers.copy()
         yield client
+
+
+@pytest.fixture()
+def api_client(_shared_api_client: TestClient) -> Iterator[TestClient]:
+    _reset_api_client_state(_shared_api_client)
+    try:
+        yield _shared_api_client
+    finally:
+        _reset_api_client_state(_shared_api_client)
 
 
 @pytest.fixture()
