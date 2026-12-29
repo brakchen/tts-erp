@@ -92,7 +92,7 @@ describe('video search workflow', () => {
     await user.clear(screen.getByLabelText('作品号'));
     await user.type(screen.getByLabelText('作品号'), '456');
     await user.click(screen.getByRole('button', { name: '开始检索' }));
-    expect(screen.getAllByRole('checkbox', { name: /确认作品/ }).every((box) => !box.checked)).toBe(true);
+    expect(screen.getAllByRole('checkbox', { name: /确认作品/ }).every((box) => !(box as HTMLInputElement).checked)).toBe(true);
     expect(calls.filter(([, init]) => (init.method ?? 'GET') !== 'GET')).toHaveLength(0);
   });
 

@@ -48,6 +48,7 @@ PAGES: tuple[PageDef, ...] = (
     PageDef("media-assets", "资", "资产管理", "内容资产"),
     PageDef("digital-humans", "人", "数字人", "内容资产"),
     PageDef("runninghub", "换", "换装视频", "内容资产"),
+    PageDef("video-search", "检", "同款检索", "内容资产"),
 )
 
 PAGE_BY_ID: dict[str, PageDef] = {p.page_id: p for p in PAGES}

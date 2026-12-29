@@ -19,7 +19,7 @@
    ```
    `scripts/regen_schema.py` 只读不写库，剥掉 `\restrict` 等噪音，保留表、序列、函数和视图。
    快照用于空库，已有库通过迁移升级，以免重建同名视图和约束时报错。
-2. **生成源必须在当前 alembic head**（当前 head：`0140_video_search_pgvector`）：
+2. **生成源必须在当前 alembic head**（当前 head：`0141_video_search_page`）：
    ```bash
    docker exec postgres psql -U postgres -tAc "SELECT version_num FROM alembic_version" -d tts_erp_test_template
    ```
@@ -30,7 +30,7 @@
 4. 历史漂移教训（2026-08-25）：手维护的 schema.sql 曾漏 7 张表、列名写错，
    healthz/sync/db 三处互相矛盾——**只有"生成 + 同步"这条路是可靠的**。
 
-## 3. 数据结构索引（截至 migration 0140）
+## 3. 数据结构索引（截至 migration 0141）
 
 现行模型见 [db/models](../../tts_erp_v2/db/models/)，结构变化见 [Alembic 迁移](../../alembic/versions/)；
 「业务概念 ↔ 物理表字段」映射见 [`docs/business/spu-profitability.md`](../business/spu-profitability.md) 附录 A；

@@ -84,6 +84,7 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | Shared video packs | `GET/POST /v2/media/packs`, `GET /v2/media/packs/{id}`, pack-video and persona-pack associations | readonly / readwrite |
 | RunningHub outfit generation | `/v2/runninghub/*`, page `/v2/pages/runninghub` | session `page:runninghub`; GET readonly, all commands (含 config/account/workflow/reconciliation) readwrite; [protocol and recovery](runninghub.md) |
 | Media asset / digital human pages (HTML) | `GET /v2/pages/media-assets`, `GET /v2/pages/digital-humans` | readonly (browser → 302 login)；页面权限点 `page:media-assets` / `page:digital-humans` |
+| Same-style video search | `GET /v2/video-search/seed`, `POST /v2/video-search/rank`, page `GET /v2/pages/video-search` | readonly + `page:video-search`；[契约与冻结排序](../design/video-search-page.md) |
 | Browser login / logout / whoami | `GET\|POST /v2/auth/login`, `POST /v2/auth/logout`, `GET /v2/auth/me` | public |
 | Change own password | `POST /v2/auth/change-password` | session user (cookie) |
 | User & role administration | `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | **readwrite** + `page:users` 权限点 |
@@ -1585,6 +1586,14 @@ and retained `miaoshou.purchase_prices` history never become purchase prices.
 `coverage_rate` 是 `covered_count / total_count` 的十进制字符串，无订单时为 null。汇总重新按笔数计算覆盖率。
 
 兼容接口 `GET /v2/bi/cockpit` 允许单边日期，返回 `totals`、`previous`、`shops`、`top_spus` 与日序列。原 `profit_basis=shop_comparison` 与 `through_yesterday` 兼容参数已于 2026-12-18 移除，`series[].forecast_profit` 不再由此接口返回；预测净利与来源信息见[经营驾驶舱概览](#经营驾驶舱概览)的 `business`。
+
+### 同款视频检索
+
+`GET /v2/video-search/seed?awemeId=<作品号>&near=<bool>` 返回同博主、同一快照的原排序前 100 条。`POST /v2/video-search/rank` 接收 `{awemeId, throughPk, near, confirmed}`，其中 `confirmed` 最多 20 个首屏作品号，服务端重建原榜与反馈榜并应用冻结 v1.0.0。POST 不持久化查询或点击，两个接口均要求 readonly tier 和 `page:video-search`。
+
+统一响应包含 `datasetId`、`author`、`throughPk`、`totalWorks`、`distinctFiles`、`candidateCount`、`nearThreshold`、`rankerVersion`、`ranking`、`confirmedCount`、`driveIndexUrl` 和 `items[]`。每项含 `rank`、`awemeId`、`videoPk`、`similarity`、`confirmedAllowed`、`replacedByFeedback`。`confirmedAllowed` 仅首屏前 20 条为真，`replacedByFeedback` 标记冻结合并中由反馈榜补入的作品。候选不足 101 个不同文件时 `ranking=base-small-pool`，返回全部原始排序，不应用反馈模型。
+
+作品不存在返回 404，快照冲突返回 409，非法确认返回 422，数据库异常返回 503。页面为 `GET /v2/pages/video-search`，实现与交互见[同款视频检索页设计](../design/video-search-page.md)。
 
 ### 管理页批次摘要
 
