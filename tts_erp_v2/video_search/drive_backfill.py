@@ -45,7 +45,9 @@ def backfill_drive_links(
         verified = []
         conflicts = []
         for aweme_id, file_id in planned:
-            current = existing.get(aweme_id)
+            if aweme_id not in existing:
+                continue
+            current = existing[aweme_id]
             if current is None:
                 updates.append((file_id, aweme_id))
             elif current == file_id:
