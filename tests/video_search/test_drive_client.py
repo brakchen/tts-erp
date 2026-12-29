@@ -22,8 +22,8 @@ class _Session:
     def get(self, url, **kwargs):
         self.calls.append(("GET", url, kwargs))
         if url.endswith("/summary"):
-            return _Response(200, None, "博主,明细索引文件ID\nTEST_author,detail-1\n")
-        if url.endswith("/detail-1"):
+            return _Response(200, None, "博主,明细索引文件ID\nTEST_author,detail-file-1\n")
+        if url.endswith("/detail-file-1"):
             return _Response(200, None, "作品ID,Drive文件ID\n100000,drive-file-1\n")
         if url.endswith("/drive-file-1"):
             return _Response(200, {

@@ -66,14 +66,13 @@ function ResultCard({ item, confirmed, onConfirm, onCopy, onDriveLink }: {
   onCopy: (value: string, kind?: string) => void;
   onDriveLink: (id: string) => Promise<DriveLinkResponse>;
 }) {
+  const notify = useOperationToast();
   const [drive, setDrive] = useState<DriveLinkResponse>();
   const [creating, setCreating] = useState(false);
-  const [driveError, setDriveError] = useState<string | undefined>(undefined);
   async function createLink() {
     setCreating(true);
-    setDriveError(undefined);
     try { setDrive(await onDriveLink(item.awemeId)); }
-    catch (error) { setDriveError(driveErrorMessage(error)); }
+    catch (error) { notify.failure(driveErrorMessage(error)); }
     finally { setCreating(false); }
   }
   return <li className="video-result-card">
@@ -96,7 +95,6 @@ function ResultCard({ item, confirmed, onConfirm, onCopy, onDriveLink }: {
           </>
         : <Button size="sm" variant="ghost" aria-label={`生成分享链接 ${item.awemeId}`} isPending={creating} onPress={createLink}>生成分享链接</Button>}
     </div>
-    {driveError && <p className="video-drive-error" role="alert">{driveError}</p>}
   </li>;
 }
 

@@ -125,7 +125,6 @@
 .video-preview-fallback, .video-result-author { margin: 0; color: var(--muted); }
 .video-result-author { font-size: 13px; overflow-wrap: anywhere; }
 .video-share-link { align-self: center; color: var(--video-accent); font-size: 13px; font-weight: 600; }
-.video-drive-error { margin: 0; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
 @media (max-width: 767px) {
   .video-upload-form { padding: 16px; }
   .video-upload-picker > button, .video-file-row > button { width: 100%; margin-left: 0; }
