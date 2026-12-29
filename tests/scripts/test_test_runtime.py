@@ -277,7 +277,7 @@ def test_progress_writes_are_throttled_without_losing_final_state(tmp_path, monk
     monkeypatch.setattr(runtime, "_last_progress_write", float("-inf"))
     monkeypatch.setattr(runtime, "_completed", 0)
     ticks = iter([0.0, 0.01, 0.21, 0.22])
-    monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+    monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=lambda: next(ticks, 0.22)))
 
     runtime._completed = 1
     runtime._progress()

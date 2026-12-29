@@ -117,7 +117,7 @@ def run(base: str, head: str, report: str, scenarios: list[str], scope: str, pha
 
     env = os.environ.copy()
     for name in ("TTS_ERP_TEST_PREPARED_RELEASE", "TTS_ERP_TEST_PROGRESS_OWNER",
-                 "FRONTEND_TEST_FILTER", "FRONTEND_TEST_NAME_PATTERN"):
+                 "TTS_ERP_TEST_EXTERNAL_VITEST", "FRONTEND_TEST_FILTER", "FRONTEND_TEST_NAME_PATTERN"):
         env.pop(name, None)
     env.update(
         PYTEST_ADDOPTS="",

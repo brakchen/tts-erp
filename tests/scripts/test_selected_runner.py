@@ -266,3 +266,18 @@ def test_external_vitest_does_not_repeat_frontend_typecheck(tmp_path, monkeypatc
     report = tmp_path / "frontend.json"
     assert runner.run("base", "head", str(report), [], "auto", "frontend") == 0
     assert json.loads(report.read_text())["missing"] == []
+
+
+def test_external_vitest_flag_does_not_leak_into_test_processes(tmp_path, monkeypatch):
+    plan = Selection(frontend=True)
+    runner = _collector_project(tmp_path, monkeypatch, plan, _sources())
+    monkeypatch.setenv("TTS_ERP_TEST_EXTERNAL_VITEST", "1")
+    captured = []
+
+    def execute(args, **kwargs):
+        captured.append(kwargs["env"])
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(runner.subprocess, "run", execute)
+    assert runner.run("base", "head", str(tmp_path / "frontend.json"), [], "auto", "frontend") == 0
+    assert captured and all("TTS_ERP_TEST_EXTERNAL_VITEST" not in env for env in captured)
