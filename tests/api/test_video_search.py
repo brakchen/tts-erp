@@ -64,6 +64,25 @@ def test_seed_and_frozen_rank_contract(tmp_path, db_url: str, api_client, readon
         assert isinstance(item["similarity"], float)
 
 
+def test_duplicate_files_do_not_inflate_candidate_count(tmp_path, db_url: str, api_client, readonly_key: str) -> None:
+    dataset = "TEST_api_duplicate_count"
+    shared = "a" * 64
+    destination, _ = make_snapshot(
+        tmp_path,
+        _vectors(5),
+        dataset_id=dataset,
+        hash_by_row={0: shared, 1: shared},
+    )
+    importer = importlib.import_module("tts_erp_v2.video_search.importer")
+    importer.import_snapshot(destination, db_url, confirm=True)
+    response = _get(api_client, readonly_key, f"/v2/video-search/seed?awemeId=100000&near=false&datasetId={dataset}")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["distinctFiles"] == 4
+    assert payload["candidateCount"] == 3
+    assert len(payload["items"]) == 3
+
+
 def test_near_filter_and_small_pool_fallback(tmp_path, db_url: str, api_client, readonly_key: str) -> None:
     dataset = "TEST_api_near"
     _import_dataset(tmp_path, db_url, dataset, count=8)

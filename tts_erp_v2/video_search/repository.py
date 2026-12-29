@@ -165,7 +165,7 @@ def rank_candidates(
         through_pk=int(bank.ids[-1]),
         total_works=len(bank.ids),
         distinct_files=bank.distinct_files,
-        candidate_count=len(ranked.ids) - 1,
+        candidate_count=len(np.unique(ranked.hashes)) - 1,
         near_threshold=0.99 if near else None,
         ranker_version="1.0.0",
         ranking="frozen" if ranked.distinct_files >= 101 else "base-small-pool",
