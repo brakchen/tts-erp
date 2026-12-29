@@ -235,6 +235,37 @@ def test_upload_maps_encoder_failures(api_client, readonly_key: str, monkeypatch
     assert invalid.json()["detail"] == "无法解码该图片或视频"
     assert unavailable.status_code == 503
     assert unavailable.json()["detail"] == "向量化服务暂时不可用，请稍后重试"
+    for error, expected in [(errors.EncoderBusyError, 429), (errors.UploadTooLargeError, 413)]:
+        monkeypatch.setattr(module, "encode_media", lambda data, kind, exc=error: (_ for _ in ()).throw(exc()), raising=False)
+        response = api_client.post(
+            "/v2/video-search/upload",
+            files={"file": ("query.mp4", b"TEST", "video/mp4")}, headers=headers,
+        )
+        assert response.status_code == expected
+
+
+def test_upload_expands_candidates_when_duplicates_dominate_the_first_batch(tmp_path, db_url: str, api_client, readonly_key: str, monkeypatch) -> None:
+    dataset = "TEST_api_upload_expansion"
+    vectors = _vectors(1100)
+    destination, _ = make_snapshot(
+        tmp_path, vectors, dataset_id=dataset,
+        hash_by_row={index: "a" * 64 for index in range(1000)},
+    )
+    importer = importlib.import_module("tts_erp_v2.video_search.importer")
+    importer.import_snapshot(destination, db_url, confirm=True)
+    module = importlib.import_module("tts_erp_v2.api.v2.video_search")
+    monkeypatch.setattr(module, "encode_media", lambda data, kind: vectors[0], raising=False)
+    response = api_client.post(
+        f"/v2/video-search/upload?datasetId={dataset}",
+        files={"file": ("query.mp4", b"TEST video", "video/mp4")},
+        headers={"X-API-Key": readonly_key},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["distinctFiles"] == 101
+    assert len(payload["items"]) == 100
+    assert payload["items"][0]["awemeId"] == "100000"
+    assert len({item["awemeId"] for item in payload["items"]}) == 100
 
 
 def test_drive_link_uses_the_backend_author_and_returns_one_share_link(api_client, readwrite_key: str, monkeypatch) -> None:

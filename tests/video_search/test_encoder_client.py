@@ -40,6 +40,14 @@ def test_encoder_client_separates_bad_media_from_unavailable_service(monkeypatch
     with pytest.raises(module.EncoderUnavailableError):
         module.encode_media(b"TEST", "video")
 
+    monkeypatch.setattr(module.httpx, "post", lambda *args, **kwargs: httpx.Response(413, json={"detail": "too large"}))
+    with pytest.raises(module.UploadTooLargeError):
+        module.encode_media(b"TEST", "video")
+
+    monkeypatch.setattr(module.httpx, "post", lambda *args, **kwargs: httpx.Response(429, json={"detail": "busy"}))
+    with pytest.raises(module.EncoderBusyError):
+        module.encode_media(b"TEST", "video")
+
     monkeypatch.setattr(module.httpx, "post", lambda *args, **kwargs: httpx.Response(200, json={"embedding": [1.0]}))
     with pytest.raises(module.MediaEncodingError):
         module.encode_media(b"TEST", "video")

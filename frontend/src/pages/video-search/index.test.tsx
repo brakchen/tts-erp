@@ -1,11 +1,12 @@
 import { Toast, toastQueue } from '@heroui/react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import VideoSearch from './index';
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'video-search', navigation: [], releaseId: 'TEST' } };
+const writeProps: PageProps = { bootstrap: { ...props.bootstrap, roleCapabilities: { readwrite: true, admin: false } } };
 const items = Array.from({ length: 100 }, (_, rank) => ({
   rank: rank + 1,
   awemeId: String(100000 + rank),
@@ -102,11 +103,11 @@ describe('video search workflow', () => {
       });
       return json(uploadResult);
     }));
-    render(<><VideoSearch {...props} /><Toast.Provider /></>);
+    render(<><VideoSearch {...writeProps} /><Toast.Provider /></>);
     await user.upload(screen.getByLabelText('视频或图片'), new File(['TEST video'], 'query.mp4', { type: 'video/mp4' }));
     await user.click(screen.getByRole('button', { name: '上传并检索' }));
     expect(await screen.findByText('全库视频')).toBeVisible();
-    await user.click(screen.getByRole('button', { name: '生成分享链接 100000' }));
+    await user.click(screen.getByRole('button', { name: '创建公开链接 100000' }));
     expect(await screen.findByRole('link', { name: '打开分享链接' }))
       .toHaveAttribute('href', 'https://drive.google.com/file/d/TEST_file/view');
     const call = calls.find(([path]) => path.endsWith('/drive-link'));
@@ -133,6 +134,21 @@ describe('video search workflow', () => {
     expect(await screen.findByText('请选择 JPEG、PNG、WebP、MP4、WebM 或 MOV 文件')).toBeVisible();
     expect(screen.queryByRole('button', { name: '上传并检索' })).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('clears an in-flight aweme loading state when upload starts', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path.includes('/seed?')) return new Promise<Response>(() => {});
+      return json(uploadResult);
+    }));
+    render(<><VideoSearch {...props} /><Toast.Provider /></>);
+    await user.type(screen.getByLabelText('作品号'), '123');
+    await user.click(screen.getByRole('button', { name: '开始检索' }));
+    await user.upload(screen.getByLabelText('视频或图片'), new File(['TEST video'], 'query.mp4', { type: 'video/mp4' }));
+    await user.click(screen.getByRole('button', { name: '上传并检索' }));
+    expect(await screen.findByText('全库视频')).toBeVisible();
+    await waitFor(() => expect(screen.queryByText('正在检索视频')).toBeNull());
   });
 
   it('keeps failures out of the empty state and supports retry', async () => {

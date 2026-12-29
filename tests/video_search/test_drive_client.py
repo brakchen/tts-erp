@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib
 
+import pytest
+
 
 class _Response:
     def __init__(self, status_code, body, text=""):
@@ -80,3 +82,18 @@ def test_drive_client_reports_a_missing_author_index() -> None:
         assert "OTHER_author" in str(exc)
     else:
         raise AssertionError("missing Drive index must not produce a URL")
+
+
+def test_drive_client_rejects_conflicting_author_indexes() -> None:
+    module = importlib.import_module("tts_erp_v2.video_search.drive_client")
+
+    class DuplicateSession(_Session):
+        def get(self, url, **kwargs):
+            if url.endswith("/summary"):
+                return _Response(200, None, "博主,明细索引文件ID\nTEST_author,detail-file-1\nTEST_author,detail-other-1\n")
+            return super().get(url, **kwargs)
+
+    client = module.DriveClient(session=DuplicateSession())
+    client.summary_id = "summary"
+    with pytest.raises(module.DriveConflictError):
+        client.create_share_link("100000", "TEST_author")
