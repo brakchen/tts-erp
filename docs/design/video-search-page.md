@@ -35,6 +35,7 @@
 - `video_search.encoder_client`：生产 API 到回环编码服务的固定客户端，校验 768 维单位向量，区分媒体错误与服务不可用。
 - `video_search.encoder_worker`：仅在装有原 GPU 环境的 Windows 主机运行；模型保持热加载，单路推理，HTTP 仅监听 `127.0.0.1:9765`。
 - `video_search.repository`：上传查询按全库相似度分批取候选，Python 按 SHA-256 去重；作品号查询读取种子、作者和快照候选，保持 FP32、负内积与 `video_pk` 稳定排序。
+- `video_search.drive_backfill`：读取总索引和作者明细，校验作品号与 fileId，只写 NULL；相同映射幂等跳过，冲突中止并回滚。
 - `video_search.ranker_v1`：冻结包逐字携带 `model.json` 及校验和，实现首屏确认、直接重排、16 特征评分与严格替换规则。近似折叠沿用 seed-first、稳定 0.99 greedy 过滤。
 - `api/v2/video_search.py`：参数校验、统一响应和错误映射；同步 psycog/NumPy 工作在线程池中执行，不阻塞 async event loop。
 - 权限与导航：`PAGES`、migration、`route_pages`、页面 renderer 和前端 lazy loader 同源登记 `video-search`，admin/operator 默认授权。
@@ -48,7 +49,7 @@
 - 作品号首屏是 20 张可勾选结果卡，支持全选首屏、清空、复制作品号。
 - 结果区展示作者、作品数、独立文件数、候选数、快照行号和冻结版本。最终 100 条保留首屏及勾选状态，以标签标出反馈补入项。
 - 原排序/冻结版切换只读取本次响应，不发请求；改变确认项后由用户显式重新应用。新作品号或近似设置变化时开启新查询并清除旧确认，防止混榜。
-- Drive 总索引用于人工查找。每条结果的“创建公开链接”先由后端按作品号解析博主，再读 Drive 作者明细索引定位 fileId；用户点击后才创建该文件的 `anyone/reader` 权限并返回 `webViewLink`。已有公开权限时幂等返回 `permissionCreated=false`，未建索引、索引不唯一或不可分享分别返回 404、409、403。
+- Drive 总索引用于人工查找和幂等回填。`video_search.videos.drive_file_id` 保存已验证映射；每条结果的“创建公开链接”直接读取该列，不重复下载作者 CSV。用户点击后才创建该文件的 `anyone/reader` 权限并返回 `webViewLink`。已有公开权限时幂等返回 `permissionCreated=false`，未建索引、索引不唯一或不可分享分别返回 404、409、403。
 - 加载、错误、冷却和复制结果统一 Toast。无成功响应时不把空数组描述成“没有同款”。窄屏单列、桌面多列，键盘和触屏均有明确控件名称。
 
 ## 验证

@@ -31,7 +31,15 @@ pwsh scripts/envsetup/install-video-encoder.ps1 -Mode Check   # 也可 --check
 
 ### Drive 单文件分享链接
 
-检索页复用生产机已有 `tts-drive-oauth` 离线授权和作者明细索引，不复制授权内容到 ERP 日志或响应。API 读取 `/var/lib/tts-drive-oauth/oauth.sqlite`（可用 `TTS_ERP_DRIVE_OAUTH_DB` 覆盖）及总索引文件 `1B8aePFO9iyr8nekzTq2-xSl7rOTR6veQ`（可用 `TTS_ERP_DRIVE_SUMMARY_ID` 覆盖），先用视频库中的博主定位作者索引，再定位单个 Drive fileId。
+检索页复用生产机已有 `tts-drive-oauth` 离线授权和作者明细索引，不复制授权内容到 ERP 日志或响应。迁移 `0142_video_search_drive_file_id` 后，API 直接读取 `video_search.videos.drive_file_id` 定位单个文件，不再为每次点击下载作者 CSV。授权数据库路径仍可用 `TTS_ERP_DRIVE_OAUTH_DB` 覆盖。
+
+新作者索引生成后执行 dry-run，再显式确认回填。只写 NULL，已有相同映射幂等跳过，不同映射中止且不写部分结果：
+
+```bash
+cd /opt/tts-erp
+.venv/bin/python -m tts_erp_v2.video_search backfill-drive --dataset-id sq_v1
+.venv/bin/python -m tts_erp_v2.video_search backfill-drive --dataset-id sq_v1 --confirm
+```
 
 用户点击“创建公开链接”时，`readwrite` 用户才可为该文件创建 `anyone/reader` 权限。已有公开权限的请求幂等返回 `permissionCreated=false`。未建作者索引的作品返回 404，不能根据作品号或本地路径猜链接。发布验收应选用已有明细索引的真实作品，分别核对首次创建与重复请求，未建索引作者单独验证错误语义。
 

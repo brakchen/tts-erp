@@ -4658,9 +4658,11 @@ CREATE TABLE IF NOT EXISTS video_search.videos (
     imported_at timestamp with time zone DEFAULT now() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    drive_file_id text,
     CONSTRAINT ck_video_search_unit_norm CHECK ((abs((public.vector_norm(embedding) - (1.0)::double precision)) <= (0.001)::double precision)),
     CONSTRAINT videos_author_name_check CHECK ((length(author_name) > 0)),
     CONSTRAINT videos_aweme_id_check CHECK ((aweme_id ~ '^[0-9]+$'::text)),
+    CONSTRAINT videos_drive_file_id_check CHECK (((drive_file_id IS NULL) OR (drive_file_id ~ '^[A-Za-z0-9_-]{10,100}$'::text))),
     CONSTRAINT videos_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT videos_size_bytes_check CHECK ((size_bytes > 0)),
     CONSTRAINT videos_video_pk_check CHECK ((video_pk >= 0))

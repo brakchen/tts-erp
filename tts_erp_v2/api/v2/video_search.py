@@ -27,7 +27,7 @@ from tts_erp_v2.video_search.repository import (
     SnapshotConflictError,
     rank_candidates,
     vector_candidates,
-    video_author,
+    video_drive_reference,
 )
 
 router = APIRouter(prefix="/v2/video-search", tags=["video-search"])
@@ -198,8 +198,8 @@ async def search_upload(
 
 def _drive_call(dataset_id: str, aweme_id: str):
     try:
-        author = video_author(_database_url(), dataset_id=dataset_id, aweme_id=aweme_id)
-        return DriveClient().create_share_link(aweme_id, author)
+        _author, file_id = video_drive_reference(_database_url(), dataset_id=dataset_id, aweme_id=aweme_id)
+        return DriveClient().create_share_link(aweme_id, file_id)
     except SeedNotFoundError as exc:
         raise HTTPException(status_code=404, detail="未找到该作品或所属数据集") from exc
     except DriveNotFoundError as exc:

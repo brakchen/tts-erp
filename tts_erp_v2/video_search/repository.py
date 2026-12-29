@@ -200,15 +200,15 @@ class VectorSearchResult:
     items: list[VectorCandidate]
 
 
-def video_author(db_url: str, *, dataset_id: str, aweme_id: str) -> str:
+def video_drive_reference(db_url: str, *, dataset_id: str, aweme_id: str) -> tuple[str, str | None]:
     with psycopg.connect(_plain_url(db_url)) as conn:
         row = conn.execute(
-            "SELECT author_name FROM video_search.videos WHERE dataset_id=%s AND aweme_id=%s",
+            "SELECT author_name,drive_file_id FROM video_search.videos WHERE dataset_id=%s AND aweme_id=%s",
             (dataset_id, aweme_id),
         ).fetchone()
     if row is None:
         raise SeedNotFoundError(aweme_id)
-    return row[0]
+    return row[0], row[1]
 
 
 def vector_candidates(

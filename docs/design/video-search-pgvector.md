@@ -10,7 +10,7 @@
 - `author_name` 限定同博主候选范围，SHA-256 识别完全相同文件。原始和本地路径用于溯源；原片播放地址从 Drive 索引关联。
 - 源 `completed_at` 不含时区，目标以 `source_completed_at` 原文保存。`imported_at`、`created_at`、`updated_at` 使用 aware UTC。
 
-迁移 `0140_video_search_pgvector` 创建 `video_search.datasets` 和 `video_search.videos`。向量保留 `vector(768)` FP32 与 `STORAGE PLAIN`，不使用 halfvec。按博主和快照的 B-tree 精确扫描保持冻结基线的召回语义；HNSW/IVFFlat 需要另做召回与延迟对照。
+迁移 `0140_video_search_pgvector` 创建 `video_search.datasets` 和 `video_search.videos`。向量保留 `vector(768)` FP32 与 `STORAGE PLAIN`，不使用 halfvec。按博主和快照的 B-tree 精确扫描保持冻结基线的召回语义；HNSW/IVFFlat 需要另做召回与延迟对照。迁移 `0142_video_search_drive_file_id` 追加可空 `drive_file_id`，保存经 Drive 作者明细索引验证的文件 ID；现有 `(dataset_id, aweme_id)` 唯一键直接支持分享查询。
 
 2026-12-29 只读预检：生产 PostgreSQL 18.6 已安装 `vector 0.8.7`，当前角色有创建扩展权限。CI 使用 `pgvector/pgvector:0.8.7-pg18-trixie`。
 
@@ -83,7 +83,18 @@ python -m tts_erp_v2.video_search status \
 - 对重复哈希、相同相似度、小作者池和大作者池比较原排序 Top-100。
 - 对大作者执行只读 `EXPLAIN (ANALYZE, BUFFERS)`，记录精确扫描延迟、表和索引体积。
 
-## 5. 后端精确查询
+## 5. Drive fileId 回填
+
+先运行 dry-run，再显式确认写入。脚本读取 Drive 总索引及各作者明细 CSV，只填充 `drive_file_id IS NULL` 的行；相同映射计为 `verified`，已有不同映射计为 `conflicts`，确认模式下遇冲突中止且不写入部分结果。
+
+```bash
+python -m tts_erp_v2.video_search backfill-drive --dataset-id sq_v1
+python -m tts_erp_v2.video_search backfill-drive --dataset-id sq_v1 --confirm
+```
+
+`planned` 是可新增或已一致的映射数，`updated` 是本次填充数，`verified` 是已有相同映射数。上传新原片并生成新作者索引后可重复执行；缺失行保持 NULL，不阻止向量导入或检索。分享接口只直接读取该列，不再为每次点击下载作者 CSV。
+
+## 6. 后端精确查询
 
 `tts_erp_v2.video_search.repository.base_candidates` 提供同步查询适配：
 
