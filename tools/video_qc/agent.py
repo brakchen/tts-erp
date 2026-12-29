@@ -53,6 +53,7 @@ DEFAULT = {
     "joins": 1,
     "require_ref": False,
     "paused": False,
+    "exclude": [],
 }
 VERSION = "v2.1"
 
@@ -118,9 +119,15 @@ def scan(c, cfg, baseline=False):
         raise ValueError("监控目录不可包含质检工具目录")
     t = time.time()
     files = []
+    exclusions = cfg.get("exclude", [])
+    if not isinstance(exclusions, list) or not all(
+        isinstance(x, str) and x for x in exclusions
+    ):
+        raise ValueError("exclude 需为文件路径匹配规则列表")
     for p in root.rglob("*"):
         if (
             candidate(p.relative_to(root))
+            and not any(p.relative_to(root).match(pattern) for pattern in exclusions)
             and p.is_file()
             and not p.resolve().is_relative_to(HOME)
         ):

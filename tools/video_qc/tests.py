@@ -61,6 +61,10 @@ def check():
         x = root / "old.mp4"
         x.write_bytes(b"old")
         scan(c, cfg, True)
+        cfg["exclude"] = ["fixtures/*", "example.mp4"]
+        (root / "fixtures").mkdir()
+        (root / "fixtures/clip.mp4").write_bytes(b"fixture")
+        (root / "example.mp4").write_bytes(b"example")
         y = root / "video.mp4"
         y.write_bytes(b"first")
         scan(c, cfg)

@@ -1719,6 +1719,43 @@ ALTER TABLE media.media_packs ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
 );
 
 
+-- Name: qc_jobs; Type: TABLE; Schema: media; Owner: -
+
+CREATE TABLE IF NOT EXISTS media.qc_jobs (
+    id text NOT NULL,
+    name text NOT NULL,
+    actor text NOT NULL,
+    source bigint,
+    reference bigint,
+    target text,
+    node text,
+    state text NOT NULL,
+    settings jsonb NOT NULL,
+    lease text,
+    expires timestamp with time zone,
+    attempts integer DEFAULT 0 NOT NULL,
+    result jsonb,
+    review jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT qc_job_state CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'done'::text, 'error'::text])))
+);
+
+
+-- Name: qc_nodes; Type: TABLE; Schema: media; Owner: -
+
+CREATE TABLE IF NOT EXISTS media.qc_nodes (
+    id text NOT NULL,
+    owner text NOT NULL,
+    name text NOT NULL,
+    enabled boolean DEFAULT false NOT NULL,
+    info jsonb NOT NULL,
+    seen timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
 -- Name: package_gift_items; Type: TABLE; Schema: miaoshou; Owner: -
 
 CREATE TABLE IF NOT EXISTS miaoshou.package_gift_items (
@@ -5190,6 +5227,18 @@ ALTER TABLE ONLY media.media_packs
     ADD CONSTRAINT media_packs_pkey PRIMARY KEY (id);
 
 
+-- Name: qc_jobs qc_jobs_pkey; Type: CONSTRAINT; Schema: media; Owner: -
+
+ALTER TABLE ONLY media.qc_jobs
+    ADD CONSTRAINT qc_jobs_pkey PRIMARY KEY (id);
+
+
+-- Name: qc_nodes qc_nodes_pkey; Type: CONSTRAINT; Schema: media; Owner: -
+
+ALTER TABLE ONLY media.qc_nodes
+    ADD CONSTRAINT qc_nodes_pkey PRIMARY KEY (id);
+
+
 -- Name: digital_human_assets uq_digital_human_assets_pair; Type: CONSTRAINT; Schema: media; Owner: -
 
 ALTER TABLE ONLY media.digital_human_assets
@@ -6645,6 +6694,11 @@ CREATE INDEX IF NOT EXISTS ix_media_assets_status ON media.media_assets USING bt
 CREATE INDEX IF NOT EXISTS ix_media_pack_videos_asset ON media.media_pack_videos USING btree (asset_id);
 
 
+-- Name: ix_qc_queue; Type: INDEX; Schema: media; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_qc_queue ON media.qc_jobs USING btree (state, created_at);
+
+
 -- Name: ix_miaoshou_package_items_product; Type: INDEX; Schema: miaoshou; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_miaoshou_package_items_product ON miaoshou.package_items USING btree (platform_product_id);
@@ -7430,6 +7484,16 @@ CREATE OR REPLACE TRIGGER trg_media_pack_videos_touch BEFORE UPDATE ON media.med
 CREATE OR REPLACE TRIGGER trg_media_packs_touch BEFORE UPDATE ON media.media_packs FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
+-- Name: qc_jobs trg_qc_jobs_touch; Type: TRIGGER; Schema: media; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_qc_jobs_touch BEFORE UPDATE ON media.qc_jobs FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: qc_nodes trg_qc_nodes_touch; Type: TRIGGER; Schema: media; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_qc_nodes_touch BEFORE UPDATE ON media.qc_nodes FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
 -- Name: package_gift_items trg_miaoshou_package_gift_items_touch; Type: TRIGGER; Schema: miaoshou; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_miaoshou_package_gift_items_touch BEFORE UPDATE ON miaoshou.package_gift_items FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
@@ -8073,6 +8137,30 @@ ALTER TABLE ONLY media.media_pack_videos
 
 ALTER TABLE ONLY media.media_pack_videos
     ADD CONSTRAINT media_pack_videos_pack_id_fkey FOREIGN KEY (pack_id) REFERENCES media.media_packs(id) ON DELETE CASCADE;
+
+
+-- Name: qc_jobs qc_jobs_node_fkey; Type: FK CONSTRAINT; Schema: media; Owner: -
+
+ALTER TABLE ONLY media.qc_jobs
+    ADD CONSTRAINT qc_jobs_node_fkey FOREIGN KEY (node) REFERENCES media.qc_nodes(id);
+
+
+-- Name: qc_jobs qc_jobs_reference_fkey; Type: FK CONSTRAINT; Schema: media; Owner: -
+
+ALTER TABLE ONLY media.qc_jobs
+    ADD CONSTRAINT qc_jobs_reference_fkey FOREIGN KEY (reference) REFERENCES media.media_assets(id);
+
+
+-- Name: qc_jobs qc_jobs_source_fkey; Type: FK CONSTRAINT; Schema: media; Owner: -
+
+ALTER TABLE ONLY media.qc_jobs
+    ADD CONSTRAINT qc_jobs_source_fkey FOREIGN KEY (source) REFERENCES media.media_assets(id);
+
+
+-- Name: qc_jobs qc_jobs_target_fkey; Type: FK CONSTRAINT; Schema: media; Owner: -
+
+ALTER TABLE ONLY media.qc_jobs
+    ADD CONSTRAINT qc_jobs_target_fkey FOREIGN KEY (target) REFERENCES media.qc_nodes(id);
 
 
 -- Name: package_gift_items package_gift_items_package_id_fkey; Type: FK CONSTRAINT; Schema: miaoshou; Owner: -
