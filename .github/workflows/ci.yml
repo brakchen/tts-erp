@@ -249,7 +249,7 @@ jobs:
           GOOS=linux GOARCH=amd64 go build -o /tmp/agentctl ./cmd/agentctl
 
   # 决定 backend 是否分片:master 全量 fast 或 auto 选择命中 backend_all
-  # (schema/核心基建变更)时拆 6 个并行分片;小范围 PR 保持单作业。
+  # (schema/核心基建变更)时拆 8 个并行分片;小范围 PR 保持单作业。
   backend_plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -259,6 +259,7 @@ jobs:
       needs_frontend: ${{ steps.plan.outputs.needs_frontend }}
       frontend: ${{ steps.plan.outputs.frontend }}
       vitest_shards: ${{ steps.plan.outputs.vitest_shards }}
+      has_backend: ${{ steps.plan.outputs.has_backend }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -284,25 +285,122 @@ jobs:
             BACKEND_ALL=True
             NEEDS_FRONTEND=true
             FRONTEND=true
+            HAS_BACKEND=true
             VITEST='[]'
           else
-            FIELDS="$(printf '%s' "$PLAN" | python -c 'import json,sys; plan=json.load(sys.stdin); print(plan["backend_all"]); print("true" if (plan["frontend"] or plan["build"] or plan["scenarios"]) else "false"); print(str(plan["frontend"]).lower()); print(json.dumps(plan["vitest"], separators=(",", ":")))')"
+            FIELDS="$(printf '%s' "$PLAN" | python -c 'import json,sys; plan=json.load(sys.stdin); print(plan["backend_all"]); print("true" if (plan["frontend"] or plan["build"] or plan["scenarios"]) else "false"); print(str(plan["frontend"]).lower()); print(json.dumps(plan["vitest"], separators=(",", ":"))); print(str(bool(plan["backend_all"] or plan["backend"] or plan["checks"] or plan["scenarios"])).lower())')"
             BACKEND_ALL="$(printf '%s\n' "$FIELDS" | sed -n 1p)"
             NEEDS_FRONTEND="$(printf '%s\n' "$FIELDS" | sed -n 2p)"
             FRONTEND="$(printf '%s\n' "$FIELDS" | sed -n 3p)"
             VITEST="$(printf '%s\n' "$FIELDS" | sed -n 4p)"
+            HAS_BACKEND="$(printf '%s\n' "$FIELDS" | sed -n 5p)"
           fi
           VITEST_SHARDS="$(printf '%s' "$VITEST" | python -c 'import json,sys; from pathlib import Path; from tests.support.component_report import component_shard_filters; selections=json.load(sys.stdin); shards=component_shard_filters(Path("frontend"), selections, 3); print(json.dumps([{"shard": index, "selections": group} for index, group in enumerate(shards)], separators=(",", ":")))')"
-          if [ "$BACKEND_ALL" = "True" ]; then SHARDS='["0","1","2","3","4","5"]'; else SHARDS='["0"]'; fi
+          if [ "$BACKEND_ALL" = "True" ]; then SHARDS='["0","1","2","3","4","5","6","7"]'; else SHARDS='["0"]'; fi
           echo "backend_all=$BACKEND_ALL needs_frontend=$NEEDS_FRONTEND frontend=$FRONTEND vitest_shards=$VITEST_SHARDS shards=$SHARDS"
           echo "shards=$SHARDS" >> "$GITHUB_OUTPUT"
           echo "needs_frontend=$NEEDS_FRONTEND" >> "$GITHUB_OUTPUT"
           echo "frontend=$FRONTEND" >> "$GITHUB_OUTPUT"
           echo "vitest_shards=$VITEST_SHARDS" >> "$GITHUB_OUTPUT"
+          echo "has_backend=$HAS_BACKEND" >> "$GITHUB_OUTPUT"
           echo "count=$(echo "$SHARDS" | python -c 'import json,sys; print(len(json.load(sys.stdin)))')" >> "$GITHUB_OUTPUT"
+
+  # API、Python 前端契约和 schema 前置检查独立执行，避免占用 backend 长尾分片。
+  contracts:
+    needs: backend_plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TTS_ERP_TEST_EXTERNAL_VITEST: '1'
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg18-trixie
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+      - name: 探测 PostgreSQL 客户端
+        id: probe
+        run: |
+          set -uo pipefail
+          pg_major="$(pg_dump --version 2>/dev/null | awk '{print $3}' | cut -d. -f1)"
+          if [[ "$pg_major" =~ ^[0-9]+$ ]] && [ "$pg_major" -ge 18 ] && command -v psql >/dev/null 2>&1; then
+            missing=''
+          else
+            missing='postgresql-client'
+          fi
+          echo "missing=$missing" >> "$GITHUB_OUTPUT"
+      - name: 缓存 apt 包
+        if: steps.probe.outputs.missing != ''
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives
+          key: apt-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: apt-${{ runner.os }}-
+      - name: 安装缺失的系统包
+        if: steps.probe.outputs.missing != ''
+        env:
+          MISSING_PACKAGES: ${{ steps.probe.outputs.missing }}
+        run: |
+          set -uo pipefail
+          apt_opts=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          if ! sudo timeout 120 apt-get update "${apt_opts[@]}"; then exit 1; fi
+          if ! sudo timeout 180 apt-get install -y --no-install-recommends "${apt_opts[@]}" ${MISSING_PACKAGES}; then exit 1; fi
+      - name: Python 环境
+        run: |
+          uv venv --python 3.13 .venv
+          uv pip install --python .venv/bin/python -e '.[dev]' pytest pytest-asyncio pytest-cov
+      - name: API 契约生成物一致性检查
+        run: .venv/bin/python scripts/dump_api_contract.py --check
+      - name: 前端依赖
+        run: npm ci --prefix frontend --fetch-retries 5
+      - name: 测试连接串
+        run: echo 'TTS_ERP_DB_URL_TEST=postgresql+psycopg://postgres:postgres@127.0.0.1:5432/tts_erp_test_template' > .env.test
+      - name: Python 前端契约
+        env:
+          PG_DOCKER: ''
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="$(git merge-base "origin/${{ github.base_ref }}" HEAD)"
+          elif [ "${{ github.ref_name }}" = "master" ]; then
+            BASE=HEAD
+          else
+            BASE="$(git merge-base origin/master HEAD)"
+          fi
+          bash scripts/test_baseline.sh --refresh-template --scope frontend --base "$BASE"
+      - name: 失败时上传测试运行日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: contracts-test-runs
+          path: .git/test-runs/
+          if-no-files-found: ignore
+          retention-days: 14
 
   backend:
     needs: backend_plan
+    if: needs.backend_plan.outputs.has_backend == 'true'
     strategy:
       fail-fast: false # 一个分片失败不取消其它分片,保留完整失败清单
       matrix:
@@ -316,6 +414,7 @@ jobs:
     env:
       TTS_ERP_TEST_SHARD: "${{ matrix.shard }}/${{ needs.backend_plan.outputs.count }}"
       TTS_ERP_TEST_EXTERNAL_VITEST: "${{ needs.backend_plan.outputs.frontend == 'true' && '1' || '0' }}"
+      TTS_ERP_TEST_EXTERNAL_FRONTEND: '1'
     services:
       postgres:
         image: pgvector/pgvector:0.8.7-pg18-trixie # 与生产 PostgreSQL 18 / pgvector 0.8.7 一致
@@ -400,19 +499,6 @@ jobs:
         run: |
           uv venv --python 3.13 .venv
           uv pip install --python .venv/bin/python -e '.[dev]' pytest pytest-asyncio pytest-cov
-
-      # M10 生成物一致性:docs/api/_generated/endpoints.md 必须与当前 OpenAPI + 角色矩阵一致。
-      # 只在 0 号分片跑一次;改了路由/模型却忘了重新生成即红。
-      - name: API 契约生成物一致性检查
-        if: matrix.shard == '0'
-        run: .venv/bin/python scripts/dump_api_contract.py --check
-
-      # 只有选择含 frontend 阶段(或构建/实时场景)才需要 node_modules;
-      # 纯后端 PR 跳过这一次 npm ci。后端测试只用到 node 二进制,
-      # publishing/daily 的 .mjs adapter 只 import node 内置模块。
-      - name: 前端依赖(域内组件/构建契约测试需要)
-        if: needs.backend_plan.outputs.needs_frontend == 'true' && matrix.shard == '0'
-        run: npm ci --prefix frontend --fetch-retries 5
 
       - name: 测试连接串
         run: |

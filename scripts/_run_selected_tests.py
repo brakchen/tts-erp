@@ -86,6 +86,8 @@ def phase_plan(plan: Selection, scope: str) -> list[Phase]:
                            and not path.name.startswith(".")) or path.match("test_*.py"))
         groups["backend"].targets.extend(roots)
         groups["backend"].backend_all = True
+    if os.environ.get("TTS_ERP_TEST_EXTERNAL_FRONTEND") == "1":
+        groups.pop("frontend")
     for phase in groups.values():
         phase.targets = _minimal_targets(phase.targets)
         phase.build = phase.name == "frontend" and (plan.build or bool(live))
@@ -117,7 +119,8 @@ def run(base: str, head: str, report: str, scenarios: list[str], scope: str, pha
 
     env = os.environ.copy()
     for name in ("TTS_ERP_TEST_PREPARED_RELEASE", "TTS_ERP_TEST_PROGRESS_OWNER",
-                 "TTS_ERP_TEST_EXTERNAL_VITEST", "FRONTEND_TEST_FILTER", "FRONTEND_TEST_NAME_PATTERN"):
+                 "TTS_ERP_TEST_EXTERNAL_VITEST", "TTS_ERP_TEST_EXTERNAL_FRONTEND",
+                 "FRONTEND_TEST_FILTER", "FRONTEND_TEST_NAME_PATTERN"):
         env.pop(name, None)
     env.update(
         PYTEST_ADDOPTS="",

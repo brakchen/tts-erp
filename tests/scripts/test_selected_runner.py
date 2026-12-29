@@ -280,4 +280,16 @@ def test_external_vitest_flag_does_not_leak_into_test_processes(tmp_path, monkey
 
     monkeypatch.setattr(runner.subprocess, "run", execute)
     assert runner.run("base", "head", str(tmp_path / "frontend.json"), [], "auto", "frontend") == 0
-    assert captured and all("TTS_ERP_TEST_EXTERNAL_VITEST" not in env for env in captured)
+    assert captured and all(
+        "TTS_ERP_TEST_EXTERNAL_VITEST" not in env and "TTS_ERP_TEST_EXTERNAL_FRONTEND" not in env
+        for env in captured
+    )
+
+
+def test_external_frontend_phase_keeps_only_backend_work(tmp_path, monkeypatch):
+    plan = Selection(frontend=True, backend_all=True)
+    runner = _collector_project(tmp_path, monkeypatch, plan, _sources())
+    monkeypatch.setenv("TTS_ERP_TEST_EXTERNAL_FRONTEND", "1")
+    phases = runner.phase_plan(plan, "fast")
+    assert [phase.name for phase in phases] == ["backend"]
+    assert all(not target.startswith("tests/frontend/") for phase in phases for target in phase.required)
