@@ -33,7 +33,7 @@ pwsh scripts/envsetup/install-video-encoder.ps1 -Mode Check   # 也可 --check
 
 检索页复用生产机已有 `tts-drive-oauth` 离线授权和作者明细索引，不复制授权内容到 ERP 日志或响应。迁移 `0142_video_search_drive_file_id` 后，API 直接读取 `video_search.videos.drive_file_id` 定位单个文件，不再为每次预览或点击下载作者 CSV。授权数据库路径仍可用 `TTS_ERP_DRIVE_OAUTH_DB` 覆盖。
 
-结果卡通过 `GET /v2/video-search/thumbnail?awemeId=<作品号>` 懒加载 Drive `thumbnailLink`。代理只接受 Google `googleusercontent.com` 域名的 HTTPS JPEG/PNG/WebP，最大 5 MiB，响应私有缓存 5 分钟。未回填映射或 Drive 尚未生成缩略图时返回 404，页面显示“原片预览尚未生成”；发布验收需分别核对真实图片响应和缺失占位。
+结果卡通过 `GET /v2/video-search/thumbnail?awemeId=<作品号>` 懒加载 Drive `thumbnailLink`。代理只接受 Google `googleusercontent.com` 域名的 HTTPS JPEG/PNG/WebP，最大 5 MiB，响应私有缓存 5 分钟。OAuth access token 在进程内按有效期复用，避免每张结果卡重新刷新授权。未回填映射或 Drive 尚未生成缩略图时返回 404；任何图片加载失败都显示中性占位“预览加载失败”，不推断 Drive 尚未生成。发布验收需分别核对真实图片响应和失败占位。
 
 新作者索引生成后执行 dry-run，再显式确认回填。只写 NULL，已有相同映射幂等跳过，不同映射中止且不写部分结果：
 

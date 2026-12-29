@@ -217,7 +217,16 @@ def _thumbnail_call(dataset_id: str, aweme_id: str):
         raise HTTPException(status_code=503, detail="视频检索暂时不可用，请稍后重试") from exc
 
 
-@router.get("/thumbnail")
+@router.get("/thumbnail", responses={
+    200: {
+        "description": "Drive 原片缩略图",
+        "content": {"image/jpeg": {}, "image/png": {}, "image/webp": {}},
+    },
+    403: {"description": "Drive 授权失败"},
+    404: {"description": "原片预览尚未生成"},
+    409: {"description": "Drive 原片索引冲突"},
+    503: {"description": "Drive 预览服务不可用"},
+})
 async def get_thumbnail(
     awemeId: Annotated[str, Query(pattern="^[0-9]+$", min_length=1, max_length=32)],
     datasetId: Annotated[str, Query(pattern="^[A-Za-z0-9_-]{1,64}$")] = "sq_v1",

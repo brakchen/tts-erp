@@ -6,17 +6,20 @@ import json
 import os
 import re
 import sqlite3
+from threading import Lock
 from urllib.parse import urlsplit
 
 import requests
-from google.auth.exceptions import GoogleAuthError
-from google.auth.transport.requests import AuthorizedSession
+from google.auth.exceptions import GoogleAuthError, RefreshError
+from google.auth.transport.requests import AuthorizedSession, Request
 from google.oauth2.credentials import Credentials
 
 _SUMMARY_FILE_ID = "1B8aePFO9iyr8nekzTq2-xSl7rOTR6veQ"
 _FILE_ID = re.compile(r"[A-Za-z0-9_-]{10,100}")
 _THUMBNAIL_TYPES = {"image/jpeg", "image/png", "image/webp"}
 _MAX_THUMBNAIL_BYTES = 5 * 1024 * 1024
+_CREDENTIALS: Credentials | None = None
+_CREDENTIALS_LOCK = Lock()
 
 
 class DriveNotFoundError(ValueError):
@@ -35,26 +38,39 @@ class DriveUnavailableError(RuntimeError):
     pass
 
 
-def _authorized_session():
-    path = os.environ.get("TTS_ERP_DRIVE_OAUTH_DB", "/var/lib/tts-drive-oauth/oauth.sqlite")
-    try:
-        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
-            row = conn.execute("SELECT data FROM settings WHERE id=1").fetchone()
-        if row is None:
-            raise DriveUnavailableError
-        data = json.loads(row[0])
-        grant = data["grant"]
-        client = data["client"]
-        return AuthorizedSession(Credentials(
-            None,
-            refresh_token=grant["refresh_token"],
-            client_id=client["client_id"],
-            client_secret=client["client_secret"],
-            token_uri="https://oauth2.googleapis.com/token",
-            scopes=[grant["scope"]],
-        ))
-    except (sqlite3.Error, KeyError, TypeError, ValueError, GoogleAuthError) as exc:
-        raise DriveUnavailableError from exc
+def _credentials() -> Credentials:
+    global _CREDENTIALS
+    with _CREDENTIALS_LOCK:
+        if _CREDENTIALS is not None and _CREDENTIALS.valid:
+            return _CREDENTIALS
+        path = os.environ.get("TTS_ERP_DRIVE_OAUTH_DB", "/var/lib/tts-drive-oauth/oauth.sqlite")
+        try:
+            with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as conn:
+                row = conn.execute("SELECT data FROM settings WHERE id=1").fetchone()
+            if row is None:
+                raise DriveUnavailableError
+            data = json.loads(row[0])
+            grant = data["grant"]
+            client = data["client"]
+            credentials = Credentials(
+                None,
+                refresh_token=grant["refresh_token"],
+                client_id=client["client_id"],
+                client_secret=client["client_secret"],
+                token_uri="https://oauth2.googleapis.com/token",
+                scopes=[grant["scope"]],
+            )
+            credentials.refresh(Request())
+        except RefreshError as exc:
+            raise DriveAuthorizationError from exc
+        except (sqlite3.Error, KeyError, TypeError, ValueError, GoogleAuthError) as exc:
+            raise DriveUnavailableError from exc
+        _CREDENTIALS = credentials
+        return credentials
+
+
+def _authorized_session() -> AuthorizedSession:
+    return AuthorizedSession(_credentials())
 
 
 class DriveClient:
@@ -65,6 +81,8 @@ class DriveClient:
     def _get(self, url: str, **kwargs):
         try:
             response = self.session.get(url, timeout=(5, 30), **kwargs)
+        except RefreshError as exc:
+            raise DriveAuthorizationError from exc
         except (requests.RequestException, GoogleAuthError) as exc:
             raise DriveUnavailableError from exc
         if response.status_code == 403:

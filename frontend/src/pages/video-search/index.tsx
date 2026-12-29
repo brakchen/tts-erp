@@ -1,6 +1,7 @@
 import { Button, Checkbox, Chip, Input, Label, TextField } from '@heroui/react';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { ApiError, requestJson } from '../../shared/api/client';
+import { pathFor } from '../../shared/api/paths';
 import type { PageProps } from '../../shared/contracts';
 import { useOperationToast } from '../../shared/operation-toast';
 import { ReadToast, useLoadingToast } from '../../shared/read-toast';
@@ -85,9 +86,9 @@ function ResultCard({ item, root, confirmed, onConfirm, onCopy, onDriveLink, can
     </div>
     <div className="video-result-preview">
       {previewFailed
-        ? <span>原片预览尚未生成</span>
+        ? <span>预览加载失败</span>
         : <img
-            src={`${root}/v2/video-search/thumbnail?awemeId=${encodeURIComponent(item.awemeId)}`}
+            src={pathFor(root, `/v2/video-search/thumbnail?awemeId=${encodeURIComponent(item.awemeId)}`)}
             alt={`视频预览 ${item.awemeId}`}
             loading="lazy"
             onError={() => setPreviewFailed(true)}
@@ -296,10 +297,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
   const hasConfirmation = confirmed.size > 0;
   const canConfirm = Boolean(base && firstTwenty.length && !applying && !loading);
   return <div className="erp-page video-search-page">
-    <form className="video-upload-form" onSubmit={(event) => {
-      event.preventDefault();
-      if (file) startUpload(file);
-    }}>
+    <section className="video-upload-form" aria-label="上传检索">
       <div className="video-upload-picker">
         <div>
           <h2>上传视频或图片，查找相似视频</h2>
@@ -318,7 +316,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
         <span>{(file.size / 1024 / 1024).toFixed(1)} MiB</span>
       </div>}
       {file && <LocalFilePreview file={file} />}
-    </form>
+    </section>
     <ReadToast loading={uploading} title="正在向量化并检索" error={uploadError}
       retry={file ? () => startUpload(file) : undefined} retryLabel="重试上传检索" />
     <form className="video-search-form" onSubmit={startSearch}>

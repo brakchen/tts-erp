@@ -6064,8 +6064,12 @@ Live read-through to TikTok Shop Partner API's
 
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
+| 200 | Drive 原片缩略图 | `application/json` → any |
+| 403 | Drive 授权失败 | — |
+| 404 | 原片预览尚未生成 | — |
+| 409 | Drive 原片索引冲突 | — |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
+| 503 | Drive 预览服务不可用 | — |
 
 ### `POST /v2/video-search/upload` — Search Upload
 

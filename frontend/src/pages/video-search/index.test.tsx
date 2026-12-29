@@ -79,20 +79,28 @@ describe('video search workflow', () => {
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:TEST-video') });
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
     render(<><VideoSearch {...props} /><Toast.Provider /></>);
+    expect(screen.getByRole('button', { name: '上传并检索' })).toBeVisible();
     const file = new File(['TEST video'], 'query.mp4', { type: 'video/mp4' });
     await user.upload(screen.getByLabelText('视频或图片'), file);
     expect(screen.getByLabelText('本地视频预览 query.mp4')).toHaveAttribute('src', 'blob:TEST-video');
     expect(await screen.findByText('全库视频')).toBeVisible();
     expect(screen.getByRole('button', { name: '更换文件' })).toBeVisible();
     expect(screen.getByText('TEST 博主 0')).toBeVisible();
-    expect(screen.getByRole('img', { name: '视频预览 100000' }))
-      .toHaveAttribute('src', '/tts/v2/video-search/thumbnail?awemeId=100000');
+    const thumbnail = screen.getByRole('img', { name: '视频预览 100000' });
+    expect(thumbnail).toHaveAttribute('src', '/tts/v2/video-search/thumbnail?awemeId=100000');
+    fireEvent.error(thumbnail);
+    expect(screen.getByText('预览加载失败')).toBeVisible();
+    expect(screen.queryByRole('img', { name: '视频预览 100000' })).toBeNull();
     expect(screen.queryAllByRole('checkbox', { name: /确认作品/ })).toHaveLength(0);
     expect(calls).toHaveLength(1);
     expect(calls[0][0]).toContain('/v2/video-search/upload?datasetId=sq_v1');
     expect(calls[0][1].method).toBe('POST');
     expect(calls[0][1].body).toBeInstanceOf(FormData);
     expect((calls[0][1].body as FormData).get('file')).toBe(file);
+    const replacement = new File(['TEST replacement'], 'replacement.mp4', { type: 'video/mp4' });
+    await user.upload(screen.getByLabelText('视频或图片'), replacement);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect((calls[1][1].body as FormData).get('file')).toBe(replacement);
   });
 
   it('creates a Drive share link for one result on demand', async () => {

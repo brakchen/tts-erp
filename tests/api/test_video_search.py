@@ -333,6 +333,28 @@ def test_thumbnail_missing_returns_404(api_client, readonly_key: str, monkeypatc
     assert response.json()["detail"] == "原片预览尚未生成"
 
 
+@pytest.mark.parametrize(("error_name", "status"), [
+    ("DriveAuthorizationError", 403),
+    ("DriveConflictError", 409),
+    ("DriveUnavailableError", 503),
+])
+def test_thumbnail_maps_drive_failures(api_client, readonly_key: str, monkeypatch, error_name, status) -> None:
+    module = importlib.import_module("tts_erp_v2.api.v2.video_search")
+    errors = importlib.import_module("tts_erp_v2.video_search.drive_client")
+    monkeypatch.setattr(module, "video_drive_reference", lambda *args, **kwargs: ("TEST_author", "TEST_file_id"), raising=False)
+
+    class Client:
+        def thumbnail(self, file_id):
+            raise getattr(errors, error_name)(file_id)
+
+    monkeypatch.setattr(module, "DriveClient", Client, raising=False)
+    response = api_client.get(
+        "/v2/video-search/thumbnail?awemeId=100000",
+        headers={"X-API-Key": readonly_key},
+    )
+    assert response.status_code == status
+
+
 def test_async_handlers_offload_vector_and_database_work() -> None:
     import inspect
 
