@@ -96,6 +96,9 @@ class EncoderHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def log_message(self, format: str, *args: object) -> None:
+        return
+
     def do_GET(self) -> None:
         if self.path != "/healthz":
             self._reply(404, {"detail": "not found"})
