@@ -3,19 +3,34 @@ from __future__ import annotations
 from typing import Annotated
 
 import psycopg
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from tts_erp_v2.video_search.encoder_client import (
+    EncoderUnavailableError,
+    MediaEncodingError,
+    encode_media,
+)
 from tts_erp_v2.video_search.repository import (
     ConfirmationError,
     SeedNotFoundError,
     SnapshotConflictError,
     rank_candidates,
+    vector_candidates,
 )
 
 router = APIRouter(prefix="/v2/video-search", tags=["video-search"])
 DRIVE_INDEX_URL = "https://drive.google.com/drive/folders/1JuoPCHU7PRgO_KQ_591s1lSu9vM-uqJs"
+MAX_UPLOAD_BYTES = 64 * 1024 * 1024
+_MEDIA_KINDS = {
+    "image/jpeg": "image",
+    "image/png": "image",
+    "image/webp": "image",
+    "video/mp4": "video",
+    "video/webm": "video",
+    "video/quicktime": "video",
+}
 
 
 class RankRequest(BaseModel):
@@ -102,3 +117,61 @@ async def rank_seed(body: RankRequest):
     return await run_in_threadpool(
         _call, body.datasetId, body.awemeId, body.throughPk, body.near, body.confirmed
     )
+
+
+def _upload_call(dataset_id: str, data: bytes, media_kind: str):
+    try:
+        result = vector_candidates(
+            _database_url(),
+            dataset_id=dataset_id,
+            embedding=encode_media(data, media_kind),
+        )
+    except MediaEncodingError as exc:
+        raise HTTPException(status_code=422, detail="无法解码该图片或视频") from exc
+    except EncoderUnavailableError as exc:
+        raise HTTPException(status_code=503, detail="向量化服务暂时不可用，请稍后重试") from exc
+    except SeedNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="未找到所属数据集") from exc
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=503, detail="视频检索暂时不可用，请稍后重试") from exc
+    return {
+        "datasetId": dataset_id,
+        "mediaKind": media_kind,
+        "throughPk": result.through_pk,
+        "totalWorks": result.total_works,
+        "distinctFiles": result.distinct_files,
+        "candidateCount": result.distinct_files,
+        "driveIndexUrl": DRIVE_INDEX_URL,
+        "items": [
+            {
+                "rank": position,
+                "awemeId": item.aweme_id,
+                "videoPk": item.video_pk,
+                "author": item.author_name,
+                "similarity": item.similarity,
+                "confirmedAllowed": False,
+                "replacedByFeedback": False,
+            }
+            for position, item in enumerate(result.items, 1)
+        ],
+    }
+
+
+@router.post("/upload")
+async def search_upload(
+    file: Annotated[UploadFile, File()],
+    datasetId: Annotated[str, Query(pattern="^[A-Za-z0-9_-]{1,64}$")] = "sq_v1",
+):
+    media_kind = _MEDIA_KINDS.get(file.content_type or "")
+    if media_kind is None:
+        await file.close()
+        raise HTTPException(status_code=415, detail="请选择 JPEG、PNG、WebP、MP4、WebM 或 MOV 文件")
+    try:
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
+    finally:
+        await file.close()
+    if not data:
+        raise HTTPException(status_code=422, detail="请选择非空的图片或视频")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="图片或视频不能超过 64 MiB")
+    return await run_in_threadpool(_upload_call, datasetId, data, media_kind)

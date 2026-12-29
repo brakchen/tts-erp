@@ -60,6 +60,7 @@ _READONLY_EXACT = {
     "/v2/oauth/tiktok/authorize",
     "/v2/video-search/seed",
     "/v2/video-search/rank",
+    "/v2/video-search/upload",
     # P2 上线的 bootstrap 接口（方案 §3.5）：只读；页面门侧由 route_pages 显式豁免。
     "/v2/frontend/bootstrap",
     # 改自己的密码：任何登录用户可调（handler 自校验会话 cookie，

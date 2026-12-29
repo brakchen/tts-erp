@@ -184,6 +184,78 @@ def rank_candidates(
     )
 
 
+@dataclass(frozen=True)
+class VectorCandidate:
+    aweme_id: str
+    video_pk: int
+    author_name: str
+    similarity: float
+
+
+@dataclass(frozen=True)
+class VectorSearchResult:
+    through_pk: int
+    total_works: int
+    distinct_files: int
+    items: list[VectorCandidate]
+
+
+def vector_candidates(
+    db_url: str,
+    *,
+    dataset_id: str,
+    embedding: list[float] | np.ndarray,
+    limit: int = 100,
+) -> VectorSearchResult:
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be between 1 and 100")
+    vector = np.asarray(embedding, dtype=np.float32)
+    if (
+        vector.shape != (768,)
+        or not np.isfinite(vector).all()
+        or abs(float(np.linalg.norm(vector)) - 1.0) > 0.001
+    ):
+        raise ValueError("invalid query vector")
+    with psycopg.connect(_plain_url(db_url)) as conn:
+        register_vector(conn)
+        stats = conn.execute(
+            """SELECT count(*),count(DISTINCT sha256),max(video_pk)
+            FROM video_search.videos WHERE dataset_id=%s""",
+            (dataset_id,),
+        ).fetchone()
+        if stats is None or stats[0] == 0:
+            raise SeedNotFoundError(dataset_id)
+        rows = conn.execute(
+            """WITH candidates AS MATERIALIZED (
+                SELECT v.aweme_id,v.video_pk,v.author_name,
+                    v.embedding <#> %s::vector AS distance,
+                    row_number() OVER (
+                        PARTITION BY v.sha256
+                        ORDER BY v.embedding <#> %s::vector,v.video_pk
+                    ) AS hash_rank
+                FROM video_search.videos AS v WHERE v.dataset_id=%s
+            )
+            SELECT aweme_id,video_pk,author_name,-distance
+            FROM candidates WHERE hash_rank=1
+            ORDER BY distance,video_pk ASC LIMIT %s""",
+            (vector, vector, dataset_id, limit),
+        ).fetchall()
+    return VectorSearchResult(
+        through_pk=int(stats[2]),
+        total_works=int(stats[0]),
+        distinct_files=int(stats[1]),
+        items=[
+            VectorCandidate(
+                aweme_id=row[0],
+                video_pk=int(row[1]),
+                author_name=row[2],
+                similarity=float(row[3]),
+            )
+            for row in rows
+        ],
+    )
+
+
 def base_candidates(
     db_url: str,
     *,

@@ -2,9 +2,21 @@ export interface SearchItem {
   rank: number;
   awemeId: string;
   videoPk: number;
+  author?: string;
   similarity: number;
   confirmedAllowed: boolean;
   replacedByFeedback: boolean;
+}
+
+export interface UploadSearchResponse {
+  datasetId: string;
+  mediaKind: 'video' | 'image';
+  throughPk: number;
+  totalWorks: number;
+  distinctFiles: number;
+  candidateCount: number;
+  driveIndexUrl: string;
+  items: SearchItem[];
 }
 
 export interface SearchResponse {
@@ -46,13 +58,35 @@ function item(value: unknown): SearchItem {
   const row = record(value);
   const similarity = row.similarity;
   if (typeof similarity !== 'number' || !Number.isFinite(similarity)) throw new Error('相似度格式错误');
+  const author = row.author;
+  if (author !== undefined && (typeof author !== 'string' || !author)) throw new Error('博主格式错误');
   return {
     rank: integer(row.rank, 'rank'),
     awemeId: text(row.awemeId, 'awemeId'),
     videoPk: integer(row.videoPk, 'videoPk'),
+    author,
     similarity,
     confirmedAllowed: bool(row.confirmedAllowed, 'confirmedAllowed'),
     replacedByFeedback: bool(row.replacedByFeedback, 'replacedByFeedback'),
+  };
+}
+
+export function decodeUploadSearchResponse(raw: string): UploadSearchResponse {
+  const value = record(JSON.parse(raw));
+  if (!Array.isArray(value.items)) throw new Error('检索结果格式错误');
+  const mediaKind = text(value.mediaKind, 'mediaKind');
+  if (mediaKind !== 'video' && mediaKind !== 'image') throw new Error('媒体类型格式错误');
+  const driveIndexUrl = text(value.driveIndexUrl, 'driveIndexUrl');
+  if (!driveIndexUrl.startsWith('https://')) throw new Error('原片索引格式错误');
+  return {
+    datasetId: text(value.datasetId, 'datasetId'),
+    mediaKind,
+    throughPk: integer(value.throughPk, 'throughPk'),
+    totalWorks: integer(value.totalWorks, 'totalWorks'),
+    distinctFiles: integer(value.distinctFiles, 'distinctFiles'),
+    candidateCount: integer(value.candidateCount, 'candidateCount'),
+    driveIndexUrl,
+    items: value.items.map(item),
   };
 }
 

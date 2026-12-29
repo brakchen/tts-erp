@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 260 |
-| 操作（method × path） | 287 |
-| 模型（components.schemas） | 164 |
+| 路径 | 261 |
+| 操作（method × path） | 288 |
+| 模型（components.schemas） | 165 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 120 / readwrite 140 / admin 20
+角色分布：公开 7 / readonly 121 / readwrite 140 / admin 20
 
 ## 端点
 
@@ -6034,6 +6034,26 @@ Live read-through to TikTok Shop Partner API's
 | 200 | Successful Response | `application/json` → any |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
+### `POST /v2/video-search/upload` — Search Upload
+
+- 角色：`readonly`
+- 标签：video-search
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| datasetId | query | 否 | string | default='sq_v1', pattern='^[A-Za-z0-9_-]{1,64}$' |
+
+请求体（必填）：`multipart/form-data` → `Body_search_upload_v2_video_search_upload_post`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ## 未进入 OpenAPI 的路由
 
 以下路由存在于 `app.routes`,但 `include_in_schema=False`(或由 FastAPI 内建),因此不在 `/openapi.json` 与上面的端点表里;这里只有 method / path / 角色,没有参数与响应 schema。`/static` 静态挂载不是 API 路由,不列出。
@@ -6236,6 +6256,12 @@ size mismatched; the row is kept for operator inspection.
 | requestId | string | 是 | pattern='^[A-Za-z0-9_-]{1,100}$' |
 | mode | string enum[dry-run, live] | 否 | default='dry-run' |
 | instructions | object | 否 | — |
+
+### `Body_search_upload_v2_video_search_upload_post`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| file | string | 是 | — |
 
 ### `Bootstrap`
 

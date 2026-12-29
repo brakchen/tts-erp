@@ -1,11 +1,44 @@
 import { Button, Checkbox, Chip, Input, Label, TextField } from '@heroui/react';
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { ApiError, requestJson } from '../../shared/api/client';
 import type { PageProps } from '../../shared/contracts';
 import { useOperationToast } from '../../shared/operation-toast';
 import { ReadToast, useLoadingToast } from '../../shared/read-toast';
-import { decodeSearchResponse, type SearchItem, type SearchResponse } from './contracts';
+import {
+  decodeSearchResponse, decodeUploadSearchResponse,
+  type SearchItem, type SearchResponse, type UploadSearchResponse,
+} from './contracts';
 import './video-search.css';
+
+const acceptedTypes = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm', 'video/quicktime'];
+const maxFileBytes = 64 * 1024 * 1024;
+
+function uploadErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) return '检索失败，请重试';
+  if (error.status === 403) return '当前账号没有同款检索权限';
+  if (error.status === 413) return '图片或视频不能超过 64 MiB';
+  if (error.status === 415) return '请选择 JPEG、PNG、WebP、MP4、WebM 或 MOV 文件';
+  if (error.status === 422) return '无法解码该图片或视频，请更换文件';
+  if (error.status === 429) return '请求过于频繁，请稍后重试';
+  return '向量化或检索服务暂时不可用，请重试';
+}
+
+function LocalFilePreview({ file }: { file: File }) {
+  const [preview, setPreview] = useState<{ file: File; url: string; failed: boolean }>();
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setPreview({ file, url, failed: false });
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  const current = preview?.file === file ? preview : undefined;
+  if (!current) return null;
+  if (current.failed) return <p className="video-preview-fallback">暂时无法预览，仍可上传检索。</p>;
+  return <div className="video-upload-preview">
+    {file.type.startsWith('video/')
+      ? <video src={current.url} aria-label={`本地视频预览 ${file.name}`} controls preload="metadata" playsInline onError={() => setPreview({ ...current, failed: true })} />
+      : <img src={current.url} alt={`本地图片预览 ${file.name}`} onError={() => setPreview({ ...current, failed: true })} />}
+  </div>;
+}
 
 function errorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return '检索失败，请重试';
@@ -29,7 +62,8 @@ function ResultCard({ item, confirmed, onConfirm, onCopy }: {
       {item.replacedByFeedback && <Chip size="sm" className="video-feedback-chip"><Chip.Label>反馈补入</Chip.Label></Chip>}
     </div>
     <div className="video-aweme" title={item.awemeId}>{item.awemeId}</div>
-    <div className="video-result-meta">种子余弦 {item.similarity.toFixed(4)}</div>
+    {item.author && <div className="video-result-author">{item.author}</div>}
+    <div className="video-result-meta">向量余弦 {item.similarity.toFixed(4)}</div>
     <div className="video-result-actions">
       {item.confirmedAllowed && <Checkbox aria-label={`确认作品 ${item.awemeId}`} isSelected={confirmed} onChange={onConfirm}>
         <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
@@ -42,6 +76,13 @@ function ResultCard({ item, confirmed, onConfirm, onCopy }: {
 export default function VideoSearch({ bootstrap }: PageProps) {
   const root = bootstrap.rootPath;
   const notify = useOperationToast();
+  const [file, setFile] = useState<File>();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [upload, setUpload] = useState<UploadSearchResponse>();
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | undefined>(undefined);
+  const uploadRequestId = useRef(0);
+  const activeUpload = useRef<AbortController | undefined>(undefined);
   const [awemeId, setAwemeId] = useState('');
   const [near, setNear] = useState(false);
   const [base, setBase] = useState<SearchResponse>();
@@ -55,13 +96,71 @@ export default function VideoSearch({ bootstrap }: PageProps) {
   const activeRequest = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => {
     requestId.current += 1;
+    uploadRequestId.current += 1;
     activeRequest.current?.abort();
+    activeUpload.current?.abort();
   }, []);
   useLoadingToast(loading, '正在检索视频');
+  useLoadingToast(uploading, '正在向量化并检索');
   useLoadingToast(applying, '正在应用确认并重排');
 
   const current = useMemo(() => mode === 'base' ? base : ranked ?? base, [mode, base, ranked]);
   const firstTwenty = useMemo(() => base?.items.filter((item) => item.confirmedAllowed) ?? [], [base]);
+
+  function selectFile(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    const next = input.files?.[0];
+    uploadRequestId.current += 1;
+    activeUpload.current?.abort();
+    setUploading(false);
+    setUpload(undefined);
+    setUploadError(undefined);
+    if (!next) return;
+    if (!acceptedTypes.includes(next.type) || !next.size || next.size > maxFileBytes) {
+      input.value = '';
+      setFile(undefined);
+      setUploadError(!next.size
+        ? '请选择非空的图片或视频'
+        : next.size > maxFileBytes
+          ? '图片或视频不能超过 64 MiB'
+          : '请选择 JPEG、PNG、WebP、MP4、WebM 或 MOV 文件');
+      return;
+    }
+    setFile(next);
+  }
+
+  function startUpload(event?: FormEvent) {
+    event?.preventDefault();
+    if (!file) return;
+    const sequence = ++uploadRequestId.current;
+    ++requestId.current;
+    activeRequest.current?.abort();
+    activeUpload.current?.abort();
+    const controller = new AbortController();
+    activeUpload.current = controller;
+    setUploading(true);
+    setUploadError(undefined);
+    setUpload(undefined);
+    setBase(undefined);
+    setRanked(undefined);
+    setConfirmed(new Set());
+    const body = new FormData();
+    body.append('file', file);
+    void requestJson<UploadSearchResponse>(root, '/v2/video-search/upload?datasetId=sq_v1', {
+      method: 'POST', body, signal: controller.signal,
+    }, decodeUploadSearchResponse)
+      .then(({ data }) => {
+        if (sequence === uploadRequestId.current) setUpload(data);
+      })
+      .catch((failure) => {
+        if (sequence === uploadRequestId.current && !controller.signal.aborted) {
+          setUploadError(uploadErrorMessage(failure));
+        }
+      })
+      .finally(() => {
+        if (sequence === uploadRequestId.current) setUploading(false);
+      });
+  }
 
   function startSearch(event?: FormEvent) {
     event?.preventDefault();
@@ -71,7 +170,12 @@ export default function VideoSearch({ bootstrap }: PageProps) {
       return;
     }
     const sequence = ++requestId.current;
+    ++uploadRequestId.current;
     activeRequest.current?.abort();
+    activeUpload.current?.abort();
+    setUploading(false);
+    setUpload(undefined);
+    setUploadError(undefined);
     const controller = new AbortController();
     activeRequest.current = controller;
     setLoading(true);
@@ -144,6 +248,26 @@ export default function VideoSearch({ bootstrap }: PageProps) {
   const hasConfirmation = confirmed.size > 0;
   const canConfirm = Boolean(base && firstTwenty.length && !applying && !loading);
   return <div className="erp-page video-search-page">
+    <form className="video-upload-form" onSubmit={startUpload}>
+      <div className="video-upload-picker">
+        <div>
+          <h2>上传视频或图片，查找相似视频</h2>
+          <p>使用同一 FashionSigLIP 特征检索全库；文件只用于本次向量化，不入库。</p>
+        </div>
+        <input ref={fileInput} type="file" hidden aria-label="视频或图片" accept={acceptedTypes.join(',')} onChange={selectFile} />
+        <Button type="button" variant="secondary" onPress={() => fileInput.current?.click()}>
+          {file ? '更换文件' : '选择视频或图片'}
+        </Button>
+      </div>
+      {file && <div className="video-file-row">
+        <span title={file.name}>{file.name}</span>
+        <span>{(file.size / 1024 / 1024).toFixed(1)} MiB</span>
+        <Button type="submit" isPending={uploading}>上传并检索</Button>
+      </div>}
+      {file && <LocalFilePreview file={file} />}
+    </form>
+    <ReadToast loading={uploading} title="正在向量化并检索" error={uploadError}
+      retry={file ? startUpload : undefined} retryLabel="重试上传检索" />
     <form className="video-search-form" onSubmit={startSearch}>
       <TextField value={awemeId} onChange={setAwemeId} isRequired>
         <Label>作品号</Label>
@@ -156,9 +280,25 @@ export default function VideoSearch({ bootstrap }: PageProps) {
       <Button type="submit" isPending={loading}>开始检索</Button>
     </form>
     <ReadToast loading={loading} title="正在检索视频" error={error} retry={startSearch} retryLabel="重试检索" />
-    {!base && !loading && !error && <section className="video-search-intro" aria-label="检索步骤">
-      <h2>从一条已知同款继续找素材</h2>
-      <ol><li>输入作品号，先看同博主原排序前 20 条。</li><li>勾选明确同款，保持当前快照。</li><li>用冻结模型生成 100 条，比较新增画面。</li></ol>
+    {!base && !upload && !loading && !uploading && !error && !uploadError && <section className="video-search-intro" aria-label="检索步骤">
+      <h2>从一段视频或一张图片开始</h2>
+      <ol><li>选择本地文件并预览。</li><li>上传后现场计算向量，查找全库相似视频。</li><li>复制作品号或打开原片索引继续核对素材。</li></ol>
+    </section>}
+    {upload && <section className="video-search-summary" aria-label="上传检索范围">
+      <div><span>范围</span><strong>全库视频</strong></div>
+      <div><span>作品数</span><strong>{upload.totalWorks}</strong></div>
+      <div><span>独立文件</span><strong>{upload.distinctFiles}</strong></div>
+      <div><span>返回</span><strong>{upload.items.length}</strong></div>
+      <div><span>快照行 {upload.throughPk}</span><span>{upload.mediaKind === 'image' ? '图片查询' : '视频查询'}</span></div>
+      <a href={upload.driveIndexUrl} target="_blank" rel="noopener noreferrer">打开原片索引</a>
+    </section>}
+    {upload && <section className="video-result-section" aria-busy={uploading}>
+      <p className="video-pool-note">按查询向量余弦从高到低，已折叠相同文件</p>
+      {upload.items.length === 0 && <p className="video-pool-note">没有可展示的候选视频</p>}
+      <ol className="video-result-list" aria-label="上传视频检索结果">
+        {upload.items.map((item) => <ResultCard key={item.awemeId} item={item}
+          confirmed={false} onCopy={copy} />)}
+      </ol>
     </section>}
     {base && <section className="video-search-summary" aria-label="检索范围">
       <div><span>博主</span><strong>{base.author}</strong></div>
