@@ -57,6 +57,19 @@ def _motif(patch: np.ndarray) -> tuple[float, float, float]:
 def motif_changes(im: np.ndarray, n: int) -> list:
     # Only two-dimensional repeat patterns. A striped or plain shirt has no
     # comparable repeat in both directions. Require matching and divergent views.
+    # A uniform white reference can hide a sustained warm replacement on sleeves.
+    # Require a contrasting cool view in the same clip to limit lighting bias.
+    patch = im[40:134, 58:134].astype("float32")
+    neutral = (patch.mean(2) > 173) & (np.ptp(patch, axis=2) < 20)
+    if neutral.mean() > 0.95:
+        warmth = []
+        for i in range(1, 6):
+            tile = im[i // 3 * 192 :][:192, i % 3 * 192 :][:, :192].astype("float32")
+            mid = tile[84:170, 38:154]
+            warmth.append(float(np.median(mid[:, :, 2] - mid[:, :, 0])))
+        warm = [i for i, x in enumerate(warmth) if x >= 4]
+        if len(warm) >= 3 and min(warmth) < 0 and max(warmth) - min(warmth) > 10:
+            return [[round(i * n / 5), round((i + 1) * n / 5), "color"] for i in warm]
     rep, energy, angle = _motif(im[30:150, 48:144])
     if rep < 0.35 or abs(angle) > 0.30 or energy < 35:
         return []

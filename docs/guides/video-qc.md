@@ -10,10 +10,11 @@ ERP 提供质检队列、节点授权、结果和人工复核。推理、抽帧�
 
 使用 Python 3.12、NVIDIA 驱动和包含 ffmpeg.exe 与 ffprobe.exe 的目录。在独立环境运行 python -m pip install -r tools/video_qc/requirements.txt。客户端使用 Tk，后台借助 Windows DPAPI 按当前用户加密保存 API 凭据。推理进程取自 [OpenSenseNova/SenseNova-Decision](https://github.com/OpenSenseNova/SenseNova-Decision)，本地验证基于提交 02e00fdaecdc13005db3bac045d72488df446e48。按照上游构建说明启用 CUDA，使用支持模型和视觉投影参数同时进入 --worker 的版本。该程序的标准输入和输出必须支持每行一个请求或应答。模型许可、权重、驱动、FFmpeg 和推理二进制文件由工作站自行管理。
 
-将 tools/video_qc 内的 Python 文件及启动器复制到同一个可写目录。程序目录默认用于保存队列，模型目录默认为上级。支持以下环境变量。
+将 tools/video_qc 内的 Python 文件及启动器复制到同一个可写目录。程序目录默认用于保存队列，模型目录默认为上级。需要保留旧队列时，可在程序旁配置 runtime.json，使用 stateDirectory 指定现有状态目录、input 指定初始监听目录、ffmpegBin 指定转码工具目录。升级前先停止旧工作进程，备份队列与设置。环境变量优先。
 
 | 名称 | 用途 |
 |---|---|
+| TTS_QC_HOME | 已存在、可写的状态目录 |
 | TTS_DECISION_ROOT | 含 build/bin/sensenova-decision-infer.exe 和 models 的目录 |
 | COMFY_OUTPUT | 首次运行监听的目录，之后可在客户端修改 |
 | QC_FFMPEG_BIN | 包含 FFmpeg 和 FFprobe 的目录 |
@@ -26,7 +27,7 @@ models 目录需要 SenseNova-Decision-4B-Q4_K_M.gguf 和 mmproj-SenseNova-Decis
 
 首次扫描只登记已有文件，新视频稳定至少 30 秒后加入队列。手动添加可检查存量视频。先保存与视频同名的 .ref.png 或 .ref.jpg 商品图，或者在 reference-map.json 中以视频绝对路径为键、商品图绝对路径为值。没有商品图时仅检查片内一致性。自动裁剪最多一次拼接，输出到独立目录。只保留首条音轨，短片上限 3000 帧。对变帧率、快速转身、遮挡和复杂花纹请重点复核。
 
-约每三秒选取变化帧和均匀帧。SenseNova 分别检查上衣款式、主要图案及颜色、肢体、重影。CPU 检查闪黑和冻结，方向纹理检查只适用于双向重复的花纹。模型选项权重未做概率校准。视频不足最低时长或可用片段过短时判不通过，可修复片段在裁剪后必须重检。模型结果不会自动转为人工通过。
+约每三秒选取变化帧和均匀帧。SenseNova 分别检查上衣款式、主要图案及颜色、肢体、重影。CPU 检查闪黑和冻结，方向纹理检查只适用于双向重复的花纹。对白色商品还检查持续色偏及片内色温回跳。复检会结合原片保留区域的重影和肢体疑点，证据不足时不自动放行修复副本。模型选项权重未做概率校准。视频不足最低时长或可用片段过短时判不通过，可修复片段在裁剪后必须重检。模型结果不会自动转为人工通过。
 
 ## 连接 ERP
 

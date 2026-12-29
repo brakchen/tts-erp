@@ -16,10 +16,19 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-HOME = Path(os.environ.get("TTS_QC_HOME", Path(__file__).resolve().parent)).resolve()
+CODE = Path(__file__).resolve().parent
+_runtime = CODE / "runtime.json"
+_local = json.loads(_runtime.read_text("utf-8-sig")) if _runtime.exists() else {}
+HOME = Path(os.environ.get("TTS_QC_HOME", _local.get("stateDirectory", CODE))).resolve()
 ROOT = Path(os.environ.get("TTS_DECISION_ROOT", HOME.parent)).resolve()
-MEDIA = Path(os.environ.get("COMFY_OUTPUT", str(Path.home() / "Videos" / "ComfyUI")))
-BIN = Path(os.environ.get("QC_FFMPEG_BIN", str(MEDIA.parent / "bin")))
+MEDIA = Path(
+    os.environ.get(
+        "COMFY_OUTPUT", _local.get("input", str(Path.home() / "Videos" / "ComfyUI"))
+    )
+)
+BIN = Path(
+    os.environ.get("QC_FFMPEG_BIN", _local.get("ffmpegBin", str(MEDIA.parent / "bin")))
+)
 FLAGS = sp.CREATE_NO_WINDOW
 cv2.setNumThreads(1)
 

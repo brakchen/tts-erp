@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from agent import DEFAULT, Worker, recover, scan, update
 from core import BIN, FAIL, FLAGS, PASS, REPAIR, dump, probe, read, render, sha
-from decision import evaluate
+from decision import cleared, evaluate
 
 
 def fake(ok):
@@ -36,6 +36,19 @@ def check():
             )["verdict"]
             == want
         )
+    first = fake(1)
+    source = {
+        "meta": {"windows": [first]},
+        "parts": [[0, 50]],
+        "bad": [[72, 144, "uncertain"]],
+    }
+    candidate = {"meta": {"windows": [fake(1)]}, "verdict": PASS, "reason": "ok"}
+    assert cleared(source, candidate)[0]
+    first["prob"]["ghost"] = 0.18
+    assert not cleared(source, candidate)[0]
+    first["prob"]["ghost"] = 0
+    candidate["meta"]["windows"][0]["prob"]["color"] = 0.10
+    assert not cleared(source, candidate)[0]
     print("decision cases OK")
     with TemporaryDirectory() as f:
         base = Path(f)

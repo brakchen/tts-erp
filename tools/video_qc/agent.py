@@ -34,7 +34,7 @@ from core import (
     run,
     sha,
 )
-from decision import evaluate
+from decision import cleared, evaluate
 from print_probe import motif_changes, panel
 from split import ask_split
 from sync import install, options, run_link, settings
@@ -54,7 +54,7 @@ DEFAULT = {
     "require_ref": False,
     "paused": False,
 }
-VERSION = "v2.0"
+VERSION = "v2.1"
 
 
 def config(base=HOME):
@@ -311,8 +311,9 @@ class Worker:
                 render(p, output, result["parts"], result["meta"]["fps"])
             update(self.c, j, state="checking")
             review = self.detect(output, ref, folder / "recheck.json")
-            final = PASS if review["verdict"] == PASS else FAIL
-            note += "。剪后复检" + final + "，" + review["reason"]
+            ok, explanation = cleared(result, review)
+            final = PASS if ok else FAIL
+            note += "。剪后复检" + final + "，" + explanation
         if stamp(p) != r["stamp"] or ref_for(p) != ref or (ref and sha(ref) != refsum):
             raise ValueError("源文件或商品图已变更，请重新检测")
         dump(

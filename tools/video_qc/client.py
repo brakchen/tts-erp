@@ -11,7 +11,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from agent import config, db, enqueue
-from core import FAIL, FLAGS, HOME, PASS, REPAIR, dump, read
+from core import CODE, FAIL, FLAGS, HOME, PASS, REPAIR, dump, read
 from transport import checked, dpapi
 
 PY = Path(sys.executable).with_name("pythonw.exe")
@@ -33,7 +33,7 @@ def autostart(value=None):
                 "TTSEdgeQC",
                 0,
                 winreg.REG_SZ,
-                sp.list2cmdline([str(PY), str(HOME / "agent.py")]),
+                sp.list2cmdline([str(PY), str(CODE / "agent.py")]),
             )
         if value is False:
             try:
@@ -47,7 +47,7 @@ def autostart(value=None):
 
 
 def launch():
-    sp.Popen([str(PY), str(HOME / "agent.py")], cwd=HOME, creationflags=FLAGS)
+    sp.Popen([str(PY), str(CODE / "agent.py")], cwd=HOME, creationflags=FLAGS)
 
 
 def app():
@@ -125,7 +125,9 @@ def app():
     btn(line, "启动 / 继续", resume)
     btn(line, "暂停并释放显存", lambda: change(paused=True))
     btn(line, "停止后台", lambda: (HOME / "stop").touch())
-    if (HOME / "bench/report.html").exists():
+    if (HOME / "v2/comparison.html").exists():
+        btn(line, "对比报告", lambda: os.startfile(HOME / "v2/comparison.html"))
+    elif (HOME / "bench/report.html").exists():
         btn(line, "历史报告", lambda: os.startfile(HOME / "bench/report.html"))
 
     def connection():

@@ -49,7 +49,18 @@ def strongest(meta: dict) -> list[tuple[int, int, str]]:
         # Keep weak single-window spikes separate from persistent changes.
         motion = t["motion"]
         med = statistics.median(w["prob"]["body"] for w in windows)
-        if peak("style") >= 0.20:
+        joint = [
+            w
+            for w in windows
+            if w["prob"]["ghost"] >= 0.40
+            and (
+                (w["prob"]["body"] >= 0.15 and w["prob"]["color"] >= 0.05)
+                or (motion < 10 and w["prob"]["body"] >= 0.07)
+            )
+        ]
+        if joint:
+            emit(max(joint, key=lambda w: w["prob"]["ghost"]), "ghost")
+        elif peak("style") >= 0.20:
             emit(rank("style"), "style")
         elif (
             motion <= 8
@@ -77,6 +88,31 @@ def evaluate(meta: dict, minimum: float = 8, joins: int = 1) -> dict:
     allowance = max(0, n - round(fps * minimum))
     selected = {a for a, b, k in raw if k in ("style", "color", "body", "ghost")}
     selected_windows = [w for w in meta["windows"] if w["start"] in selected]
+    # Widen a leading replacement if the next window also suggests a different garment.
+    if (
+        len(raw) == 1
+        and raw[0][0] == 0
+        and raw[0][2] == "color"
+        and len(meta["windows"]) > 1
+    ):
+        first, following = meta["windows"][:2]
+        p = following["prob"]
+        if first["prob"]["color"] >= 0.85 and min(p["color"], p["style"]) >= 0.05:
+            raw.append((following["start"], following["end"], "color"))
+    if len(selected_windows) == 2 and len(raw) == 2:
+        left, right = selected_windows
+        if (
+            left["end"] == right["start"]
+            and left["prob"]["color"] < 0.50
+            and right["prob"]["color"] > 0.50
+        ):
+            # A style change right after a color incident may be the same event.
+            next_view = next(
+                (w for w in meta["windows"] if w["start"] == right["end"]), None
+            )
+            if next_view and next_view["prob"]["style"] >= 0.20:
+                selected_windows.append(next_view)
+                raw.append((next_view["start"], next_view["end"], "style"))
     if len(selected_windows) == 3 and len(raw) == 3:
         first, middle, last = selected_windows
         if (
@@ -155,3 +191,26 @@ def evaluate(meta: dict, minimum: float = 8, joins: int = 1) -> dict:
         "bad": raw,
         "retained": seconds,
     }
+
+
+def cleared(original: dict, review: dict) -> tuple[bool, str]:
+    if review["verdict"] != PASS:
+        return False, review["reason"]
+    # Weak localized evidence is useful for recall but insufficient to authorize
+    # a splice when the surviving material still contains similar evidence.
+    retained = [
+        w["prob"]
+        for w in original["meta"]["windows"]
+        if any(min(b, w["end"]) - max(a, w["start"]) > 0 for a, b in original["parts"])
+    ]
+    if any(k == "uncertain" for a, b, k in original["bad"]) and any(
+        p["ghost"] > 0.15 for p in retained
+    ):
+        return False, "保留片段仍有重影信号，无法确认异常位置"
+    if any(p["body"] >= 0.2 for p in retained):
+        return False, "保留片段还有人体结构疑点"
+    for w in review["meta"]["windows"]:
+        p = w["prob"]
+        if p["style"] >= 0.10 or p["color"] >= 0.06 or p["body"] >= 0.20:
+            return False, "剪后仍有款式、颜色或人体结构疑点"
+    return True, review["reason"]
