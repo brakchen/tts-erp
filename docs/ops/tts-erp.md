@@ -15,6 +15,26 @@
 
 外部视频 FashionSigLIP 向量的 pgvector 表、只读快照、显式确认回填与验收命令见[视频向量 pgvector 接入](../design/video-search-pgvector.md)。生产 `vector` 扩展预检和快照上传属于该流程的一部分。
 
+### 上传检索 GPU Worker
+
+上传图片/视频的现场编码在装有原始 FashionSigLIP 环境的 Windows 主机执行。Worker 仅监听本机 `127.0.0.1:9765`，SSH 反向隧道把它映射到生产机同一回环地址；生产 API 默认请求 `http://127.0.0.1:9765/encode`，可用 `TTS_ERP_VIDEO_ENCODER_URL` 覆盖。隧道使用已有 SSH 配置，不新增公开端口或长期凭据。
+
+在 GPU 主机从已验收代码执行幂等安装脚本。脚本复制 Worker 到 `%LOCALAPPDATA%\TtsErpVideoEncoder`，在当前用户启动目录注册 `TtsErpVideoEncoder` 与 `TtsErpVideoEncoderTunnel` 启动项，并检查两端健康状态：
+
+```powershell
+pwsh scripts/envsetup/install-video-encoder.ps1 -Mode DryRun  # 也可 --dry-run
+pwsh scripts/envsetup/install-video-encoder.ps1 -Mode Apply
+pwsh scripts/envsetup/install-video-encoder.ps1 -Mode Check   # 也可 --check
+```
+
+两个启动项均在进程退出 5 秒后重启，覆盖 Worker 崩溃和 SSH 断线。`Check` 只证明 HTTP 与隧道存活，模型是否可用仍由真实图片/视频编码验收；模型首次编码时加载，单路推理。图片和视频字节仅用于当前请求，不写入媒体库。生产只读验收必须同时覆盖 Worker 健康、真实图片/视频单位向量、全库 Top-100 和 API 错误语义。Worker 离线时上传返回 503，作品号检索不受影响。
+
+### Drive 单文件分享链接
+
+检索页复用生产机已有 `tts-drive-oauth` 离线授权和作者明细索引，不复制授权内容到 ERP 日志或响应。API 读取 `/var/lib/tts-drive-oauth/oauth.sqlite`（可用 `TTS_ERP_DRIVE_OAUTH_DB` 覆盖）及总索引文件 `1B8aePFO9iyr8nekzTq2-xSl7rOTR6veQ`（可用 `TTS_ERP_DRIVE_SUMMARY_ID` 覆盖），先用视频库中的博主定位作者索引，再定位单个 Drive fileId。
+
+用户点击“创建公开链接”时，`readwrite` 用户才可为该文件创建 `anyone/reader` 权限。已有公开权限的请求幂等返回 `permissionCreated=false`。未建作者索引的作品返回 404，不能根据作品号或本地路径猜链接。发布验收应选用已有明细索引的真实作品，分别核对首次创建与重复请求，未建索引作者单独验证错误语义。
+
 财务双写、读源切换与历史账单核实见[财务设计](../design/finance-direct.md)和[上线观察清单](rollout-followups.md)。不要从某个版本已合并推断旧财务链路已停写。
 
 ### GitHub 下载

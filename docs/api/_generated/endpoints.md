@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 260 |
-| 操作（method × path） | 287 |
-| 模型（components.schemas） | 164 |
+| 路径 | 262 |
+| 操作（method × path） | 289 |
+| 模型（components.schemas） | 166 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 120 / readwrite 140 / admin 20
+角色分布：公开 7 / readonly 121 / readwrite 141 / admin 20
 
 ## 端点
 
@@ -6000,6 +6000,20 @@ Live read-through to TikTok Shop Partner API's
 | 200 | Successful Response | `application/json` → any |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
+### `POST /v2/video-search/drive-link` — Create Drive Link
+
+- 角色：`readwrite`
+- 标签：video-search
+
+请求体（必填）：`application/json` → `DriveLinkRequest`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ### `POST /v2/video-search/rank` — Rank Seed
 
 - 角色：`readonly`
@@ -6026,6 +6040,26 @@ Live read-through to TikTok Shop Partner API's
 | awemeId | query | 是 | string | minLength=1, maxLength=32, pattern='^[0-9]+$' |
 | near | query | 否 | boolean | default=False |
 | datasetId | query | 否 | string | default='sq_v1', pattern='^[A-Za-z0-9_-]{1,64}$' |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-search/upload` — Search Upload
+
+- 角色：`readonly`
+- 标签：video-search
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| datasetId | query | 否 | string | default='sq_v1', pattern='^[A-Za-z0-9_-]{1,64}$' |
+
+请求体（必填）：`multipart/form-data` → `Body_search_upload_v2_video_search_upload_post`
 
 响应：
 
@@ -6236,6 +6270,12 @@ size mismatched; the row is kept for operator inspection.
 | requestId | string | 是 | pattern='^[A-Za-z0-9_-]{1,100}$' |
 | mode | string enum[dry-run, live] | 否 | default='dry-run' |
 | instructions | object | 否 | — |
+
+### `Body_search_upload_v2_video_search_upload_post`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| file | string(binary) | 是 | — |
 
 ### `Bootstrap`
 
@@ -6509,6 +6549,13 @@ Lifecycle of one digital-human (persona) record.
 | description | string nullable | 否 | maxLength=2000 |
 | status | `DigitalHumanStatus` | 否 | — |
 | portraitAssetId | integer nullable | 否 | min=1.0 |
+
+### `DriveLinkRequest`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| datasetId | string | 否 | default='sq_v1', pattern='^[A-Za-z0-9_-]{1,64}$' |
+| awemeId | string | 是 | minLength=1, maxLength=32, pattern='^[0-9]+$' |
 
 ### `EnrollmentCreate`
 

@@ -184,6 +184,95 @@ def rank_candidates(
     )
 
 
+@dataclass(frozen=True)
+class VectorCandidate:
+    aweme_id: str
+    video_pk: int
+    author_name: str
+    similarity: float
+
+
+@dataclass(frozen=True)
+class VectorSearchResult:
+    through_pk: int
+    total_works: int
+    distinct_files: int
+    items: list[VectorCandidate]
+
+
+def video_author(db_url: str, *, dataset_id: str, aweme_id: str) -> str:
+    with psycopg.connect(_plain_url(db_url)) as conn:
+        row = conn.execute(
+            "SELECT author_name FROM video_search.videos WHERE dataset_id=%s AND aweme_id=%s",
+            (dataset_id, aweme_id),
+        ).fetchone()
+    if row is None:
+        raise SeedNotFoundError(aweme_id)
+    return row[0]
+
+
+def vector_candidates(
+    db_url: str,
+    *,
+    dataset_id: str,
+    embedding: list[float] | np.ndarray,
+    limit: int = 100,
+) -> VectorSearchResult:
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be between 1 and 100")
+    vector = np.asarray(embedding, dtype=np.float32)
+    if (
+        vector.shape != (768,)
+        or not np.isfinite(vector).all()
+        or abs(float(np.linalg.norm(vector)) - 1.0) > 0.001
+    ):
+        raise ValueError("invalid query vector")
+    with psycopg.connect(_plain_url(db_url)) as conn:
+        register_vector(conn)
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        stats = conn.execute(
+            """SELECT count(*),count(DISTINCT sha256),max(video_pk)
+            FROM video_search.videos WHERE dataset_id=%s""",
+            (dataset_id,),
+        ).fetchone()
+        if stats is None or stats[0] == 0:
+            raise SeedNotFoundError(dataset_id)
+        items = []
+        seen = set()
+        fetch_size = min(int(stats[0]), max(1000, limit * 10))
+        while True:
+            rows = conn.execute(
+                """SELECT aweme_id,video_pk,author_name,sha256,
+                    -(embedding <#> %s::vector) AS similarity
+                FROM video_search.videos WHERE dataset_id=%s AND video_pk<=%s
+                ORDER BY embedding <#> %s::vector,video_pk ASC LIMIT %s""",
+                (vector, dataset_id, stats[2], vector, fetch_size),
+            ).fetchall()
+            for row in rows:
+                if row[3] in seen:
+                    continue
+                seen.add(row[3])
+                items.append(
+                    VectorCandidate(
+                        aweme_id=row[0],
+                        video_pk=int(row[1]),
+                        author_name=row[2],
+                        similarity=float(row[4]),
+                    )
+                )
+                if len(items) == limit:
+                    break
+            if len(items) == limit or len(rows) < fetch_size or fetch_size >= int(stats[0]):
+                break
+            fetch_size = min(int(stats[0]), fetch_size * 4)
+    return VectorSearchResult(
+        through_pk=int(stats[2]),
+        total_works=int(stats[0]),
+        distinct_files=int(stats[1]),
+        items=items,
+    )
+
+
 def base_candidates(
     db_url: str,
     *,

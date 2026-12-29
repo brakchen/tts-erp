@@ -1,11 +1,12 @@
 import { Toast, toastQueue } from '@heroui/react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import VideoSearch from './index';
 
 const props: PageProps = { bootstrap: { rootPath: '/tts', pageId: 'video-search', navigation: [], releaseId: 'TEST' } };
+const writeProps: PageProps = { bootstrap: { ...props.bootstrap, roleCapabilities: { readwrite: true, admin: false } } };
 const items = Array.from({ length: 100 }, (_, rank) => ({
   rank: rank + 1,
   awemeId: String(100000 + rank),
@@ -22,6 +23,11 @@ const initial = {
 const dynamic = {
   ...initial, confirmedCount: 2,
   items: items.map((item) => item.rank === 42 ? { ...item, replacedByFeedback: true } : item),
+};
+const uploadResult = {
+  datasetId: 'sq_v1', mediaKind: 'video', throughPk: 340650, totalWorks: 340651,
+  distinctFiles: 335822, candidateCount: 335822, driveIndexUrl: initial.driveIndexUrl,
+  items: items.slice(0, 3).map((item, index) => ({ ...item, author: `TEST 博主 ${index}`, confirmedAllowed: false })),
 };
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -61,6 +67,88 @@ describe('video search workflow', () => {
     expect(writeText).toHaveBeenCalledWith('100000');
     expect(screen.getByRole('link', { name: '打开原片索引' })).toHaveAttribute('href', initial.driveIndexUrl);
     expect(calls[0][0]).toContain('/v2/video-search/seed?awemeId=7627984850598792475&near=false');
+  });
+
+  it('uploads a video with local preview and searches the whole library', async () => {
+    const user = userEvent.setup();
+    const calls: [string, RequestInit][] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+      calls.push([path, init]);
+      return json(uploadResult);
+    }));
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:TEST-video') });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+    render(<><VideoSearch {...props} /><Toast.Provider /></>);
+    const file = new File(['TEST video'], 'query.mp4', { type: 'video/mp4' });
+    await user.upload(screen.getByLabelText('视频或图片'), file);
+    expect(screen.getByLabelText('本地视频预览 query.mp4')).toHaveAttribute('src', 'blob:TEST-video');
+    await user.click(screen.getByRole('button', { name: '上传并检索' }));
+    expect(await screen.findByText('全库视频')).toBeVisible();
+    expect(screen.getByText('TEST 博主 0')).toBeVisible();
+    expect(screen.queryAllByRole('checkbox', { name: /确认作品/ })).toHaveLength(0);
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toContain('/v2/video-search/upload?datasetId=sq_v1');
+    expect(calls[0][1].method).toBe('POST');
+    expect(calls[0][1].body).toBeInstanceOf(FormData);
+    expect((calls[0][1].body as FormData).get('file')).toBe(file);
+  });
+
+  it('creates a Drive share link for one result on demand', async () => {
+    const user = userEvent.setup();
+    const calls: [string, RequestInit][] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+      calls.push([path, init]);
+      if (path.endsWith('/drive-link')) return json({
+        awemeId: '100000', driveUrl: 'https://drive.google.com/file/d/TEST_file/view', permissionCreated: true,
+      });
+      return json(uploadResult);
+    }));
+    render(<><VideoSearch {...writeProps} /><Toast.Provider /></>);
+    await user.upload(screen.getByLabelText('视频或图片'), new File(['TEST video'], 'query.mp4', { type: 'video/mp4' }));
+    await user.click(screen.getByRole('button', { name: '上传并检索' }));
+    expect(await screen.findByText('全库视频')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '创建公开链接 100000' }));
+    expect(await screen.findByRole('link', { name: '打开分享链接' }))
+      .toHaveAttribute('href', 'https://drive.google.com/file/d/TEST_file/view');
+    const call = calls.find(([path]) => path.endsWith('/drive-link'));
+    expect(call?.[1].method).toBe('POST');
+    expect(JSON.parse(String(call?.[1].body))).toEqual({ awemeId: '100000' });
+  });
+
+  it('previews and uploads an image through the same search workflow', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ...uploadResult, mediaKind: 'image' })));
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:TEST-image') });
+    render(<><VideoSearch {...props} /><Toast.Provider /></>);
+    await user.upload(screen.getByLabelText('视频或图片'), new File(['TEST image'], 'query.png', { type: 'image/png' }));
+    expect(screen.getByAltText('本地图片预览 query.png')).toHaveAttribute('src', 'blob:TEST-image');
+    await user.click(screen.getByRole('button', { name: '上传并检索' }));
+    expect(await screen.findByText('全库视频')).toBeVisible();
+  });
+
+  it('rejects an unsupported local file without calling the API', async () => {
+    const fetcher = vi.fn(async () => json(uploadResult));
+    vi.stubGlobal('fetch', fetcher);
+    render(<><VideoSearch {...props} /><Toast.Provider /></>);
+    fireEvent.change(screen.getByLabelText('视频或图片'), { target: { files: [new File(['TEXT'], 'query.txt', { type: 'text/plain' })] } });
+    expect(await screen.findByText('请选择 JPEG、PNG、WebP、MP4、WebM 或 MOV 文件')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '上传并检索' })).toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('clears an in-flight aweme loading state when upload starts', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path.includes('/seed?')) return new Promise<Response>(() => {});
+      return json(uploadResult);
+    }));
+    render(<><VideoSearch {...props} /><Toast.Provider /></>);
+    await user.type(screen.getByLabelText('作品号'), '123');
+    await user.click(screen.getByRole('button', { name: '开始检索' }));
+    await user.upload(screen.getByLabelText('视频或图片'), new File(['TEST video'], 'query.mp4', { type: 'video/mp4' }));
+    await user.click(screen.getByRole('button', { name: '上传并检索' }));
+    expect(await screen.findByText('全库视频')).toBeVisible();
+    await waitFor(() => expect(screen.queryByText('正在检索视频')).toBeNull());
   });
 
   it('keeps failures out of the empty state and supports retry', async () => {

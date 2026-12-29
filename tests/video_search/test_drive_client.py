@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+import importlib
+
+import pytest
+
+
+class _Response:
+    def __init__(self, status_code, body, text=""):
+        self.status_code = status_code
+        self._body = body
+        self.text = text
+        self.content = text.encode()
+
+    def json(self):
+        return self._body
+
+
+class _Session:
+    def __init__(self, public=False):
+        self.calls = []
+        self.public = public
+
+    def get(self, url, **kwargs):
+        self.calls.append(("GET", url, kwargs))
+        if url.endswith("/summary"):
+            return _Response(200, None, "博主,明细索引文件ID\nTEST_author,detail-file-1\n")
+        if url.endswith("/detail-file-1"):
+            return _Response(200, None, "作品ID,Drive文件ID\n100000,drive-file-1\n")
+        if url.endswith("/drive-file-1"):
+            return _Response(200, {
+                "id": "drive-file-1", "webViewLink": "https://drive.google.com/file/d/drive-file-1/view",
+                "capabilities": {"canShare": True},
+                "permissions": [{"type": "anyone", "role": "reader"}] if self.public else [],
+            })
+        raise AssertionError(url)
+
+    def post(self, url, **kwargs):
+        self.calls.append(("POST", url, kwargs))
+        assert url.endswith("/drive-file-1/permissions")
+        return _Response(200, {"id": "permission-1"})
+
+
+def test_drive_client_creates_one_public_link_from_the_author_index() -> None:
+    module = importlib.import_module("tts_erp_v2.video_search.drive_client")
+    session = _Session()
+    client = module.DriveClient(session=session)
+    client.summary_id = "summary"
+
+    result = client.create_share_link("100000", "TEST_author")
+
+    assert result == {
+        "awemeId": "100000",
+        "driveUrl": "https://drive.google.com/file/d/drive-file-1/view",
+        "permissionCreated": True,
+    }
+    post = [call for call in session.calls if call[0] == "POST"]
+    assert len(post) == 1
+    assert post[0][2]["json"] == {"type": "anyone", "role": "reader"}
+
+
+def test_drive_client_is_idempotent_for_an_existing_public_link() -> None:
+    module = importlib.import_module("tts_erp_v2.video_search.drive_client")
+    session = _Session(public=True)
+    client = module.DriveClient(session=session)
+    client.summary_id = "summary"
+
+    result = client.create_share_link("100000", "TEST_author")
+
+    assert result["permissionCreated"] is False
+    assert not [call for call in session.calls if call[0] == "POST"]
+
+
+def test_drive_client_reports_a_missing_author_index() -> None:
+    module = importlib.import_module("tts_erp_v2.video_search.drive_client")
+    client = module.DriveClient(session=_Session())
+    client.summary_id = "summary"
+
+    try:
+        client.create_share_link("100000", "OTHER_author")
+    except module.DriveNotFoundError as exc:
+        assert "OTHER_author" in str(exc)
+    else:
+        raise AssertionError("missing Drive index must not produce a URL")
+
+
+def test_drive_client_rejects_conflicting_author_indexes() -> None:
+    module = importlib.import_module("tts_erp_v2.video_search.drive_client")
+
+    class DuplicateSession(_Session):
+        def get(self, url, **kwargs):
+            if url.endswith("/summary"):
+                return _Response(200, None, "博主,明细索引文件ID\nTEST_author,detail-file-1\nTEST_author,detail-other-1\n")
+            return super().get(url, **kwargs)
+
+    client = module.DriveClient(session=DuplicateSession())
+    client.summary_id = "summary"
+    with pytest.raises(module.DriveConflictError):
+        client.create_share_link("100000", "TEST_author")

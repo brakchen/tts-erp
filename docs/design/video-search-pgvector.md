@@ -103,4 +103,6 @@ rows = base_candidates(
 
 面向用户的同款检索页使用 `rank_candidates` 和 `GET /v2/video-search/seed`、`POST /v2/video-search/rank`，完整首屏确认、冻结合并与页面契约见[同款视频检索页设计](video-search-page.md)。
 
+上传图片/视频使用 `vector_candidates` 和 `POST /v2/video-search/upload`：对全库按 pgvector 负内积精确排序，先取 1000 个候选并在 Python 按 SHA-256 去重，不足目标数量时扩大范围。该路径避免全库按哈希分组排序；生产真实查询需记录候选耗时。现场编码由本机 GPU Worker 完成，见[部署手册](../ops/tts-erp.md#上传检索-gpu-worker)。
+
 生产迁移只经标准部署流水线执行。回填完成后核对服务健康和上述只读指标，再清理本次上传的临时快照。
