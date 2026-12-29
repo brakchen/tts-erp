@@ -19,7 +19,7 @@
    ```
    `scripts/regen_schema.py` 只读不写库，剥掉 `\restrict` 等噪音，保留表、序列、函数和视图。
    快照用于空库，已有库通过迁移升级，以免重建同名视图和约束时报错。
-2. **生成源必须在当前 alembic head**（当前 head：`0141_video_search_page`）：
+2. **生成源必须在当前 alembic head**（当前 head：`0142_video_search_drive_file_id`）：
    ```bash
    docker exec postgres psql -U postgres -tAc "SELECT version_num FROM alembic_version" -d tts_erp_test_template
    ```
@@ -30,7 +30,7 @@
 4. 历史漂移教训（2026-08-25）：手维护的 schema.sql 曾漏 7 张表、列名写错，
    healthz/sync/db 三处互相矛盾——**只有"生成 + 同步"这条路是可靠的**。
 
-## 3. 数据结构索引（截至 migration 0141）
+## 3. 数据结构索引（截至 migration 0142）
 
 现行模型见 [db/models](../../tts_erp_v2/db/models/)，结构变化见 [Alembic 迁移](../../alembic/versions/)；
 「业务概念 ↔ 物理表字段」映射见 [`docs/business/spu-profitability.md`](../business/spu-profitability.md) 附录 A；
@@ -178,7 +178,7 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 
 ### video_search —— 外部视频向量检索（2 表）
 
-`datasets` 登记向量编码与排序版本，首条数据集为 `sq_v1`（Marqo FashionSigLIP、8 帧整帧均值、768 维 FP32、冻结 ranker v1.0.0）。`videos` 以 `(dataset_id, video_pk)` 对应源 NPY 行号，以 `(dataset_id, aweme_id)` 唯一识别作品；`author_name` 限定同博主候选范围，`sha256` 识别完全相同文件，`embedding vector(768)` 保留单位向量。原始/本地路径只用于溯源，源完成时间按原文保留，导入及审计时间使用 UTC。快照、幂等导入与精确查询见[视频向量 pgvector 接入](../design/video-search-pgvector.md)。
+`datasets` 登记向量编码与排序版本，首条数据集为 `sq_v1`（Marqo FashionSigLIP、8 帧整帧均值、768 维 FP32、冻结 ranker v1.0.0）。`videos` 以 `(dataset_id, video_pk)` 对应源 NPY 行号，以 `(dataset_id, aweme_id)` 唯一识别作品；`author_name` 限定同博主候选范围，`sha256` 识别完全相同文件，`embedding vector(768)` 保留单位向量。可空 `drive_file_id` 保存经 Drive 作者索引核实的文件 ID，分享查询不再重复下载作者 CSV，缺失时仍可显式回填且不会覆盖已有不同值。原始/本地路径只用于溯源，源完成时间按原文保留，导入及审计时间使用 UTC。快照、幂等导入与精确查询见[视频向量 pgvector 接入](../design/video-search-pgvector.md)。
 
 ### 全库约定
 - **FK 策略**：同步镜像表不带外键，写入为幂等 upsert，父行先于子行；仅历史例外已清理。

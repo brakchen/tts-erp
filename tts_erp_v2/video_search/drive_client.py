@@ -78,23 +78,9 @@ class DriveClient:
         except (UnicodeError, csv.Error) as exc:
             raise DriveUnavailableError from exc
 
-    def create_share_link(self, aweme_id: str, author: str) -> dict:
-        authors = self._rows(self.summary_id)
-        indexes = [row for row in authors if row.get("博主") == author and row.get("明细索引文件ID")]
-        if not indexes:
-            raise DriveNotFoundError(author)
-        detail_ids = {row["明细索引文件ID"] for row in indexes}
-        if len(detail_ids) != 1:
-            raise DriveConflictError(author)
-        detail_id = detail_ids.pop()
-        if not _FILE_ID.fullmatch(detail_id):
-            raise DriveConflictError(author)
-        matches = [row for row in self._rows(detail_id) if row.get("作品ID") == aweme_id]
-        if not matches:
+    def create_share_link(self, aweme_id: str, file_id: str) -> dict:
+        if not file_id:
             raise DriveNotFoundError(aweme_id)
-        if len(matches) != 1:
-            raise DriveConflictError(aweme_id)
-        file_id = matches[0].get("Drive文件ID", "")
         if not _FILE_ID.fullmatch(file_id):
             raise DriveConflictError(aweme_id)
         try:

@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 
+from .drive_backfill import backfill_drive_links
 from .importer import import_snapshot, snapshot_status
 from .snapshot import create_snapshot
 
@@ -37,6 +38,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     status.add_argument("--snapshot", type=Path, required=True)
     status.add_argument("--db-url")
 
+    backfill = commands.add_parser("backfill-drive")
+    backfill.add_argument("--dataset-id", default="sq_v1")
+    backfill.add_argument("--db-url")
+    backfill.add_argument("--confirm", action="store_true")
+
     args = parser.parse_args(argv)
     if args.command == "snapshot":
         payload = create_snapshot(
@@ -50,6 +56,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 batch_size=args.batch_size,
                 confirm=args.confirm,
             )
+        )
+    elif args.command == "backfill-drive":
+        payload = backfill_drive_links(
+            _database_url(args.db_url), dataset_id=args.dataset_id, confirm=args.confirm
         )
     else:
         payload = snapshot_status(args.snapshot, _database_url(args.db_url))

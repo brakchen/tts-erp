@@ -91,7 +91,11 @@ def import_snapshot(
                         "(LIKE video_search.videos INCLUDING DEFAULTS) ON COMMIT DROP"
                     )
                     with conn.cursor().copy(
-                        "COPY video_search_stage FROM STDIN WITH (FORMAT BINARY)"
+                        """COPY video_search_stage (
+                            dataset_id,video_pk,aweme_id,author_name,sha256,size_bytes,
+                            original_path,local_path,source,source_completed_at,
+                            embedding,imported_at,created_at,updated_at
+                        ) FROM STDIN WITH (FORMAT BINARY)"""
                     ) as copy:
                         copy.set_types(
                             [
@@ -144,7 +148,13 @@ def import_snapshot(
                             )
                     result = conn.execute(
                         """INSERT INTO video_search.videos
-                        SELECT * FROM video_search_stage ON CONFLICT DO NOTHING"""
+                        (dataset_id,video_pk,aweme_id,author_name,sha256,size_bytes,
+                        original_path,local_path,source,source_completed_at,
+                        embedding,imported_at,created_at,updated_at)
+                        SELECT dataset_id,video_pk,aweme_id,author_name,sha256,size_bytes,
+                        original_path,local_path,source,source_completed_at,
+                        embedding,imported_at,created_at,updated_at
+                        FROM video_search_stage ON CONFLICT DO NOTHING"""
                     )
                     inserted += result.rowcount
                     pks = [row[0] for row in rows]
