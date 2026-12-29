@@ -317,6 +317,7 @@ def test_thumbnail_proxy_returns_image_bytes(api_client, readonly_key: str, monk
 
 def test_thumbnail_missing_returns_404(api_client, readonly_key: str, monkeypatch) -> None:
     module = importlib.import_module("tts_erp_v2.api.v2.video_search")
+    monkeypatch.setattr(module, "video_drive_reference", lambda *args, **kwargs: ("TEST_author", "TEST_file_id"), raising=False)
     errors = importlib.import_module("tts_erp_v2.video_search.drive_client")
 
     class Client:

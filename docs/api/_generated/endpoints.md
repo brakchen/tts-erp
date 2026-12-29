@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 262 |
-| 操作（method × path） | 289 |
+| 路径 | 263 |
+| 操作（method × path） | 290 |
 | 模型（components.schemas） | 166 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 121 / readwrite 141 / admin 20
+角色分布：公开 7 / readonly 122 / readwrite 141 / admin 20
 
 ## 端点
 
@@ -6039,6 +6039,25 @@ Live read-through to TikTok Shop Partner API's
 | --- | --- | --- | --- | --- |
 | awemeId | query | 是 | string | minLength=1, maxLength=32, pattern='^[0-9]+$' |
 | near | query | 否 | boolean | default=False |
+| datasetId | query | 否 | string | default='sq_v1', pattern='^[A-Za-z0-9_-]{1,64}$' |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-search/thumbnail` — Get Thumbnail
+
+- 角色：`readonly`
+- 标签：video-search
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| awemeId | query | 是 | string | minLength=1, maxLength=32, pattern='^[0-9]+$' |
 | datasetId | query | 否 | string | default='sq_v1', pattern='^[A-Za-z0-9_-]{1,64}$' |
 
 响应：

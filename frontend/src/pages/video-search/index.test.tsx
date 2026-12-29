@@ -132,7 +132,7 @@ describe('video search workflow', () => {
     render(<><VideoSearch {...props} /><Toast.Provider /></>);
     fireEvent.change(screen.getByLabelText('视频或图片'), { target: { files: [new File(['TEXT'], 'query.txt', { type: 'text/plain' })] } });
     expect(await screen.findByText('请选择 JPEG、PNG、WebP、MP4、WebM 或 MOV 文件')).toBeVisible();
-    expect(screen.queryByRole('button', { name: '上传并检索' })).toBeNull();
+    expect(screen.getByRole('button', { name: '上传并检索' })).toBeVisible();
     expect(fetcher).not.toHaveBeenCalled();
   });
 
