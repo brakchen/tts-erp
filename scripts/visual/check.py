@@ -14,8 +14,41 @@ from playwright.sync_api import Page, Route, sync_playwright
 ROOT = Path(__file__).resolve().parents[2]
 DATA = json.loads(Path(__file__).with_name("data.json").read_text(encoding="utf8"))
 DATA["/v2/sync/freshness"] = {}
-PAGES = {"bi-cockpit": "BI 驾驶舱", "spu-roi": "SPU 管理", "ad-daily": "广告日明细"}
+PAGES = {
+    "bi-cockpit": "BI 驾驶舱",
+    "spu-roi": "SPU 管理",
+    "ad-daily": "广告日明细",
+    "video-search": "同款检索",
+}
 ORIGIN = "https://test.invalid"
+
+
+def video_search_payload() -> dict:
+    items = [
+        {
+            "rank": index,
+            "awemeId": str(7627984850598792475 + index - 1),
+            "videoPk": 500 + index - 1,
+            "similarity": 0.999 - (index - 1) / 1000,
+            "confirmedAllowed": index <= 20,
+            "replacedByFeedback": False,
+        }
+        for index in range(1, 101)
+    ]
+    return {
+        "datasetId": "sq_v1",
+        "author": "TEST 博主",
+        "throughPk": 599,
+        "totalWorks": 240,
+        "distinctFiles": 220,
+        "candidateCount": 219,
+        "nearThreshold": None,
+        "rankerVersion": "1.0.0",
+        "ranking": "frozen",
+        "confirmedCount": 0,
+        "driveIndexUrl": "https://drive.google.com/drive/folders/TEST",
+        "items": items,
+    }
 
 
 def load(page: Page, root: Path, slug: str, errors: list[str]):
@@ -84,8 +117,15 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
                         },
                     }
                 return route.fulfill(json=data)
+            if key == "/v2/video-search/seed":
+                return route.fulfill(json=video_search_payload())
             if key in DATA:
                 return route.fulfill(json=DATA[key])
+        if req.url.startswith(ORIGIN + "/") and req.method == "POST" and key == "/v2/video-search/rank":
+            payload = video_search_payload()
+            payload["confirmedCount"] = 2
+            payload["items"][41]["replacedByFeedback"] = True
+            return route.fulfill(json=payload)
         errors.append(f"unexpected {req.method} {key}")
         route.abort()
 
@@ -111,7 +151,16 @@ def check_spu_toast(page: Page) -> None:
 
 
 def check(page: Page, slug: str, out: Path, reference: bool = False):
-    if slug == "bi-cockpit":
+    if slug == "video-search":
+        page.get_by_label("作品号").fill("7627984850598792475")
+        page.get_by_role("button", name="开始检索").click()
+        page.get_by_text("TEST 博主").wait_for()
+        page.get_by_role("checkbox", name="确认作品 7627984850598792475").evaluate("el=>el.click()")
+        page.get_by_role("checkbox", name="确认作品 7627984850598792476").evaluate("el=>el.click()")
+        page.get_by_role("button", name="应用确认并生成 100 条").click()
+        page.get_by_text("反馈补入").wait_for()
+        targets = page.locator(".video-result-list")
+    elif slug == "bi-cockpit":
         targets = page.locator('main [role="img"] canvas')
         targets.nth(1).wait_for()
         if not reference:
@@ -150,9 +199,11 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (
         "page overflows"
     )
-    button = page.get_by_role(
-        "button", name="应用筛选" if slug == "ad-daily" else "查询", exact=True
-    ).first
+    button_name = (
+        "开始检索" if slug == "video-search"
+        else "应用筛选" if slug == "ad-daily" else "查询"
+    )
+    button = page.get_by_role("button", name=button_name, exact=True).first
     button.click(trial=True)
     assert button.evaluate("""el=>{
         const r=el.getBoundingClientRect();
@@ -175,7 +226,7 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
         target.screenshot(path=path, animations="disabled")
         if slug == "bi-cockpit":
             check_lines(path, i)
-        else:
+        elif slug != "video-search":
             check_table(target, slug, out, reference)
             if slug == "spu-roi" and target.evaluate(
                 "el=>el.matches('.erp-table-scroll')"
@@ -359,6 +410,9 @@ def check_table(target, slug: str, out: Path, reference: bool = False):
 
 
 def compare(out: Path, base: Path):
+    if not (base / "region-0.png").exists():
+        print("New visual scenario", out.name)
+        return
     if out.name.startswith("spu-roi-") and (base / "columns.json").exists():
         before_fields = json.loads((base / "columns.json").read_text())
         after_fields = json.loads((out / "columns.json").read_text())
@@ -405,6 +459,8 @@ def main():
         browser = pw.chromium.launch(channel="chrome" if args.chrome else None)
         for width in [args.width] if args.width else [390, 1440, 2560]:
             for slug in PAGES:
+                if args.root.resolve() != ROOT and slug == "video-search":
+                    continue
                 out = args.out / f"{slug}-{width}"
                 out.mkdir(parents=True, exist_ok=True)
                 (out / "legacy.txt").unlink(missing_ok=True)

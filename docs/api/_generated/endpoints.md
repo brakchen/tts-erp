@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 257 |
-| 操作（method × path） | 284 |
-| 模型（components.schemas） | 163 |
+| 路径 | 260 |
+| 操作（method × path） | 287 |
+| 模型（components.schemas） | 164 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 117 / readwrite 140 / admin 20
+角色分布：公开 7 / readonly 120 / readwrite 140 / admin 20
 
 ## 端点
 
@@ -4860,6 +4860,17 @@ Shared React profitability page; all business values remain API-owned.
 frontend/src/pages/users/，数据 API 为 /v2/users* 与 /v2/roles*。
 ```
 
+### `GET /v2/pages/video-search` — Video Search Page
+
+- 角色：`readonly`
+- 标签：pages
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `text/html` → string |
+
 ### `POST /v2/plugin/shops/discover` — Discover Shop
 
 - 角色：`readwrite`
@@ -5989,6 +6000,40 @@ Live read-through to TikTok Shop Partner API's
 | 200 | Successful Response | `application/json` → any |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
+### `POST /v2/video-search/rank` — Rank Seed
+
+- 角色：`readonly`
+- 标签：video-search
+
+请求体（必填）：`application/json` → `RankRequest`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-search/seed` — Search Seed
+
+- 角色：`readonly`
+- 标签：video-search
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| awemeId | query | 是 | string | minLength=1, maxLength=32, pattern='^[0-9]+$' |
+| near | query | 否 | boolean | default=False |
+| datasetId | query | 否 | string | default='sq_v1', pattern='^[A-Za-z0-9_-]{1,64}$' |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ## 未进入 OpenAPI 的路由
 
 以下路由存在于 `app.routes`,但 `include_in_schema=False`(或由 FastAPI 内建),因此不在 `/openapi.json` 与上面的端点表里;这里只有 method / path / 角色,没有参数与响应 schema。`/static` 静态挂载不是 API 路由,不列出。
@@ -7038,6 +7083,16 @@ New submissions preserve history by closing the prior effective row.
 | created_by | string nullable | 否 | — |
 | created_at | string(date-time) nullable | 否 | — |
 | updated_at | string(date-time) nullable | 否 | — |
+
+### `RankRequest`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| datasetId | string | 否 | default='sq_v1', pattern='^[A-Za-z0-9_-]{1,64}$' |
+| awemeId | string | 是 | minLength=1, maxLength=32, pattern='^[0-9]+$' |
+| throughPk | integer | 是 | min=0.0 |
+| near | boolean | 否 | default=False |
+| confirmed | array<string> | 否 | maxItems=20 |
 
 ### `RateLimitConfigResponse`
 

@@ -1,10 +1,28 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 import numpy as np
 import psycopg
 from pgvector.psycopg import register_vector
+
+from .ranker_v1.ranker import Ranker
+from .ranker_v1.subset import near_subset
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+class SeedNotFoundError(ValueError):
+    pass
+
+
+class SnapshotConflictError(ValueError):
+    pass
+
+
+class ConfirmationError(ValueError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -17,10 +35,153 @@ class VideoCandidate:
     embedding: np.ndarray
 
 
+@dataclass(frozen=True)
+class SearchItem:
+    rank: int
+    aweme_id: str
+    video_pk: int
+    similarity: float
+    confirmed_allowed: bool
+    replaced_by_feedback: bool
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    dataset_id: str
+    author: str
+    through_pk: int
+    total_works: int
+    distinct_files: int
+    candidate_count: int
+    near_threshold: float | None
+    ranker_version: str
+    ranking: str
+    confirmed_count: int
+    items: list[SearchItem]
+
+
+@dataclass(frozen=True)
+class _AuthorBank:
+    author_name: str
+    ids: np.ndarray
+    aweme_ids: list[str]
+    hashes: np.ndarray
+    vectors: np.ndarray
+    seed_index: int
+    distinct_files: int
+
+
 def _plain_url(url: str) -> str:
     if url.startswith("postgresql+psycopg://"):
         return "postgresql://" + url[len("postgresql+psycopg://") :]
     return url
+
+
+def _load_bank(conn, dataset_id: str, aweme_id: str, through_pk: int | None) -> _AuthorBank:
+    high_water = (2**63 - 1) if through_pk is None else through_pk
+    seed = conn.execute(
+        "SELECT video_pk,author_name FROM video_search.videos WHERE dataset_id=%s AND aweme_id=%s",
+        (dataset_id, aweme_id),
+    ).fetchone()
+    if seed is None:
+        raise SeedNotFoundError(aweme_id)
+    if seed[0] > high_water:
+        raise SnapshotConflictError(aweme_id)
+    rows = conn.execute(
+        """SELECT video_pk,aweme_id,sha256,embedding FROM video_search.videos
+        WHERE dataset_id=%s AND author_name=%s AND video_pk<=%s ORDER BY video_pk""",
+        (dataset_id, seed[1], high_water),
+    ).fetchall()
+    aweme_ids = [str(row[1]) for row in rows]
+    if aweme_id not in aweme_ids or any(not _SHA256.fullmatch(row[2] or "") for row in rows):
+        raise SnapshotConflictError(aweme_id)
+    hashes = np.asarray([row[2] for row in rows], dtype="S64")
+    vectors = np.asarray([row[3].to_numpy() for row in rows], dtype=np.float32)
+    return _AuthorBank(
+        author_name=seed[1],
+        ids=np.asarray([row[0] for row in rows], dtype=np.int64),
+        aweme_ids=aweme_ids,
+        hashes=hashes,
+        vectors=vectors,
+        seed_index=aweme_ids.index(aweme_id),
+        distinct_files=len(np.unique(hashes)),
+    )
+
+
+def _rank(bank: _AuthorBank, confirmed: list[str], near: bool) -> tuple[list[int], list[int], _AuthorBank]:
+    if near:
+        selected = near_subset(bank.vectors, bank.hashes, bank.seed_index)
+        bank = _AuthorBank(
+            author_name=bank.author_name,
+            ids=bank.ids[selected],
+            aweme_ids=[bank.aweme_ids[index] for index in selected],
+            hashes=bank.hashes[selected],
+            vectors=bank.vectors[selected],
+            seed_index=int(np.searchsorted(selected, bank.seed_index)),
+            distinct_files=len(np.unique(bank.hashes)),
+        )
+    if bank.distinct_files < 101:
+        if confirmed:
+            raise ConfirmationError("small-pool")
+        scores = bank.vectors @ bank.vectors[bank.seed_index]
+        seen = {bank.hashes[bank.seed_index]}
+        result = []
+        for index in np.argsort(-scores, kind="stable"):
+            if bank.hashes[index] not in seen:
+                seen.add(bank.hashes[index])
+                result.append(int(index))
+        return result, result, bank
+    ranker = Ranker(bank.vectors, bank.hashes)
+    positions = {aweme_id: index for index, aweme_id in enumerate(bank.aweme_ids)}
+    try:
+        picks = [positions[aweme_id] for aweme_id in confirmed]
+    except KeyError as exc:
+        raise ConfirmationError(str(exc.args[0])) from None
+    base = ranker.main([bank.seed_index], 100)
+    if any(index not in base[:20] for index in picks):
+        raise ConfirmationError("head-20")
+    result = ranker.rank(bank.seed_index, picks)
+    return base, result, bank
+
+
+def rank_candidates(
+    db_url: str,
+    *,
+    dataset_id: str,
+    aweme_id: str,
+    through_pk: int | None = None,
+    near: bool = False,
+    confirmed: list[str] | None = None,
+) -> SearchResult:
+    chosen = list(dict.fromkeys(confirmed or []))
+    with psycopg.connect(_plain_url(db_url)) as conn:
+        register_vector(conn)
+        bank = _load_bank(conn, dataset_id, aweme_id, through_pk)
+    base, result, ranked = _rank(bank, chosen, near)
+    base_ids = {ranked.aweme_ids[index] for index in base}
+    return SearchResult(
+        dataset_id=dataset_id,
+        author=bank.author_name,
+        through_pk=int(bank.ids[-1]),
+        total_works=len(bank.ids),
+        distinct_files=bank.distinct_files,
+        candidate_count=len(np.unique(ranked.hashes)) - 1,
+        near_threshold=0.99 if near else None,
+        ranker_version="1.0.0",
+        ranking="frozen" if ranked.distinct_files >= 101 else "base-small-pool",
+        confirmed_count=len(chosen),
+        items=[
+            SearchItem(
+                rank=position,
+                aweme_id=ranked.aweme_ids[index],
+                video_pk=int(ranked.ids[index]),
+                similarity=float(ranked.vectors[ranked.seed_index] @ ranked.vectors[index]),
+                confirmed_allowed=ranked.distinct_files >= 101 and position <= 20,
+                replaced_by_feedback=ranked.aweme_ids[index] not in base_ids,
+            )
+            for position, index in enumerate(result, 1)
+        ],
+    )
 
 
 def base_candidates(

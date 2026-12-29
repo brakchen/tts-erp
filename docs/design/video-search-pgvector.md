@@ -101,4 +101,6 @@ rows = base_candidates(
 
 测试及验收以原 `app/search.py` / `ranker_v1` 的 Top-100 为对照；若浮点累加顺序造成名单差异，最终排序路径需保持原冻结结果。
 
+面向用户的同款检索页使用 `rank_candidates` 和 `GET /v2/video-search/seed`、`POST /v2/video-search/rank`，完整首屏确认、冻结合并与页面契约见[同款视频检索页设计](video-search-page.md)。
+
 生产迁移只经标准部署流水线执行。回填完成后核对服务健康和上述只读指标，再清理本次上传的临时快照。
