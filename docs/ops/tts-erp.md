@@ -15,6 +15,20 @@
 
 外部视频 FashionSigLIP 向量的 pgvector 表、只读快照、显式确认回填与验收命令见[视频向量 pgvector 接入](../design/video-search-pgvector.md)。生产 `vector` 扩展预检和快照上传属于该流程的一部分。
 
+### 上传检索 GPU Worker
+
+上传图片/视频的现场编码在装有原始 FashionSigLIP 环境的 Windows 主机执行。Worker 仅监听本机 `127.0.0.1:9765`，SSH 反向隧道把它映射到生产机同一回环地址；生产 API 默认请求 `http://127.0.0.1:9765/encode`，可用 `TTS_ERP_VIDEO_ENCODER_URL` 覆盖。隧道使用已有 SSH 配置，不新增公开端口或长期凭据。
+
+在 GPU 主机从已验收代码执行幂等安装脚本。脚本复制 Worker 到 `%LOCALAPPDATA%\TtsErpVideoEncoder`，注册当前用户的 `TtsErpVideoEncoder` 与 `TtsErpVideoEncoderTunnel` 登录任务，并检查两端健康状态：
+
+```powershell
+pwsh scripts/envsetup/install-video-encoder.ps1 -Mode DryRun
+pwsh scripts/envsetup/install-video-encoder.ps1 -Mode Apply
+pwsh scripts/envsetup/install-video-encoder.ps1 -Mode Check
+```
+
+模型只在首次编码时加载，单路推理；图片和视频字节仅用于当前请求，不写入媒体库。生产只读验收必须同时覆盖 Worker 健康、真实图片/视频单位向量、全库 Top-100 和 API 错误语义。Worker 离线时上传返回 503，作品号检索不受影响。
+
 财务双写、读源切换与历史账单核实见[财务设计](../design/finance-direct.md)和[上线观察清单](rollout-followups.md)。不要从某个版本已合并推断旧财务链路已停写。
 
 ### GitHub 下载

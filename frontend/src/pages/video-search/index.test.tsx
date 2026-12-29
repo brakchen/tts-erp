@@ -26,7 +26,7 @@ const dynamic = {
 const uploadResult = {
   datasetId: 'sq_v1', mediaKind: 'video', throughPk: 340650, totalWorks: 340651,
   distinctFiles: 335822, candidateCount: 335822, driveIndexUrl: initial.driveIndexUrl,
-  items: items.slice(0, 3).map((item, index) => ({ ...item, author: `TEST 博主 ${index}` })),
+  items: items.slice(0, 3).map((item, index) => ({ ...item, author: `TEST 博主 ${index}`, confirmedAllowed: false })),
 };
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 
@@ -109,7 +109,7 @@ describe('video search workflow', () => {
     vi.stubGlobal('fetch', fetcher);
     render(<><VideoSearch {...props} /><Toast.Provider /></>);
     await user.upload(screen.getByLabelText('视频或图片'), new File(['TEXT'], 'query.txt', { type: 'text/plain' }));
-    expect(screen.getByText('请选择 JPEG、PNG、WebP、MP4、WebM 或 MOV 文件')).toBeVisible();
+    expect(await screen.findByText('请选择 JPEG、PNG、WebP、MP4、WebM 或 MOV 文件')).toBeVisible();
     expect(screen.queryByRole('button', { name: '上传并检索' })).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
   });

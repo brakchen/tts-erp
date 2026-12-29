@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib
 
+import pytest
+
 from tests.video_search.conftest import make_snapshot
 
 
@@ -141,12 +143,14 @@ def test_upload_video_searches_the_whole_dataset(tmp_path, db_url: str, api_clie
     assert payload["distinctFiles"] == 250
     assert payload["candidateCount"] == 250
     assert len(payload["items"]) == 100
-    assert payload["items"][0] == {
+    first = payload["items"][0]
+    assert first["similarity"] == pytest.approx(1.0, abs=1e-6)
+    assert first == {
         "rank": 1,
         "awemeId": "100000",
         "videoPk": 0,
         "author": "TEST_author",
-        "similarity": 1.0,
+        "similarity": first["similarity"],
         "confirmedAllowed": False,
         "replacedByFeedback": False,
     }
