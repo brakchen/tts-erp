@@ -1,0 +1,3 @@
+# Windows 11 x64, Python 3.12. Run this worker in a separate environment from ERP.
+numpy>=2.0,<3
+opencv-python-headless>=4.10,<6

@@ -84,6 +84,7 @@ RULES: tuple[RoutePageRule, ...] = (
     RoutePageRule(ALL_METHODS, "/v2/github-downloads/", (), _codes("github-download"), "管理员下载及 Git 令牌"),
     RoutePageRule(ALL_METHODS, "/v2/github-git/", (), _codes("github-download"), "Git 只读拉取"),
     RoutePageRule(READ_METHODS, "/v2/finance/", (), _codes("finance"), "财务中心只读查询"),
+    RoutePageRule(ALL_METHODS, "/v2/video-qc/", (), _codes("video-qc"), "边缘节点和视频质检"),
     RoutePageRule(READ_METHODS, "/v2/video-search/seed", (), _codes("video-search"), "同款检索种子查询"),
     RoutePageRule(READ_METHODS, "/v2/video-search/thumbnail", (), _codes("video-search"), "同款检索原片缩略图"),
     RoutePageRule(WRITE_METHODS, "/v2/video-search/rank", (), _codes("video-search"), "同款检索反馈重排（不持久化）"),
