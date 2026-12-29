@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -32,6 +33,19 @@ def test_snapshot_uses_committed_sqlite_high_water(tmp_path) -> None:
     backup = sqlite3.connect(destination / "index.sqlite3")
     assert backup.execute("SELECT count(*), max(video_pk) FROM videos").fetchone() == (2, 1)
     backup.close()
+
+
+def test_snapshot_accepts_relative_paths(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    vectors = normalized([[1, 0]])
+    write_source(tmp_path / "source", vectors, dataset_id="TEST_snapshot_relative")
+    snapshot = feature_module("tts_erp_v2.video_search.snapshot")
+    manifest = snapshot.create_snapshot(
+        Path("source"),
+        Path("snapshot"),
+        dataset_id="TEST_snapshot_relative",
+    )
+    assert manifest.row_count == 1
 
 
 def test_snapshot_rejects_non_contiguous_source_rows(tmp_path) -> None:

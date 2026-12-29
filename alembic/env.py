@@ -120,6 +120,7 @@ OWNED_SCHEMAS = (
     "security",
     "publishing",
     "media",
+    "video_search",
 )
 
 

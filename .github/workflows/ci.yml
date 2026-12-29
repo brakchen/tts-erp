@@ -256,7 +256,7 @@ jobs:
       TTS_ERP_TEST_SHARD: "${{ matrix.shard }}/${{ needs.backend_plan.outputs.count }}"
     services:
       postgres:
-        image: postgres:18 # 与生产主版本一致
+        image: pgvector/pgvector:0.8.7-pg18-trixie # 与生产 PostgreSQL 18 / pgvector 0.8.7 一致
         env:
           POSTGRES_PASSWORD: postgres
         ports:

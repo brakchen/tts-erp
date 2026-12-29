@@ -56,6 +56,29 @@ def test_dry_run_validates_without_writing(tmp_path, db_url: str) -> None:
     assert _target_count(db_url, dataset) == 0
 
 
+def test_status_and_cli_dry_run(tmp_path, db_url: str, capsys) -> None:
+    dataset = "TEST_import_status"
+    source = tmp_path / "source"
+    from .conftest import write_source
+
+    write_source(source, normalized([[1, 0], [0, 1]]), dataset_id=dataset)
+    cli = feature_module("tts_erp_v2.video_search.__main__")
+    destination = tmp_path / "snapshot"
+    assert cli.main(
+        ["snapshot", "--source", str(source), "--destination", str(destination),
+         "--dataset-id", dataset]
+    ) == 0
+    assert cli.main(["import", "--snapshot", str(destination), "--db-url", db_url]) == 0
+    payload = capsys.readouterr().out
+    assert '"planned": 2' in payload
+    importer = feature_module("tts_erp_v2.video_search.importer")
+    status = importer.snapshot_status(destination, db_url)
+    assert status["sourceRows"] == 2
+    assert status["targetRows"] == 0
+    assert status["sourceHighWater"] == 1
+    assert status["targetHighWater"] == -1
+
+
 def test_import_rejects_same_key_with_different_vector(tmp_path, db_url: str) -> None:
     dataset = "TEST_import_conflict"
     destination, _ = make_snapshot(tmp_path, normalized([[1, 0]]), dataset_id=dataset)
