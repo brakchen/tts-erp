@@ -26,7 +26,7 @@ def test_base_candidates_match_snapshot_scope_dedup_and_stable_order(
         vectors,
         dataset_id=dataset,
         author_by_row={6: "TEST_other_author"},
-        hash_by_row={1: shared_hash},
+        hash_by_row={0: shared_hash, 1: shared_hash},
     )
     importer = feature_module("tts_erp_v2.video_search.importer")
     importer.import_snapshot(destination, db_url, confirm=True)
@@ -35,9 +35,9 @@ def test_base_candidates_match_snapshot_scope_dedup_and_stable_order(
     result = repository.base_candidates(
         db_url, dataset_id=dataset, aweme_id="100000", limit=100
     )
-    assert [row.aweme_id for row in result] == ["100002", "100003", "100004"]
-    assert result[0].video_pk == 2
-    assert result[0].similarity == result[1].similarity
+    assert [row.aweme_id for row in result] == ["100005", "100002", "100003", "100004"]
+    assert [row.video_pk for row in result[1:3]] == [2, 3]
+    assert result[1].similarity == result[2].similarity
     assert all(row.author_name == "TEST_author" for row in result)
 
     earlier = repository.base_candidates(
