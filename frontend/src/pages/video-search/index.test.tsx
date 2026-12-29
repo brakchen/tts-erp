@@ -82,8 +82,8 @@ describe('video search workflow', () => {
     const file = new File(['TEST video'], 'query.mp4', { type: 'video/mp4' });
     await user.upload(screen.getByLabelText('视频或图片'), file);
     expect(screen.getByLabelText('本地视频预览 query.mp4')).toHaveAttribute('src', 'blob:TEST-video');
-    await user.click(screen.getByRole('button', { name: '上传并检索' }));
     expect(await screen.findByText('全库视频')).toBeVisible();
+    expect(screen.getByRole('button', { name: '更换文件' })).toBeVisible();
     expect(screen.getByText('TEST 博主 0')).toBeVisible();
     expect(screen.getByRole('img', { name: '视频预览 100000' }))
       .toHaveAttribute('src', '/tts/v2/video-search/thumbnail?awemeId=100000');
@@ -107,7 +107,6 @@ describe('video search workflow', () => {
     }));
     render(<><VideoSearch {...writeProps} /><Toast.Provider /></>);
     await user.upload(screen.getByLabelText('视频或图片'), new File(['TEST video'], 'query.mp4', { type: 'video/mp4' }));
-    await user.click(screen.getByRole('button', { name: '上传并检索' }));
     expect(await screen.findByText('全库视频')).toBeVisible();
     await user.click(screen.getByRole('button', { name: '创建公开链接 100000' }));
     expect(await screen.findByRole('link', { name: '打开分享链接' }))
@@ -124,7 +123,6 @@ describe('video search workflow', () => {
     render(<><VideoSearch {...props} /><Toast.Provider /></>);
     await user.upload(screen.getByLabelText('视频或图片'), new File(['TEST image'], 'query.png', { type: 'image/png' }));
     expect(screen.getByAltText('本地图片预览 query.png')).toHaveAttribute('src', 'blob:TEST-image');
-    await user.click(screen.getByRole('button', { name: '上传并检索' }));
     expect(await screen.findByText('全库视频')).toBeVisible();
   });
 
@@ -148,7 +146,6 @@ describe('video search workflow', () => {
     await user.type(screen.getByLabelText('作品号'), '123');
     await user.click(screen.getByRole('button', { name: '开始检索' }));
     await user.upload(screen.getByLabelText('视频或图片'), new File(['TEST video'], 'query.mp4', { type: 'video/mp4' }));
-    await user.click(screen.getByRole('button', { name: '上传并检索' }));
     expect(await screen.findByText('全库视频')).toBeVisible();
     await waitFor(() => expect(screen.queryByText('正在检索视频')).toBeNull());
   });
