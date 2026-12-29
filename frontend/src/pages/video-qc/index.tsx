@@ -43,10 +43,8 @@ export default function QualityControl({ bootstrap }: PageProps) {
   const [offset, setOffset] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [current, setCurrent] = useState<Job>();
   const [preview, setPreview] = useState<Preview>();
-  const [mediaError, setMediaError] = useState(false);
   const [note, setNote] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const source = useRef<HTMLVideoElement>(null);
@@ -56,10 +54,10 @@ export default function QualityControl({ bootstrap }: PageProps) {
     setLoading(true);
     try {
       const response = await requestJson<Dashboard>(root, api + 'dashboard?offset=' + offset + '&limit=40' + filter);
-      if (n === seq.current) { setData(response.data); setError(''); }
-    } catch (e) { if (n === seq.current) setError(errorText(e)); }
+      if (n === seq.current) setData(response.data);
+    } catch (e) { if (n === seq.current) notify.failure(errorText(e)); }
     finally { if (n === seq.current) setLoading(false); }
-  }, [root, offset, filter]);
+  }, [root, offset, filter, notify]);
   useEffect(() => {
     void refresh();
     const timer = window.setInterval(() => { if (!document.hidden && !dialog.current?.open) void refresh(); }, 30000);
@@ -68,13 +66,13 @@ export default function QualityControl({ bootstrap }: PageProps) {
   useEffect(() => {
     if (!current) return;
     const controller = new AbortController();
-    setPreview(undefined); setMediaError(false); setNote(current.review?.note ?? '');
+    setPreview(undefined); setNote(current.review?.note ?? '');
     dialog.current?.showModal();
     requestJson<Preview>(root, api + 'jobs/' + current.jobId + '/preview', {signal:controller.signal})
       .then(r => { if (!controller.signal.aborted) setPreview(r.data); })
-      .catch(() => { if (!controller.signal.aborted) setMediaError(true); });
+      .catch(() => { if (!controller.signal.aborted) { setPreview({}); notify.failure('无法加载预览'); } });
     return () => controller.abort();
-  }, [root, current]);
+  }, [root, current, notify]);
   async function write(path: string, body: unknown, message: string) {
     if (busy) return;
     setBusy(true);
@@ -83,7 +81,7 @@ export default function QualityControl({ bootstrap }: PageProps) {
       dialog.current?.close();
       notify.success(message);
       await refresh();
-    } catch (e) { notify.failure(errorText(e)); }
+    } catch (e) { notify.failure(errorText(e), undefined, { uncertain: !(e instanceof ApiError) || e.status >= 500 }); }
     finally { setBusy(false); }
   }
   function create(e: FormEvent<HTMLFormElement>) {
@@ -101,7 +99,6 @@ export default function QualityControl({ bootstrap }: PageProps) {
       <Button variant={tab === 'nodes' ? 'primary' : 'secondary'} aria-pressed={tab==='nodes'} onPress={() => setTab('nodes')}>边缘节点</Button>
       <Button variant="ghost" isPending={loading} onPress={() => void refresh()}>刷新</Button>
     </div>
-    {error && <p role="alert">{error}</p>}
     {data && tab === 'nodes' && <section><h2>边缘计算节点</h2>
       {!data.nodes.length && <p>尚未收到节点心跳</p>}
       <div className="qc-grid">{data.nodes.map(n => <article key={n.nodeId}>
@@ -156,7 +153,6 @@ export default function QualityControl({ bootstrap }: PageProps) {
         <p>{current.result?.error ?? current.result?.reason ?? progress[current.state]}</p>
         {current.result?.version && <p>{current.result.version} · 保留 {current.result.retained.toFixed(2)} 秒
           {current.result.rechecked?' · 已复检':''}</p>}
-        {mediaError && <p role="alert">无法加载预览</p>}
         <div className="qc-media">
           {preview?.source && <video aria-label="原片" controls ref={source} src={preview.source} />}
           {preview?.video && <video aria-label="通过成片" controls src={preview.video} />}

@@ -3,7 +3,7 @@
 .qc-page :is(button,summary,select,input:not([type=checkbox])) {min-height:44px}
 .qc-page :is(details,article,dialog) {padding:16px;border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:12px}
 .qc-page summary {display:list-item;line-height:44px;align-items:center;cursor:pointer;font-weight:600}
-.qc-page select,.qc-page input[type=number] {padding:6px;margin-inline:6px;border:1px solid #8e9ba4;border-radius:8px;background:var(--surface)}
+.qc-page select,.qc-page input[type=number] {padding:6px;margin-inline:6px;border:1px solid #8e9ba4;border-radius:8px;background:light-dark(#fff,#191e1b)}
 .qc-page small {display:block;opacity:.78}
 .qc-page input[type=checkbox] {margin-inline:8px}
 .qc-page label {display:inline-flex;align-items:center;min-height:44px}
@@ -14,11 +14,11 @@
 .qc-table {overflow:auto;max-height:68vh}
 .qc-table table {width:100%;text-align:left;min-width:800px}
 .qc-table :is(td,th) {padding:10px;border-bottom:1px solid color-mix(in srgb,currentColor 15%,transparent)}
-.qc-table th {position:sticky;top:0;background:var(--surface);z-index:1}
+.qc-table th {position:sticky;top:0;background:light-dark(#fff,#191e1b);z-index:1}
 .qc-table td:first-child {max-width:360px;overflow-wrap:anywhere}
-.qc-table [data-outcome="不通过"],.qc-page [role=alert] {color:var(--danger)}
-.qc-table [data-outcome="通过"] {color:var(--success)}
-.qc-page dialog {margin:auto;max-width:min(960px,96vw);width:100%;max-height:90vh;overflow:auto;background:var(--surface);color:inherit}
+.qc-table [data-outcome="不通过"] {color:light-dark(#aa2b20,#ffa9aa)}
+.qc-table [data-outcome="通过"] {color:light-dark(#156741,#80e6ac)}
+.qc-page dialog {margin:auto;max-width:min(960px,96vw);width:100%;max-height:90vh;overflow:auto;background:light-dark(#fff,#191e1b);color:inherit}
 .qc-page dialog::backdrop {background:#15243588}
 .qc-page dialog > * {margin-bottom:12px}
 .qc-media :is(video,img) {max-height:46vh;max-width:100%;object-fit:contain}
