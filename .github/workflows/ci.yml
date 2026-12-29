@@ -117,6 +117,10 @@ jobs:
 
   frontend:
     needs: backend_plan
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.backend_plan.outputs.vitest_shards) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -148,7 +152,7 @@ jobs:
       - name: Vitest 组件测试
         if: needs.backend_plan.outputs.frontend == 'true'
         env:
-          PLAN_VITEST: ${{ needs.backend_plan.outputs.vitest }}
+          PLAN_VITEST: ${{ toJSON(matrix.shard.selections) }}
           CI: '1'
           NODE_ENV: test
           TTS_ERP_TEST_CAPACITY_CLASS: heavy
@@ -185,7 +189,7 @@ jobs:
         if: always() && needs.backend_plan.outputs.frontend == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: frontend-component-report
+          name: frontend-component-report-${{ matrix.shard.shard }}
           path: |
             frontend/.cache/vitest.json
             frontend/.cache/component-report.json
@@ -245,7 +249,7 @@ jobs:
           GOOS=linux GOARCH=amd64 go build -o /tmp/agentctl ./cmd/agentctl
 
   # 决定 backend 是否分片:master 全量 fast 或 auto 选择命中 backend_all
-  # (schema/核心基建变更)时拆 3 个并行分片;小范围 PR 保持单作业。
+  # (schema/核心基建变更)时拆 6 个并行分片;小范围 PR 保持单作业。
   backend_plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -254,7 +258,7 @@ jobs:
       count: ${{ steps.plan.outputs.count }}
       needs_frontend: ${{ steps.plan.outputs.needs_frontend }}
       frontend: ${{ steps.plan.outputs.frontend }}
-      vitest: ${{ steps.plan.outputs.vitest }}
+      vitest_shards: ${{ steps.plan.outputs.vitest_shards }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -288,12 +292,13 @@ jobs:
             FRONTEND="$(printf '%s\n' "$FIELDS" | sed -n 3p)"
             VITEST="$(printf '%s\n' "$FIELDS" | sed -n 4p)"
           fi
-          if [ "$BACKEND_ALL" = "True" ]; then SHARDS='["0","1","2"]'; else SHARDS='["0"]'; fi
-          echo "backend_all=$BACKEND_ALL needs_frontend=$NEEDS_FRONTEND frontend=$FRONTEND vitest=$VITEST shards=$SHARDS"
+          VITEST_SHARDS="$(printf '%s' "$VITEST" | python -c 'import json,sys; from pathlib import Path; from tests.support.component_report import component_shard_filters; selections=json.load(sys.stdin); shards=component_shard_filters(Path("frontend"), selections, 3); print(json.dumps([{"shard": index, "selections": group} for index, group in enumerate(shards)], separators=(",", ":")))')"
+          if [ "$BACKEND_ALL" = "True" ]; then SHARDS='["0","1","2","3","4","5"]'; else SHARDS='["0"]'; fi
+          echo "backend_all=$BACKEND_ALL needs_frontend=$NEEDS_FRONTEND frontend=$FRONTEND vitest_shards=$VITEST_SHARDS shards=$SHARDS"
           echo "shards=$SHARDS" >> "$GITHUB_OUTPUT"
           echo "needs_frontend=$NEEDS_FRONTEND" >> "$GITHUB_OUTPUT"
           echo "frontend=$FRONTEND" >> "$GITHUB_OUTPUT"
-          echo "vitest=$VITEST" >> "$GITHUB_OUTPUT"
+          echo "vitest_shards=$VITEST_SHARDS" >> "$GITHUB_OUTPUT"
           echo "count=$(echo "$SHARDS" | python -c 'import json,sys; print(len(json.load(sys.stdin)))')" >> "$GITHUB_OUTPUT"
 
   backend:

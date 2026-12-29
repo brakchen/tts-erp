@@ -62,6 +62,32 @@ def expected_component_files(frontend: Path, selections: Sequence[str]) -> list[
     ]
 
 
+def component_shard_filters(
+    frontend: Path, selections: Sequence[str], shard_count: int
+) -> list[list[str]]:
+    if shard_count < 1:
+        raise ValueError("component shard count must be positive")
+    files = expected_component_files(frontend, selections)
+    if not files:
+        raise ValueError("No component test files selected")
+    groups: dict[str, list[str]] = {}
+    for path in files:
+        parts = PurePosixPath(path).parts
+        group = "/".join(parts[:3]) + "/" if parts[:2] == ("src", "pages") else path
+        groups.setdefault(group, []).append(path)
+    weights = {
+        group: sum((frontend / path).stat().st_size for path in paths)
+        for group, paths in groups.items()
+    }
+    shards: list[list[str]] = [[] for _ in range(shard_count)]
+    totals = [0] * shard_count
+    for group in sorted(groups, key=lambda item: (-weights[item], item)):
+        index = min(range(shard_count), key=lambda shard: (totals[shard], shard))
+        shards[index].append(group)
+        totals[index] += weights[group]
+    return [sorted(groups) for groups in shards]
+
+
 def _milliseconds(value: Any) -> float | None:
     if value is None:
         return None

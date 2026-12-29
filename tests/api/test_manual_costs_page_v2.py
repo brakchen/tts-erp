@@ -42,102 +42,26 @@ def _console_js() -> str:
     )
 
 
-def test_manual_costs_page_v2_returns_200_html(api_client, readonly_key):
-    """GET the redesigned page → 200 text/html."""
-    r = api_client.get(
+def test_manual_costs_page_v2_html_contract(api_client, readonly_key):
+    """One shared response covers the complete HTML document contract."""
+    response = api_client.get(
         "/v2/pages/manual-costs",
         headers={"Authorization": f"Bearer {readonly_key}"},
     )
-    assert r.status_code == 200, r.text
-    assert r.headers["content-type"].startswith("text/html"), r.headers
-
-
-def test_manual_costs_page_v2_drops_token_paste_block(api_client, readonly_key):
-    """The legacy <details>API token…</details> block must be gone.
-
-    The page now relies on /v2/auth/login (session cookie) — token paste
-    is dead. We assert by the absence of the unique identifier text.
-    """
-    r = api_client.get(
-        "/v2/pages/manual-costs",
-        headers={"Authorization": f"Bearer {readonly_key}"},
-    )
-    body = r.text
-    assert "API token (paste once; stored in localStorage)" not in body, (
-        "legacy token paste UI still present"
-    )
-    assert "mc_token" not in body, "legacy localStorage key still referenced"
-
-
-def test_manual_costs_page_v2_no_inline_event_handlers(api_client, readonly_key):
-    """No onclick / onsubmit / onchange inline handlers.
-
-    Per the task brief (no inline event handlers — use addEventListener).
-    """
-    r = api_client.get(
-        "/v2/pages/manual-costs",
-        headers={"Authorization": f"Bearer {readonly_key}"},
-    )
-    body = r.text
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/html"), response.headers
+    body = response.text
+    assert "API token (paste once; stored in localStorage)" not in body
+    assert "mc_token" not in body
+    assert "op-source-badge" not in body
+    assert "op-source-badge" not in _console_js()
     for forbidden in ("onclick=", "onsubmit=", "onchange="):
         assert forbidden not in body, f"inline handler found: {forbidden}"
-
-
-def test_manual_costs_page_v2_uses_design_token_variables(api_client, readonly_key):
-    """No raw hex values OUTSIDE the inline <style> block.
-
-    Design doc §2.3 enumerates 7 named hex tokens. The inline <style>
-    block is allowed to define them (token declarations are the
-    legitimate source of hex), but element attributes, inline style="…"
-    attributes, and other non-CSS sites must NOT carry one-off colors.
-    Everything that needs to render a colour must reference a class
-    that resolves through :root { --accent: … } etc.
-    """
-    r = api_client.get(
-        "/v2/pages/manual-costs",
-        headers={"Authorization": f"Bearer {readonly_key}"},
-    )
-    body = r.text
-    # Strip the inline <style>…</style> block before scanning — token
-    # declarations live there, that's fine.
+    assert "fonts.googleapis.com" not in body
+    assert "fonts.gstatic.com" not in body
     stripped = re.sub(r"<style[\s\S]*?</style>", "", body)
-    # Also strip the <link rel="stylesheet" href="…"> reference itself
-    # (no hex inside but defensive).
     stripped = re.sub(r'<link\s+rel="stylesheet"[^>]*>', "", stripped)
-    hex_colors = re.findall(r"#[0-9A-Fa-f]{6}\b", stripped)
-    assert not hex_colors, (
-        f"raw hex colors leaked into HTML outside <style>: {hex_colors}"
-    )
-
-
-def test_manual_costs_page_v2_self_hosted_font_hint(api_client, readonly_key):
-    """Page must not link a public CDN for fonts.
-
-    Operators reach this service over a private NAT tunnel; CDN links
-    leak operator IPs. We assert no fonts.googleapis.com or
-    fonts.gstatic.com link in the HTML. The page actually uses
-    Bootstrap 5.3.8's default font stack now (2026-08-31 — the custom
-    IBM Plex typography was dropped with the rest of console.css).
-    """
-    r = api_client.get(
-        "/v2/pages/manual-costs",
-        headers={"Authorization": f"Bearer {readonly_key}"},
-    )
-    body = r.text
-    assert "fonts.googleapis.com" not in body, "Google Fonts CDN leak"
-    assert "fonts.gstatic.com" not in body, "Google Fonts CDN leak"
-
-
-def test_page_does_not_render_source_price_badge(api_client, readonly_key):
-    """The retired source-price badge stays absent from the page and asset."""
-    r = api_client.get(
-        "/v2/pages/manual-costs",
-        headers={"Authorization": f"Bearer {readonly_key}"},
-    )
-    assert r.status_code == 200, r.text
-    assert "op-source-badge" not in r.text
-
-    assert "op-source-badge" not in _console_js()
+    assert not re.findall(r"#[0-9A-Fa-f]{6}\b", stripped)
 
 
 def test_console_js_uses_redesign_class_names():

@@ -277,3 +277,27 @@ def test_cli_validates_raw_vitest_report_without_pytest_or_database(frontend, ca
     assert code == 0
     assert json.loads(destination.read_text(encoding="utf-8"))["status"] == "passed"
     assert "[test-components] passed" in capsys.readouterr().out
+
+
+def test_component_shards_are_balanced_complete_and_keep_page_directories_atomic(frontend):
+    from tests.support.component_report import component_shard_filters
+
+    for path, size in (
+        ("src/pages/alpha/index.test.tsx", 800),
+        ("src/pages/bravo/index.test.tsx", 700),
+        ("src/pages/charlie/index.test.tsx", 600),
+        ("src/pages/delta/index.test.tsx", 500),
+        ("src/app/router.test.tsx", 100),
+        ("src/main.test.tsx", 50),
+    ):
+        target = frontend / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("x" * size, encoding="utf-8")
+
+    shards = component_shard_filters(frontend, [], 2)
+    assert len(shards) == 2 and all(shards)
+    inventories = [expected_component_files(frontend, filters) for filters in shards]
+    assert set(inventories[0]).isdisjoint(inventories[1])
+    assert set(inventories[0] + inventories[1]) == set(expected_component_files(frontend, []))
+    for path in ("src/pages/alpha/index.test.tsx", "src/pages/bravo/index.test.tsx"):
+        assert sum(path in inventory for inventory in inventories) == 1
