@@ -70,3 +70,32 @@ def flags(imgs: list, fps: float, ref: np.ndarray | None) -> dict:
         "motion": round(float(np.percentile(diff[1:], 95)), 2) if len(diff) > 1 else 0,
         "texture": texture(ref) if ref is not None else 0,
     }
+
+
+def continuity(imgs: list, fps: float) -> str:
+    """Check for a brief unintended shot or a sustained lower-body change after a cut."""
+    gray = np.stack(
+        [
+            cv2.cvtColor(
+                cv2.resize(f, (48, 86), interpolation=cv2.INTER_AREA),
+                cv2.COLOR_BGR2GRAY,
+            )
+            for f in imgs
+        ]
+    )
+    changes = np.abs(np.diff(gray.astype(np.float32), axis=0)).mean((1, 2))
+    cuts = np.flatnonzero(changes >= 35) + 1
+    if not cuts.size:
+        return ""
+    shots = np.diff(np.r_[0, cuts, len(gray)])
+    if shots.min() < fps * 0.40:
+        return "剪辑后出现不足 0.4 秒的突变镜头"
+    # Ignore individual shadow or hand occlusions. A multi-shot change must
+    # persist in both directions and span a large fraction of the luma range.
+    light = np.median(gray[:, 66:79, 18:30], axis=(1, 2))
+    step = max(1, round(fps / 2))
+    blocks = len(light) // step
+    level = np.median(light[: blocks * step].reshape(blocks, step), axis=1)
+    if streak(level < 40) >= 3 and streak(level > 85) >= 3 and np.ptp(level) > 75:
+        return "剪辑后下装区域持续明暗突变，需核对服装和镜头连续性"
+    return ""

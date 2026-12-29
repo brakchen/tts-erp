@@ -196,6 +196,8 @@ def evaluate(meta: dict, minimum: float = 8, joins: int = 1) -> dict:
 def cleared(original: dict, review: dict) -> tuple[bool, str]:
     if review["verdict"] != PASS:
         return False, review["reason"]
+    if issue := review["meta"].get("continuity"):
+        return False, issue
     # Weak localized evidence is useful for recall but insufficient to authorize
     # a splice when the surviving material still contains similar evidence.
     retained = [

@@ -5,9 +5,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
+import numpy as np
 from agent import DEFAULT, Worker, recover, scan, update
 from core import BIN, FAIL, FLAGS, PASS, REPAIR, dump, probe, read, render, sha
 from decision import cleared, evaluate
+from temporal import continuity
 
 
 def fake(ok):
@@ -49,6 +51,12 @@ def check():
     first["prob"]["ghost"] = 0
     candidate["meta"]["windows"][0]["prob"]["color"] = 0.10
     assert not cleared(source, candidate)[0]
+    dark = np.full((288, 160, 3), 20, dtype=np.uint8)
+    light = np.full_like(dark, 180)
+    assert not continuity([dark] * 96, 24)
+    assert continuity([dark] * 96 + [light] * 4, 24)
+    assert continuity([dark] * 96 + [light] * 96, 24)
+    assert continuity([dark] * 96 + [light] + [dark] * 96, 24)
     print("decision cases OK")
     with TemporaryDirectory() as f:
         base = Path(f)

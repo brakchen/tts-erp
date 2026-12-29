@@ -38,7 +38,7 @@ from decision import cleared, evaluate
 from print_probe import motif_changes, panel
 from split import ask_split
 from sync import install, options, run_link, settings
-from temporal import flags
+from temporal import continuity, flags
 
 DEFAULT = {
     "input": str(MEDIA),
@@ -55,7 +55,7 @@ DEFAULT = {
     "paused": False,
     "exclude": [],
 }
-VERSION = "v2.1"
+VERSION = "v2.2"
 
 
 def config(base=HOME):
@@ -264,7 +264,7 @@ class Worker:
         self.calls += 1
         return result
 
-    def detect(self, p, ref, dest):
+    def detect(self, p, ref, dest, *, recheck=False):
         if dest.exists():
             return read(dest)
         if self.model and busy():
@@ -274,6 +274,8 @@ class Worker:
         m["timeline"] = flags(imgs, m["fps"], grids[0][:288, :160] if ref else None)
         if ref and len(imgs) >= 5:
             m["motif"] = motif_changes(panel(imgs, grids[0][:288, :160]), len(imgs))
+        if recheck:
+            m["continuity"] = continuity(imgs, m["fps"])
         del imgs
         run(m, grids, self.ask)
         cv2.imwrite(str(dest.with_suffix(".jpg")), np.vstack(grids))
@@ -317,7 +319,7 @@ class Worker:
             if not output.exists():
                 render(p, output, result["parts"], result["meta"]["fps"])
             update(self.c, j, state="checking")
-            review = self.detect(output, ref, folder / "recheck.json")
+            review = self.detect(output, ref, folder / "recheck.json", recheck=True)
             ok, explanation = cleared(result, review)
             final = PASS if ok else FAIL
             note += "。剪后复检" + final + "，" + explanation
