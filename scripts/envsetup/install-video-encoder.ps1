@@ -16,12 +16,19 @@ $repo = [IO.Path]::GetFullPath($RepositoryRoot)
 $source = Join-Path $repo 'tts_erp_v2/video_search/encoder_worker.py'
 $installed = Join-Path $InstallDir 'encoder_worker.py'
 $ssh = Join-Path $env:SystemRoot 'System32/OpenSSH/ssh.exe'
-$workerTask = 'TtsErpVideoEncoder'
-$tunnelTask = 'TtsErpVideoEncoderTunnel'
+$startupDir = [IO.Path]::GetFullPath((Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'))
+$workerLauncher = Join-Path $startupDir 'TtsErpVideoEncoder.cmd'
+$tunnelLauncher = Join-Path $startupDir 'TtsErpVideoEncoderTunnel.cmd'
+$workerArgs = '-B -u "{0}" --app "{1}" --port {2}' -f $installed, $EncoderApp, $Port
+$tunnelArgs = '-N -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -R 127.0.0.1:{0}:127.0.0.1:{0} {1}' -f $Port, $SshTarget
+$workerCommand = '"{0}" {1}' -f $Python, $workerArgs
+$tunnelCommand = '"{0}" {1}' -f $ssh, $tunnelArgs
+$workerLauncherContent = "@echo off`r`ncd /d `"$InstallDir`"`r`nstart `"`" $workerCommand`r`n"
+$tunnelLauncherContent = "@echo off`r`ncd /d `"$InstallDir`"`r`nstart `"`" $tunnelCommand`r`n"
 $plan = [pscustomobject]@{
     mode = $Mode; source = $source; installDir = $InstallDir; python = $Python
     encoderApp = $EncoderApp; sshTarget = $SshTarget; port = $Port
-    tasks = @($workerTask, $tunnelTask)
+    startupFiles = @($workerLauncher, $tunnelLauncher)
 }
 if ($Mode -eq 'DryRun') { $plan | ConvertTo-Json -Depth 4; exit 0 }
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'WINDOWS_REQUIRED' }
@@ -29,26 +36,26 @@ if ($Mode -eq 'Apply') {
     foreach ($path in @($source, $Python, $ssh, (Join-Path $EncoderApp 'encoder/enc.py'))) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "MISSING_$path" }
     }
-    foreach ($name in @($workerTask, $tunnelTask)) {
-        $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
-        if ($task) { Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue }
+    foreach ($process in (Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" -ErrorAction SilentlyContinue)) {
+        if ($process.CommandLine -and $process.CommandLine.Contains($installed)) {
+            Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+    }
+    foreach ($process in (Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" -ErrorAction SilentlyContinue)) {
+        if ($process.CommandLine -and $process.CommandLine.Contains("-R 127.0.0.1:$Port")) {
+            Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+        }
     }
     [IO.Directory]::CreateDirectory($InstallDir) | Out-Null
+    [IO.Directory]::CreateDirectory($startupDir) | Out-Null
     Copy-Item -LiteralPath $source -Destination $installed -Force
-    $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
-    $trigger = New-ScheduledTaskTrigger -AtLogOn
-    $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable
-    $workerArgs = '-B -u "{0}" --app "{1}" --port {2}' -f $installed, $EncoderApp, $Port
-    $workerAction = New-ScheduledTaskAction -Execute $Python -Argument $workerArgs -WorkingDirectory $InstallDir
-    Register-ScheduledTask -TaskName $workerTask -Action $workerAction -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
-    $tunnelArgs = '-N -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -R 127.0.0.1:{0}:127.0.0.1:{0} {1}' -f $Port, $SshTarget
-    $tunnelAction = New-ScheduledTaskAction -Execute $ssh -Argument $tunnelArgs -WorkingDirectory $InstallDir
-    Register-ScheduledTask -TaskName $tunnelTask -Action $tunnelAction -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
-    Start-ScheduledTask -TaskName $workerTask
-    Start-ScheduledTask -TaskName $tunnelTask
+    [IO.File]::WriteAllText($workerLauncher, $workerLauncherContent, [Text.Encoding]::ASCII)
+    [IO.File]::WriteAllText($tunnelLauncher, $tunnelLauncherContent, [Text.Encoding]::ASCII)
+    Start-Process -FilePath $Python -ArgumentList $workerArgs -WorkingDirectory $InstallDir -WindowStyle Hidden
+    Start-Process -FilePath $ssh -ArgumentList $tunnelArgs -WorkingDirectory $InstallDir -WindowStyle Hidden
 }
 $issues = [Collections.Generic.List[string]]::new()
-foreach ($path in @($installed, $Python, $ssh)) {
+foreach ($path in @($installed, $Python, $ssh, $workerLauncher, $tunnelLauncher)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { $issues.Add("MISSING_$path") }
 }
 if ((Test-Path -LiteralPath $source -PathType Leaf) -and (Test-Path -LiteralPath $installed -PathType Leaf)) {
@@ -56,23 +63,34 @@ if ((Test-Path -LiteralPath $source -PathType Leaf) -and (Test-Path -LiteralPath
         $issues.Add('ENCODER_VERSION_MISMATCH')
     }
 }
-foreach ($name in @($workerTask, $tunnelTask)) {
-    $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
-    if (-not $task) { $issues.Add("TASK_MISSING_$name") }
-    elseif ($task.State -ne 'Running') { $issues.Add("TASK_NOT_RUNNING_$name") }
+foreach ($entry in @(
+    @{ path = $workerLauncher; expected = $workerLauncherContent; code = 'WORKER_STARTUP_MISMATCH' },
+    @{ path = $tunnelLauncher; expected = $tunnelLauncherContent; code = 'TUNNEL_STARTUP_MISMATCH' }
+)) {
+    if ((Test-Path -LiteralPath $entry.path -PathType Leaf) -and [IO.File]::ReadAllText($entry.path) -ne $entry.expected) {
+        $issues.Add($entry.code)
+    }
 }
 $localHealth = $null
-try { $localHealth = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/healthz" -TimeoutSec 5 }
-catch { $issues.Add('ENCODER_UNHEALTHY') }
+for ($attempt = 0; $attempt -lt 20 -and -not $localHealth; $attempt++) {
+    try { $localHealth = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/healthz" -TimeoutSec 3 }
+    catch { Start-Sleep -Milliseconds 500 }
+}
+if (-not $localHealth) { $issues.Add('ENCODER_UNHEALTHY') }
 $remoteHealth = $null
 if (Test-Path -LiteralPath $ssh -PathType Leaf) {
-    $remoteHealth = & $ssh -o BatchMode=yes -o ConnectTimeout=10 $SshTarget "curl --fail --silent --show-error http://127.0.0.1:$Port/healthz" 2>$null
-    if ($LASTEXITCODE -ne 0) { $issues.Add('TUNNEL_UNHEALTHY') }
+    for ($attempt = 0; $attempt -lt 20 -and -not $remoteHealth; $attempt++) {
+        try {
+            $remoteHealth = & $ssh -o BatchMode=yes -o ConnectTimeout=5 $SshTarget "curl --fail --silent --show-error http://127.0.0.1:$Port/healthz" 2>$null
+            if ($LASTEXITCODE -ne 0) { $remoteHealth = $null; Start-Sleep -Milliseconds 500 }
+        } catch { $remoteHealth = $null; Start-Sleep -Milliseconds 500 }
+    }
+    if (-not $remoteHealth) { $issues.Add('TUNNEL_UNHEALTHY') }
 }
 $result = [pscustomobject]@{
     ok = $issues.Count -eq 0; mode = $Mode; issues = $issues
     localHealth = $localHealth; remoteHealth = $remoteHealth
-    tasks = @($workerTask, $tunnelTask); installDir = $InstallDir
+    startupFiles = @($workerLauncher, $tunnelLauncher); installDir = $InstallDir
 }
 $result | ConvertTo-Json -Depth 6
 if ($issues.Count) { exit 1 }

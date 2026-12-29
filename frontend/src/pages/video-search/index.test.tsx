@@ -1,5 +1,5 @@
 import { Toast, toastQueue } from '@heroui/react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
@@ -104,11 +104,10 @@ describe('video search workflow', () => {
   });
 
   it('rejects an unsupported local file without calling the API', async () => {
-    const user = userEvent.setup();
     const fetcher = vi.fn(async () => json(uploadResult));
     vi.stubGlobal('fetch', fetcher);
     render(<><VideoSearch {...props} /><Toast.Provider /></>);
-    await user.upload(screen.getByLabelText('视频或图片'), new File(['TEXT'], 'query.txt', { type: 'text/plain' }));
+    fireEvent.change(screen.getByLabelText('视频或图片'), { target: { files: [new File(['TEXT'], 'query.txt', { type: 'text/plain' })] } });
     expect(await screen.findByText('请选择 JPEG、PNG、WebP、MP4、WebM 或 MOV 文件')).toBeVisible();
     expect(screen.queryByRole('button', { name: '上传并检索' })).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();

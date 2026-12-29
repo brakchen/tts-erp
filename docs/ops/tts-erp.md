@@ -19,7 +19,7 @@
 
 上传图片/视频的现场编码在装有原始 FashionSigLIP 环境的 Windows 主机执行。Worker 仅监听本机 `127.0.0.1:9765`，SSH 反向隧道把它映射到生产机同一回环地址；生产 API 默认请求 `http://127.0.0.1:9765/encode`，可用 `TTS_ERP_VIDEO_ENCODER_URL` 覆盖。隧道使用已有 SSH 配置，不新增公开端口或长期凭据。
 
-在 GPU 主机从已验收代码执行幂等安装脚本。脚本复制 Worker 到 `%LOCALAPPDATA%\TtsErpVideoEncoder`，注册当前用户的 `TtsErpVideoEncoder` 与 `TtsErpVideoEncoderTunnel` 登录任务，并检查两端健康状态：
+在 GPU 主机从已验收代码执行幂等安装脚本。脚本复制 Worker 到 `%LOCALAPPDATA%\TtsErpVideoEncoder`，在当前用户启动目录注册 `TtsErpVideoEncoder` 与 `TtsErpVideoEncoderTunnel` 启动项，并检查两端健康状态：
 
 ```powershell
 pwsh scripts/envsetup/install-video-encoder.ps1 -Mode DryRun
