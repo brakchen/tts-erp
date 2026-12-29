@@ -68,6 +68,8 @@ def backfill_drive_links(
                     raise DriveConflictError(aweme_id)
                 updated += 1
             for aweme_id, file_id in planned:
+                if aweme_id not in existing:
+                    continue
                 current = conn.execute(
                     "SELECT drive_file_id FROM video_search.videos WHERE dataset_id=%s AND aweme_id=%s",
                     (dataset_id, aweme_id),
