@@ -269,13 +269,13 @@ def test_upload_expands_candidates_when_duplicates_dominate_the_first_batch(tmp_
     assert len({item["awemeId"] for item in payload["items"]}) == 100
 
 
-def test_drive_link_uses_the_backend_author_and_returns_one_share_link(api_client, readwrite_key: str, monkeypatch) -> None:
+def test_drive_link_uses_the_backend_file_id(api_client, readwrite_key: str, monkeypatch) -> None:
     module = importlib.import_module("tts_erp_v2.api.v2.video_search")
-    monkeypatch.setattr(module, "video_author", lambda *args, **kwargs: "TEST_author", raising=False)
+    monkeypatch.setattr(module, "video_drive_reference", lambda *args, **kwargs: ("TEST_author", "TEST_file_id"), raising=False)
 
     class Client:
-        def create_share_link(self, aweme_id, author):
-            assert (aweme_id, author) == ("100000", "TEST_author")
+        def create_share_link(self, aweme_id, file_id):
+            assert (aweme_id, file_id) == ("100000", "TEST_file_id")
             return {
                 "awemeId": aweme_id,
                 "driveUrl": "https://drive.google.com/file/d/TEST_file/view",

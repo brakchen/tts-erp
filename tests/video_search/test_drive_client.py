@@ -45,9 +45,8 @@ def test_drive_client_creates_one_public_link_from_the_author_index() -> None:
     module = importlib.import_module("tts_erp_v2.video_search.drive_client")
     session = _Session()
     client = module.DriveClient(session=session)
-    client.summary_id = "summary"
 
-    result = client.create_share_link("100000", "TEST_author")
+    result = client.create_share_link("100000", "drive-file-1")
 
     assert result == {
         "awemeId": "100000",
@@ -63,37 +62,29 @@ def test_drive_client_is_idempotent_for_an_existing_public_link() -> None:
     module = importlib.import_module("tts_erp_v2.video_search.drive_client")
     session = _Session(public=True)
     client = module.DriveClient(session=session)
-    client.summary_id = "summary"
 
-    result = client.create_share_link("100000", "TEST_author")
+    result = client.create_share_link("100000", "drive-file-1")
 
     assert result["permissionCreated"] is False
     assert not [call for call in session.calls if call[0] == "POST"]
 
 
-def test_drive_client_reports_a_missing_author_index() -> None:
+def test_drive_client_reports_a_missing_file_id_without_downloading_indexes() -> None:
     module = importlib.import_module("tts_erp_v2.video_search.drive_client")
-    client = module.DriveClient(session=_Session())
-    client.summary_id = "summary"
+    session = _Session()
+    client = module.DriveClient(session=session)
 
-    try:
-        client.create_share_link("100000", "OTHER_author")
-    except module.DriveNotFoundError as exc:
-        assert "OTHER_author" in str(exc)
-    else:
-        raise AssertionError("missing Drive index must not produce a URL")
+    with pytest.raises(module.DriveNotFoundError):
+        client.create_share_link("100000", "")
+    assert session.calls == []
 
 
-def test_drive_client_rejects_conflicting_author_indexes() -> None:
+def test_drive_client_reads_only_the_selected_file_metadata() -> None:
     module = importlib.import_module("tts_erp_v2.video_search.drive_client")
+    session = _Session(public=True)
+    client = module.DriveClient(session=session)
 
-    class DuplicateSession(_Session):
-        def get(self, url, **kwargs):
-            if url.endswith("/summary"):
-                return _Response(200, None, "博主,明细索引文件ID\nTEST_author,detail-file-1\nTEST_author,detail-other-1\n")
-            return super().get(url, **kwargs)
+    result = client.create_share_link("100000", "drive-file-1")
 
-    client = module.DriveClient(session=DuplicateSession())
-    client.summary_id = "summary"
-    with pytest.raises(module.DriveConflictError):
-        client.create_share_link("100000", "TEST_author")
+    assert result["permissionCreated"] is False
+    assert [call[1] for call in session.calls] == ["https://www.googleapis.com/drive/v3/files/drive-file-1"]
