@@ -16,6 +16,20 @@ class _Response:
 
 
 class _Session:
+    summary_id = "summary"
+
+    def _rows(self, file_id):
+        if file_id == "summary":
+            return [{"博主": "TEST_author", "明细索引文件ID": "detail-file-1"}]
+        if file_id == "detail-file-1":
+            return [
+                {"作品ID": "100000", "Drive文件ID": "drive-file-1"},
+                {"作品ID": "100001", "Drive文件ID": "existing-file-1"},
+                {"作品ID": "100002", "Drive文件ID": "drive-file-2"},
+                {"作品ID": "100003", "Drive文件ID": "drive-file-3"},
+            ]
+        raise AssertionError(file_id)
+
     def get(self, url, **kwargs):
         if url.endswith("/summary"):
             return _Response("博主,明细索引文件ID\nTEST_author,detail-file-1\n")
