@@ -10,7 +10,7 @@
                             SSH 隧道（HP desk 主动拨出，经 tts-erp-prod 跳板）
                             HP desk 127.0.0.1:15432 ──► 云 PG 主机 127.0.0.1:5432
                                     ▲
-    HP desk 容器 tts-erp-pg-standby（postgres:18.6，--network host，监听 127.0.0.1:5433）
+    HP desk 容器 tts-erp-pg-standby（tts-erp-postgres:18.6-pgvector-0.8.7，--network host，监听 127.0.0.1:5433）
 
 - 物理流复制（hot standby）：pg_basebackup 做一次性全量，之后持续流式重放 WAL（增量），不是逻辑复制。
 - HP desk 上原有的 postgres 容器（端口 5432，含旧 5.9GB tts_erp）未改动；备份备库是独立容器、独立卷、独立端口 5433。
@@ -35,7 +35,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 备库容器 | tts-erp-pg-standby，镜像 postgres:18.6，--network host，--memory 3g，--restart unless-stopped；启动参数 -c port=5433 -c listen_addresses=127.0.0.1 等 |
+| 备库容器 | tts-erp-pg-standby，重建镜像 tts-erp-postgres:18.6-pgvector-0.8.7，--network host，--memory 3g，--restart unless-stopped；启动参数 -c port=5433 -c listen_addresses=127.0.0.1 等 |
 | 数据卷 | tts-erp-pg-standby-data → /var/lib/postgresql（PGDATA /var/lib/postgresql/18/docker） |
 | 只读入口 | 127.0.0.1:5433，库 tts_erp，用户 postgres（只允许本机连接） |
 | 隧道服务 | 用户级 systemd tts-erp-pg-tunnel.service（schan，linger 已开）：ssh -N -L 127.0.0.1:15432:127.0.0.1:5432 -i ~/.ssh/id_ed25519 -J tts-erp-prod root@<云PG主机>，Restart=always、ServerAliveInterval=15 |
@@ -43,6 +43,26 @@
 | 重建脚本 | ~/pg-standby/resync.sh --yes、~/pg-standby/start-standby.sh |
 
 **为什么隧道要经生产机跳板**：HP desk 直连云 PG 的 5432 被云侧白名单挡住；HP desk 直连该主机 SSH 只有约 30KB/s，经 tts-erp-prod 跳板实测约 6–10MB/s（全量 11.8GB 约 20 分钟）。隧道流量只是 WAL 流，量很小。
+
+## pgvector（2026-12-29）
+
+- 主库 `tts_erp` 已启用 `vector 0.8.7`，PostgreSQL 保持 18.6。备库通过物理 WAL 重放获得同一扩展，不在备库单独执行 `CREATE EXTENSION`。
+- 两端固定镜像均为 `tts-erp-postgres:18.6-pgvector-0.8.7`：以原 `postgres:18.6` 摘要为基座，从官方 `pgvector/pgvector:0.8.7-pg18-trixie` 摘要复制 `vector.so`、控制文件和 SQL 迁移文件。当时 APT 候选包会连带升级 PostgreSQL 18.7，因此采用该方式保持数据库小版本不变。
+- 主库 Dockerfile 在云 PG 主机 `/root/pgvector/Dockerfile`，`/opt/tts-erp-storage/docker-compose.yml` 已引用固定镜像；HP desk Dockerfile 在 `~/pg-standby/pgvector/Dockerfile`，`start-standby.sh` 与 `resync.sh` 均已引用固定镜像。容器重建前必须保留这些引用，避免重放 vector WAL 时缺少动态库。
+- 当前运行容器已直接装入相同扩展文件，普通重启不会丢失；后续用 compose 或备库脚本重建时使用固定镜像。
+
+只读验证：
+
+    docker exec tts-erp-postgres psql -U postgres -d tts_erp -At -F '|' -c \
+      "select extversion from pg_extension where extname = 'vector'; select vector_dims('[1,2,3]'::vector)"
+    docker exec tts-erp-pg-standby psql -p 5433 -U postgres -d tts_erp -At -F '|' -c \
+      "select extversion from pg_extension where extname = 'vector'; select vector_dims('[1,2,3]'::vector)"
+
+### 2026-12-29 SSH 主机密钥变更恢复
+
+云 PG 主机 ED25519 指纹变化导致 HP desk 隧道反复退出、复制进入 `source_unreachable`。经负责人带外确认新指纹后，已更新本机、生产 API 机与 HP desk 的旧 `known_hosts` 条目并重启隧道；恢复时复制槽仍为 `extended`，备库从断点继续追赶。主机密钥再次变化时必须先带外核验，不能直接关闭严格检查。
+
+08:28 UTC 最终核验：主备均为 `vector 0.8.7`，`vector_dims('[1,2,3]'::vector) = 3`；备库 `streaming`、`lag_bytes=0`，看门狗 `level=ok`，生产 API 本机和公网健康检查均通过。
 
 ## 日常检查
 
