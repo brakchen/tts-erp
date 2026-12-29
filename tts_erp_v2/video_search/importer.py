@@ -73,6 +73,7 @@ def import_snapshot(
         for _rows, _vectors in reader.batches(batch_size):
             pass
         with psycopg.connect(_plain_url(db_url)) as conn:
+            conn.autocommit = True
             register_vector(conn)
             conn.execute(
                 "SELECT extversion FROM pg_extension WHERE extname='vector'"
