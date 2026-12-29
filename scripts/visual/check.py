@@ -410,6 +410,9 @@ def check_table(target, slug: str, out: Path, reference: bool = False):
 
 
 def compare(out: Path, base: Path):
+    if not (base / "region-0.png").exists():
+        print("New visual scenario", out.name)
+        return
     if out.name.startswith("spu-roi-") and (base / "columns.json").exists():
         before_fields = json.loads((base / "columns.json").read_text())
         after_fields = json.loads((out / "columns.json").read_text())
@@ -456,6 +459,8 @@ def main():
         browser = pw.chromium.launch(channel="chrome" if args.chrome else None)
         for width in [args.width] if args.width else [390, 1440, 2560]:
             for slug in PAGES:
+                if args.root.resolve() != ROOT and slug == "video-search":
+                    continue
                 out = args.out / f"{slug}-{width}"
                 out.mkdir(parents=True, exist_ok=True)
                 (out / "legacy.txt").unlink(missing_ok=True)
