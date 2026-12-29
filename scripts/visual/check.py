@@ -117,6 +117,16 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
                         },
                     }
                 return route.fulfill(json=data)
+            if key == "/v2/video-search/thumbnail":
+                query = parse_qs(urlsplit(req.url).query)
+                aweme_id = query.get("awemeId", [""])[0]
+                assert aweme_id.isdigit()
+                hue = int(aweme_id[-3:]) % 360
+                return route.fulfill(content_type="image/svg+xml", body=f"""<svg xmlns="http://www.w3.org/2000/svg" width="360" height="450" viewBox="0 0 360 450">
+                    <rect width="360" height="450" fill="hsl({hue} 28% 18%)"/>
+                    <path d="M120 120 180 90 240 120 285 195 240 220 225 185 225 355 135 355 135 185 120 220 75 195Z" fill="hsl({hue} 65% 72%)"/>
+                    <text x="180" y="405" text-anchor="middle" fill="white" font-family="sans-serif" font-size="18">{aweme_id}</text>
+                </svg>""")
             if key == "/v2/video-search/seed":
                 return route.fulfill(json=video_search_payload())
             if key in DATA:
@@ -159,6 +169,10 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
         page.get_by_role("checkbox", name="确认作品 7627984850598792476").evaluate("el=>el.click()")
         page.get_by_role("button", name="应用确认并生成 100 条").click()
         page.get_by_text("反馈补入").wait_for()
+        preview = page.locator(".video-result-preview img").first
+        preview.wait_for()
+        preview.evaluate("img=>img.decode()")
+        assert preview.evaluate("img=>img.naturalWidth > 0")
         targets = page.locator(".video-result-list")
     elif slug == "bi-cockpit":
         targets = page.locator('main [role="img"] canvas')
