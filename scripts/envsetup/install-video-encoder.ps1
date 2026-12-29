@@ -51,8 +51,8 @@ if ($Mode -eq 'Apply') {
     Copy-Item -LiteralPath $source -Destination $installed -Force
     [IO.File]::WriteAllText($workerLauncher, $workerLauncherContent, [Text.Encoding]::ASCII)
     [IO.File]::WriteAllText($tunnelLauncher, $tunnelLauncherContent, [Text.Encoding]::ASCII)
-    Start-Process -FilePath $Python -ArgumentList $workerArgs -WorkingDirectory $InstallDir -WindowStyle Hidden
-    Start-Process -FilePath $ssh -ArgumentList $tunnelArgs -WorkingDirectory $InstallDir -WindowStyle Hidden
+    Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $workerCommand; CurrentDirectory = $InstallDir } | Out-Null
+    Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $tunnelCommand; CurrentDirectory = $InstallDir } | Out-Null
 }
 $issues = [Collections.Generic.List[string]]::new()
 foreach ($path in @($installed, $Python, $ssh, $workerLauncher, $tunnelLauncher)) {

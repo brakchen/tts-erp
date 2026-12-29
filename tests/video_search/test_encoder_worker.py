@@ -42,6 +42,12 @@ def test_media_encoder_handles_video_and_image_with_one_warm_model(monkeypatch) 
     ]
 
 
+def test_worker_logging_does_not_require_console_stderr() -> None:
+    module = importlib.import_module("tts_erp_v2.video_search.encoder_worker")
+
+    assert module.EncoderHandler.log_message(object(), "request %s", "TEST") is None
+
+
 def test_media_encoder_rejects_an_invalid_adapter_vector() -> None:
     module = importlib.import_module("tts_erp_v2.video_search.encoder_worker")
     adapter = _Adapter()

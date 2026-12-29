@@ -43,6 +43,7 @@ def test_drive_client_creates_one_public_link_from_the_author_index() -> None:
     module = importlib.import_module("tts_erp_v2.video_search.drive_client")
     session = _Session()
     client = module.DriveClient(session=session)
+    client.summary_id = "summary"
 
     result = client.create_share_link("100000", "TEST_author")
 
@@ -60,6 +61,7 @@ def test_drive_client_is_idempotent_for_an_existing_public_link() -> None:
     module = importlib.import_module("tts_erp_v2.video_search.drive_client")
     session = _Session(public=True)
     client = module.DriveClient(session=session)
+    client.summary_id = "summary"
 
     result = client.create_share_link("100000", "TEST_author")
 
@@ -70,6 +72,7 @@ def test_drive_client_is_idempotent_for_an_existing_public_link() -> None:
 def test_drive_client_reports_a_missing_author_index() -> None:
     module = importlib.import_module("tts_erp_v2.video_search.drive_client")
     client = module.DriveClient(session=_Session())
+    client.summary_id = "summary"
 
     try:
         client.create_share_link("100000", "OTHER_author")
