@@ -225,34 +225,39 @@ def vector_candidates(
         ).fetchone()
         if stats is None or stats[0] == 0:
             raise SeedNotFoundError(dataset_id)
-        rows = conn.execute(
-            """WITH candidates AS MATERIALIZED (
-                SELECT v.aweme_id,v.video_pk,v.author_name,
-                    v.embedding <#> %s::vector AS distance,
-                    row_number() OVER (
-                        PARTITION BY v.sha256
-                        ORDER BY v.embedding <#> %s::vector,v.video_pk
-                    ) AS hash_rank
-                FROM video_search.videos AS v WHERE v.dataset_id=%s
-            )
-            SELECT aweme_id,video_pk,author_name,-distance
-            FROM candidates WHERE hash_rank=1
-            ORDER BY distance,video_pk ASC LIMIT %s""",
-            (vector, vector, dataset_id, limit),
-        ).fetchall()
+        items = []
+        seen = set()
+        fetch_size = min(int(stats[0]), max(1000, limit * 10))
+        while True:
+            rows = conn.execute(
+                """SELECT aweme_id,video_pk,author_name,sha256,
+                    -(embedding <#> %s::vector) AS similarity
+                FROM video_search.videos WHERE dataset_id=%s
+                ORDER BY embedding <#> %s::vector,video_pk ASC LIMIT %s""",
+                (vector, dataset_id, vector, fetch_size),
+            ).fetchall()
+            for row in rows:
+                if row[3] in seen:
+                    continue
+                seen.add(row[3])
+                items.append(
+                    VectorCandidate(
+                        aweme_id=row[0],
+                        video_pk=int(row[1]),
+                        author_name=row[2],
+                        similarity=float(row[4]),
+                    )
+                )
+                if len(items) == limit:
+                    break
+            if len(items) == limit or len(rows) < fetch_size or fetch_size >= int(stats[0]):
+                break
+            fetch_size = min(int(stats[0]), fetch_size * 4)
     return VectorSearchResult(
         through_pk=int(stats[2]),
         total_works=int(stats[0]),
         distinct_files=int(stats[1]),
-        items=[
-            VectorCandidate(
-                aweme_id=row[0],
-                video_pk=int(row[1]),
-                author_name=row[2],
-                similarity=float(row[3]),
-            )
-            for row in rows
-        ],
+        items=items,
     )
 
 
