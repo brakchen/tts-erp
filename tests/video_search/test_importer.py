@@ -79,6 +79,30 @@ def test_status_and_cli_dry_run(tmp_path, db_url: str, capsys) -> None:
     assert status["targetHighWater"] == -1
 
 
+def test_each_batch_commits_before_the_next_batch(
+    tmp_path, db_url: str, monkeypatch
+) -> None:
+    dataset = "TEST_import_batch_commit"
+    destination, _ = make_snapshot(
+        tmp_path, normalized([[1, 0], [0, 1], [1, 1]]), dataset_id=dataset
+    )
+    importer = feature_module("tts_erp_v2.video_search.importer")
+    original = importer.SnapshotReader.batches
+    calls = 0
+
+    def checked_batches(self, size):
+        nonlocal calls
+        for rows, vectors in original(self, size):
+            calls += 1
+            if calls == 6:
+                assert _target_count(db_url, dataset) == 2
+            yield rows, vectors
+
+    monkeypatch.setattr(importer.SnapshotReader, "batches", checked_batches)
+    stats = importer.import_snapshot(destination, db_url, batch_size=2, confirm=True)
+    assert stats.inserted == 3
+
+
 def test_import_rejects_same_key_with_different_vector(tmp_path, db_url: str) -> None:
     dataset = "TEST_import_conflict"
     destination, _ = make_snapshot(tmp_path, normalized([[1, 0]]), dataset_id=dataset)
