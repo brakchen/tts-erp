@@ -34,6 +34,7 @@ SCHEMAS: tuple[str, ...] = (
     "publishing",
     "media",
     "runninghub",
+    "video_search",
 )
 
 

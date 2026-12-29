@@ -15,7 +15,7 @@
 #   bash scripts/envsetup/install-local-test-env.sh -h
 #
 # 会做什么（全部幂等，已满足就跳过）：
-#   1 系统包     ca-certificates / curl / gnupg + PostgreSQL 18（PGDG 官方 apt 源）
+#   1 系统包     ca-certificates / curl / gnupg + PostgreSQL 18 / pgvector（PGDG 官方 apt 源）
 #   2 数据库     确保 18 集群存在并在线、postgres 角色可密码登录 TCP
 #   3 Python     uv + Python 3.13 venv + 项目与测试依赖（与 CI 同一套命令）
 #   4 Node       官方 tarball，装到 ~/.local/tts-erp-test-node（test-runtime.sh 约定路径）
@@ -184,9 +184,11 @@ SERVER_INSTALLED=0
 dpkg -s "postgresql-$PG_MAJOR" >/dev/null 2>&1 && SERVER_INSTALLED=1
 CLIENT_INSTALLED=0
 dpkg -s "postgresql-client-$PG_MAJOR" >/dev/null 2>&1 && CLIENT_INSTALLED=1
+PGVECTOR_INSTALLED=0
+dpkg -s "postgresql-$PG_MAJOR-pgvector" >/dev/null 2>&1 && PGVECTOR_INSTALLED=1
 
-if (( SERVER_INSTALLED && CLIENT_INSTALLED )); then
-  ok "postgresql-$PG_MAJOR 与 postgresql-client-$PG_MAJOR 已安装"
+if (( SERVER_INSTALLED && CLIENT_INSTALLED && PGVECTOR_INSTALLED )); then
+  ok "postgresql-$PG_MAJOR、客户端与 pgvector 已安装"
 elif (( SKIP_APT )); then
   err "缺少 PostgreSQL $PG_MAJOR，但指定了 --skip-apt"
   exit 1
@@ -246,13 +248,13 @@ EOF
     err "apt 里找不到 postgresql-$PG_MAJOR（候选版本为空）；检查 /etc/apt/sources.list.d/pgdg.sources 的 Suites 是否为 ${CODENAME}-pgdg"
     exit 1
   fi
-  apt_install "postgresql-$PG_MAJOR" "postgresql-client-$PG_MAJOR" || {
-    err "PostgreSQL $PG_MAJOR 安装失败；检查上方 apt 输出"; exit 1; }
+  apt_install "postgresql-$PG_MAJOR" "postgresql-client-$PG_MAJOR" "postgresql-$PG_MAJOR-pgvector" || {
+    err "PostgreSQL $PG_MAJOR 或 pgvector 安装失败；检查上方 apt 输出"; exit 1; }
   # dry-run 只打印计划：此时包还没装，不能用 dpkg 断言把后面的步骤计划掐掉。
   if (( DRY_RUN == 0 )); then
-    dpkg -s "postgresql-$PG_MAJOR" >/dev/null 2>&1 || {
-      err "postgresql-$PG_MAJOR 仍未安装"; exit 1; }
-    ok "postgresql-$PG_MAJOR 与 postgresql-client-$PG_MAJOR 已安装"
+    dpkg -s "postgresql-$PG_MAJOR" "postgresql-$PG_MAJOR-pgvector" >/dev/null 2>&1 || {
+      err "postgresql-$PG_MAJOR 或 pgvector 仍未安装"; exit 1; }
+    ok "postgresql-$PG_MAJOR、客户端与 pgvector 已安装"
   fi
 fi
 

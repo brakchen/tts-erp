@@ -23,6 +23,8 @@ dependencies = [
     "openpyxl==3.1.5",  # XLSX reader, MIT, https://openpyxl.readthedocs.io/
     "defusedxml==0.7.1",  # safe XML parsing for openpyxl, PSF, https://github.com/tiran/defusedxml
     "mcp>=2.3,<3",  # Official MCP Python SDK, MIT, https://github.com/modelcontextprotocol/python-sdk
+    "numpy>=2.2,<3",  # NPY snapshot reader and FP32 ranking inputs, BSD-3-Clause, https://numpy.org/
+    "pgvector>=0.4,<1",  # Official pgvector Python adapter, MIT, https://github.com/pgvector/pgvector-python
 ]
 
 [project.scripts]

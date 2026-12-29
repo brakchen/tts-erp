@@ -12,6 +12,7 @@ from tts_erp_v2.db.base import Base
 from tts_erp_v2.db.models import publishing_daily as publishing_daily
 from tts_erp_v2.db.models import publishing_legacy as publishing_legacy
 from tts_erp_v2.db.models import runninghub as runninghub
+from tts_erp_v2.db.models import video_search as video_search
 from tts_erp_v2.db.models.after_sales import (
     Case,
     CaseLine,
@@ -112,6 +113,7 @@ from tts_erp_v2.db.models.reporting import (
     ShopFeeRateEstimate,
 )
 from tts_erp_v2.db.models.security import ApiKey
+from tts_erp_v2.db.models.video_search import VideoDataset, VideoVector
 
 __all__ = [
     "AdCampaign",
@@ -183,6 +185,8 @@ __all__ = [
     "SyncJob",
     "TikTokAppCredential",
     "TrackingEvent",
+    "VideoDataset",
+    "VideoVector",
 ]
 
 

@@ -145,8 +145,9 @@ def _clean(dump: str) -> str:
     out: list[str] = []
     for line in lines:
         # Instance-level extensions (e.g. pg_stat_statements) are container
-        # config, not app schema — keep the snapshot about data structures.
-        if line.startswith("CREATE EXTENSION "):
+        # config. pgvector is an application type dependency and is required
+        # before video_search tables can be replayed into an empty database.
+        if line.startswith("CREATE EXTENSION ") and " vector " not in line:
             continue
         # The comment header for a stripped extension would otherwise be an
         # orphan line in the snapshot.

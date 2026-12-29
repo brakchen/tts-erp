@@ -10,6 +10,8 @@
 
 Linux 或 WSL 在 Linux 原生文件系统下执行，避免 Windows 挂载盘无法提供运行凭据要求的权限。可先用 Windows 的 `pwsh scripts/envsetup/check-local-test-env.ps1` 判断可用性。无本地环境时查看目标提交的 CI。
 
+本地 PostgreSQL 18 还需 `postgresql-18-pgvector`；CI 使用与生产一致的 `pgvector/pgvector:0.8.7-pg18-trixie`。
+
 ```bash
 bash scripts/envsetup/check-local-test-env.sh
 # 缺少依赖时预览安装计划

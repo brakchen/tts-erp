@@ -264,6 +264,12 @@ PY
       done
       if (( PG_UP == 1 )); then
         ok "PostgreSQL 服务可达"
+        HAS_VECTOR="$(pg_query "SELECT 1 FROM pg_available_extensions WHERE name='vector'" "$MAINT_URL_SAFE")"
+        if [[ "$HAS_VECTOR" == "1" ]]; then
+          ok "pgvector 扩展可用"
+        else
+          bad "pgvector 不可用；安装 postgresql-18-pgvector 后重试"
+        fi
         CAN_CREATE="$(pg_query 'SELECT rolcreatedb FROM pg_roles WHERE rolname = current_user' "$MAINT_URL_SAFE")"
         if [[ "$CAN_CREATE" == "t" ]]; then
           ok "当前角色有 CREATEDB 权限（隔离入口要克隆/删除临时库）"
