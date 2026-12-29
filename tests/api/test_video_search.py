@@ -190,6 +190,49 @@ def test_upload_rejects_unsupported_empty_and_oversize_files(api_client, readonl
     assert oversize.status_code == 413
 
 
+def test_upload_collapses_identical_files(tmp_path, db_url: str, api_client, readonly_key: str, monkeypatch) -> None:
+    dataset = "TEST_api_upload_duplicates"
+    vectors = _vectors(5)
+    destination, _ = make_snapshot(
+        tmp_path, vectors, dataset_id=dataset,
+        hash_by_row={0: "a" * 64, 1: "a" * 64},
+    )
+    importer = importlib.import_module("tts_erp_v2.video_search.importer")
+    importer.import_snapshot(destination, db_url, confirm=True)
+    module = importlib.import_module("tts_erp_v2.api.v2.video_search")
+    monkeypatch.setattr(module, "encode_media", lambda data, kind: vectors[0], raising=False)
+    response = api_client.post(
+        f"/v2/video-search/upload?datasetId={dataset}",
+        files={"file": ("query.mp4", b"TEST video", "video/mp4")},
+        headers={"X-API-Key": readonly_key},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["totalWorks"] == 5
+    assert payload["distinctFiles"] == 4
+    assert len(payload["items"]) == 4
+    assert payload["items"][0]["awemeId"] == "100000"
+
+
+def test_upload_maps_encoder_failures(api_client, readonly_key: str, monkeypatch) -> None:
+    module = importlib.import_module("tts_erp_v2.api.v2.video_search")
+    errors = importlib.import_module("tts_erp_v2.video_search.encoder_client")
+    monkeypatch.setattr(module, "encode_media", lambda data, kind: (_ for _ in ()).throw(errors.MediaEncodingError()), raising=False)
+    invalid = api_client.post(
+        "/v2/video-search/upload",
+        files={"file": ("bad.mp4", b"BAD", "video/mp4")}, headers={"X-API-Key": readonly_key},
+    )
+    monkeypatch.setattr(module, "encode_media", lambda data, kind: (_ for _ in ()).throw(errors.EncoderUnavailableError()), raising=False)
+    unavailable = api_client.post(
+        "/v2/video-search/upload",
+        files={"file": ("query.mp4", b"TEST", "video/mp4")}, headers={"X-API-Key": readonly_key},
+    )
+    assert invalid.status_code == 422
+    assert invalid.json()["detail"] == "无法解码该图片或视频"
+    assert unavailable.status_code == 503
+    assert unavailable.json()["detail"] == "向量化服务暂时不可用，请稍后重试"
+
+
 def test_async_handlers_offload_vector_and_database_work() -> None:
     import inspect
 
