@@ -249,7 +249,7 @@ jobs:
           GOOS=linux GOARCH=amd64 go build -o /tmp/agentctl ./cmd/agentctl
 
   # 决定 backend 是否分片:master 全量 fast 或 auto 选择命中 backend_all
-  # (schema/核心基建变更)时拆 12 个并行分片;小范围 PR 保持单作业。
+  # (schema/核心基建变更)时拆 9 个并行分片;小范围 PR 保持单作业。
   backend_plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -296,7 +296,7 @@ jobs:
             HAS_BACKEND="$(printf '%s\n' "$FIELDS" | sed -n 5p)"
           fi
           VITEST_SHARDS="$(printf '%s' "$VITEST" | python -c 'import json,sys; from pathlib import Path; from tests.support.component_report import component_shard_filters; selections=json.load(sys.stdin); shards=component_shard_filters(Path("frontend"), selections, 4); print(json.dumps([{"shard": index, "selections": group} for index, group in enumerate(shards)], separators=(",", ":")))')"
-          if [ "$BACKEND_ALL" = "True" ]; then SHARDS='["0","1","2","3","4","5","6","7","8","9","10","11"]'; else SHARDS='["0"]'; fi
+          if [ "$BACKEND_ALL" = "True" ]; then SHARDS='["0","1","2","3","4","5","6","7","8"]'; else SHARDS='["0"]'; fi
           echo "backend_all=$BACKEND_ALL needs_frontend=$NEEDS_FRONTEND frontend=$FRONTEND vitest_shards=$VITEST_SHARDS shards=$SHARDS"
           echo "shards=$SHARDS" >> "$GITHUB_OUTPUT"
           echo "needs_frontend=$NEEDS_FRONTEND" >> "$GITHUB_OUTPUT"
