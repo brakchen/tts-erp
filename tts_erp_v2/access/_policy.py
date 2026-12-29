@@ -42,6 +42,7 @@ _READWRITE_EXACT = {
     "/v2/reporting/manual-costs/import",
     "/v2/reporting/manual-costs/import/preview",
     "/v2/reporting/manual-costs/import/confirm",
+    "/v2/video-search/drive-link",
 }
 
 _READWRITE_PREFIXES = (

@@ -19,6 +19,8 @@
 
 错误语义：不支持媒体 415，空文件或无法解码 422，超过 64 MiB 413，数据集不存在 404，编码服务不可用 503。错误文案不包含 SQL、向量、媒体内容或连接信息。
 
+`POST /v2/video-search/drive-link` 接收 `datasetId`、`awemeId`，要求 `readwrite` tier 和 `page:video-search`。响应为 `awemeId`、`driveUrl`、`permissionCreated`；只处理点击对应的单个文件，不批量授权。
+
 作品号检索统一响应：
 
 - `datasetId`、`author`、`throughPk`、`totalWorks`、`distinctFiles`、`candidateCount`、`nearThreshold`、`rankerVersion`、`confirmedCount`、`driveIndexUrl`。
@@ -46,7 +48,7 @@
 - 作品号首屏是 20 张可勾选结果卡，支持全选首屏、清空、复制作品号。
 - 结果区展示作者、作品数、独立文件数、候选数、快照行号和冻结版本。最终 100 条保留首屏及勾选状态，以标签标出反馈补入项。
 - 原排序/冻结版切换只读取本次响应，不发请求；改变确认项后由用户显式重新应用。新作品号或近似设置变化时开启新查询并清除旧确认，防止混榜。
-- Drive 链接使用后端返回的原片总索引；逐条提供作品号复制。单文件分享链接必须来自经核实的 Drive `fileId` 与共享权限映射，未配置该映射时不生成单视频 URL。
+- Drive 总索引用于人工查找。每条结果的“生成分享链接”先由后端按作品号解析博主，再读 Drive 作者明细索引定位 fileId；用户点击后才创建该文件的 `anyone/reader` 权限并返回 `webViewLink`。已有公开权限时幂等返回 `permissionCreated=false`，未建索引、索引不唯一或不可分享分别返回 404、409、403。
 - 加载、错误、冷却和复制结果统一 Toast。无成功响应时不把空数组描述成“没有同款”。窄屏单列、桌面多列，键盘和触屏均有明确控件名称。
 
 ## 验证

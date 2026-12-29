@@ -25,6 +25,8 @@ dependencies = [
     "mcp>=2.3,<3",  # Official MCP Python SDK, MIT, https://github.com/modelcontextprotocol/python-sdk
     "numpy>=2.2,<3",  # NPY snapshot reader and FP32 ranking inputs, BSD-3-Clause, https://numpy.org/
     "pgvector>=0.4,<1",  # Official pgvector Python adapter, MIT, https://github.com/pgvector/pgvector-python
+    "google-auth>=2.63,<3",  # Official Google API auth, Apache-2.0, https://github.com/googleapis/google-auth-library-python
+    "requests>=2.32,<3",  # Google AuthorizedSession transport, Apache-2.0, https://github.com/psf/requests
 ]
 
 [project.scripts]

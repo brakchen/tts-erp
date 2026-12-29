@@ -5,8 +5,8 @@ import type { PageProps } from '../../shared/contracts';
 import { useOperationToast } from '../../shared/operation-toast';
 import { ReadToast, useLoadingToast } from '../../shared/read-toast';
 import {
-  decodeSearchResponse, decodeUploadSearchResponse,
-  type SearchItem, type SearchResponse, type UploadSearchResponse,
+  decodeDriveLinkResponse, decodeSearchResponse, decodeUploadSearchResponse,
+  type DriveLinkResponse, type SearchItem, type SearchResponse, type UploadSearchResponse,
 } from './contracts';
 import './video-search.css';
 
@@ -21,6 +21,15 @@ function uploadErrorMessage(error: unknown): string {
   if (error.status === 422) return '无法解码该图片或视频，请更换文件';
   if (error.status === 429) return '请求过于频繁，请稍后重试';
   return '向量化或检索服务暂时不可用，请重试';
+}
+
+function driveErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) return '分享链接创建失败，请重试';
+  if (error.status === 404) return '该作品尚未建立 Drive 原片索引';
+  if (error.status === 403) return '当前账号或 Drive 授权不允许分享该文件';
+  if (error.status === 409) return 'Drive 原片索引不唯一，请先核对';
+  if (error.status === 429) return '请求过于频繁，请稍后重试';
+  return 'Drive 分享服务暂时不可用，请重试';
 }
 
 function LocalFilePreview({ file }: { file: File }) {
@@ -50,12 +59,23 @@ function errorMessage(error: unknown): string {
   return '检索服务暂时不可用，请重试';
 }
 
-function ResultCard({ item, confirmed, onConfirm, onCopy }: {
+function ResultCard({ item, confirmed, onConfirm, onCopy, onDriveLink }: {
   item: SearchItem;
   confirmed: boolean;
   onConfirm?: () => void;
-  onCopy: (id: string) => void;
+  onCopy: (value: string, kind?: string) => void;
+  onDriveLink: (id: string) => Promise<DriveLinkResponse>;
 }) {
+  const [drive, setDrive] = useState<DriveLinkResponse>();
+  const [creating, setCreating] = useState(false);
+  const [driveError, setDriveError] = useState<string | undefined>(undefined);
+  async function createLink() {
+    setCreating(true);
+    setDriveError(undefined);
+    try { setDrive(await onDriveLink(item.awemeId)); }
+    catch (error) { setDriveError(driveErrorMessage(error)); }
+    finally { setCreating(false); }
+  }
   return <li className="video-result-card">
     <div className="video-result-heading">
       <span className="video-rank">#{item.rank}</span>
@@ -69,7 +89,14 @@ function ResultCard({ item, confirmed, onConfirm, onCopy }: {
         <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
       </Checkbox>}
       <Button size="sm" variant="ghost" aria-label={`复制作品号 ${item.awemeId}`} onPress={() => onCopy(item.awemeId)}>复制作品号</Button>
+      {drive
+        ? <>
+            <a className="video-share-link" href={drive.driveUrl} target="_blank" rel="noopener noreferrer">打开分享链接</a>
+            <Button size="sm" variant="ghost" aria-label={`复制分享链接 ${item.awemeId}`} onPress={() => onCopy(drive.driveUrl, '分享链接')}>复制链接</Button>
+          </>
+        : <Button size="sm" variant="ghost" aria-label={`生成分享链接 ${item.awemeId}`} isPending={creating} onPress={createLink}>生成分享链接</Button>}
     </div>
+    {driveError && <p className="video-drive-error" role="alert">{driveError}</p>}
   </li>;
 }
 
@@ -236,13 +263,20 @@ export default function VideoSearch({ bootstrap }: PageProps) {
     });
   }
 
-  async function copy(id: string) {
+  async function copy(value: string, kind = '作品号') {
     try {
-      await navigator.clipboard.writeText(id);
-      notify.success('作品号已复制', id);
+      await navigator.clipboard.writeText(value);
+      notify.success(`${kind}已复制`, value);
     } catch {
-      notify.failure('复制失败，请手动选择作品号');
+      notify.failure(`${kind}复制失败，请手动选择`);
     }
+  }
+
+  async function driveLink(awemeId: string) {
+    const { data } = await requestJson<DriveLinkResponse>(root, '/v2/video-search/drive-link', {
+      method: 'POST', body: JSON.stringify({ awemeId }),
+    }, decodeDriveLinkResponse);
+    return data;
   }
 
   const hasConfirmation = confirmed.size > 0;
@@ -297,7 +331,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
       {upload.items.length === 0 && <p className="video-pool-note">没有可展示的候选视频</p>}
       <ol className="video-result-list" aria-label="上传视频检索结果">
         {upload.items.map((item) => <ResultCard key={item.awemeId} item={item}
-          confirmed={false} onCopy={copy} />)}
+          confirmed={false} onCopy={copy} onDriveLink={driveLink} />)}
       </ol>
     </section>}
     {base && <section className="video-search-summary" aria-label="检索范围">
@@ -325,7 +359,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
       {current && current.items.length === 0 && <p className="video-pool-note">没有可展示的候选视频</p>}
       <ol className="video-result-list" aria-label="视频检索结果">
         {current?.items.map((item) => <ResultCard key={item.awemeId} item={item}
-          confirmed={confirmed.has(item.awemeId)} onConfirm={() => toggleConfirmation(item.awemeId)} onCopy={copy} />)}
+          confirmed={confirmed.has(item.awemeId)} onConfirm={() => toggleConfirmation(item.awemeId)} onCopy={copy} onDriveLink={driveLink} />)}
       </ol>
     </section>}
   </div>;

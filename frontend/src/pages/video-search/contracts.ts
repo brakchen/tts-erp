@@ -19,6 +19,12 @@ export interface UploadSearchResponse {
   items: SearchItem[];
 }
 
+export interface DriveLinkResponse {
+  awemeId: string;
+  driveUrl: string;
+  permissionCreated: boolean;
+}
+
 export interface SearchResponse {
   datasetId: string;
   author: string;
@@ -87,6 +93,17 @@ export function decodeUploadSearchResponse(raw: string): UploadSearchResponse {
     candidateCount: integer(value.candidateCount, 'candidateCount'),
     driveIndexUrl,
     items: value.items.map(item),
+  };
+}
+
+export function decodeDriveLinkResponse(raw: string): DriveLinkResponse {
+  const value = record(JSON.parse(raw));
+  const driveUrl = text(value.driveUrl, 'driveUrl');
+  if (!driveUrl.startsWith('https://drive.google.com/file/d/')) throw new Error('分享链接格式错误');
+  return {
+    awemeId: text(value.awemeId, 'awemeId'),
+    driveUrl,
+    permissionCreated: bool(value.permissionCreated, 'permissionCreated'),
   };
 }
 

@@ -29,6 +29,12 @@ pwsh scripts/envsetup/install-video-encoder.ps1 -Mode Check
 
 模型只在首次编码时加载，单路推理；图片和视频字节仅用于当前请求，不写入媒体库。生产只读验收必须同时覆盖 Worker 健康、真实图片/视频单位向量、全库 Top-100 和 API 错误语义。Worker 离线时上传返回 503，作品号检索不受影响。
 
+### Drive 单文件分享链接
+
+检索页复用生产机已有 `tts-drive-oauth` 离线授权和作者明细索引，不复制授权内容到 ERP 日志或响应。API 读取 `/var/lib/tts-drive-oauth/oauth.sqlite`（可用 `TTS_ERP_DRIVE_OAUTH_DB` 覆盖）及总索引文件 `1B8aePFO9iyr8nekzTq2-xSl7rOTR6veQ`（可用 `TTS_ERP_DRIVE_SUMMARY_ID` 覆盖），先用视频库中的博主定位作者索引，再定位单个 Drive fileId。
+
+用户点击“生成分享链接”时，`readwrite` 用户才可为该文件创建 `anyone/reader` 权限。已有公开权限的请求幂等返回 `permissionCreated=false`。未建作者索引的作品返回 404，不能根据作品号或本地路径猜链接。发布验收应选用已有明细索引的真实作品，分别核对首次创建与重复请求，未建索引作者单独验证错误语义。
+
 财务双写、读源切换与历史账单核实见[财务设计](../design/finance-direct.md)和[上线观察清单](rollout-followups.md)。不要从某个版本已合并推断旧财务链路已停写。
 
 ### GitHub 下载

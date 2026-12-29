@@ -87,6 +87,7 @@ RULES: tuple[RoutePageRule, ...] = (
     RoutePageRule(READ_METHODS, "/v2/video-search/seed", (), _codes("video-search"), "同款检索种子查询"),
     RoutePageRule(WRITE_METHODS, "/v2/video-search/rank", (), _codes("video-search"), "同款检索反馈重排（不持久化）"),
     RoutePageRule(WRITE_METHODS, "/v2/video-search/upload", (), _codes("video-search"), "上传图片或视频现场编码检索（不持久化）"),
+    RoutePageRule(WRITE_METHODS, "/v2/video-search/drive-link", (), _codes("video-search"), "按单个作品创建 Drive 分享链接"),
     # ── /v2/commerce ──────────────────────────────────────────────────
     RoutePageRule(
         READ_METHODS,

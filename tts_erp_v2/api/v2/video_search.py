@@ -7,6 +7,13 @@ from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from tts_erp_v2.video_search.drive_client import (
+    DriveAuthorizationError,
+    DriveClient,
+    DriveConflictError,
+    DriveNotFoundError,
+    DriveUnavailableError,
+)
 from tts_erp_v2.video_search.encoder_client import (
     EncoderUnavailableError,
     MediaEncodingError,
@@ -18,6 +25,7 @@ from tts_erp_v2.video_search.repository import (
     SnapshotConflictError,
     rank_candidates,
     vector_candidates,
+    video_author,
 )
 
 router = APIRouter(prefix="/v2/video-search", tags=["video-search"])
@@ -39,6 +47,11 @@ class RankRequest(BaseModel):
     throughPk: int = Field(ge=0)
     near: bool = False
     confirmed: list[str] = Field(default_factory=list, max_length=20)
+
+
+class DriveLinkRequest(BaseModel):
+    datasetId: str = Field(default="sq_v1", pattern="^[A-Za-z0-9_-]{1,64}$")
+    awemeId: str = Field(pattern="^[0-9]+$", min_length=1, max_length=32)
 
 
 def _response(dataset_id: str, aweme_id: str, through_pk: int | None, near: bool, confirmed: list[str]):
@@ -175,3 +188,26 @@ async def search_upload(
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="图片或视频不能超过 64 MiB")
     return await run_in_threadpool(_upload_call, datasetId, data, media_kind)
+
+
+def _drive_call(dataset_id: str, aweme_id: str):
+    try:
+        author = video_author(_database_url(), dataset_id=dataset_id, aweme_id=aweme_id)
+        return DriveClient().create_share_link(aweme_id, author)
+    except SeedNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="未找到该作品或所属数据集") from exc
+    except DriveNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="该作品尚未建立 Drive 原片索引") from exc
+    except DriveConflictError as exc:
+        raise HTTPException(status_code=409, detail="Drive 原片索引不唯一，请先核对") from exc
+    except DriveAuthorizationError as exc:
+        raise HTTPException(status_code=403, detail="当前 Drive 授权不允许分享该文件") from exc
+    except DriveUnavailableError as exc:
+        raise HTTPException(status_code=503, detail="Drive 分享服务暂时不可用，请稍后重试") from exc
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=503, detail="视频检索暂时不可用，请稍后重试") from exc
+
+
+@router.post("/drive-link")
+async def create_drive_link(body: DriveLinkRequest):
+    return await run_in_threadpool(_drive_call, body.datasetId, body.awemeId)
