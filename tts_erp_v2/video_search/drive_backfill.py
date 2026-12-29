@@ -20,21 +20,21 @@ def backfill_drive_links(
     client = session or DriveClient()
     summary = client._rows(client.summary_id)
     planned = []
-    seen = set()
+    seen = {}
     for summary_row in summary:
         detail_id = summary_row.get("明细索引文件ID", "")
         if not _FILE_ID.fullmatch(detail_id):
             continue
         for row in client._rows(detail_id):
-            aweme_id = row.get("作品ID", "")
-            file_id = row.get("Drive文件ID", "")
+            aweme_id = row.get("作品ID") or ""
+            file_id = row.get("Drive文件ID") or ""
             if not aweme_id.isdigit() or not _FILE_ID.fullmatch(file_id):
                 raise DriveConflictError(aweme_id)
-            key = (aweme_id, file_id)
-            if key in seen:
-                continue
-            seen.add(key)
-            planned.append(key)
+            if seen.get(aweme_id, file_id) != file_id:
+                raise DriveConflictError(aweme_id)
+            if aweme_id not in seen:
+                seen[aweme_id] = file_id
+                planned.append((aweme_id, file_id))
     with psycopg.connect(_plain_url(db_url)) as conn:
         stored = conn.execute(
             "SELECT aweme_id,drive_file_id FROM video_search.videos WHERE dataset_id=%s AND aweme_id=ANY(%s)",

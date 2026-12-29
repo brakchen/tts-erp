@@ -104,3 +104,17 @@ def test_backfill_refuses_to_overwrite_a_different_existing_file_id(tmp_path, db
     with pytest.raises(module.DriveConflictError):
         module.backfill_drive_links(db_url, dataset_id=dataset, session=_Session(), confirm=True)
     assert _stored(db_url, dataset) == [("100000", None), ("100001", "different-file-1"), ("100002", None)]
+
+
+def test_backfill_rejects_two_file_ids_for_one_aweme(db_url: str) -> None:
+    module = importlib.import_module("tts_erp_v2.video_search.drive_backfill")
+
+    class DuplicateSession(_Session):
+        def _rows(self, file_id):
+            rows = super()._rows(file_id)
+            if file_id == "detail-file-1":
+                return [*rows, {"作品ID": "100000", "Drive文件ID": "other-file-1"}]
+            return rows
+
+    with pytest.raises(module.DriveConflictError):
+        module.backfill_drive_links(db_url, dataset_id="TEST_drive_backfill", session=DuplicateSession())
