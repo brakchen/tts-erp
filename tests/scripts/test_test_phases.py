@@ -449,6 +449,7 @@ def test_external_vitest_does_not_require_nested_component_evidence(dispatch, mo
 
 def test_phase_reports_slowest_case_timings(dispatch, monkeypatch, capsys):
     selected, _plan, destination = dispatch
+    monkeypatch.setenv("TTS_ERP_TEST_EXTERNAL_VITEST", "1")
 
     def execute(args, env, name, _log, _progress):
         phase = next(entry for entry in selected if entry.name == name)
