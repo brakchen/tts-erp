@@ -19,6 +19,7 @@ $repo = [IO.Path]::GetFullPath($RepositoryRoot)
 $source = Join-Path $repo 'tts_erp_v2/video_search/encoder_worker.py'
 $installed = Join-Path $InstallDir 'encoder_worker.py'
 $ssh = Join-Path $env:SystemRoot 'System32/OpenSSH/ssh.exe'
+$cmdExe = Join-Path $env:SystemRoot 'System32/cmd.exe'
 $startupDir = [IO.Path]::GetFullPath((Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'))
 $workerLauncher = Join-Path $startupDir 'TtsErpVideoEncoder.cmd'
 $tunnelLauncher = Join-Path $startupDir 'TtsErpVideoEncoderTunnel.cmd'
@@ -26,8 +27,10 @@ $workerArgs = '-B -u "{0}" --app "{1}" --port {2}' -f $installed, $EncoderApp, $
 $tunnelArgs = '-N -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -R 127.0.0.1:{0}:127.0.0.1:{0} {1}' -f $Port, $SshTarget
 $workerCommand = '"{0}" {1}' -f $Python, $workerArgs
 $tunnelCommand = '"{0}" {1}' -f $ssh, $tunnelArgs
-$workerLauncherContent = "@echo off`r`ncd /d `"$InstallDir`"`r`n:restart`r`n$workerCommand`r`ntimeout /t 5 /nobreak >nul`r`ngoto restart`r`n"
-$tunnelLauncherContent = "@echo off`r`ncd /d `"$InstallDir`"`r`n:restart`r`n$tunnelCommand`r`ntimeout /t 5 /nobreak >nul`r`ngoto restart`r`n"
+$workerSupervisorCommand = '"{0}" /c start "" /min "{1}"' -f $cmdExe, $workerLauncher
+$tunnelSupervisorCommand = '"{0}" /c start "" /min "{1}"' -f $cmdExe, $tunnelLauncher
+$workerLauncherContent = "@echo off`r`ncd /d `"$InstallDir`"`r`ncurl.exe --fail --silent http://127.0.0.1:$Port/healthz >nul 2>&1`r`nif %errorlevel% == 0 exit /b 0`r`n:restart`r`n$workerCommand`r`ntimeout /t 5 /nobreak >nul`r`ngoto restart`r`n"
+$tunnelLauncherContent = "@echo off`r`ncd /d `"$InstallDir`"`r`ncurl.exe --fail --silent http://127.0.0.1:$Port/healthz >nul 2>&1`r`nif %errorlevel% == 0 exit /b 0`r`n:restart`r`n$tunnelCommand`r`ntimeout /t 5 /nobreak >nul`r`ngoto restart`r`n"
 $plan = [pscustomobject]@{
     mode = $Mode; source = $source; installDir = $InstallDir; python = $Python
     encoderApp = $EncoderApp; sshTarget = $SshTarget; port = $Port
@@ -39,6 +42,11 @@ if ($Mode -eq 'Apply') {
     foreach ($path in @($source, $Python, $ssh, (Join-Path $EncoderApp 'encoder/enc.py'))) {
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "MISSING_$path" }
     }
+    foreach ($process in (Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" -ErrorAction SilentlyContinue)) {
+        if ($process.CommandLine -and ($process.CommandLine.Contains($workerLauncher) -or $process.CommandLine.Contains($tunnelLauncher))) {
+            Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+    }
     foreach ($process in (Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" -ErrorAction SilentlyContinue)) {
         if ($process.CommandLine -and $process.CommandLine.Contains($installed)) {
             Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
@@ -49,14 +57,15 @@ if ($Mode -eq 'Apply') {
             Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
         }
     }
+    Start-Sleep -Milliseconds 500
     [IO.Directory]::CreateDirectory($InstallDir) | Out-Null
     [IO.Directory]::CreateDirectory($startupDir) | Out-Null
     Copy-Item -LiteralPath $source -Destination $installed -Force
     [IO.File]::WriteAllText($workerLauncher, $workerLauncherContent, [Text.Encoding]::ASCII)
     [IO.File]::WriteAllText($tunnelLauncher, $tunnelLauncherContent, [Text.Encoding]::ASCII)
-    $workerCreate = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $workerCommand; CurrentDirectory = $InstallDir }
+    $workerCreate = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $workerSupervisorCommand; CurrentDirectory = $InstallDir }
     if ($workerCreate.ReturnValue -ne 0) { throw "WORKER_CREATE_FAILED_$($workerCreate.ReturnValue)" }
-    $tunnelCreate = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $tunnelCommand; CurrentDirectory = $InstallDir }
+    $tunnelCreate = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $tunnelSupervisorCommand; CurrentDirectory = $InstallDir }
     if ($tunnelCreate.ReturnValue -ne 0) { throw "TUNNEL_CREATE_FAILED_$($tunnelCreate.ReturnValue)" }
 }
 $issues = [Collections.Generic.List[string]]::new()
@@ -75,6 +84,9 @@ foreach ($entry in @(
     if ((Test-Path -LiteralPath $entry.path -PathType Leaf) -and [IO.File]::ReadAllText($entry.path) -ne $entry.expected) {
         $issues.Add($entry.code)
     }
+    $supervisorCount = @(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($entry.path) }).Count
+    if ($supervisorCount -ne 1) { $issues.Add("SUPERVISOR_COUNT_$($entry.code)") }
 }
 $localHealth = $null
 for ($attempt = 0; $attempt -lt 20 -and -not $localHealth; $attempt++) {

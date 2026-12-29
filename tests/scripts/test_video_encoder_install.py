@@ -12,3 +12,8 @@ def test_video_encoder_install_supports_flags_supervision_and_create_checks() ->
     assert source.count("goto restart") == 2
     assert "timeout /t 5 /nobreak" in source
     assert "ReturnValue -ne 0" in source
+    assert "Name='cmd.exe'" in source
+    assert "CommandLine = $workerSupervisorCommand" in source
+    assert "CommandLine = $tunnelSupervisorCommand" in source
+    assert "Start-Sleep -Milliseconds 500" in source
+    assert "SUPERVISOR_COUNT_" in source
