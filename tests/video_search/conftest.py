@@ -58,7 +58,7 @@ def write_source(
     db.commit()
     db.close()
     header = b"\x93NUMPY\x01\x00\x76\x00" + (
-        "{'descr': '<f4', 'fortran_order': False, 'shape': (%d, 768), }" % len(values)
+        f"{{'descr': '<f4', 'fortran_order': False, 'shape': ({len(values)}, 768), }}"
     ).encode()
     header += b" " * (127 - len(header)) + b"\n"
     assert len(header) == 128
