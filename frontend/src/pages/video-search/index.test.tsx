@@ -37,7 +37,7 @@ describe('video search workflow', () => {
       return json(initial);
     }));
     const writeText = vi.fn(async () => {});
-    Object.assign(navigator, { clipboard: { writeText } });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     render(<><VideoSearch {...props} /><Toast.Provider /></>);
     await user.type(screen.getByLabelText('作品号'), '7627984850598792475');
     await user.click(screen.getByRole('button', { name: '开始检索' }));
