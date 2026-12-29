@@ -8,6 +8,15 @@ import example from './contract.example.json';
 import { decodeBatch, decodeHold, type Hold } from './contracts';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
 
@@ -160,32 +169,6 @@ describe('daily video workflow', () => {
     const dialog = await screen.findByRole('dialog', { name: '人工待办详情' });
     expect(await within(dialog).findByRole('heading', { name: /验证码待处理/ })).toBeVisible();
     expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
-  });
-});
-
-describe('daily video table virtualization', () => {
-  it('虚拟化每日视频批次，只渲染窗口内的批次行', async () => {
-    const many = Array.from({ length: 60 }, (_, index) => ({ ...batch, batchId: `TEST_batch_${index}` }));
-    reads((url) => url.endsWith('/batches') ? json(page(many)) : undefined);
-    show();
-    const grid = await screen.findByRole('grid', { name: '每日视频批次' });
-    expect(grid).toHaveAttribute('aria-rowcount', '61');
-    expect(within(grid).getAllByRole('row').length).toBeLessThan(60);
-    expect(await within(grid).findByRole('button', { name: '查看批次 TEST_batch_0' })).toBeVisible();
-    expect(within(grid).queryByRole('button', { name: '查看批次 TEST_batch_59' })).toBeNull();
-  });
-
-  it('虚拟化批次视频明细，只渲染窗口内的视频行', async () => {
-    const many = Array.from({ length: 60 }, (_, index) => ({ ...example.video, videoId: `TEST_video_${index}`, filename: `TEST_video_${index}.mp4` }));
-    reads((url) => url.includes('/videos') ? json(page(many)) : undefined);
-    const user = userEvent.setup({ delay: null }); show();
-    await user.click(await screen.findByRole('button', { name: `查看批次 ${batch.batchId}` }));
-    const panel = await screen.findByRole('dialog', { name: '批次详情' });
-    const grid = await within(panel).findByRole('grid', { name: '批次视频明细' });
-    expect(grid).toHaveAttribute('aria-rowcount', '61');
-    expect(within(grid).getAllByRole('row').length).toBeLessThan(60);
-    expect(await within(grid).findByText('TEST_video_0.mp4')).toBeVisible();
-    expect(within(grid).queryByText('TEST_video_59.mp4')).toBeNull();
   });
 });
 

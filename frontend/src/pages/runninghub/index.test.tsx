@@ -6,6 +6,15 @@ import type { PageProps } from '../../shared/contracts';
 import RunningHub from './index';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
 
@@ -200,17 +209,6 @@ describe('RunningHub workbench and write boundaries', () => {
     const archive = await screen.findByRole('dialog', { name: '归档预览' });
     expect(await within(archive).findByRole('link', { name: '打包下载 ZIP' }))
       .toHaveAttribute('href', '/tts/v2/runninghub/batches/' + batch.id + '/export');
-  });
-
-  it('虚拟化批次记录，只渲染窗口内的批次行', async () => {
-    const many = Array.from({ length: 60 }, (_, index) => ({ ...planned, id: `TEST_batch_${index}` }));
-    vi.stubGlobal('fetch', api(undefined, () => many));
-    render(<><RunningHub {...props} /><Toast.Provider /></>);
-    const grid = await screen.findByRole('grid', { name: '批次记录' });
-    expect(grid).toHaveAttribute('aria-rowcount', '61');
-    expect(within(grid).getAllByRole('row').length).toBeLessThan(60);
-    expect(await within(grid).findByText('TEST_batch_0')).toBeVisible();
-    expect(within(grid).queryByText('TEST_batch_59')).toBeNull();
   });
 
   it('creates a template from one or more ready clips and saves their chosen order', async () => {

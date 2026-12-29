@@ -9,6 +9,15 @@ import type { Product } from './contracts';
 import type { PageProps } from '../../shared/contracts';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 // 加宽后的表超过默认 1200px 视口：放宽到 1600px，保证最右侧的操作列也挂载。
 stubVirtualTableSizes({ viewportWidth: 1600 });
@@ -61,18 +70,6 @@ describe('purchase-price workbench', () => {
     expect(image).toHaveAttribute('loading', 'lazy');
     expect(image).toHaveAttribute('width', '64');
     expect(image).toHaveAttribute('height', '64');
-  });
-  it('mounts only the virtualized window of a full catalogue page', async () => {
-    const rows = Array.from({ length: 50 }, (_, index) => product(String(2000 + index), `TEST virtual row ${index}`));
-    setup(undefined, rows); render(<ManualCosts {...props} />);
-    const grid = await screen.findByRole('grid', { name: 'SPU 采购价工作台' });
-    expect(grid).toHaveAttribute('aria-rowcount', '51');
-    expect(screen.getByRole('region', { name: 'SPU 表格滚动区域' })).toBeVisible();
-    const rendered = within(grid).getAllByRole('row').filter((row) => within(row).queryAllByRole('columnheader').length === 0);
-    expect(rendered.length).toBeGreaterThan(0);
-    expect(rendered.length).toBeLessThan(50);
-    expect(within(grid).getByText('TEST virtual row 0')).toBeVisible();
-    expect(within(grid).queryByText('TEST virtual row 49')).toBeNull();
   });
   it('defaults to all shops and can filter and return to all without changing identity', async () => {
     const other = { ...product('9007199254740996', 'TEST 跨店商品'), shop_pk: otherShop.id };

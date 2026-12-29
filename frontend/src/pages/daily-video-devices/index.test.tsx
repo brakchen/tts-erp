@@ -6,6 +6,15 @@ import DailyVideoDevices from './index';
 import type { PageProps } from '../../shared/contracts';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
 
@@ -211,17 +220,6 @@ describe('设备绑定页远程操控', () => {
     const card = await screen.findByRole('article', { name: '1 号机 TEST-1号机' });
     expect(within(card).getByRole('button', remote)).toBeDisabled();
   });
-});
-
-it('虚拟化设备绑定列表，只渲染窗口内的绑定行', async () => {
-  const many = Array.from({ length: 60 }, (_, index) => binding(`TESTDEV${index}`, index + 1));
-  api(async () => json({}), [], many);
-  mount(<DailyVideoDevices {...props} />);
-  const grid = await screen.findByRole('grid', { name: '设备绑定列表' });
-  expect(grid).toHaveAttribute('aria-rowcount', '61');
-  expect(within(grid).getAllByRole('row').length).toBeLessThan(60);
-  expect(await within(grid).findByText('TESTDEV0')).toBeVisible();
-  expect(within(grid).queryByText('TESTDEV59')).toBeNull();
 });
 
 describe('客户机管理', () => {

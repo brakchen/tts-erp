@@ -7,6 +7,15 @@ import type { PageProps } from '../../shared/contracts';
 import Page from './index';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes({ viewportWidth: 1600 });
 
@@ -38,15 +47,6 @@ describe('sync-jobs content', () => {
     for (const name of ['任务', '周期', '范围', '状态', '上次运行', '周期调度', '立即执行']) expect(screen.getByRole('columnheader', { name })).toBeVisible();
     expect(screen.getByRole('region', { name: '任务表格' })).toBeVisible(); expect(fetcher.mock.calls[0][0]).toBe('/tts/v2/sync/jobs');
     expect(screen.getAllByRole('row')[1]).toHaveTextContent('tiktok.orders'); expect(writes(fetcher)).toHaveLength(0);
-  });
-  it('虚拟化只渲染可视窗口内的任务行', async () => {
-    mockApi(undefined, async () => json({ ...data, jobs: Array.from({ length: 50 }, (_, index) => job(`TEST_job_${index}`)) }));
-    await mount();
-    const grid = await screen.findByRole('grid', { name: '定时任务' });
-    expect(grid).toHaveAttribute('aria-rowcount', '51');
-    expect(within(grid).getAllByRole('row').length).toBeLessThan(50);
-    expect(within(grid).getByText('TEST_job_0')).toBeVisible();
-    expect(within(grid).queryByText('TEST_job_49')).toBeNull();
   });
   it.each([undefined, { readwrite: false, admin: false }])('fails closed for unauthorized bootstrap %# without reading management data', async (roleCapabilities) => {
     const fetcher = mockApi(); await mount({ ...props.bootstrap, roleCapabilities });

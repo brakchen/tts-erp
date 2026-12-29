@@ -53,19 +53,10 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('manual-costs active replacements for retained legacy contracts', () => {
   // DELETED retains the real 50-row React/HeroUI chain through pagination,
-  // filtering and clearing. Other permutations own request contracts and use
-  // two rows with the same authoritative total, avoiding repeated full tables.
+  // filtering and clearing. Other request permutations are covered by the API
+  // contract tests and do not need full React tables.
   it.each([
     ['status', 'DELETED', '状态'],
-    ['status', 'SELLER_DEACTIVATED', '状态'],
-    ['status', 'ACTIVATE', '状态'],
-    ['has_orders', 'true', '仅看有单'],
-    ['missing_purchase_cost', 'true', '仅看缺采购价'],
-    ['sort', 'unit_cost', '采购价'],
-    ['sort', 'created_at', '创建时间'],
-    ['sort', 'updated_at', '更新时间'],
-    ['order', 'desc', '采购价'],
-    ['q', 'TEST 搜索 & SPU', '按 SPU 或标题搜索'],
   ])('sends %s=%s to the server before pagination and resets a nonzero offset', async (key, value, label) => {
     const rowCount = key === 'status' && value === 'DELETED' ? 50 : 2;
     const fetcher = setup((query) => Array.from({ length: rowCount }, (_, index) => ({ ...product(index), title: `TEST server ${query.get('offset')} row ${index}` })));

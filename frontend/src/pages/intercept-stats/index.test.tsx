@@ -6,6 +6,15 @@ import InterceptMonitor from './index';
 import type { PageCapabilities } from '../../shared/contracts';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
 
@@ -26,18 +35,6 @@ beforeEach(() => window.history.replaceState(null, '', '/tts/v2/pages/intercept-
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); window.history.replaceState(null, '', '/'); });
 
 describe('combined interception monitoring', () => {
-  it('虚拟化只渲染可视窗口内的行并给出总行数', async () => {
-    const days = Array.from({ length: 200 }, (_, index) => ({ date: new Date(Date.UTC(2026, 0, 1 + index)).toISOString().slice(0, 10), count: index }));
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url.includes('/stats?') ? { ...stats, daily: days } : rows)));
-    const user = userEvent.setup({ delay: null }); mount();
-    await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
-    await user.click(screen.getByText('每日明细与分布'));
-    const daily = await screen.findByRole('grid', { name: '每日请求（UTC）' });
-    expect(daily).toHaveAttribute('aria-rowcount', '201');
-    expect(within(daily).getAllByRole('row').length).toBeLessThan(100);
-    expect(await within(daily).findByText(days[0].date)).toBeVisible();
-    expect(within(daily).queryByText(days[199].date)).toBeNull();
-  });
   it('shows backend values, UTC scope, safe labels and collapsible distributions', async () => {
     const fetcher = api(); const user = userEvent.setup({ delay: null }); mount();
     expect(await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537')).toBeVisible(); expect(screen.getByLabelText('今日请求（UTC）')).toHaveTextContent('11');

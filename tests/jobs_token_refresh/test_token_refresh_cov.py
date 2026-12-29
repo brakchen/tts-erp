@@ -152,17 +152,6 @@ def test_sync_token_refresh_uses_default_registry_when_none_passed(
 # ───────────────────── _query_due_credentials filter (line 144) ─────────────────────
 
 
-def test_query_due_credentials_includes_null_expiry_and_far_future_excluded() -> None:
-    """Rows with ``expires_at IS NULL`` are treated as due; rows far in the
-    future are excluded. Filters by the default ``providers=("tiktok", "miaoshou")``.
-    """
-
-    # Use the db_session via the shared fixture (this test is integration
-    # but doesn't actually exercise sync_token_refresh — it just runs the
-    # query helper with TEST_ prefixes).
-    # see test below for the actual integration test
-
-
 def test_query_due_credentials_filters_by_window(db_session,
 ) -> None:
     """Outside the ``window`` argument → row not in due list. Inside the

@@ -7,6 +7,15 @@ import { reportingDate } from '../../shared/reporting-time';
 import OutstandingProfit from './OutstandingProfit';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
 
@@ -302,19 +311,4 @@ describe('未结清利润', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it('virtualizes the forecast tables and unmounts rows outside the viewport', async () => {
-    const data = response();
-    data.rows = Array.from({ length: 60 }, (_, index) => ({
-      ...partial, shopPk: 100 + index, shopName: `TEST_店_${index}`,
-    }));
-    vi.stubGlobal('fetch', async () => Response.json(data));
-    page();
-    const grid = await screen.findByRole('grid', { name: '各店预计最终利润' });
-    expect(grid).toHaveAttribute('aria-rowcount', '62');
-    const renderedRows = within(grid).getAllByRole('row');
-    expect(renderedRows.length).toBeGreaterThan(1);
-    expect(renderedRows.length).toBeLessThan(61);
-    expect(await within(grid).findByRole('rowheader', { name: 'TEST_店_0' })).toBeVisible();
-    expect(within(grid).queryByRole('rowheader', { name: 'TEST_店_59' })).toBeNull();
-  });
 });

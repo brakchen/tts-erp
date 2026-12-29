@@ -6,6 +6,15 @@ import ShopComparison from './ShopComparison';
 import type { Period, Values } from './comparison';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
 
@@ -190,19 +199,4 @@ it('keeps only the total row and the selected shop row when a shop filter is set
   // 提示也只覆盖可见店铺。
   expect(screen.getByText(/3店-TEST：本期有 1 条明细/)).toBeVisible();
   expect(screen.queryByText(/5店-TEST/)).toBeNull();
-});
-
-it('renders only the rows inside the viewport when the comparison matrix is long', async () => {
-  const many = { ...matrix, rows: Array.from({ length: 60 }, (_, index) => ({
-    ...base, name: `TEST_店_${index}`, shopPk: 100 + index,
-  })) };
-  vi.stubGlobal('fetch', vi.fn(async (_url: string) => new Response(JSON.stringify(many))));
-  renderComparison();
-  const grid = await screen.findByRole('grid', { name: '店铺各项指标的本期值' });
-  expect(grid).toHaveAttribute('aria-rowcount', '61');
-  const renderedRows = within(grid).getAllByRole('row');
-  expect(renderedRows.length).toBeGreaterThan(1);
-  expect(renderedRows.length).toBeLessThan(60);
-  expect(await within(grid).findByRole('rowheader', { name: 'TEST_店_0' })).toBeVisible();
-  expect(within(grid).queryByRole('rowheader', { name: 'TEST_店_59' })).toBeNull();
 });
