@@ -6261,7 +6261,7 @@ size mismatched; the row is kept for operator inspection.
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
-| file | string | 是 | — |
+| file | string(binary) | 是 | — |
 
 ### `Bootstrap`
 
