@@ -81,7 +81,7 @@ ERP API 启动时加载只读 [MCP 服务](../guides/mcp-server.md)。发布前�
   GitHub Environment `production`。
 - 需要的仓库 secrets:`PROD_SSH_KEY`(生产机专用部署私钥)、`PROD_KNOWN_HOSTS`;
   可选 vars:`PROD_HOST`。
-- 数据库迁移由部署流水线自动执行:正向部署(目标 commit 为当前部署的后代)且 `alembic/versions` 有变化时,`prod_deploy.sh` 在重启服务前自动执行 `alembic upgrade head`(生产机 `.env` 提供 `TTS_ERP_DB_URL`,置 `ALLOW_PROD_DESTRUCTIVE=1`);迁移失败即中止且不重启服务,旧代码继续运行。回滚部署(旧 SHA)与无迁移变化时不跑迁移,也不做 downgrade。
+- 数据库迁移由部署流水线自动执行:正向部署(目标 commit 为当前部署的后代)且 `alembic/versions` 有变化时,`prod_deploy.sh` 在重启服务前自动执行 `alembic upgrade head`(生产机 `.env` 提供 `TTS_ERP_DB_URL`,置 `ALLOW_PROD_DESTRUCTIVE=1`);迁移失败即中止且不重启服务,旧代码继续运行。回滚部署(旧 SHA)与无迁移变化时不跑迁移,也不做 downgrade。发布与回滚均传 `--sync-deps`,只有 `pyproject.toml` 等依赖清单变化时才在生产机执行 `pip install -e .`,确保迁移和进程启动前依赖完整。
 
 人工应急路径(流水线不可用时)仍保留,执行前核对目标主机、当前运行版本、数据库 schema
 及依赖兼容性。API 和 Worker 使用独立发布目录及 systemd 单元，共用生产机的
