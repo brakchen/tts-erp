@@ -237,6 +237,32 @@ def test_upload_maps_encoder_failures(api_client, readonly_key: str, monkeypatch
     assert unavailable.json()["detail"] == "向量化服务暂时不可用，请稍后重试"
 
 
+def test_drive_link_uses_the_backend_author_and_returns_one_share_link(api_client, readwrite_key: str, monkeypatch) -> None:
+    module = importlib.import_module("tts_erp_v2.api.v2.video_search")
+    monkeypatch.setattr(module, "video_author", lambda *args, **kwargs: "TEST_author", raising=False)
+
+    class Client:
+        def create_share_link(self, aweme_id, author):
+            assert (aweme_id, author) == ("100000", "TEST_author")
+            return {
+                "awemeId": aweme_id,
+                "driveUrl": "https://drive.google.com/file/d/TEST_file/view",
+                "permissionCreated": True,
+            }
+
+    monkeypatch.setattr(module, "DriveClient", Client, raising=False)
+    response = api_client.post(
+        "/v2/video-search/drive-link",
+        json={"awemeId": "100000"}, headers={"X-API-Key": readwrite_key},
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "awemeId": "100000",
+        "driveUrl": "https://drive.google.com/file/d/TEST_file/view",
+        "permissionCreated": True,
+    }
+
+
 def test_async_handlers_offload_vector_and_database_work() -> None:
     import inspect
 
@@ -245,3 +271,4 @@ def test_async_handlers_offload_vector_and_database_work() -> None:
     assert inspect.iscoroutinefunction(module.search_seed)
     assert inspect.iscoroutinefunction(module.rank_seed)
     assert inspect.iscoroutinefunction(getattr(module, "search_upload", None))
+    assert inspect.iscoroutinefunction(getattr(module, "create_drive_link", None))

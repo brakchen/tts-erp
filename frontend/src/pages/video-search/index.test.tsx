@@ -92,6 +92,28 @@ describe('video search workflow', () => {
     expect((calls[0][1].body as FormData).get('file')).toBe(file);
   });
 
+  it('creates a Drive share link for one result on demand', async () => {
+    const user = userEvent.setup();
+    const calls: [string, RequestInit][] = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+      calls.push([path, init]);
+      if (path.endsWith('/drive-link')) return json({
+        awemeId: '100000', driveUrl: 'https://drive.google.com/file/d/TEST_file/view', permissionCreated: true,
+      });
+      return json(uploadResult);
+    }));
+    render(<><VideoSearch {...props} /><Toast.Provider /></>);
+    await user.upload(screen.getByLabelText('视频或图片'), new File(['TEST video'], 'query.mp4', { type: 'video/mp4' }));
+    await user.click(screen.getByRole('button', { name: '上传并检索' }));
+    expect(await screen.findByText('全库视频')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '生成分享链接 100000' }));
+    expect(await screen.findByRole('link', { name: '打开分享链接' }))
+      .toHaveAttribute('href', 'https://drive.google.com/file/d/TEST_file/view');
+    const call = calls.find(([path]) => path.endsWith('/drive-link'));
+    expect(call?.[1].method).toBe('POST');
+    expect(JSON.parse(String(call?.[1].body))).toEqual({ awemeId: '100000' });
+  });
+
   it('previews and uploads an image through the same search workflow', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('fetch', vi.fn(async () => json({ ...uploadResult, mediaKind: 'image' })));

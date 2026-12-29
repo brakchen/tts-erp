@@ -11,6 +11,8 @@ def test_video_search_routes_are_readonly_and_page_scoped() -> None:
     assert required_role("GET", "/v2/video-search/seed") is Role.READONLY
     assert required_role("POST", "/v2/video-search/rank") is Role.READONLY
     assert required_role("POST", "/v2/video-search/upload") is Role.READONLY
+    assert required_role("POST", "/v2/video-search/drive-link") is Role.READWRITE
     assert required_pages("GET", "/v2/video-search/seed", {}) == ("page:video-search",)
     assert required_pages("POST", "/v2/video-search/rank", {}) == ("page:video-search",)
     assert required_pages("POST", "/v2/video-search/upload", {}) == ("page:video-search",)
+    assert required_pages("POST", "/v2/video-search/drive-link", {}) == ("page:video-search",)
