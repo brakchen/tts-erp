@@ -298,7 +298,7 @@ jobs:
         id: probe
         run: |
           set -uo pipefail
-          # service 容器是 postgres:18,pg_dump 主版本必须 >= 18 才允许 dump。
+          # service 容器是 pgvector/pgvector:0.8.7-pg18-trixie,pg_dump 主版本必须 >= 18。
           pg_major="$(pg_dump --version 2>/dev/null | awk '{print $3}' | cut -d. -f1)"
           if [[ "$pg_major" =~ ^[0-9]+$ ]] && [ "$pg_major" -ge 18 ] && command -v psql >/dev/null 2>&1; then
             echo "镜像自带 PostgreSQL 客户端:$(psql --version)"
@@ -375,6 +375,25 @@ jobs:
             BASE="$(git merge-base origin/master HEAD)"
             bash scripts/test_baseline.sh --refresh-template --scope auto --base "$BASE"
           fi
+
+      # 隔离模板已在当前 head 完成迁移;只读生成 schema 快照并检查漂移。
+      # artifact 同时供无本地 Linux 环境的开发流程取回标准生成物。
+      - name: Schema 快照一致性检查
+        if: matrix.shard == '0' && always()
+        run: |
+          set -a
+          . ./.env.test
+          set +a
+          .venv/bin/python scripts/regen_schema.py --db-url "$TTS_ERP_DB_URL_TEST"
+          git diff --exit-code -- docs/schema/schema_tts_erp.sql
+
+      - name: 上传 Schema 快照
+        if: matrix.shard == '0' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: schema-tts-erp
+          path: docs/schema/schema_tts_erp.sql
+          retention-days: 14
 
       # 失败时保留 phased runner 的各阶段日志(pytest 全文/traceback 在
       # .git/test-runs 的分阶段日志里,主日志只有摘要),用于诊断 CI 环境特异失败。

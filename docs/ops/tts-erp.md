@@ -13,6 +13,8 @@
 
 云 PostgreSQL 到 HP desk 的物理热备备份见 [PG 物理热备](pg-standby-hp-desk.md)。
 
+外部视频 FashionSigLIP 向量的 pgvector 表、只读快照、显式确认回填与验收命令见[视频向量 pgvector 接入](../design/video-search-pgvector.md)。生产 `vector` 扩展预检和快照上传属于该流程的一部分。
+
 财务双写、读源切换与历史账单核实见[财务设计](../design/finance-direct.md)和[上线观察清单](rollout-followups.md)。不要从某个版本已合并推断旧财务链路已停写。
 
 ### GitHub 下载

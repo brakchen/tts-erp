@@ -7,7 +7,7 @@
 
 | 文件 | 是什么 |
 | --- | --- |
-| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 迁移 0127 之前的 DDL 快照，可对空库重放，含 17 个业务 schema、137 张业务表、2 个视图和 `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
+| [`schema_tts_erp.sql`](schema_tts_erp.sql) | 当前 Alembic head 的 DDL 快照，可对空库重放，含业务 schema、表、视图和 `public.alembic_version`。由 `scripts/regen_schema.py` 生成，**禁止手改** |
 | [`schema_storage.sql`](schema_storage.sql) | `procurement.spu_images`（SPU 图片元数据）的补丁式幂等 DDL，不走 ORM；测试在 `tests/api/conftest.py` 会用到它描述的表 |
 
 ## 2. 维护规则（怎么保持"是现在的数据结构"）
@@ -19,18 +19,18 @@
    ```
    `scripts/regen_schema.py` 只读不写库，剥掉 `\restrict` 等噪音，保留表、序列、函数和视图。
    快照用于空库，已有库通过迁移升级，以免重建同名视图和约束时报错。
-2. **生成源必须在当前 alembic head**（当前 head：`0126_retire_buy_refunds`）：
+2. **生成源必须在当前 alembic head**（当前 head：`0140_video_search_pgvector`）：
    ```bash
    docker exec postgres psql -U postgres -tAc "SELECT version_num FROM alembic_version" -d tts_erp_test_template
    ```
    落后于 head 的库（例如旧的 `tts_erp_v3_test`）会把旧结构写进文档，不要用。
-   实例级扩展（如 `pg_stat_statements`）属容器配置，不在快照范围内。
+   实例级扩展（如 `pg_stat_statements`）属容器配置，不在快照范围内；`vector` 是 `video_search` 表类型的重放前置条件，快照保留其扩展声明。
 3. **结构变化要同步人读索引**（下表 §3）：新表/新列的业务含义写进对应 schema 段落；
    口径类含义写进 [`docs/business/`](../business/)，枚举值写进 [`docs/reference/enums/`](../reference/enums/)。
 4. 历史漂移教训（2026-08-25）：手维护的 schema.sql 曾漏 7 张表、列名写错，
    healthz/sync/db 三处互相矛盾——**只有"生成 + 同步"这条路是可靠的**。
 
-## 3. 数据结构索引（截至 migration 0127）
+## 3. 数据结构索引（截至 migration 0140）
 
 现行模型见 [db/models](../../tts_erp_v2/db/models/)，结构变化见 [Alembic 迁移](../../alembic/versions/)；
 「业务概念 ↔ 物理表字段」映射见 [`docs/business/spu-profitability.md`](../business/spu-profitability.md) 附录 A；
@@ -175,6 +175,10 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 `templates` 固化数字人 A/B/C 六段视频快照；`batches / jobs / attempts` 分别记录计划、稳定 SKU/图片/人物/模板/片段身份与种子、每次提交的云端 ID/脱敏回执/费用和恢复状态；
 `quotas` 以凭据指纹共享预留和配置错误派发闸；`asset_uploads` 是凭据范围内的 SHA256 上传缓存；
 `artifacts` 保存 raw/final 规格、hash 和对象存储绑定。契约见 [RunningHub 接入](../api/runninghub.md)。
+
+### video_search —— 外部视频向量检索（2 表）
+
+`datasets` 登记向量编码与排序版本，首条数据集为 `sq_v1`（Marqo FashionSigLIP、8 帧整帧均值、768 维 FP32、冻结 ranker v1.0.0）。`videos` 以 `(dataset_id, video_pk)` 对应源 NPY 行号，以 `(dataset_id, aweme_id)` 唯一识别作品；`author_name` 限定同博主候选范围，`sha256` 识别完全相同文件，`embedding vector(768)` 保留单位向量。原始/本地路径只用于溯源，源完成时间按原文保留，导入及审计时间使用 UTC。快照、幂等导入与精确查询见[视频向量 pgvector 接入](../design/video-search-pgvector.md)。
 
 ### 全库约定
 - **FK 策略**：同步镜像表不带外键，写入为幂等 upsert，父行先于子行；仅历史例外已清理。
