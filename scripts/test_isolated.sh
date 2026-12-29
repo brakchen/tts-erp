@@ -272,6 +272,8 @@ prepare_template_and_clone() {
   drop_run_db
   pg_exec createdb --maintenance-db "$MAINTENANCE_URL" -T "$TEMPLATE_DB" "$RUN_DB"
   RUN_CREATED=1
+  pg_exec psql --no-psqlrc --quiet --command "ALTER DATABASE $RUN_DB SET synchronous_commit = off" \
+    "$(plain_pg_url "$MAINTENANCE_URL")" || fail 'could not relax ephemeral commit durability'
   phase_timing database_clone "$phase_started_us"
   verify_phase_template
   flock -u 9
