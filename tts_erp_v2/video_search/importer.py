@@ -84,6 +84,7 @@ def import_snapshot(
             for rows, vectors in reader.batches(batch_size):
                 now = datetime.now(UTC)
                 with conn.transaction():
+                    conn.execute("DROP TABLE IF EXISTS pg_temp.video_search_stage")
                     conn.execute(
                         "CREATE TEMP TABLE video_search_stage "
                         "(LIKE video_search.videos INCLUDING DEFAULTS) ON COMMIT DROP"
@@ -165,6 +166,7 @@ def import_snapshot(
                         if actual[10].to_numpy().astype("<f4").tobytes() != vector.tobytes():
                             raise ValueError(f"video_search conflict at video_pk={row[0]}")
                     verified += len(rows) - result.rowcount
+                    conn.execute("DROP TABLE pg_temp.video_search_stage")
     return ImportStats(planned=planned, inserted=inserted, verified=verified)
 
 

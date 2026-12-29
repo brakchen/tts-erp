@@ -14,7 +14,7 @@ def _target_count(db_url: str, dataset_id: str) -> int:
     with psycopg.connect(normalize_db_url(db_url)) as conn:
         return conn.execute(
             "SELECT count(*) FROM video_search.videos WHERE dataset_id=%s", (dataset_id,)
-        ).scalar()
+        ).fetchone()[0]
 
 
 def test_binary_import_roundtrip_and_replay(tmp_path, db_url: str) -> None:
