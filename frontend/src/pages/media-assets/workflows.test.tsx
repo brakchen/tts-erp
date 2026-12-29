@@ -103,7 +103,7 @@ async function finishTransfer() {
 }
 
 it('opens the native picker from a visible control and preserves the selected file on an empty selection event', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   vi.stubGlobal('XMLHttpRequest', Upload);
   vi.stubGlobal('fetch', apiFetch(async (url) => url.endsWith('/upload-url') ? json(ticket, 201) : json(page())));
   render(<><MediaAssets bootstrap={bootstrap} /><Toast.Provider /></>);
@@ -135,7 +135,7 @@ it('opens the native picker from a visible control and preserves the selected fi
 });
 
 it('requires explicit upload, separates 100% transfer from confirmation, and retries the same asset', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   vi.stubGlobal('XMLHttpRequest', Upload);
   let finishConfirm!: (response: Response) => void;
   const firstConfirm = new Promise<Response>((resolve) => { finishConfirm = resolve; });
@@ -186,7 +186,7 @@ it('requires explicit upload, separates 100% transfer from confirmation, and ret
 });
 
 it('retries a failed association without creating or uploading another asset', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   vi.stubGlobal('XMLHttpRequest', Upload);
   let linked = false;
   let attempts = 0;
@@ -227,7 +227,7 @@ it('retries a failed association without creating or uploading another asset', a
 });
 
 it('keeps selections across searches and retries only the remaining asset after a partial submission', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const second = { ...asset, asset_id: 3, filename: 'TEST_第二张.png' };
   const writes: string[] = [];
   const linkedIds: number[] = [];
@@ -294,7 +294,7 @@ it('keeps selections across searches and retries only the remaining asset after 
 });
 
 it('creates a persona in a dialog and shows its new card without changing routes', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const created = { ...human, digital_human_id: 3, name: 'TEST_新数字人' };
   let saved = false;
   const fetcher = apiFetch(async (url, init) => {
@@ -317,7 +317,7 @@ it('creates a persona in a dialog and shows its new card without changing routes
 });
 
 it('preserves a failed metadata edit and only writes changed fields', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const stored = { ...asset, description: 'TEST_保留说明 ', tags: ['TEST_有,标点'] };
   const used = [{ digital_human_id: 1, name: human.name, status: 'archived' }];
   let writes = 0;
@@ -345,7 +345,7 @@ it('preserves a failed metadata edit and only writes changed fields', async () =
 });
 
 it('asks before discarding asset A and never applies its draft to asset B', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const second = { ...asset, asset_id: 4, filename: 'TEST_第二张.png' };
   const fetcher = apiFetch(async (url: string) => {
     if (url.endsWith(assetPath)) return json(asset);
@@ -367,7 +367,7 @@ it('asks before discarding asset A and never applies its draft to asset B', asyn
 });
 
 it('blocks deletion with fresh archived references', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   let detailReads = 0;
   let finishImpact!: (response: Response) => void;
   const impact = new Promise<Response>((resolve) => { finishImpact = resolve; });
@@ -395,7 +395,7 @@ it('blocks deletion with fresh archived references', async () => {
 });
 
 it('keeps the detail and refreshes references when a concurrent association rejects deletion', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   let blocked = false;
   const fetcher = apiFetch(async (url: string, init: RequestInit) => {
     if (init.method === 'DELETE') { blocked = true; return json({ detail: 'ASSET_IN_USE' }, 409); }
@@ -417,7 +417,7 @@ it('keeps the detail and refreshes references when a concurrent association reje
 });
 
 it('distinguishes denied reads from empty results and renews a failed preview', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   let reads = 0;
   let detailReads = 0;
   vi.stubGlobal('fetch', apiFetch(async (url: string) => {
@@ -436,7 +436,7 @@ it('distinguishes denied reads from empty results and renews a failed preview', 
 });
 
 it('preserves A/B, query and type while C is uploaded and associated from the picker', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   vi.stubGlobal('XMLHttpRequest', Upload);
   const second = { ...asset, asset_id: 3, filename: 'TEST_B.png' };
   const third = { ...asset, asset_id: 4, filename: 'TEST_C.png' };

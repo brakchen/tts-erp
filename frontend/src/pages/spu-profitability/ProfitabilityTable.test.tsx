@@ -39,7 +39,7 @@ it('omits product titles and focus markers from detail rows', () => {
 });
 
 it('copies exact IDs and zooms without selecting the row', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const url = '/TEST_image';
   render(<ProfitabilityTable {...props} showShops rows={[{ ...base, shop_name: 'TEST_shop', main_image_url: url }]} />);
   expect(screen.getByText('TEST_shop')).toBeVisible();

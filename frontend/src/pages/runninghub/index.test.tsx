@@ -56,7 +56,7 @@ describe('RunningHub workbench and write boundaries', () => {
   });
 
   it('renders readonly progress and configuration facts without mutation controls', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const fetcher = api();
     vi.stubGlobal('fetch', fetcher);
     render(<><RunningHub bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: false, admin: false } }} /><Toast.Provider /></>);
@@ -76,7 +76,7 @@ describe('RunningHub workbench and write boundaries', () => {
   });
 
   it('loads saved settings into the modal and keeps an uncertain write pending once', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     let reject: (error: Error) => void = () => {};
     const fetcher = api(async () => new Promise<Response>((_, fail) => { reject = fail; }));
     vi.stubGlobal('fetch', fetcher);
@@ -97,7 +97,7 @@ describe('RunningHub workbench and write boundaries', () => {
   });
 
   it('uses the server plan, keeps a failed save ID stable, and only starts a live batch after confirmation', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     let saved = false;
     const drafts: { requestId: string; mode: string; single: boolean; images: { assetId: string }[] }[] = [];
     const starts: object[] = [];
@@ -144,7 +144,7 @@ describe('RunningHub workbench and write boundaries', () => {
   });
 
   it('requires confirmation in batch details before stopping dispatch', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     let batch = { ...planned, status: 'ACTIVE' };
     const terminate = vi.fn(async () => {
       batch = { ...batch, status: 'TERMINATING' };
@@ -169,7 +169,7 @@ describe('RunningHub workbench and write boundaries', () => {
   });
 
   it('previews the first clip and continues the original batch after explicit paid confirmation', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     let batch = { ...planned, status: 'FIRST_CLIP_READY', total: 3, previewJobId: 'TEST_first_job',
       counts: { PLANNED: 0, SUCCEEDED: 1, DEFERRED: 2 } };
     const continueBatch = vi.fn(async () => {
@@ -214,7 +214,7 @@ describe('RunningHub workbench and write boundaries', () => {
   });
 
   it('creates a template from one or more ready clips and saves their chosen order', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const person = { digital_human_id: '1', name: 'TEST_人物', status: 'active', created_at: asset.created_at, asset_ids: ['10', '11'] };
     const empty = { ...person, digital_human_id: '2', name: 'TEST_零段人物', asset_ids: [] };
     const videos = template.clips.slice(0, 2).map((clip) => ({ ...asset, asset_id: clip.assetId, filename: clip.filename, kind: 'video', content_type: 'video/mp4' }));

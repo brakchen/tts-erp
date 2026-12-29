@@ -142,7 +142,7 @@ it('keeps forecast coverage in a compact hover icon instead of expanding table r
   ];
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ rows }))));
   renderComparison();
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const table = await screen.findByRole('grid', { name: '店铺各项指标的本期值' });
   const partial = within(table).getByRole('row', { name: /5店-TEST/ });
   expect(within(partial).getByText('127.25')).toBeVisible();

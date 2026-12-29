@@ -37,7 +37,7 @@ describe('login content', () => {
     render(<><Login bootstrap={bootstrap} /><Toast.Provider /></>);
     await fill();
     const password = screen.getByLabelText('密码', { exact: true });
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     expect(password).toHaveAttribute('type', 'password');
     await user.click(screen.getByRole('button', { name: '显示密码' }));
     expect(password).toHaveAttribute('type', 'text');
@@ -151,7 +151,7 @@ describe('login determined failures', () => {
   });
   it('supports native Enter submission and normal labelled input focus without a custom keyboard engine', async () => {
     mockApi(async () => json({}, 401)); render(<><Login bootstrap={bootstrap} /><Toast.Provider /></>);
-    const user = userEvent.setup(); await user.tab(); expect(screen.getByLabelText('用户名', { exact: true })).toHaveFocus();
+    const user = userEvent.setup({ delay: null }); await user.tab(); expect(screen.getByLabelText('用户名', { exact: true })).toHaveFocus();
     await user.type(screen.getByLabelText('用户名', { exact: true }), 'TEST_user'); await user.tab();
     expect(screen.getByLabelText('密码', { exact: true })).toHaveFocus(); await user.keyboard('TEST_password{Enter}'); await screen.findByText('用户名或密码错误');
     expect(loginButton()).toBeEnabled();

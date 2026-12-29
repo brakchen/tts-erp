@@ -76,7 +76,7 @@ describe('purchase-price workbench', () => {
   });
   it('defaults to all shops and can filter and return to all without changing identity', async () => {
     const other = { ...product('9007199254740996', 'TEST 跨店商品'), shop_pk: otherShop.id };
-    const fetcher = setup(undefined, [product(), other]); render(<ManualCosts {...props} />); const user = userEvent.setup();
+    const fetcher = setup(undefined, [product(), other]); render(<ManualCosts {...props} />); const user = userEvent.setup({ delay: null });
     await screen.findByText('TEST 商品'); expect(screen.getByText('TEST 跨店商品')).toBeVisible();
     const reads = () => fetcher.mock.calls.filter(([url]) => url.includes('channel-products?'));
     expect(new URL(reads()[0][0], 'https://test.invalid').searchParams.has('shop_pk')).toBe(false);
@@ -183,7 +183,7 @@ describe('manual-costs server-total pagination', () => {
   // Resolve the live controls without scanning all 50 rows' actions.
   const pagingControls = () => within(screen.getByRole('navigation', { name: '采购工作台分页' }));
   it.each(['all', 'recent'] as const)('disables next on a full final %s page at a nonzero offset', async (view) => {
-    const fetcher = setupPages(view, '100'); const user = userEvent.setup(); await openView(view, user);
+    const fetcher = setupPages(view, '100'); const user = userEvent.setup({ delay: null }); await openView(view, user);
     await screen.findByText('TEST page 0 row 0');
     expect(pagingControls().getByRole('button', { name: '上一页' })).toBeDisabled();
     expect(pagingControls().getByRole('button', { name: '下一页' })).toBeEnabled();
@@ -201,7 +201,7 @@ describe('manual-costs server-total pagination', () => {
     // Only the destination needs 50 rows for this boundary. Keep the complete
     // 0 -> 50 -> 0 navigation and total 100 -> 50 update without rendering
     // three full tables in one case, which exceeds the fixed VM's 5s budget.
-    const fetcher = setupPages(view, '100', false); const user = userEvent.setup(); await openView(view, user);
+    const fetcher = setupPages(view, '100', false); const user = userEvent.setup({ delay: null }); await openView(view, user);
     await screen.findByText('TEST partial page');
     expect(pagingControls().getByRole('button', { name: '下一页' })).toBeEnabled();
     await user.click(pagingControls().getByRole('button', { name: '下一页' }));
@@ -220,12 +220,12 @@ describe('manual-costs server-total pagination', () => {
     expect(fetcher.mock.calls.some(([url]) => url.includes('offset=100'))).toBe(false);
   });
   it.each(['all', 'recent'] as const)('uses an authoritative remaining %s total even when the returned page is short', async (view) => {
-    setupPages(view, '51', false); const user = userEvent.setup(); await openView(view, user);
+    setupPages(view, '51', false); const user = userEvent.setup({ delay: null }); await openView(view, user);
     await screen.findByText('TEST partial page');
     expect(screen.getByRole('button', { name: '下一页' })).toBeEnabled();
   });
   it.each(['all', 'recent'] as const)('preserves an oversized %s total exactly and leaves remaining pages available', async (view) => {
-    setupPages(view, '9007199254740997', false); const user = userEvent.setup(); await openView(view, user);
+    setupPages(view, '9007199254740997', false); const user = userEvent.setup({ delay: null }); await openView(view, user);
     await screen.findByText('TEST partial page');
     expect(screen.getByText(/共 180143985094820 页/)).toBeVisible();
     expect(screen.getByRole('button', { name: '下一页' })).toBeEnabled();
@@ -234,7 +234,7 @@ describe('manual-costs server-total pagination', () => {
     const fetcher = setupPages('all', '50');
     fetcher.mockImplementation(async (url: string) => url.includes('channel-accounts?') ? json([shop])
       : json(new URL(url, 'https://test.invalid').searchParams.get('offset') === '0' ? pageRows() : [product('1050', 'TEST last unknown')]));
-    const user = userEvent.setup(); await openView('all', user); await screen.findByText('TEST page 0 row 0');
+    const user = userEvent.setup({ delay: null }); await openView('all', user); await screen.findByText('TEST page 0 row 0');
     const next = () => within(screen.getByRole('navigation', { name: '采购工作台分页' })).getByRole('button', { name: '下一页' });
     expect(screen.getByText('第 1 页')).toBeVisible();
     expect(next()).toBeEnabled();
@@ -242,7 +242,7 @@ describe('manual-costs server-total pagination', () => {
     expect(next()).toBeDisabled();
   });
   it('keeps missing-candidate paging on raw rows, not the photo total or current-page display filter', async () => {
-    const fetcher = setupPages('all', '50'); const user = userEvent.setup(); await openView('all', user); await screen.findByText('TEST page 0 row 0');
+    const fetcher = setupPages('all', '50'); const user = userEvent.setup({ delay: null }); await openView('all', user); await screen.findByText('TEST page 0 row 0');
     fetcher.mockImplementation(async (url: string) => {
       const offset = Number(new URL(url, 'https://test.invalid').searchParams.get('offset'));
       return json({ items: (offset === 0 ? pageRows() : pageRows(offset).slice(0, 1)).map(({ id, ...row }) => ({ ...row, spu_pk: id, missing_photo: false })), total_missing_photo: '9007199254740997' });
@@ -261,7 +261,7 @@ describe('manual-costs server-total pagination', () => {
 
 describe('purchase-price workbench layout', () => {
   it('places view tabs and a compact import action on the merchandise header, not in the filter workspace', async () => {
-    setup(); const user = userEvent.setup(); render(<ManualCosts {...props} />);
+    setup(); const user = userEvent.setup({ delay: null }); render(<ManualCosts {...props} />);
     await screen.findByText('TEST 商品');
     expect(screen.queryByText('支持单条修改和文件导入。')).toBeNull();
     const filters = screen.getByLabelText('采购范围与筛选');

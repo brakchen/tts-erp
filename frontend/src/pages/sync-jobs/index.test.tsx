@@ -65,42 +65,42 @@ describe('sync-jobs content', () => {
     expect(await screen.findByText(/周期调度变更已确认/)).toBeVisible(); expect(within(first).getByRole('button', { name: '停用 tiktok.orders 周期调度' })).toBeEnabled();
   });
   it('requires an accessible all-shop confirmation, cancel does not submit, accepted is not completed', async () => {
-    const fetcher = mockApi(async () => json({ accepted: true, job_name: 'tiktok.orders', shop_id: null, accepted_at: stamp, message: 'TEST_raw_message' })); const user = userEvent.setup(); await mount(); const first = await row();
+    const fetcher = mockApi(async () => json({ accepted: true, job_name: 'tiktok.orders', shop_id: null, accepted_at: stamp, message: 'TEST_raw_message' })); const user = userEvent.setup({ delay: null }); await mount(); const first = await row();
     await user.click(within(first).getByRole('button', { name: '执行 tiktok.orders' })); let dialog = screen.getByRole('dialog'); expect(within(dialog).getByText(/全部授权店铺.*上游同步/)).toBeVisible(); expect(writes(fetcher)).toHaveLength(0);
     await user.click(within(dialog).getByRole('button', { name: '取消' })); expect(writes(fetcher)).toHaveLength(0);
     await user.click(within(first).getByRole('button', { name: '执行 tiktok.orders' })); dialog = screen.getByRole('dialog'); await user.click(within(dialog).getByRole('button', { name: '确认全店铺执行' }));
     expect(await screen.findByText(/已提交后台/)).toBeVisible(); expect(JSON.parse(String(writes(fetcher)[0][1].body))).toEqual({}); expect(document.body.textContent).not.toContain('TEST_raw_message');
   });
   it('selects an exact long shop ID and sends only shop_id, while system trigger sends no shop', async () => {
-    const fetcher = mockApi(async (url, init) => { const body = JSON.parse(String(init.body)); return json({ accepted: true, job_name: url.includes('TEST_system') ? 'TEST_system' : 'tiktok.orders', shop_id: body.shop_id ?? null, accepted_at: stamp, message: 'queued' }); }); const user = userEvent.setup(); await mount(); const first = await row();
+    const fetcher = mockApi(async (url, init) => { const body = JSON.parse(String(init.body)); return json({ accepted: true, job_name: url.includes('TEST_system') ? 'TEST_system' : 'tiktok.orders', shop_id: body.shop_id ?? null, accepted_at: stamp, message: 'queued' }); }); const user = userEvent.setup({ delay: null }); await mount(); const first = await row();
     await user.click(within(first).getByRole('button', { name: /执行店铺/ })); await user.click(screen.getByRole('option', { name: /TEST_长店铺/ }));
     await user.click(within(first).getByRole('button', { name: '执行 tiktok.orders' })); await screen.findByText(/已提交后台/); expect(screen.queryByRole('dialog')).toBeNull(); expect(JSON.parse(String(writes(fetcher)[0][1].body))).toEqual({ shop_id: '90071992547409931234' });
     await user.click(within(await row('TEST_system')).getByRole('button', { name: '执行 TEST_system' })); expect(writes(fetcher)).toHaveLength(2); expect(JSON.parse(String(writes(fetcher)[1][1].body))).toEqual({});
   });
   it.each(['network', 'mismatch', 'server'])('gates uncertain %s outcome until explicit GET then explicit retry, never proves a trigger committed', async (mode) => {
-    const fetcher = mockApi(async () => { if (mode === 'network') throw new TypeError('TEST_secret_network'); return mode === 'mismatch' ? json({ accepted: true, job_name: 'OTHER', shop_id: null, accepted_at: stamp, message: 'x' }) : json({}, 500); }); const user = userEvent.setup(); await mount(); const first = await row('TEST_system');
+    const fetcher = mockApi(async () => { if (mode === 'network') throw new TypeError('TEST_secret_network'); return mode === 'mismatch' ? json({ accepted: true, job_name: 'OTHER', shop_id: null, accepted_at: stamp, message: 'x' }) : json({}, 500); }); const user = userEvent.setup({ delay: null }); await mount(); const first = await row('TEST_system');
     await user.click(within(first).getByRole('button', { name: '执行 TEST_system' })); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     expect(within(first).getByRole('button', { name: '执行 TEST_system' })).toBeEnabled(); expect(writes(fetcher)).toHaveLength(1);
     expect(screen.queryByRole('button', { name: '查询核对' })).toBeNull();
     return;
 });
   it('does not unlock an uncertain command after malformed verification data', async () => {
-    let reads = 0; const fetcher = mockApi(async () => json({}, 500), async () => json(++reads === 1 ? data : { ...data, jobs: [] })); const user = userEvent.setup(); await mount(); await user.click(within(await row('TEST_system')).getByRole('button', { name: '执行 TEST_system' })); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
+    let reads = 0; const fetcher = mockApi(async () => json({}, 500), async () => json(++reads === 1 ? data : { ...data, jobs: [] })); const user = userEvent.setup({ delay: null }); await mount(); await user.click(within(await row('TEST_system')).getByRole('button', { name: '执行 TEST_system' })); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     expect(screen.queryByRole('button', { name: '查询核对' })).toBeNull();
     return;
 });
   it('retains server authorization denial across refresh and separates 403 from expired 401', async () => {
-    const unauthorized = vi.fn(); const unset = setUnauthorizedHandler(unauthorized); const fetcher = mockApi(async () => json({ detail: 'TEST_raw_secret' }, 403)); const user = userEvent.setup(); await mount(); const first = await row('TEST_system');
+    const unauthorized = vi.fn(); const unset = setUnauthorizedHandler(unauthorized); const fetcher = mockApi(async () => json({ detail: 'TEST_raw_secret' }, 403)); const user = userEvent.setup({ delay: null }); await mount(); const first = await row('TEST_system');
     await user.click(within(first).getByRole('button', { name: '执行 TEST_system' })); await screen.findByText('没有权限执行此操作'); expect(unauthorized).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: '刷新任务' })); await row('TEST_system'); expect(within(await row('TEST_system')).getByRole('button', { name: '执行 TEST_system' })).toBeDisabled(); expect(writes(fetcher)).toHaveLength(1); expect(document.body.textContent).not.toContain('TEST_raw_secret'); unset();
   });
   it('renders valid empty state, rejects malformed required job fields, and permits explicit read retry', async () => {
-    let reads = 0; mockApi(undefined, async () => json(++reads === 1 ? { ...data, jobs: [{ ...job(), enabled: 'false' }] } : { ...data, jobs: [] })); const user = userEvent.setup(); await mount(); await screen.findByText(/任务列表不可用/); expect(screen.queryByRole('button', { name: '执行 tiktok.orders' })).toBeNull();
+    let reads = 0; mockApi(undefined, async () => json(++reads === 1 ? { ...data, jobs: [{ ...job(), enabled: 'false' }] } : { ...data, jobs: [] })); const user = userEvent.setup({ delay: null }); await mount(); await screen.findByText(/任务列表不可用/); expect(screen.queryByRole('button', { name: '执行 tiktok.orders' })).toBeNull();
     await user.click(screen.getByRole('button', { name: '刷新任务' })); expect(await screen.findByText('暂无注册任务')).toBeVisible();
   });
   it('treats a mismatched enable acknowledgement as uncertain and retries the captured command only after a usable read', async () => {
     const fetcher = mockApi(async () => json({ job_name: 'tiktok.orders', enabled: false, updated_at: stamp }));
-    const user = userEvent.setup(); await mount();
+    const user = userEvent.setup({ delay: null }); await mount();
     await user.click(within(await row()).getByRole('button', { name: '启用 tiktok.orders 周期调度' }));
     await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     expect(within(await row()).getByRole('button', { name: '启用 tiktok.orders 周期调度' })).toBeEnabled();
@@ -111,7 +111,7 @@ describe('sync-jobs content', () => {
     const unauthorized = vi.fn(); const unset = setUnauthorizedHandler(unauthorized);
     try {
       mockApi(async () => json({ detail: 'TEST_private_session_detail' }, 401));
-      const user = userEvent.setup(); await mount();
+      const user = userEvent.setup({ delay: null }); await mount();
       await user.click(within(await row('TEST_system')).getByRole('button', { name: '执行 TEST_system' }));
       await screen.findByText(/登录已失效/);
       expect(unauthorized).toHaveBeenCalledTimes(1);
@@ -143,7 +143,7 @@ describe('sync-jobs content', () => {
       reads += 1;
       return reads === 3 ? new Promise<Response>((resolve) => { release = resolve; }) : json(data);
     });
-    const user = userEvent.setup(); await mount();
+    const user = userEvent.setup({ delay: null }); await mount();
     await user.click(within(await row('TEST_system')).getByRole('button', { name: '执行 TEST_system' }));
     await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     expect(screen.queryByRole('button', { name: '查询核对' })).toBeNull();
@@ -155,7 +155,7 @@ describe('sync-jobs content', () => {
       const body = JSON.parse(String(init.body));
       return json({ accepted: true, job_name: url.includes('TEST_system') ? 'TEST_system' : 'tiktok.orders', shop_id: body.shop_id ?? null, accepted_at: stamp, message: 'queued' });
     }, async () => json(++reads === 1 ? data : { ...data, tiktok_shops: [] }));
-    const user = userEvent.setup(); const view = await mount();
+    const user = userEvent.setup({ delay: null }); const view = await mount();
     await user.click(within(await row()).getByRole('button', { name: /执行店铺/ }));
     await user.click(screen.getByRole('option', { name: /TEST_长店铺/ }));
     await user.click(screen.getByRole('button', { name: '刷新任务' }));
@@ -174,7 +174,7 @@ describe('sync-jobs content', () => {
   it('clears an obsolete refresh error when verification accepts a valid snapshot without clearing command uncertainty', async () => {
     let reads = 0;
     const fetcher = mockApi(async () => json({}, 500), async () => ++reads === 2 ? json({}, 503) : json(data));
-    const user = userEvent.setup(); await mount();
+    const user = userEvent.setup({ delay: null }); await mount();
     await user.click(within(await row('TEST_system')).getByRole('button', { name: '执行 TEST_system' }));
     await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     await user.click(screen.getByRole('button', { name: '刷新任务' }));
@@ -183,7 +183,7 @@ describe('sync-jobs content', () => {
     return;
 });
   it('preserves full Retry-After across refresh; expiry only permits explicit action', async () => {
-    const fetcher = mockApi(async () => json({}, 429, { 'Retry-After': '600' })); const user = userEvent.setup(); const view = await mount(); const first = await row('TEST_system'); vi.useFakeTimers();
+    const fetcher = mockApi(async () => json({}, 429, { 'Retry-After': '600' })); const user = userEvent.setup({ delay: null }); const view = await mount(); const first = await row('TEST_system'); vi.useFakeTimers();
     fireEvent.click(within(first).getByRole('button', { name: '执行 TEST_system' })); await act(async () => {}); expect(screen.getByRole('button', { name: '刷新任务' })).toBeDisabled(); expect(within(first).getByRole('button', { name: '执行 TEST_system' })).toBeDisabled();
     await act(async () => { await vi.advanceTimersByTimeAsync(599000); }); expect(screen.getByRole('button', { name: '刷新任务' })).toBeDisabled(); await act(async () => { await vi.advanceTimersByTimeAsync(1000); }); expect(screen.getByRole('button', { name: '刷新任务' })).toBeEnabled(); expect(writes(fetcher)).toHaveLength(1); expect(fetcher.mock.calls.filter(([, init]) => init.method === 'GET')).toHaveLength(1); view.unmount();
     void user;
@@ -193,7 +193,7 @@ describe('sync-jobs content', () => {
 it.each(['TEST_alias', '', null])('uses the shop label while preserving the trigger ID (%s)', async (shop_alias) => {
   const aliased = { ...data, tiktok_shops: [{ ...data.tiktok_shops[0], shop_alias }] };
   mockApi(undefined, async () => json(aliased));
-  const user = userEvent.setup(); await mount(); const first = await row();
+  const user = userEvent.setup({ delay: null }); await mount(); const first = await row();
   await user.click(within(first).getByRole('button', { name: /执行店铺/ }));
   const label = shop_alias || data.tiktok_shops[0].account_name;
   expect(screen.getByRole('option', { name: (name) => name.includes(label) && name.includes(data.tiktok_shops[0].shop_id) })).toBeVisible();
@@ -201,7 +201,7 @@ it.each(['TEST_alias', '', null])('uses the shop label while preserving the trig
 
 
 it('查看排队批次并填写理由取消', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const batch = { run_id: 42, source: 'manual', status: 'queued', queued_at: stamp, started_at: null, finished_at: null, target_count: 1, successes: 0, failures: 0, actions: ['cancel'] };
   const api = vi.fn(async (url: string, init: RequestInit) => {
     if (url.endsWith('/sync/jobs')) return json({ ...data, jobs: [{ ...job(), queued: true }] });
@@ -222,7 +222,7 @@ it('查看排队批次并填写理由取消', async () => {
 
 
 it('核查确认单独提交，不自动补跑', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const batch = { run_id: 51, source: 'manual', status: 'needs_review', queued_at: stamp, started_at: stamp, finished_at: null, target_count: 1, successes: 0, failures: 0, actions: [] };
   let resolved = false;
   const api = vi.fn(async (url: string, init: RequestInit) => {
@@ -256,7 +256,7 @@ it.each([
   ['spu.image_mirror', 'succeeded'],
   ['raw.cold_archive', 'failed'],
 ])('%s 部分失败分别展示一个目标和行计数', async (name, auditStatus) => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const batch = { run_id: 61, source: 'scheduled', status: 'partial', queued_at: stamp, started_at: stamp, finished_at: stamp, target_count: 1, successes: 0, failures: 0, actions: [] };
   const api = vi.fn(async (url: string) => {
     if (url.endsWith('/sync/jobs')) return json({ ...data, jobs: [{ ...job(name, false), queued: true }] });
@@ -294,7 +294,7 @@ it('refreshes the current batch on conflict and polls only when visible', async 
     latest_run: ++reads === 1 ? null : {run_id:91,status:'running',source:'manual'}
   }]}));
   await mount();
-  const user=userEvent.setup();
+  const user=userEvent.setup({ delay: null });
   await user.click(within(await row('TEST_system')).getByRole('button',{name:'执行 TEST_system'}));
   expect(await screen.findByText(/#91/)).toBeVisible();
   const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden');
@@ -313,7 +313,7 @@ it('blocks empty TikTok targets and shows the submitted batch for a system job',
   expect(within(await row()).getByRole('button',{name:'执行 tiktok.orders'})).toBeDisabled();
   const button=within(await row('TEST_system')).getByRole('button',{name:'执行 TEST_system'});
   button.focus();
-  await userEvent.setup().keyboard('{Enter}');
+  await userEvent.setup({ delay: null }).keyboard('{Enter}');
   expect(await screen.findByText(/已提交批次 #88/)).toBeVisible();
   expect(writes(fetcher)).toHaveLength(1);
 });

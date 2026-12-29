@@ -17,7 +17,7 @@ const mount=()=>render(<><Page bootstrap={{rootPath:'/tts',pageId:'alibaba-refun
 afterEach(()=>{toastQueue.clear();vi.unstubAllGlobals();});
 
 it('keeps identifiers, resets filters and reads secondary resources only when opened',async()=>{
-  const user=userEvent.setup();
+  const user=userEvent.setup({ delay: null });
   const fetcher=vi.fn(async(url:string)=>url.includes('/logs')?json({asOf:now,events:[]}):json(data));
   vi.stubGlobal('fetch',fetcher);
   mount();
@@ -52,7 +52,7 @@ it('keeps identifiers, resets filters and reads secondary resources only when op
 }, 15_000);
 
 it('applies pickup dates only on query and re-reads an unchanged date',async()=>{
-  const user=userEvent.setup();
+  const user=userEvent.setup({ delay: null });
   const fetcher=vi.fn(async(_url:string)=>json(data));
   vi.stubGlobal('fetch',fetcher);
   mount();
@@ -94,7 +94,7 @@ it('rejects malformed lists and unsafe links',()=>{
 });
 
 it('respects a retry fence and reports clipboard failure',async()=>{
-  const user=userEvent.setup();
+  const user=userEvent.setup({ delay: null });
   vi.spyOn(navigator.clipboard,'writeText').mockRejectedValueOnce(new Error('denied'));
   const fetcher=vi.fn().mockResolvedValueOnce(new Response('{}',{status:429,headers:{'Retry-After':'1'}}))
     .mockResolvedValueOnce(json(data));

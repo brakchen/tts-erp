@@ -61,11 +61,14 @@ def phase_plan(plan: Selection, scope: str) -> list[Phase]:
     """Partition execution, retaining explicit requirements even under broad roots."""
     live = [SCENARIOS[name] for name in plan.scenarios]
     required = list(dict.fromkeys([*plan.backend, *plan.checks, *live]))
+    external_vitest = os.environ.get("TTS_ERP_TEST_EXTERNAL_VITEST") == "1"
     if plan.frontend:
         required.append(COMPONENTS)
         if not plan.vitest:
             required.extend(path.relative_to(ROOT).as_posix()
                             for path in sorted((ROOT / "tests/frontend").glob("test_*.py")))
+    if external_vitest:
+        required = [target for target in required if target != COMPONENTS]
     groups = {name: Phase(name, [], []) for name in PHASES}
     for target in dict.fromkeys(required):
         phase = "frontend" if target in live or target.startswith("tests/frontend/") else "backend"
@@ -135,7 +138,8 @@ def run(base: str, head: str, report: str, scenarios: list[str], scope: str, pha
     args.append("--ignore=tests/e2e")
     if scope == "fast" and phase == "backend":
         args.append("--ignore=tests/frontend")
-    if phase == "frontend" and plan.frontend and not plan.build:
+    external_vitest = os.environ.get("TTS_ERP_TEST_EXTERNAL_VITEST") == "1"
+    if phase == "frontend" and plan.frontend and not plan.build and not external_vitest:
         subprocess.run(["npm", "--prefix", "frontend", "run", "typecheck"], cwd=ROOT, env=env, check=True, timeout=120)
     return subprocess.run([*args, *selected.targets], cwd=ROOT, env=env, check=False).returncode
 

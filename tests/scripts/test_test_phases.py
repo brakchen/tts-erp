@@ -427,3 +427,21 @@ def test_outer_refuses_inherited_run_identity(dispatch, monkeypatch, variable):
     monkeypatch.setenv(variable, "TEST_existing")
     with pytest.raises(ValueError, match="existing isolated run|generated per-phase"):
         phases.run("base", "head", str(destination), [], "auto")
+
+
+def test_external_vitest_does_not_require_nested_component_evidence(dispatch, monkeypatch):
+    _selected, _plan, destination = dispatch
+    monkeypatch.setenv("TTS_ERP_TEST_EXTERNAL_VITEST", "1")
+
+    def execute(args, env, name, _log, _progress):
+        phase = next(entry for entry in _selected if entry.name == name)
+        Path(args[args.index("--report") + 1]).write_text(json.dumps(_report(phase)))
+        _write_receipt(env)
+        assert "TTS_ERP_COMPONENT_REPORT" not in env
+        return 0
+
+    monkeypatch.setattr(phases, "_execute", execute)
+    assert phases.run("base", "head", str(destination), [], "auto") == 0
+    result = json.loads(destination.read_text())
+    assert result["missing"] == []
+    assert all(not phase["componentsRequired"] for phase in result["phases"])

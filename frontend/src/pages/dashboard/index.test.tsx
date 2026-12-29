@@ -130,7 +130,7 @@ describe('dashboard page', () => {
       return responses(url);
     });
     vi.stubGlobal('fetch', fetchMock);
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<><Dashboard {...props} /><Toast.Provider /></>);
     expect(await screen.findByText(/HTTP 403/)).toBeVisible();
     expect(screen.getByText(/HTTP 503/)).toBeVisible();
@@ -152,7 +152,7 @@ describe('dashboard page', () => {
       if (url.endsWith('/sync/status')) return retry ? json({ server_time: '2026-10-23T10:00:00Z', jobs: [] }) : json({ detail: 'TEST sync limit' }, 429);
       return responses(url);
     }));
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<><Dashboard {...props} /><Toast.Provider /></>);
     expect(await screen.findByText(/HTTP 500/)).toBeVisible();
     expect(screen.getByText(/HTTP 429/)).toBeVisible();

@@ -173,7 +173,7 @@ describe('未结清利润', () => {
     vi.stubGlobal('fetch', async () => Response.json(response()));
     page();
     const button = await screen.findByRole('button', { name: '成本回退行数' });
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     await user.hover(document.body);
     await user.hover(button);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('一笔订单可能有多行');

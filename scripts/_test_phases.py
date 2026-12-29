@@ -301,7 +301,10 @@ def run(base: str, head: str, report: str, scenarios: list[str], scope: str, ref
                 env["TTS_ERP_TEST_EXPECTED_TEMPLATE_FINGERPRINT"] = template_fingerprint
             if refreshed:
                 env["TTS_ERP_TEST_REFRESHED_SELECTION_HEAD"] = head
-            components_required = phase.name == "frontend" and plan.frontend
+            components_required = (
+                phase.name == "frontend" and plan.frontend
+                and os.environ.get("TTS_ERP_TEST_EXTERNAL_VITEST") != "1"
+            )
             if components_required:
                 env["TTS_ERP_COMPONENT_REPORT"] = str(components)
             args = ["bash", "scripts/test_isolated.sh"]

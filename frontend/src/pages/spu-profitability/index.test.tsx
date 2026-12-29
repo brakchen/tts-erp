@@ -148,7 +148,7 @@ it.each([
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-10-31T16:59:59Z'));
   history.replaceState(null, '', `/v2/pages/${pageId}?${search}`);
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   const group = within(screen.getByRole('group', { name: '快捷日期范围' }));
@@ -172,7 +172,7 @@ it.each([
 });
 it.each(['spu-roi', 'focused-spus'] as const)('%s presets fill the date inputs and query immediately', async (pageId) => {
   componentScope.renderSummary = false;
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>); });
   await screen.findByText('TEST_RESULT');
   const presets = datePresets(reportingDate(new Date()));
@@ -206,7 +206,7 @@ it.each(['spu-roi', 'focused-spus'] as const)('%s presets fill the date inputs a
 it('queries a legal preset after manually inverted dates without applying the invalid draft', async () => {
   componentScope.renderSummary = false;
   history.replaceState(null, '', '/v2/pages/spu-roi?shop_pk=7&w_start=2026-09-01&w_end=2026-09-30');
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   const start = screen.getByLabelText('销售/退款起始日期（空 = 不限）');
@@ -230,7 +230,7 @@ it('re-clicking a preset explicitly re-reads from the first page', async () => {
   componentScope.renderSummary = false;
   overviewTotal = 101;
   history.replaceState(null, '', '/v2/pages/spu-roi?shop_pk=7&w_start=2026-09-01&w_end=2026-09-30');
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   const reads = () => calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
@@ -259,7 +259,7 @@ it('re-clicking a preset explicitly re-reads from the first page', async () => {
 it('applying a preset preserves the committed keyword filter', async () => {
   componentScope.renderSummary = false;
   history.replaceState(null, '', '/v2/pages/spu-roi?shop_pk=7&q=TEST_KEEP&w_start=2026-09-01&w_end=2026-09-30');
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   const reads = () => calls.filter((call) => call.url.includes('/analytics/spu-roi?'));
@@ -277,7 +277,7 @@ it('applying a preset preserves the committed keyword filter', async () => {
 it('applying a preset keeps committed SPU filters and leaves an unsubmitted SPU draft untouched', async () => {
   componentScope.renderSummary = false;
   history.replaceState(null, '', '/v2/pages/spu-roi?shop_pk=7&spu_ids=TEST_OLD&w_start=2026-09-01&w_end=2026-09-30');
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   fireEvent.change(screen.getByRole('textbox', { name: '按 SPU ID / 标题搜索' }), { target: { value: 'TEST_NEW' } });
@@ -298,7 +298,7 @@ it('applying a preset keeps committed SPU filters and leaves an unsubmitted SPU 
 });
 it('keeps focused date edits in the draft until 查询', async () => {
   history.replaceState(null,'','/v2/pages/spu-roi?shop_pk=7&w_start=&w_end=');
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<><Page bootstrap={{ ...bootstrap, pageId: 'focused-spus' }} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   const start = screen.getByLabelText('销售/退款起始日期（空 = 不限）');
@@ -387,7 +387,7 @@ it('both page profiles render through the same React owner and keep the server s
 it.each(['spu-roi', 'focused-spus'] as const)('%s switches listing and delivery filters through dropdowns and resets pagination', async (pageId) => {
   componentScope.renderSummary = false;
   overviewTotal = 201;
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   await act(async () => { render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>); });
   await screen.findByText('TEST_RESULT');
   const latestParams = () => new URL(calls.filter((call) => call.url.includes('/analytics/spu-roi?')).at(-1)!.url, location.origin).searchParams;

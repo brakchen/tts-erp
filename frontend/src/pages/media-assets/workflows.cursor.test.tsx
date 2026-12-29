@@ -103,7 +103,7 @@ async function finishTransfer() {
 }
 
 it.each([false, true])('waits for the post-upload profile read before a partial add (refresh failure: %s)', async (failRefresh) => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   vi.stubGlobal('XMLHttpRequest', Upload);
   const second = { ...asset, asset_id: 3, filename: 'TEST_delayed_B.png' };
   const third = { ...asset, asset_id: 4, filename: 'TEST_delayed_C.png' };
@@ -171,7 +171,7 @@ it.each([false, true])('waits for the post-upload profile read before a partial 
 });
 
 it('keeps newly filtered cards when an older cursor request finishes late', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const second = { ...asset, asset_id: 3, filename: 'TEST_filtered.png' };
   let release!: (response: Response) => void;
   const delayed = new Promise<Response>((resolve) => { release = resolve; });
@@ -193,7 +193,7 @@ it('keeps newly filtered cards when an older cursor request finishes late', asyn
 });
 
 it('starts at the first cursor when returning to a previously extended status filter', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const older = { ...human, digital_human_id: 2, name: 'TEST_更早的档案' };
   const fetcher = vi.fn(async (url: string) => {
     const params = new URL(url, location.origin).searchParams;
@@ -214,7 +214,7 @@ it('starts at the first cursor when returning to a previously extended status fi
 });
 
 it('confirms archiving before a write and keeps its pending confirmation exclusive', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   let stored = { ...human, asset_ids: [2], assets: [asset] };
   let releaseWrite!: (response: Response) => void;
   const delayedWrite = new Promise<Response>((resolve) => { releaseWrite = resolve; });
@@ -260,7 +260,7 @@ it('confirms archiving before a write and keeps its pending confirmation exclusi
 });
 
 it('keeps removal confirmation exclusive while pending and retains its failures', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   let attached = true;
   let attempts = 0;
   let releaseRemoval!: (response: Response) => void;
@@ -281,7 +281,7 @@ it('keeps removal confirmation exclusive while pending and retains its failures'
   await user.click(await findButton('移除关联 ' + asset.filename));
   const confirmation = await findConfirmation();
   await user.click(confirmation.getByRole('button', { name: '确认移除' }));
-  expect(screen.getByText('你没有权限执行此操作。').closest('[data-slot="toast"]')).not.toBeNull();
+  expect((await screen.findByText('你没有权限执行此操作。')).closest('[data-slot="toast"]')).not.toBeNull();
   expect(screen.queryByRole('button', { name: '归档档案' })).not.toBeInTheDocument();
   await user.click(confirmation.getByRole('button', { name: '确认移除' }));
   await waitFor(() => expect(attempts).toBe(2));
@@ -299,7 +299,7 @@ it('keeps removal confirmation exclusive while pending and retains its failures'
 });
 
 it('blocks unsupported replacement files before preview or requesting an upload ticket', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const fetcher = apiFetch(async () => json(page()));
   vi.stubGlobal('fetch', fetcher);
   render(<><MediaAssets bootstrap={bootstrap} /><Toast.Provider /></>);
@@ -323,7 +323,7 @@ it('blocks unsupported replacement files before preview or requesting an upload 
 });
 
 it('previews the selected local file before upload and releases URLs on replacement and departure', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   vi.stubGlobal('XMLHttpRequest', Upload);
   const fetcher = apiFetch(async () => json(page()));
   vi.stubGlobal('fetch', fetcher);

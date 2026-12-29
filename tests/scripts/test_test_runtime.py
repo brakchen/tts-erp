@@ -264,3 +264,28 @@ def test_cancelled_build_cannot_leave_a_descendant_writer(tmp_path, monkeypatch,
     assert not (tmp_path / ".git/tts-test-frontend.json").exists()
     with (tmp_path / ".git/tts-test-frontend.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_progress_writes_are_throttled_without_losing_final_state(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from tests.support import test_runtime as runtime
+
+    destination = tmp_path / "TEST_progress.json"
+    monkeypatch.setattr(runtime, "_progress_path", str(destination))
+    monkeypatch.setattr(runtime, "_last_progress_write", float("-inf"))
+    monkeypatch.setattr(runtime, "_completed", 0)
+    ticks = iter([0.0, 0.01, 0.21, 0.22])
+    monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=lambda: next(ticks)))
+
+    runtime._completed = 1
+    runtime._progress()
+    runtime._completed = 2
+    runtime._progress()
+    assert json.loads(destination.read_text())["completed"] == 1
+    runtime._progress()
+    assert json.loads(destination.read_text())["completed"] == 2
+    runtime._completed = 3
+    runtime._progress(force=True)
+    assert json.loads(destination.read_text())["completed"] == 3

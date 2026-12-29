@@ -108,7 +108,7 @@ it.each(['日期', '店铺', '计划', '商品', '消耗 USD', '归因订单', '
   expect(new URL(fetcher.mock.calls.at(-1)![0], 'https://test.invalid').searchParams.get('offset')).toBe('0');
 });
 it('applies draft filters explicitly, resets offset and dependent advertiser, supports reset', async () => {
-  const fetcher = api(); const user = userEvent.setup(); await mount(); await screen.findByText('TEST_CAMPAIGN');
+  const fetcher = api(); const user = userEvent.setup({ delay: null }); await mount(); await screen.findByText('TEST_CAMPAIGN');
   await chooseOption('店铺（外部 Seller ID）', `${row.seller_id} (1)`);
   await chooseOption('广告账户', `${row.advertiser_id} (1)`);
   await user.type(screen.getByLabelText('计划 / 商品 ID 搜索'), 'TEST_%');
@@ -120,7 +120,7 @@ it('applies draft filters explicitly, resets offset and dependent advertiser, su
   await vi.waitFor(() => expect(new URLSearchParams(location.search).has('seller_id')).toBe(false));
 });
 it('re-reads unchanged ad filters on every apply without refetching options', async () => {
-  const fetcher = api(); const user = userEvent.setup(); await mount(); await screen.findByText('TEST_CAMPAIGN');
+  const fetcher = api(); const user = userEvent.setup({ delay: null }); await mount(); await screen.findByText('TEST_CAMPAIGN');
   const reads = () => fetcher.mock.calls.filter(([url]) => !url.endsWith('/options'));
   expect(reads()).toHaveLength(1);
   await user.click(screen.getByRole('button', { name: '应用筛选' }));
@@ -252,7 +252,7 @@ it('hides stale rows when history changes filter scope during the options cooldo
   expect(screen.queryByText('TEST_CAMPAIGN')).toBeNull();
 });
 it('sends chosen endpoint, dates, and page size only on explicit apply', async () => {
-  const fetcher = api(); const user = userEvent.setup(); await mount(); await screen.findByText('TEST_CAMPAIGN');
+  const fetcher = api(); const user = userEvent.setup({ delay: null }); await mount(); await screen.findByText('TEST_CAMPAIGN');
   await chooseOption('数据接口', `${row.endpoint} (1)`);
   await chooseOption('每页行数', '100 条 / 页');
   fireEvent.change(screen.getByLabelText('开始日期'), { target: { value: '2026-09-01' } });
@@ -264,7 +264,7 @@ it('sends chosen endpoint, dates, and page size only on explicit apply', async (
   expect(params.get('endpoint')).toBe(row.endpoint); expect(params.get('limit')).toBe('100'); expect(params.get('day_from')).toBe('2026-09-01'); expect(params.get('day_to')).toBe('2026-09-03');
 });
 it('toggles sort direction remotely and supports keyboard detail activation', async () => {
-  const fetcher = api(); const user = userEvent.setup(); await mount(); await screen.findByText('TEST_CAMPAIGN');
+  const fetcher = api(); const user = userEvent.setup({ delay: null }); await mount(); await screen.findByText('TEST_CAMPAIGN');
   await user.click(screen.getByRole('columnheader', { name: '消耗 USD' }));
   await vi.waitFor(() => expect(fetcher.mock.calls.at(-1)![0]).toContain('order=desc'));
   await screen.findByText('TEST_CAMPAIGN'); await user.click(screen.getByRole('columnheader', { name: '消耗 USD' }));

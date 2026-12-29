@@ -155,7 +155,7 @@ it.each(['spu-roi', 'focused-spus'])('shows commission without fee details on th
 it.each(['spu-roi', 'focused-spus'])('%s 切换店铺清空导出勾选，避免混入其他店铺产品', async (pageId) => {
   componentScope.renderSummary = false;
   shopRows = [shop, { ...shop, id: 8, shop_id: 'TEST_SHOP_EIGHT', account_name: 'TEST 店铺八' }];
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<><Page bootstrap={{ ...bootstrap, pageId }} /><Toast.Provider /></>);
   await user.click(await screen.findByRole('checkbox', { name: '导出选择 TEST_RESULT' }));
   expect(screen.getByRole('button', { name: '导出已选的 1 个产品 ID' })).toBeEnabled();
@@ -175,7 +175,7 @@ it('跨页累积导出勾选、取消和清空，并将所选原文交给文件�
     }
     return original(input, init);
   });
-  const user = userEvent.setup(); render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
+  const user = userEvent.setup({ delay: null }); render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await user.click(await screen.findByRole('checkbox', { name: '导出选择 TEST_PAGE_0' }));
   await user.click(screen.getByRole('button', { name: '下一页' }));
   await user.click(await screen.findByRole('checkbox', { name: '导出选择 TEST_PAGE_100' }));
@@ -194,7 +194,7 @@ it('导出失败保留选择供重试，处理中禁用导出', async () => {
   componentScope.renderSummary = false;
   let reject!: (error: Error) => void;
   exportActions.build.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
-  const user = userEvent.setup(); render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
+  const user = userEvent.setup({ delay: null }); render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await user.click(await screen.findByRole('checkbox', { name: '导出选择 TEST_RESULT' }));
   const button = screen.getByRole('button', { name: '导出已选的 1 个产品 ID' });
   await user.click(button); expect(button).toBeDisabled();
@@ -216,7 +216,7 @@ it('queries a shop with an unknown region using the fixed Vietnam calendar', asy
   shopRows = [{ ...shop, region: 'US' }];
   await act(async () => { render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>); });
   await screen.findByText('TEST_RESULT');
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   await user.hover(document.body);
   await user.hover(screen.getByRole('button', { name: /查看统计日期口径/ }));
   expect(await screen.findByRole('tooltip')).toHaveTextContent('越南时间（UTC+7）');
@@ -314,7 +314,7 @@ it('remembers a personal view without exposing it to another account', async () 
 });
 
 it('manages shared focus separately and undoes the exact committed version', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   await user.click(screen.getByRole('button', {name:'管理关注'}));

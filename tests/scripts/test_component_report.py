@@ -262,3 +262,18 @@ def test_adapter_keeps_owned_cleanup_deadlines_and_persistent_concise_artifacts(
     assert Path(report["artifacts"]["log"]).read_text(encoding="utf-8").count("TEST full log retained") == 100
     output = capsys.readouterr().out
     assert "[test-components]" in output and "TEST full log retained" not in output
+
+
+def test_cli_validates_raw_vitest_report_without_pytest_or_database(frontend, capsys):
+    from tests.support import component_report as component_module
+
+    raw = frontend.parent / "TEST_cli.vitest.json"
+    raw.write_text(json.dumps(_payload(frontend)), encoding="utf-8")
+    destination = frontend.parent / "TEST_cli.report.json"
+    code = component_module.main([
+        "--raw", str(raw), "--frontend", str(frontend), "--log", str(frontend.parent / "TEST_cli.log"),
+        "--output", str(destination), "--exit-code", "0", "--duration-ms", "25",
+    ])
+    assert code == 0
+    assert json.loads(destination.read_text(encoding="utf-8"))["status"] == "passed"
+    assert "[test-components] passed" in capsys.readouterr().out
