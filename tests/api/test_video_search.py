@@ -13,8 +13,8 @@ def _vectors(count: int = 250):
     return values
 
 
-def _import_dataset(tmp_path, db_url: str, dataset: str, count: int = 250) -> None:
-    destination, _ = make_snapshot(tmp_path, _vectors(count), dataset_id=dataset)
+def _import_dataset(tmp_path, db_url: str, dataset: str, count: int = 250, vectors=None) -> None:
+    destination, _ = make_snapshot(tmp_path, _vectors(count) if vectors is None else vectors, dataset_id=dataset)
     importer = importlib.import_module("tts_erp_v2.video_search.importer")
     importer.import_snapshot(destination, db_url, confirm=True)
 
@@ -114,6 +114,82 @@ def test_search_errors_are_explicit(tmp_path, db_url: str, api_client, readonly_
     assert api_client.get("/v2/video-search/seed?awemeId=100000").status_code == 401
 
 
+def test_upload_video_searches_the_whole_dataset(tmp_path, db_url: str, api_client, readonly_key: str, monkeypatch) -> None:
+    dataset = "TEST_api_upload_video"
+    vectors = _vectors()
+    _import_dataset(tmp_path, db_url, dataset, vectors=vectors)
+    module = importlib.import_module("tts_erp_v2.api.v2.video_search")
+    calls = []
+
+    def encode(data, media_kind):
+        calls.append((data, media_kind))
+        return vectors[0]
+
+    monkeypatch.setattr(module, "encode_media", encode, raising=False)
+    response = api_client.post(
+        f"/v2/video-search/upload?datasetId={dataset}",
+        files={"file": ("query.mp4", b"TEST video bytes", "video/mp4")},
+        headers={"X-API-Key": readonly_key},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert calls == [(b"TEST video bytes", "video")]
+    assert payload["datasetId"] == dataset
+    assert payload["mediaKind"] == "video"
+    assert payload["throughPk"] == 249
+    assert payload["totalWorks"] == 250
+    assert payload["distinctFiles"] == 250
+    assert payload["candidateCount"] == 250
+    assert len(payload["items"]) == 100
+    assert payload["items"][0] == {
+        "rank": 1,
+        "awemeId": "100000",
+        "videoPk": 0,
+        "author": "TEST_author",
+        "similarity": 1.0,
+        "confirmedAllowed": False,
+        "replacedByFeedback": False,
+    }
+
+
+def test_upload_image_uses_the_same_vector_space(tmp_path, db_url: str, api_client, readonly_key: str, monkeypatch) -> None:
+    dataset = "TEST_api_upload_image"
+    vectors = _vectors()
+    _import_dataset(tmp_path, db_url, dataset, vectors=vectors)
+    module = importlib.import_module("tts_erp_v2.api.v2.video_search")
+    monkeypatch.setattr(module, "encode_media", lambda data, kind: vectors[10], raising=False)
+    response = api_client.post(
+        f"/v2/video-search/upload?datasetId={dataset}",
+        files={"file": ("query.png", b"TEST image bytes", "image/png")},
+        headers={"X-API-Key": readonly_key},
+    )
+    assert response.status_code == 200
+    assert response.json()["mediaKind"] == "image"
+    assert response.json()["items"][0]["awemeId"] == "100010"
+
+
+def test_upload_rejects_unsupported_empty_and_oversize_files(api_client, readonly_key: str, monkeypatch) -> None:
+    module = importlib.import_module("tts_erp_v2.api.v2.video_search")
+    monkeypatch.setattr(module, "MAX_UPLOAD_BYTES", 8, raising=False)
+    monkeypatch.setattr(module, "encode_media", lambda data, kind: (_ for _ in ()).throw(AssertionError("must not encode")), raising=False)
+    headers = {"X-API-Key": readonly_key}
+    unsupported = api_client.post(
+        "/v2/video-search/upload",
+        files={"file": ("query.txt", b"TEXT", "text/plain")}, headers=headers,
+    )
+    empty = api_client.post(
+        "/v2/video-search/upload",
+        files={"file": ("query.mp4", b"", "video/mp4")}, headers=headers,
+    )
+    oversize = api_client.post(
+        "/v2/video-search/upload",
+        files={"file": ("query.mp4", b"123456789", "video/mp4")}, headers=headers,
+    )
+    assert unsupported.status_code == 415
+    assert empty.status_code == 422
+    assert oversize.status_code == 413
+
+
 def test_async_handlers_offload_vector_and_database_work() -> None:
     import inspect
 
@@ -121,3 +197,4 @@ def test_async_handlers_offload_vector_and_database_work() -> None:
     assert module.run_in_threadpool is not None
     assert inspect.iscoroutinefunction(module.search_seed)
     assert inspect.iscoroutinefunction(module.rank_seed)
+    assert inspect.iscoroutinefunction(getattr(module, "search_upload", None))
