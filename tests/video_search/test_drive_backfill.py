@@ -83,7 +83,7 @@ def test_backfill_is_dry_run_idempotent_and_reads_mapping_directly(tmp_path, db_
         ("100000", "drive-file-1"), ("100001", "existing-file-1"), ("100002", "drive-file-2"),
     ]
     repeated = module.backfill_drive_links(db_url, dataset_id=dataset, session=_Session(), confirm=True)
-    assert repeated == {"planned": 3, "updated": 0, "verified": 2, "conflicts": 0}
+    assert repeated == {"planned": 3, "updated": 0, "verified": 3, "conflicts": 0}
 
     repository = importlib.import_module("tts_erp_v2.video_search.repository")
     assert repository.video_drive_reference(db_url, dataset_id=dataset, aweme_id="100002") == (
