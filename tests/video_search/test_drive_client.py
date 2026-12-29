@@ -6,11 +6,12 @@ import pytest
 
 
 class _Response:
-    def __init__(self, status_code, body, text=""):
+    def __init__(self, status_code, body, text="", headers=None):
         self.status_code = status_code
         self._body = body
         self.text = text
         self.content = text.encode()
+        self.headers = headers or {}
 
     def json(self):
         return self._body
@@ -30,9 +31,12 @@ class _Session:
         if url.endswith("/drive-file-1"):
             return _Response(200, {
                 "id": "drive-file-1", "webViewLink": "https://drive.google.com/file/d/drive-file-1/view",
+                "thumbnailLink": "https://lh3.googleusercontent.com/TEST",
                 "capabilities": {"canShare": True},
                 "permissions": [{"type": "anyone", "role": "reader"}] if self.public else [],
             })
+        if url == "https://lh3.googleusercontent.com/TEST":
+            return _Response(200, None, "TEST image", {"Content-Type": "image/jpeg"})
         raise AssertionError(url)
 
     def post(self, url, **kwargs):
@@ -88,3 +92,66 @@ def test_drive_client_reads_only_the_selected_file_metadata() -> None:
 
     assert result["permissionCreated"] is False
     assert [call[1] for call in session.calls] == ["https://www.googleapis.com/drive/v3/files/drive-file-1"]
+
+
+def test_drive_client_downloads_a_thumbnail() -> None:
+    module = importlib.import_module("tts_erp_v2.video_search.drive_client")
+    session = _Session()
+    client = module.DriveClient(session=session)
+
+    assert client.thumbnail("drive-file-1") == (b"TEST image", "image/jpeg")
+    assert session.calls[-1][2]["allow_redirects"] is False
+
+
+class _ThumbnailSession:
+    def __init__(self, metadata, response=None):
+        self.metadata = metadata
+        self.response = response
+        self.calls = []
+
+    def get(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        if "googleapis.com" in url:
+            return _Response(200, self.metadata)
+        return self.response
+
+
+def test_drive_client_requires_a_generated_thumbnail() -> None:
+    module = importlib.import_module("tts_erp_v2.video_search.drive_client")
+    client = module.DriveClient(session=_ThumbnailSession({}))
+
+    with pytest.raises(module.DriveNotFoundError):
+        client.thumbnail("drive-file-1")
+
+
+@pytest.mark.parametrize("url", [
+    "http://lh3.googleusercontent.com/TEST",
+    "https://example.com/TEST",
+    "https://lh3.googleusercontent.com.evil.test/TEST",
+    "https://user@lh3.googleusercontent.com/TEST",
+    "https://lh3.googleusercontent.com:444/TEST",
+])
+def test_drive_client_rejects_untrusted_thumbnail_urls(url) -> None:
+    module = importlib.import_module("tts_erp_v2.video_search.drive_client")
+    session = _ThumbnailSession({"thumbnailLink": url})
+    client = module.DriveClient(session=session)
+
+    with pytest.raises(module.DriveUnavailableError):
+        client.thumbnail("drive-file-1")
+    assert len(session.calls) == 1
+
+
+@pytest.mark.parametrize("response", [
+    _Response(200, None, "TEST", {"Content-Type": "text/plain"}),
+    _Response(200, None, "", {"Content-Type": "image/jpeg"}),
+    _Response(200, None, "x" * (5 * 1024 * 1024 + 1), {"Content-Type": "image/jpeg"}),
+])
+def test_drive_client_rejects_invalid_thumbnail_images(response) -> None:
+    module = importlib.import_module("tts_erp_v2.video_search.drive_client")
+    session = _ThumbnailSession(
+        {"thumbnailLink": "https://lh3.googleusercontent.com/TEST"}, response,
+    )
+    client = module.DriveClient(session=session)
+
+    with pytest.raises(module.DriveUnavailableError):
+        client.thumbnail("drive-file-1")

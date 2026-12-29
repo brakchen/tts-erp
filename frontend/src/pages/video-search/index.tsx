@@ -1,6 +1,7 @@
 import { Button, Checkbox, Chip, Input, Label, TextField } from '@heroui/react';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { ApiError, requestJson } from '../../shared/api/client';
+import { pathFor } from '../../shared/api/paths';
 import type { PageProps } from '../../shared/contracts';
 import { useOperationToast } from '../../shared/operation-toast';
 import { ReadToast, useLoadingToast } from '../../shared/read-toast';
@@ -59,8 +60,9 @@ function errorMessage(error: unknown): string {
   return '检索服务暂时不可用，请重试';
 }
 
-function ResultCard({ item, confirmed, onConfirm, onCopy, onDriveLink, canShare }: {
+function ResultCard({ item, root, confirmed, onConfirm, onCopy, onDriveLink, canShare }: {
   item: SearchItem;
+  root: string;
   confirmed: boolean;
   onConfirm?: () => void;
   onCopy: (value: string, kind?: string) => void;
@@ -70,6 +72,7 @@ function ResultCard({ item, confirmed, onConfirm, onCopy, onDriveLink, canShare 
   const notify = useOperationToast();
   const [drive, setDrive] = useState<DriveLinkResponse>();
   const [creating, setCreating] = useState(false);
+  const [previewFailed, setPreviewFailed] = useState(false);
   async function createLink() {
     setCreating(true);
     try { setDrive(await onDriveLink(item.awemeId)); }
@@ -80,6 +83,16 @@ function ResultCard({ item, confirmed, onConfirm, onCopy, onDriveLink, canShare 
     <div className="video-result-heading">
       <span className="video-rank">#{item.rank}</span>
       {item.replacedByFeedback && <Chip size="sm" className="video-feedback-chip"><Chip.Label>反馈补入</Chip.Label></Chip>}
+    </div>
+    <div className="video-result-preview">
+      {previewFailed
+        ? <span>预览加载失败</span>
+        : <img
+            src={pathFor(root, `/v2/video-search/thumbnail?awemeId=${encodeURIComponent(item.awemeId)}`)}
+            alt={`视频预览 ${item.awemeId}`}
+            loading="lazy"
+            onError={() => setPreviewFailed(true)}
+          />}
     </div>
     <div className="video-aweme" title={item.awemeId}>{item.awemeId}</div>
     {item.author && <div className="video-result-author">{item.author}</div>}
@@ -154,11 +167,10 @@ export default function VideoSearch({ bootstrap }: PageProps) {
       return;
     }
     setFile(next);
+    startUpload(next);
   }
 
-  function startUpload(event?: FormEvent) {
-    event?.preventDefault();
-    if (!file) return;
+  function startUpload(source: File) {
     const sequence = ++uploadRequestId.current;
     ++requestId.current;
     activeRequest.current?.abort();
@@ -175,7 +187,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
     setRanked(undefined);
     setConfirmed(new Set());
     const body = new FormData();
-    body.append('file', file);
+    body.append('file', source);
     void requestJson<UploadSearchResponse>(root, '/v2/video-search/upload?datasetId=sq_v1', {
       method: 'POST', body, signal: controller.signal,
     }, decodeUploadSearchResponse)
@@ -285,26 +297,28 @@ export default function VideoSearch({ bootstrap }: PageProps) {
   const hasConfirmation = confirmed.size > 0;
   const canConfirm = Boolean(base && firstTwenty.length && !applying && !loading);
   return <div className="erp-page video-search-page">
-    <form className="video-upload-form" onSubmit={startUpload}>
+    <section className="video-upload-form" aria-label="上传检索">
       <div className="video-upload-picker">
         <div>
           <h2>上传视频或图片，查找相似视频</h2>
           <p>使用同一 FashionSigLIP 特征检索全库；文件只用于本次向量化，不入库。</p>
         </div>
         <input ref={fileInput} type="file" hidden aria-label="视频或图片" accept={acceptedTypes.join(',')} onChange={selectFile} />
-        <Button type="button" variant="secondary" onPress={() => fileInput.current?.click()}>
-          {file ? '更换文件' : '选择视频或图片'}
+        <Button type="button" variant="secondary" isPending={uploading} onPress={() => {
+          if (fileInput.current) fileInput.current.value = '';
+          fileInput.current?.click();
+        }}>
+          {file ? '更换文件' : '上传并检索'}
         </Button>
       </div>
       {file && <div className="video-file-row">
         <span title={file.name}>{file.name}</span>
         <span>{(file.size / 1024 / 1024).toFixed(1)} MiB</span>
-        <Button type="submit" isPending={uploading}>上传并检索</Button>
       </div>}
       {file && <LocalFilePreview file={file} />}
-    </form>
+    </section>
     <ReadToast loading={uploading} title="正在向量化并检索" error={uploadError}
-      retry={file ? startUpload : undefined} retryLabel="重试上传检索" />
+      retry={file ? () => startUpload(file) : undefined} retryLabel="重试上传检索" />
     <form className="video-search-form" onSubmit={startSearch}>
       <TextField value={awemeId} onChange={setAwemeId} isRequired>
         <Label>作品号</Label>
@@ -319,7 +333,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
     <ReadToast loading={loading} title="正在检索视频" error={error} retry={startSearch} retryLabel="重试检索" />
     {!base && !upload && !loading && !uploading && !error && !uploadError && <section className="video-search-intro" aria-label="检索步骤">
       <h2>从一段视频或一张图片开始</h2>
-      <ol><li>选择本地文件并预览。</li><li>上传后现场计算向量，查找全库相似视频。</li><li>复制作品号或打开原片索引继续核对素材。</li></ol>
+      <ol><li>选择本地文件后自动上传并检索。</li><li>直接查看相似视频预览和相似度。</li><li>需要原片时创建并打开 Drive 分享链接。</li></ol>
     </section>}
     {upload && <section className="video-search-summary" aria-label="上传检索范围">
       <div><span>范围</span><strong>全库视频</strong></div>
@@ -333,7 +347,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
       <p className="video-pool-note">按查询向量余弦从高到低，已折叠相同文件</p>
       {upload.items.length === 0 && <p className="video-pool-note">没有可展示的候选视频</p>}
       <ol className="video-result-list" aria-label="上传视频检索结果">
-        {upload.items.map((item) => <ResultCard key={item.awemeId} item={item}
+        {upload.items.map((item) => <ResultCard key={item.awemeId} item={item} root={root}
           confirmed={false} onCopy={copy} onDriveLink={driveLink} canShare={canShare} />)}
       </ol>
     </section>}
@@ -361,7 +375,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
       {hasConfirmation && <p className="video-confirm-count" role="status">已确认 {confirmed.size} 条同款</p>}
       {current && current.items.length === 0 && <p className="video-pool-note">没有可展示的候选视频</p>}
       <ol className="video-result-list" aria-label="视频检索结果">
-        {current?.items.map((item) => <ResultCard key={item.awemeId} item={item}
+        {current?.items.map((item) => <ResultCard key={item.awemeId} item={item} root={root}
           confirmed={confirmed.has(item.awemeId)} onConfirm={() => toggleConfirmation(item.awemeId)} onCopy={copy} onDriveLink={driveLink} canShare={canShare} />)}
       </ol>
     </section>}

@@ -29,9 +29,11 @@ pwsh scripts/envsetup/install-video-encoder.ps1 -Mode Check   # 也可 --check
 
 两个启动项均在进程退出 5 秒后重启，覆盖 Worker 崩溃和 SSH 断线。`Check` 只证明 HTTP 与隧道存活，模型是否可用仍由真实图片/视频编码验收；模型首次编码时加载，单路推理。图片和视频字节仅用于当前请求，不写入媒体库。生产只读验收必须同时覆盖 Worker 健康、真实图片/视频单位向量、全库 Top-100 和 API 错误语义。Worker 离线时上传返回 503，作品号检索不受影响。
 
-### Drive 单文件分享链接
+### Drive 缩略图与单文件分享链接
 
-检索页复用生产机已有 `tts-drive-oauth` 离线授权和作者明细索引，不复制授权内容到 ERP 日志或响应。迁移 `0142_video_search_drive_file_id` 后，API 直接读取 `video_search.videos.drive_file_id` 定位单个文件，不再为每次点击下载作者 CSV。授权数据库路径仍可用 `TTS_ERP_DRIVE_OAUTH_DB` 覆盖。
+检索页复用生产机已有 `tts-drive-oauth` 离线授权和作者明细索引，不复制授权内容到 ERP 日志或响应。迁移 `0142_video_search_drive_file_id` 后，API 直接读取 `video_search.videos.drive_file_id` 定位单个文件，不再为每次预览或点击下载作者 CSV。授权数据库路径仍可用 `TTS_ERP_DRIVE_OAUTH_DB` 覆盖。
+
+结果卡通过 `GET /v2/video-search/thumbnail?awemeId=<作品号>` 懒加载 Drive `thumbnailLink`。代理只接受 Google `googleusercontent.com` 域名的 HTTPS JPEG/PNG/WebP，最大 5 MiB，响应私有缓存 5 分钟。OAuth access token 在进程内按有效期复用，避免每张结果卡重新刷新授权。未回填映射或 Drive 尚未生成缩略图时返回 404；任何图片加载失败都显示中性占位“预览加载失败”，不推断 Drive 尚未生成。发布验收需分别核对真实图片响应和失败占位。
 
 新作者索引生成后执行 dry-run，再显式确认回填。只写 NULL，已有相同映射幂等跳过，不同映射中止且不写部分结果：
 

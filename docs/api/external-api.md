@@ -84,8 +84,9 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | Shared video packs | `GET/POST /v2/media/packs`, `GET /v2/media/packs/{id}`, pack-video and persona-pack associations | readonly / readwrite |
 | RunningHub outfit generation | `/v2/runninghub/*`, page `/v2/pages/runninghub` | session `page:runninghub`; GET readonly, all commands (含 config/account/workflow/reconciliation) readwrite; [protocol and recovery](runninghub.md) |
 | Media asset / digital human pages (HTML) | `GET /v2/pages/media-assets`, `GET /v2/pages/digital-humans` | readonly (browser → 302 login)；页面权限点 `page:media-assets` / `page:digital-humans` |
-| Same-style video search | `POST /v2/video-search/upload`, `GET /v2/video-search/seed`, `POST /v2/video-search/rank`, page `GET /v2/pages/video-search` | readonly + `page:video-search`；上传 JPEG/PNG/WebP/MP4/WebM/MOV ≤64 MiB，现场编码且不入库；[契约与冻结排序](../design/video-search-page.md) |
-| Drive single-file share link | `POST /v2/video-search/drive-link` | readwrite + `page:video-search`；按单个作品查询 Drive 作者索引，点击后创建 `anyone/reader` 权限并返回 `driveUrl`、`permissionCreated` |
+| Same-style video search | `POST /v2/video-search/upload`, `GET /v2/video-search/seed`, `POST /v2/video-search/rank`, page `GET /v2/pages/video-search` | readonly + `page:video-search`；上传 JPEG/PNG/WebP/MP4/WebM/MOV ≤64 MiB，选中后自动编码检索且不入库；[契约与冻结排序](../design/video-search-page.md) |
+| Drive result thumbnail | `GET /v2/video-search/thumbnail?awemeId=<作品号>` | readonly + `page:video-search`；读取已回填 fileId 对应的 `thumbnailLink`，代理 JPEG/PNG/WebP ≤5 MiB；无映射或预览未生成返回 404 |
+| Drive single-file share link | `POST /v2/video-search/drive-link` | readwrite + `page:video-search`；按单个作品读取已回填 fileId，点击后创建 `anyone/reader` 权限并返回 `driveUrl`、`permissionCreated` |
 | Browser login / logout / whoami | `GET\|POST /v2/auth/login`, `POST /v2/auth/logout`, `GET /v2/auth/me` | public |
 | Change own password | `POST /v2/auth/change-password` | session user (cookie) |
 | User & role administration | `GET\|POST /v2/users`, `GET\|PATCH /v2/users/{id}`, `POST /v2/users/{id}/password`, `GET\|DELETE /v2/users/{id}/sessions[/{sessionId}]`, `GET\|POST /v2/roles`, `PATCH\|DELETE /v2/roles/{code}` | **readwrite** + `page:users` 权限点 |

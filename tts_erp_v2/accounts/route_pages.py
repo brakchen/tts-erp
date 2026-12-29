@@ -85,6 +85,7 @@ RULES: tuple[RoutePageRule, ...] = (
     RoutePageRule(ALL_METHODS, "/v2/github-git/", (), _codes("github-download"), "Git 只读拉取"),
     RoutePageRule(READ_METHODS, "/v2/finance/", (), _codes("finance"), "财务中心只读查询"),
     RoutePageRule(READ_METHODS, "/v2/video-search/seed", (), _codes("video-search"), "同款检索种子查询"),
+    RoutePageRule(READ_METHODS, "/v2/video-search/thumbnail", (), _codes("video-search"), "同款检索原片缩略图"),
     RoutePageRule(WRITE_METHODS, "/v2/video-search/rank", (), _codes("video-search"), "同款检索反馈重排（不持久化）"),
     RoutePageRule(WRITE_METHODS, "/v2/video-search/upload", (), _codes("video-search"), "上传图片或视频现场编码检索（不持久化）"),
     RoutePageRule(WRITE_METHODS, "/v2/video-search/drive-link", (), _codes("video-search"), "按单个作品创建 Drive 分享链接"),

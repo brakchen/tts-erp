@@ -295,6 +295,66 @@ def test_drive_link_uses_the_backend_file_id(api_client, readwrite_key: str, mon
     }
 
 
+def test_thumbnail_proxy_returns_image_bytes(api_client, readonly_key: str, monkeypatch) -> None:
+    module = importlib.import_module("tts_erp_v2.api.v2.video_search")
+    monkeypatch.setattr(module, "video_drive_reference", lambda *args, **kwargs: ("TEST_author", "TEST_file_id"), raising=False)
+
+    class Client:
+        def thumbnail(self, file_id):
+            assert file_id == "TEST_file_id"
+            return b"\xff\xd8TEST", "image/jpeg"
+
+    monkeypatch.setattr(module, "DriveClient", Client, raising=False)
+    response = api_client.get(
+        "/v2/video-search/thumbnail?awemeId=100000",
+        headers={"X-API-Key": readonly_key},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.headers["cache-control"] == "private, max-age=300"
+    assert response.content == b"\xff\xd8TEST"
+
+
+def test_thumbnail_missing_returns_404(api_client, readonly_key: str, monkeypatch) -> None:
+    module = importlib.import_module("tts_erp_v2.api.v2.video_search")
+    monkeypatch.setattr(module, "video_drive_reference", lambda *args, **kwargs: ("TEST_author", "TEST_file_id"), raising=False)
+    errors = importlib.import_module("tts_erp_v2.video_search.drive_client")
+
+    class Client:
+        def thumbnail(self, file_id):
+            raise errors.DriveNotFoundError(file_id)
+
+    monkeypatch.setattr(module, "DriveClient", Client, raising=False)
+    response = api_client.get(
+        "/v2/video-search/thumbnail?awemeId=100000",
+        headers={"X-API-Key": readonly_key},
+    )
+    assert response.status_code == 404
+    assert response.json()["detail"] == "原片预览尚未生成"
+
+
+@pytest.mark.parametrize(("error_name", "status"), [
+    ("DriveAuthorizationError", 403),
+    ("DriveConflictError", 409),
+    ("DriveUnavailableError", 503),
+])
+def test_thumbnail_maps_drive_failures(api_client, readonly_key: str, monkeypatch, error_name, status) -> None:
+    module = importlib.import_module("tts_erp_v2.api.v2.video_search")
+    errors = importlib.import_module("tts_erp_v2.video_search.drive_client")
+    monkeypatch.setattr(module, "video_drive_reference", lambda *args, **kwargs: ("TEST_author", "TEST_file_id"), raising=False)
+
+    class Client:
+        def thumbnail(self, file_id):
+            raise getattr(errors, error_name)(file_id)
+
+    monkeypatch.setattr(module, "DriveClient", Client, raising=False)
+    response = api_client.get(
+        "/v2/video-search/thumbnail?awemeId=100000",
+        headers={"X-API-Key": readonly_key},
+    )
+    assert response.status_code == status
+
+
 def test_async_handlers_offload_vector_and_database_work() -> None:
     import inspect
 
@@ -304,3 +364,4 @@ def test_async_handlers_offload_vector_and_database_work() -> None:
     assert inspect.iscoroutinefunction(module.rank_seed)
     assert inspect.iscoroutinefunction(getattr(module, "search_upload", None))
     assert inspect.iscoroutinefunction(getattr(module, "create_drive_link", None))
+    assert inspect.iscoroutinefunction(getattr(module, "get_thumbnail", None))

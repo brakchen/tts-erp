@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Annotated
 
 import psycopg
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -194,6 +194,44 @@ async def search_upload(
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="图片或视频不能超过 64 MiB")
     return await run_in_threadpool(_upload_call, datasetId, data, media_kind)
+
+
+def _thumbnail_call(dataset_id: str, aweme_id: str):
+    try:
+        _author, file_id = video_drive_reference(_database_url(), dataset_id=dataset_id, aweme_id=aweme_id)
+        content, content_type = DriveClient().thumbnail(file_id)
+        return Response(
+            content=content,
+            media_type=content_type,
+            headers={"Cache-Control": "private, max-age=300"},
+        )
+    except (SeedNotFoundError, DriveNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail="原片预览尚未生成") from exc
+    except DriveConflictError as exc:
+        raise HTTPException(status_code=409, detail="Drive 原片索引不唯一，请先核对") from exc
+    except DriveAuthorizationError as exc:
+        raise HTTPException(status_code=403, detail="当前 Drive 授权不允许读取原片预览") from exc
+    except DriveUnavailableError as exc:
+        raise HTTPException(status_code=503, detail="Drive 预览服务暂时不可用，请稍后重试") from exc
+    except psycopg.Error as exc:
+        raise HTTPException(status_code=503, detail="视频检索暂时不可用，请稍后重试") from exc
+
+
+@router.get("/thumbnail", responses={
+    200: {
+        "description": "Drive 原片缩略图",
+        "content": {"image/jpeg": {}, "image/png": {}, "image/webp": {}},
+    },
+    403: {"description": "Drive 授权失败"},
+    404: {"description": "原片预览尚未生成"},
+    409: {"description": "Drive 原片索引冲突"},
+    503: {"description": "Drive 预览服务不可用"},
+})
+async def get_thumbnail(
+    awemeId: Annotated[str, Query(pattern="^[0-9]+$", min_length=1, max_length=32)],
+    datasetId: Annotated[str, Query(pattern="^[A-Za-z0-9_-]{1,64}$")] = "sq_v1",
+):
+    return await run_in_threadpool(_thumbnail_call, datasetId, awemeId)
 
 
 def _drive_call(dataset_id: str, aweme_id: str):

@@ -60,6 +60,7 @@ _READONLY_EXACT = {
     "/v2/oauth/tiktok/onboard",
     "/v2/oauth/tiktok/authorize",
     "/v2/video-search/seed",
+    "/v2/video-search/thumbnail",
     "/v2/video-search/rank",
     "/v2/video-search/upload",
     # P2 上线的 bootstrap 接口（方案 §3.5）：只读；页面门侧由 route_pages 显式豁免。
