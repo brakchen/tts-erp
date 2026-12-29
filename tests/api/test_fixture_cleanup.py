@@ -296,3 +296,19 @@ def test_shared_api_client_reset_clears_per_test_state(api_client, api_fixtures)
     assert api_client.follow_redirects is True
     assert "X-TEST-Leak" not in api_client.headers
     assert api_client.app.openapi_schema is None
+
+
+def test_readonly_fixture_skips_cleanup_statements(db_engine, api_fixtures, monkeypatch):
+    api_fixtures._wipe_test_rows(db_engine)
+    statements = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        statements.append(statement)
+
+    event.listen(db_engine, "before_cursor_execute", capture)
+    try:
+        with _fixture_lifecycle(api_fixtures, db_engine, monkeypatch):
+            pass
+    finally:
+        event.remove(db_engine, "before_cursor_execute", capture)
+    assert not any("api_test_cleanup" in statement for statement in statements)
