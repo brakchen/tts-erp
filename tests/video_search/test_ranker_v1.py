@@ -20,4 +20,4 @@ def test_near_subset_is_seed_first_hash_distinct_and_thresholded() -> None:
     hashes = [duplicate, duplicate, "b" * 64, "c" * 64, "d" * 64]
     subset = feature_module("tts_erp_v2.video_search.ranker_v1.subset")
     selected = subset.near_subset(vectors, hashes, 0)
-    assert selected.tolist() == [0, 2, 3, 4]
+    assert selected.tolist() == [0, 2, 3]

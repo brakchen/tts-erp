@@ -30,7 +30,7 @@ def _post(client, key: str, path: str, body: dict):
 def test_seed_and_frozen_rank_contract(tmp_path, db_url: str, api_client, readonly_key: str) -> None:
     dataset = "TEST_api_frozen"
     _import_dataset(tmp_path, db_url, dataset)
-    initial = _get(api_client, readonly_key, "/v2/video-search/seed?awemeId=100000&near=false")
+    initial = _get(api_client, readonly_key, f"/v2/video-search/seed?awemeId=100000&near=false&datasetId={dataset}")
     assert initial.status_code == 200
     payload = initial.json()
     assert payload["datasetId"] == dataset
@@ -96,7 +96,9 @@ def test_search_errors_are_explicit(tmp_path, db_url: str, api_client, readonly_
 
 
 def test_async_handlers_offload_vector_and_database_work() -> None:
+    import inspect
+
     module = importlib.import_module("tts_erp_v2.api.v2.video_search")
     assert module.run_in_threadpool is not None
-    assert "def search_seed" in module.__dict__
-    assert "def rank_seed" in module.__dict__
+    assert inspect.iscoroutinefunction(module.search_seed)
+    assert inspect.iscoroutinefunction(module.rank_seed)

@@ -52,7 +52,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
   const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const requestId = useRef(0);
-  const activeRequest = useRef<AbortController>();
+  const activeRequest = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => {
     requestId.current += 1;
     activeRequest.current?.abort();
