@@ -115,7 +115,8 @@ jobs:
 
       - name: 发布 API
         if: env.SERVICES != 'sync'
-        run: bash scripts/prod_deploy.sh --yes "$TARGET_SHA"
+        # 脚本仅在依赖清单变化时安装;无变化保持原发布路径。
+        run: bash scripts/prod_deploy.sh --yes --sync-deps "$TARGET_SHA"
 
       - name: 发布 Sync Worker
         if: env.SERVICES != 'api'
@@ -128,7 +129,7 @@ jobs:
           rc=0
           if [ "${{ steps.previous.outputs.old_api_sha }}" ] && [ "$SERVICES" != "sync" ]; then
             echo "::warning::回滚 API 到 ${{ steps.previous.outputs.old_api_sha }}"
-            bash scripts/prod_deploy.sh --yes "${{ steps.previous.outputs.old_api_sha }}" || rc=1
+            bash scripts/prod_deploy.sh --yes --sync-deps "${{ steps.previous.outputs.old_api_sha }}" || rc=1
           fi
           if [ "${{ steps.previous.outputs.old_sync_sha }}" ] && [ "$SERVICES" != "api" ]; then
             echo "::warning::回滚 Sync Worker 到 ${{ steps.previous.outputs.old_sync_sha }}"
