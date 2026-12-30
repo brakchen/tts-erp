@@ -185,6 +185,7 @@ def test_runninghub_adapter_create_query_cancel_contracts() -> None:
                 action="cancel",
                 job=_job_snapshot(),
                 attempt=attempt,
+                workflow=workflow,
             )
         )
         assert cancelled.status == "CANCELLED"
