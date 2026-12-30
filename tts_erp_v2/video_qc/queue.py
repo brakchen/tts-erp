@@ -64,7 +64,7 @@ def asset(s: Session, pk: int, kind: str) -> MediaAsset:
 def source_url(s: Session, pk: int, kind: str) -> str:
     a = asset(s, pk, kind)
     store = _required_store()
-    if store.bucket != a.bucket:
+    if store.bucket() != a.bucket:
         raise HTTPException(409, "媒体存储桶已变更")
     return store.presign_get(a.object_key)[0]
 
