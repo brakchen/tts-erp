@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 it('shows persisted pack order and saves a moved clip before rereading', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   let order = [1, 2];
   let videoReads = 0;
   const writes: RequestInit[] = [];
@@ -62,7 +62,7 @@ it('shows persisted pack order and saves a moved clip before rereading', async (
 });
 
 it('keeps the current order and explains a rejected reorder', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url.endsWith('/packs/9/videos/order')) return json({ detail: 'PACK_ORDER_MEMBERS_REQUIRED' }, 422);
     if (url.endsWith('/packs/9/videos')) return json(page([1, 2]));
@@ -77,7 +77,7 @@ it('keeps the current order and explains a rejected reorder', async () => {
 });
 
 it('applies pack keyword and category filters together', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const requests: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     requests.push(url);

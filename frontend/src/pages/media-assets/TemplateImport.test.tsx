@@ -49,7 +49,7 @@ it('shows an empty import action as visibly disabled', () => {
 });
 
 it('previews filtered groups and changes their order without requesting before confirmation', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
   render(<><TemplateImport root={root} onClose={vi.fn()} /><Toast.Provider /></>);
@@ -74,7 +74,7 @@ it('previews filtered groups and changes their order without requesting before c
 });
 
 it('resumes the same pack after an uncertain create without reuploading confirmed clips', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const names = new Map([['提花_分镜1.mp4', 1], ['提花_分镜2.mp4', 2]]);
   const packBodies: Record<string, unknown>[] = [];
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
@@ -123,7 +123,7 @@ it('resumes the same pack after an uncertain create without reuploading confirme
 });
 
 it('identifies a failed clip and allows skipping it before continuing', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const packBodies: Record<string, unknown>[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
     if (url.endsWith('/assets/upload-url')) {
