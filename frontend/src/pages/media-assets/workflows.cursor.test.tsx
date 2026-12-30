@@ -54,7 +54,7 @@ afterEach(() => {
 const button = (name: string) => screen.getByRole('button', { name });
 
 it('keeps newly filtered cards when an older cursor request finishes late', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const second = { ...asset, asset_id: 3, filename: 'TEST_filtered.png' };
   let release!: (response: Response) => void;
   const delayed = new Promise<Response>((resolve) => { release = resolve; });
@@ -76,7 +76,7 @@ it('keeps newly filtered cards when an older cursor request finishes late', asyn
 });
 
 it('blocks unsupported replacement files before preview or requesting an upload ticket', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const fetcher = apiFetch(async () => json(page()));
   vi.stubGlobal('fetch', fetcher);
   render(<><MediaAssets bootstrap={bootstrap} /><Toast.Provider /></>);
@@ -100,7 +100,7 @@ it('blocks unsupported replacement files before preview or requesting an upload 
 });
 
 it('previews the selected local file before upload and releases URLs on replacement and departure', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   vi.stubGlobal('XMLHttpRequest', Upload);
   const fetcher = apiFetch(async () => json(page()));
   vi.stubGlobal('fetch', fetcher);

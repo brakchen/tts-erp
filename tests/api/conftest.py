@@ -10,12 +10,10 @@ Isolation strategy:
   (transactional savepoint, rolled back at teardown).
 - All inserts use SQLAlchemy Core ``insert(Table).values(**kwargs)``,
   the canonical parameterized shape.
-- An ``autouse`` fixture runs before and after every test to wipe
-  ``TEST_``-prefixed rows from every table this lane may touch —
-  including via direct ``db_engine`` so the cleanup is OUTSIDE the
-  test session's savepoint and survives the rollback. The handler
-  commits inside the request, so committed rows outlive the
-  savepoint; explicit cleanup restores isolation.
+- An ``autouse`` fixture resets middleware state every test and wipes
+  ``TEST_``-prefixed rows only after tracked SQL writes. Cleanup uses
+  direct ``db_engine`` so it is OUTSIDE the test savepoint and survives
+  committed handler writes. Read-only tests skip the batch entirely.
 - The auth middleware's in-process TTL cache + the rate-limit
   shared counter are reset per-test via the same autouse fixture.
 """
@@ -33,6 +31,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
@@ -98,15 +97,32 @@ def _selected_api_assets(request):
         request.getfixturevalue("release")
 
 
+_DIRTY_ENGINES: set[int] = set()
+_TRACKED_ENGINES: set[int] = set()
+
+
+def _ensure_cleanup_tracking(db_engine: Engine) -> None:
+    key = id(db_engine)
+    if key in _TRACKED_ENGINES:
+        return
+
+    def mark_dirty(_conn, _cursor, statement, _parameters, _context, _many) -> None:
+        if statement.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE", "MERGE")):
+            _DIRTY_ENGINES.add(key)
+
+    event.listen(db_engine, "before_cursor_execute", mark_dirty)
+    _TRACKED_ENGINES.add(key)
+    _DIRTY_ENGINES.add(key)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_state(db_engine, monkeypatch):
-    """One autouse fixture: clear middleware state, then tear down test rows.
+    """Reset middleware and clean test-owned rows only after SQL writes.
 
     Order matters: clear the auth cache BEFORE the test body runs (so a
     key inserted in the test body is queried fresh) and AFTER it
-    finishes (so subsequent tests don't see cached lookups). The DB
-    cleanup runs in this fixture's setup and teardown; the next setup also
-    catches writes from fixtures whose teardown runs later.
+    finishes (so subsequent tests don't see cached lookups). The dirty
+    listener also catches late fixture writes for the next test's setup.
 
     Env isolation: reset the env vars this lane cares about so a
     ``monkeypatch.setenv`` from one test can't leak into the next, and
@@ -114,9 +130,8 @@ def _isolate_state(db_engine, monkeypatch):
     behaviour into tests that didn't ask for it. ``monkeypatch.setenv``
     in setup is undone automatically at teardown.
     """
-    # Setup: wipe any TEST_ rows left over from a previous run, then
-    # clear cached middleware state so a freshly-inserted key is queried
-    # fresh rather than served from the in-process cache.
+    # Clean rows left by an earlier write, then clear cached middleware
+    # state so a freshly-inserted key is queried fresh.
     from tts_erp_v2.middleware import session_auth
     from tts_erp_v2.middleware.auth import clear_cache
     from tts_erp_v2.middleware.rate_limit import reset_shared
@@ -139,14 +154,17 @@ def _isolate_state(db_engine, monkeypatch):
     # the only autouse that touches it, and it's per-test state.
     session_auth.reset_login_throttle()
 
-    _wipe_test_rows(db_engine)
+    _ensure_cleanup_tracking(db_engine)
+    if id(db_engine) in _DIRTY_ENGINES:
+        _wipe_test_rows(db_engine)
     clear_cache()
     reset_shared()
     yield
-    # Teardown: clear cached middleware state again, then wipe rows.
+    # Teardown: clear cached state again and clean rows written by this test.
     clear_cache()
     reset_shared()
-    _wipe_test_rows(db_engine)
+    if id(db_engine) in _DIRTY_ENGINES:
+        _wipe_test_rows(db_engine)
 
 
 def _wipe_test_rows(db_engine: Engine) -> None:
@@ -161,6 +179,7 @@ def _wipe_test_rows(db_engine: Engine) -> None:
     """
     from sqlalchemy import text as _text
 
+    _ensure_cleanup_tracking(db_engine)
     with db_engine.begin() as conn:
         # All SQL and LIKE patterns are fixed test-fixture literals, not inputs.
         # pi-lens-ignore: python-sql-injection
@@ -246,6 +265,7 @@ def _wipe_test_rows(db_engine: Engine) -> None:
             $api_test_cleanup$;
         """)
         )
+    _DIRTY_ENGINES.discard(id(db_engine))
 
 
 def Base_metadata_api_keys():
@@ -255,14 +275,31 @@ def Base_metadata_api_keys():
     return Base.metadata.tables["security.api_keys"]
 
 
-@pytest.fixture()
-def api_client(db_engine) -> Iterator[TestClient]:
-    """Yield a FastAPI TestClient wired against the migrated schema."""
+def _reset_api_client_state(client: TestClient) -> None:
+    client.cookies.clear()
+    client.auth = None
+    client.follow_redirects = True
+    client.headers = client._test_default_headers.copy()
+    client.app.openapi_schema = None
+
+
+@pytest.fixture(scope="session")
+def _shared_api_client(db_engine) -> Iterator[TestClient]:
     from tts_erp_v2.app import build_app
 
     app = build_app()
     with TestClient(app) as client:
+        client._test_default_headers = client.headers.copy()
         yield client
+
+
+@pytest.fixture()
+def api_client(_shared_api_client: TestClient) -> Iterator[TestClient]:
+    _reset_api_client_state(_shared_api_client)
+    try:
+        yield _shared_api_client
+    finally:
+        _reset_api_client_state(_shared_api_client)
 
 
 @pytest.fixture()

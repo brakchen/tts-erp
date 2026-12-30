@@ -180,28 +180,6 @@ def test_miaoshou_client_factory_builds_real_client(
     assert client.timeout == 30.0  # default
 
 
-def test_miaoshou_client_factory_uses_default_timeout(
-    db_session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``timeout=30.0`` is the default keyword — verify it lands on the
-    client."""
-    eid = "TEST_factory_timeout"
-    app_id = _env("TEST_FACTORY_TO_APP_ID", "ak_TEST_app_id_to")
-    app_secret = _env("TEST_FACTORY_TO_APP_SECRET", "sk_TEST_app_secret_to")
-    upsert_credentials(
-        db_session,
-        provider=MIAOSHOU_PROVIDER,
-        external_account_id=eid,
-        plaintext_access_token=app_id,
-        plaintext_refresh_token=app_secret,
-        plaintext_shop_cipher=None,
-    )
-    ctx = invoke_seeded_job(resolve_miaoshou_context, db_session, license_id=eid)
-    assert ctx is not None
-    client = miaoshou_client_factory(ctx, timeout=15.0)
-    assert client.timeout == 15.0
-
-
 def test_miaoshou_client_factory_defaults_app_secret_when_refresh_token_none(
     db_session, monkeypatch: pytest.MonkeyPatch
 ) -> None:

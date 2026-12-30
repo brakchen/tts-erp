@@ -1,8 +1,8 @@
 """仓库规则静态门禁必须能抓出新违规、且不误报存量。
 
 每条规则都覆盖两个方向：合成 fixture 里造一个违规必须 exit 1；合规写法
-（含白名单允许的存量与嵌套 def/lambda 豁免）必须 exit 0。最后一条用真实
-仓库树验证只允许 baseline 白名单内的发现。全部用临时目录造文件，不连库。
+（含白名单允许的存量与嵌套 def/lambda 豁免）必须 exit 0。真实仓库树由
+CI lint 的同一入口检查，避免在 pytest 中重复扫描。全部用临时目录造文件，不连库。
 """
 
 from __future__ import annotations
@@ -408,14 +408,3 @@ def test_missing_required_files_return_2(tmp_path: Path, capsys) -> None:
     root2 = _make_repo(tmp_path / "second")
     (root2 / "AGENTS.md").unlink()
     assert main([str(root2)]) == 2
-
-
-# ─── 真实仓库树 ───────────────────────────────────────────────────────
-
-
-def test_real_repository_tree_passes_with_only_baseline_allowlist(
-    capsys,
-) -> None:
-    assert main([]) == 0
-    out = capsys.readouterr().out
-    assert "新增违规 0 条" in out

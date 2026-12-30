@@ -109,3 +109,14 @@ def test_profitability_kernel_uses_remote_sort_mode() -> None:
     assert "items={rows}" in table and ".sort(" not in table and ".toSorted(" not in table
     page = source.with_name("index.tsx").read_text(encoding="utf-8")
     assert "onSort={(sort, order) => update({ sort, order })}" in page
+
+
+def test_user_event_setup_does_not_add_untested_macrotask_delays() -> None:
+    root = Path(__file__).resolve().parents[2] / "frontend/src"
+    offenders = [
+        str(path.relative_to(root))
+        for suffix in ("*.test.ts", "*.test.tsx")
+        for path in root.rglob(suffix)
+        if "userEvent.setup()" in path.read_text(encoding="utf-8")
+    ]
+    assert not offenders, offenders

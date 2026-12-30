@@ -280,3 +280,35 @@ def test_fixture_cleans_cold_start_body_and_late_teardown(
     late = _seed_graph(db_engine, marker + "_late")
     with _fixture_lifecycle(api_fixtures, db_engine, monkeypatch):
         assert _has_graph(db_engine, late) == (False,) * 5
+
+
+def test_shared_api_client_reset_clears_per_test_state(api_client, api_fixtures):
+    api_client.cookies.set("TEST_leak", "1")
+    api_client.auth = ("TEST", "credential")
+    api_client.follow_redirects = False
+    api_client.headers["X-TEST-Leak"] = "1"
+    api_client.app.openapi_schema = {"TEST_leak": True}
+
+    api_fixtures._reset_api_client_state(api_client)
+
+    assert not api_client.cookies
+    assert api_client.auth is None
+    assert api_client.follow_redirects is True
+    assert "X-TEST-Leak" not in api_client.headers
+    assert api_client.app.openapi_schema is None
+
+
+def test_readonly_fixture_skips_cleanup_statements(db_engine, api_fixtures, monkeypatch):
+    api_fixtures._wipe_test_rows(db_engine)
+    statements = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        statements.append(statement)
+
+    event.listen(db_engine, "before_cursor_execute", capture)
+    try:
+        with _fixture_lifecycle(api_fixtures, db_engine, monkeypatch):
+            pass
+    finally:
+        event.remove(db_engine, "before_cursor_execute", capture)
+    assert not any("api_test_cleanup" in statement for statement in statements)

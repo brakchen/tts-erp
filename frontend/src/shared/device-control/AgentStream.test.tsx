@@ -792,7 +792,7 @@ it('终止错误立即释放租约，用户重试仅普通申请，不复用上�
     return Response.json({});
   }));
   const view = render(<DeviceControlDialog rootPath="" open target={{ deviceSerial: 'TEST01' }} onClose={() => {}} />);
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   await user.click(await screen.findByRole('button', { name: '强行抢占' }));
   await waitFor(() => expect(Socket.all).toHaveLength(1));
   await act(async () => Socket.all[0].onclose?.({ code: 4004 }));
@@ -922,7 +922,7 @@ it('legacy 路径直接字符、映射按键和手工文本都调用 controller'
     .toEqual([[0, 21], [1, 21]]);
   const manual = screen.getByLabelText('发送文字到手机');
   fireEvent.change(manual, { target: { value: '手工 文本' } });
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   await user.click(screen.getByRole('button', { name: '发送文字' }));
   await waitFor(() => expect(legacyMocks.controller.injectText).toHaveBeenLastCalledWith('手工 文本'));
 });
@@ -937,7 +937,7 @@ it('legacy 路径按分片顺序逐个 injectText，不并发也不乱序', asyn
   const long = '🙂'.repeat(301);
   const manual = screen.getByLabelText('发送文字到手机');
   fireEvent.change(manual, { target: { value: long } });
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   await user.click(screen.getByRole('button', { name: '发送文字' }));
   await waitFor(() => expect(waiting).toHaveLength(1));
   expect(waiting[0].value).toBe('🙂'.repeat(300));

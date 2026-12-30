@@ -115,7 +115,7 @@ describe('AppShell', () => {
   });
 
   it('offers a keyboard skip link to the main page heading without stealing initial focus', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     renderShell();
     const skip = screen.getByRole('link', { name: '跳到主要内容' });
     const heading = screen.getByRole('heading', { level: 1, name: '拦截记录' });
@@ -163,7 +163,7 @@ describe('AppShell', () => {
 
   it('restores and persists the existing desktop fold preference without losing the expand control', async () => {
     localStorage.setItem('sidebar-collapsed', '1');
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     renderShell();
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '展开侧边栏' }));
@@ -178,7 +178,7 @@ describe('AppShell', () => {
   it('keeps the shell usable when browser preference storage is denied', async () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new DOMException('denied'); });
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('denied'); });
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     renderShell();
     await user.click(screen.getByRole('button', { name: '折叠侧边栏' }));
     await user.click(screen.getByRole('button', { name: '展开侧边栏' }));
@@ -188,7 +188,7 @@ describe('AppShell', () => {
   it('opens narrow-screen navigation by keyboard, traps focus and returns focus on Escape or close', async () => {
     viewport(390);
     localStorage.setItem('sidebar-collapsed', '1');
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     renderShell();
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
     const trigger = screen.getByRole('button', { name: '打开主导航' });
@@ -213,7 +213,7 @@ describe('AppShell', () => {
 
   it('dismisses narrow navigation on ordinary link activation without preventing navigation', async () => {
     viewport(390);
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     renderShell();
     await user.click(screen.getByRole('button', { name: '打开主导航' }));
     const link = within(await screen.findByRole('dialog')).getByRole('link', { name: longLabel });
@@ -229,7 +229,7 @@ describe('AppShell', () => {
 
   it('dismisses narrow navigation on an outside press and returns focus', async () => {
     viewport(390);
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     renderShell();
     const trigger = screen.getByRole('button', { name: '打开主导航' });
     await user.click(trigger);
@@ -241,7 +241,7 @@ describe('AppShell', () => {
 
   it('dismisses an open drawer on desktop resize and does not reopen it when returning to mobile', async () => {
     const resize = viewport(390);
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     renderShell();
     await user.click(screen.getByRole('button', { name: '打开主导航' }));
     await screen.findByRole('dialog');

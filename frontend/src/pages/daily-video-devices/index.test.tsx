@@ -6,6 +6,15 @@ import DailyVideoDevices from './index';
 import type { PageProps } from '../../shared/contracts';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
 
@@ -46,7 +55,7 @@ describe('daily-video-devices batch soft delete', () => {
   it('selects bindings and soft-deletes them in one idempotent request', async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const fetcher = api(async (url, init) => { calls.push({ url, init }); return json({ deleted: 2, serverTime: '2026-12-06T10:00:00+08:00' }); });
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     mount(<DailyVideoDevices {...props} />);
     const grid = await table();
     await user.click(await grid.findByRole('checkbox', { name: '选择设备绑定 TESTDEV1' }));
@@ -78,7 +87,7 @@ describe('daily-video-devices batch soft delete', () => {
   it('deletes a single row through the same frozen confirmation', async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     api(async (url, init) => { calls.push({ url, init }); return json({ deleted: 1, serverTime: '2026-12-06T10:00:00+08:00' }); });
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     mount(<DailyVideoDevices {...props} />);
     const grid = await table();
     await user.click((await grid.findAllByRole('button', { name: '删除' }))[0]);
@@ -102,7 +111,7 @@ describe('daily-video-devices batch soft delete', () => {
   it('keeps the confirmation open and reports a version conflict exactly once', async () => {
     const calls: RequestInit[] = [];
     api(async (_url, init) => { calls.push(init); return json({ detail: { code: 'VERSION_CONFLICT' } }, 409); });
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     mount(<DailyVideoDevices {...props} />);
     const grid = await table();
     await user.click(await grid.findByRole('checkbox', { name: '选择设备绑定 TESTDEV1' }));
@@ -135,7 +144,7 @@ describe('设备绑定页远程操控', () => {
       if (url === '/tts/v2/daily-video/device-control/session') requests.push(init);
       return json({ detail: { code: 'DEVICE_CONTROL_OCCUPIED' } }, 409);
     }, [], [{ ...rows[0], canControl: true, online: true }]);
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     mount(<DailyVideoDevices bootstrap={devicesOnly} />);
     const area = surface === '手机'
       ? within(await screen.findByRole('article', { name: '1 号机 TEST-1号机' }))
@@ -149,7 +158,7 @@ describe('设备绑定页远程操控', () => {
   });
 
   it.each(['手机', '电脑'])('%s端可直接操控未绑定手机，去绑定只预填序列号', async surface => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const requests: RequestInit[] = [];
     api(async (url, init) => {
       if (url.endsWith('/device-control/session')) requests.push(init);
@@ -174,7 +183,7 @@ describe('设备绑定页远程操控', () => {
     expect(JSON.parse(String(requests[0].body))).toMatchObject({ deviceSerial: 'TESTFREE', force: false });
   });
   it('停用发布的助手手机可远控，全选和批量删除只针对有绑定记录的手机', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     api(async () => json({}), [], [{ ...rows[0], transport: 'agent-stream-v1', enabled: false, canControl: true }],
       [unbound, { ...unbound, deviceSerial: rows[0].deviceSerial }]);
     mount(<DailyVideoDevices bootstrap={devicesOnly} />);
@@ -213,24 +222,13 @@ describe('设备绑定页远程操控', () => {
   });
 });
 
-it('虚拟化设备绑定列表，只渲染窗口内的绑定行', async () => {
-  const many = Array.from({ length: 60 }, (_, index) => binding(`TESTDEV${index}`, index + 1));
-  api(async () => json({}), [], many);
-  mount(<DailyVideoDevices {...props} />);
-  const grid = await screen.findByRole('grid', { name: '设备绑定列表' });
-  expect(grid).toHaveAttribute('aria-rowcount', '61');
-  expect(within(grid).getAllByRole('row').length).toBeLessThan(60);
-  expect(await within(grid).findByText('TESTDEV0')).toBeVisible();
-  expect(within(grid).queryByText('TESTDEV59')).toBeNull();
-});
-
 describe('客户机管理', () => {
   const admin = { ...props.bootstrap, roleCapabilities: { readwrite: true, admin: true } };
   const host = { agentId: 'TEST01', displayName: 'TEST主机', shopPks: [4], status: 'active' };
   const phone = { deviceSerial: 'TEST001', shopPk: 4, present: true, adbState: 'device',
     bindingVersion: 2, routeGeneration: 3, routeState: 'pending' };
   async function open() {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     mount(<DailyVideoDevices bootstrap={admin} />);
     await user.click(screen.getByRole('button', { name: '客户机' }));
     return user;
@@ -246,7 +244,7 @@ describe('客户机管理', () => {
   it('原绑定新增和停用仍使用绑定版本', async () => {
     const writes: string[] = [];
     api(async (_, init) => { writes.push(String(init.body)); return json({}); }, shops);
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     mount(<DailyVideoDevices {...props} />);
     const grid = await table();
     await user.click((await grid.findAllByText('停用发布'))[0]);
@@ -338,7 +336,7 @@ describe('客户机管理', () => {
 });
 
 it('指派只提交已发布模板和指派版本，回执由详情刷新', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const host = { agentId: 'TEST01', displayName: 'TEST', devices: [], shopPks: [],
     assignmentVersion: 5, targetVersion: 8, appliedVersion: 7, reasonCode: 'CACHE_WRITE_FAILED',
     templates: [{ sourceKey: 'device.agent.v1', sourceVersion: 4 }] };

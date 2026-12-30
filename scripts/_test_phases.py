@@ -301,7 +301,10 @@ def run(base: str, head: str, report: str, scenarios: list[str], scope: str, ref
                 env["TTS_ERP_TEST_EXPECTED_TEMPLATE_FINGERPRINT"] = template_fingerprint
             if refreshed:
                 env["TTS_ERP_TEST_REFRESHED_SELECTION_HEAD"] = head
-            components_required = phase.name == "frontend" and plan.frontend
+            components_required = (
+                phase.name == "frontend" and plan.frontend
+                and os.environ.get("TTS_ERP_TEST_EXTERNAL_VITEST") != "1"
+            )
             if components_required:
                 env["TTS_ERP_COMPONENT_REPORT"] = str(components)
             args = ["bash", "scripts/test_isolated.sh"]
@@ -331,6 +334,13 @@ def run(base: str, head: str, report: str, scenarios: list[str], scope: str, ref
                   flush=True)
             _component_summary(result.get("components"))
             value = result["report"]
+            for case in (value or {}).get("slowest", []):
+                print(
+                    f"[test-slow] total={sum(case[f'{phase}Seconds'] for phase in ('setup', 'call', 'teardown')):.3f}s "
+                    f"setup={case['setupSeconds']:.3f}s call={case['callSeconds']:.3f}s "
+                    f"teardown={case['teardownSeconds']:.3f}s node={case['nodeid']}",
+                    flush=True,
+                )
             fingerprint = _template_fingerprint(result["templateReceipt"])
             if _valid_report(value, phase, sharded=sharded):
                 for node in value["failed"]:

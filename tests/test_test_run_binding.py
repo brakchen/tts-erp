@@ -138,6 +138,7 @@ exec /bin/bash "$@"
     assert json.loads(inherited.read_text()) == {"TEST_stale": True}
     events = trace.read_text()
     assert events.index("CLONE tts_erp_test_binding_run") < events.index("TEST_COMMAND_AFTER_CLONE")
+    assert "ALTER DATABASE tts_erp_test_binding_run SET synchronous_commit = off" in events
     if keep_db:
         after_clone = events.split("CLONE tts_erp_test_binding_run", 1)[1]
         assert "host dropdb " not in after_clone

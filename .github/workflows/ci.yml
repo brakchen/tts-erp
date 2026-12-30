@@ -116,6 +116,7 @@ jobs:
           "$GITLEAKS_DIR/gitleaks" git --config .gitleaks.toml --redact --verbose --log-opts="$RANGE" .
 
   frontend:
+    needs: backend_plan
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -133,9 +134,6 @@ jobs:
       - name: TypeScript 类型检查
         run: npm --prefix frontend run typecheck
 
-      # Vitest 组件测试不在这里跑:同一条 `npm run test:unit` 已由 backend job 的
-      # frontend 阶段经隔离 wrapper 执行(tests/frontend/test_components.py),
-      # 在此重复执行只是把同一套 863 个用例再跑一遍。
       - name: 前端构建
         run: bash scripts/build_frontend.sh
 
@@ -144,6 +142,56 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+
+      # Vitest 原生执行并与 backend 并行;backend 只跑 Python 前端契约,
+      # 不再把整套组件断言封装成一个 pytest 用例。选测计划由 backend_plan 共享。
+      - name: Vitest 组件测试
+        if: needs.backend_plan.outputs.frontend == 'true'
+        env:
+          PLAN_VITEST: ${{ needs.backend_plan.outputs.vitest }}
+          CI: '1'
+          NODE_ENV: test
+          TTS_ERP_TEST_CAPACITY_CLASS: heavy
+        run: |
+          set -euo pipefail
+          mkdir -p frontend/.cache
+          mapfile -t selections < <(printf '%s' "$PLAN_VITEST" | python -c 'import json,sys; print("\n".join(json.load(sys.stdin)))')
+          started=$SECONDS
+          set +e
+          npm --prefix frontend run test:unit -- \
+            --reporter=default --reporter=json --outputFile.json=.cache/vitest.json \
+            "${selections[@]}" > frontend/.cache/vitest.log 2>&1
+          test_code=$?
+          set -e
+          report_args=(
+            --raw frontend/.cache/vitest.json
+            --frontend frontend
+            --log frontend/.cache/vitest.log
+            --output frontend/.cache/component-report.json
+            --exit-code "$test_code"
+            --duration-ms "$(((SECONDS - started) * 1000))"
+          )
+          for selection in "${selections[@]}"; do report_args+=(--selection "$selection"); done
+          set +e
+          python -m tests.support.component_report "${report_args[@]}"
+          report_code=$?
+          set -e
+          if [ "$report_code" -ne 0 ]; then
+            cat frontend/.cache/vitest.log
+            exit "$report_code"
+          fi
+
+      - name: 上传 Vitest 报告
+        if: always() && needs.backend_plan.outputs.frontend == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-component-report
+          path: |
+            frontend/.cache/vitest.json
+            frontend/.cache/component-report.json
+            frontend/.cache/vitest.log
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: 前端产物体积基线(只报告,不阻断)
         continue-on-error: true
@@ -205,6 +253,8 @@ jobs:
       shards: ${{ steps.plan.outputs.shards }}
       count: ${{ steps.plan.outputs.count }}
       needs_frontend: ${{ steps.plan.outputs.needs_frontend }}
+      frontend: ${{ steps.plan.outputs.frontend }}
+      vitest: ${{ steps.plan.outputs.vitest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -229,15 +279,21 @@ jobs:
           if [ -z "$PLAN" ]; then
             BACKEND_ALL=True
             NEEDS_FRONTEND=true
+            FRONTEND=true
+            VITEST='[]'
           else
-            FIELDS="$(printf '%s' "$PLAN" | python -c 'import json,sys; plan=json.load(sys.stdin); print(plan["backend_all"]); print("true" if (plan["frontend"] or plan["build"] or plan["scenarios"]) else "false")')"
+            FIELDS="$(printf '%s' "$PLAN" | python -c 'import json,sys; plan=json.load(sys.stdin); print(plan["backend_all"]); print("true" if (plan["frontend"] or plan["build"] or plan["scenarios"]) else "false"); print(str(plan["frontend"]).lower()); print(json.dumps(plan["vitest"], separators=(",", ":")))')"
             BACKEND_ALL="$(printf '%s\n' "$FIELDS" | sed -n 1p)"
             NEEDS_FRONTEND="$(printf '%s\n' "$FIELDS" | sed -n 2p)"
+            FRONTEND="$(printf '%s\n' "$FIELDS" | sed -n 3p)"
+            VITEST="$(printf '%s\n' "$FIELDS" | sed -n 4p)"
           fi
           if [ "$BACKEND_ALL" = "True" ]; then SHARDS='["0","1","2"]'; else SHARDS='["0"]'; fi
-          echo "backend_all=$BACKEND_ALL needs_frontend=$NEEDS_FRONTEND shards=$SHARDS"
+          echo "backend_all=$BACKEND_ALL needs_frontend=$NEEDS_FRONTEND frontend=$FRONTEND vitest=$VITEST shards=$SHARDS"
           echo "shards=$SHARDS" >> "$GITHUB_OUTPUT"
           echo "needs_frontend=$NEEDS_FRONTEND" >> "$GITHUB_OUTPUT"
+          echo "frontend=$FRONTEND" >> "$GITHUB_OUTPUT"
+          echo "vitest=$VITEST" >> "$GITHUB_OUTPUT"
           echo "count=$(echo "$SHARDS" | python -c 'import json,sys; print(len(json.load(sys.stdin)))')" >> "$GITHUB_OUTPUT"
 
   backend:
@@ -254,6 +310,7 @@ jobs:
     timeout-minutes: 20
     env:
       TTS_ERP_TEST_SHARD: "${{ matrix.shard }}/${{ needs.backend_plan.outputs.count }}"
+      TTS_ERP_TEST_EXTERNAL_VITEST: "${{ needs.backend_plan.outputs.frontend == 'true' && '1' || '0' }}"
     services:
       postgres:
         image: pgvector/pgvector:0.8.7-pg18-trixie # 与生产 PostgreSQL 18 / pgvector 0.8.7 一致
@@ -349,7 +406,7 @@ jobs:
       # 纯后端 PR 跳过这一次 npm ci。后端测试只用到 node 二进制,
       # publishing/daily 的 .mjs adapter 只 import node 内置模块。
       - name: 前端依赖(域内组件/构建契约测试需要)
-        if: needs.backend_plan.outputs.needs_frontend == 'true'
+        if: needs.backend_plan.outputs.needs_frontend == 'true' && matrix.shard == '0'
         run: npm ci --prefix frontend --fetch-retries 5
 
       - name: 测试连接串

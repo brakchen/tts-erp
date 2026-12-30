@@ -210,7 +210,7 @@ it('retains the selection Retry-After fence across shop changes', async () => {
   fireEvent.click(screen.getByText('管理关注'));
   await screen.findByText(/重新读取关注事实/);
   fireEvent.click(screen.getByLabelText('关闭管理关注'));
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   await user.click(screen.getByRole('button', {name:/TEST 店铺.*当前店铺/}));
   await user.click(await screen.findByRole('option', {name:/TEST 店铺八/}));
   fireEvent.click(screen.getByText('管理关注'));
@@ -246,7 +246,7 @@ it.each(['', '&spu_ids=TEST_OLD'])('查询 reloads unchanged filters and display
   expect(reads()).toHaveLength(1);
   const initialUrl = reads()[0].url;
   refreshed = true;
-  await userEvent.setup().click(screen.getByRole('button', { name: '查询' }));
+  await userEvent.setup({ delay: null }).click(screen.getByRole('button', { name: '查询' }));
   await screen.findByText('TEST_REFRESHED');
   expect(screen.queryByText('TEST_RESULT')).not.toBeInTheDocument();
   expect(reads()).toHaveLength(2);
@@ -260,7 +260,7 @@ it.each(['', '&spu_ids=TEST_OLD'])('查询 reloads unchanged filters and display
 it('switches between one shop and all shops without leaking precise IDs or per-shop requests', async () => {
   componentScope.renderSummary = false;
   history.replaceState(null, '', '/v2/pages/spu-roi?shop_pk=7&spu_ids=TEST_OLD&w_start=2026-09-01&w_end=2026-09-30');
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   await user.click(screen.getByRole('button', { name: /TEST 店铺.*当前店铺/ }));
@@ -288,7 +288,7 @@ it('switches between one shop and all shops without leaking precise IDs or per-s
 it.each(['scope=all', 'scope=focused'])('preserves an uncommitted keyword draft when a date preset queries in %s', async (scope) => {
   componentScope.renderSummary = false;
   history.replaceState(null, '', `/v2/pages/spu-roi?shop_pk=7&${scope}`);
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   const reads = () => calls.filter(call => call.url.includes('/analytics/spu-roi?'));
@@ -308,7 +308,7 @@ it.each(['scope=all', 'scope=focused'])('preserves an uncommitted keyword draft 
 it('keeps focus and dates when switching between one shop and all shops', async () => {
   componentScope.renderSummary = false;
   history.replaceState(null, '', '/v2/pages/spu-roi?shop_pk=7&scope=focused&w_start=2026-09-01&w_end=2026-09-30');
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   const last = () => new URL(calls.filter(c => c.url.includes('/analytics/spu-roi?')).at(-1)!.url, location.origin).searchParams;
@@ -335,7 +335,7 @@ it('manages a specific shop and undoes changes without leaving all shops', async
   componentScope.renderSummary = false;
   shopRows = [shop, {...shop, id: 8, shop_id: 'TEST_EIGHT', account_name: 'TEST 店铺八'}];
   history.replaceState(null, '', '/v2/pages/spu-roi?scope=all&focus=only');
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   await user.click(screen.getByRole('button', {name: '管理关注'}));
@@ -354,7 +354,7 @@ it('keeps a denied shop isolated from the other shop in the all-shops drawer', a
   componentScope.renderSummary = false;
   shopRows = [shop, {...shop, id: 8, shop_id: 'TEST_EIGHT', account_name: 'TEST 店铺八'}];
   history.replaceState(null, '', '/v2/pages/spu-roi?scope=all');
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   await screen.findByText('TEST_RESULT');
   await user.click(screen.getByRole('button', {name: '管理关注'}));
@@ -385,7 +385,7 @@ it('renders the server-provided end of model history for all shops', async () =>
 it('defaults all shops to Vietnam today and preserves full history across reload and shop switches', async () => {
   componentScope.renderSummary = false;
   history.replaceState(null, '', '/v2/pages/spu-roi');
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const view = render(<><Page bootstrap={bootstrap} /><Toast.Provider /></>);
   const chooser = await screen.findByRole('dialog', { name: '请选择店铺' });
   await user.click(within(chooser).getByRole('button', { name: '全部店铺' }));

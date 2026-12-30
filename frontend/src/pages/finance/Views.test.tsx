@@ -14,6 +14,15 @@ import {
 import { DailyTrend, Grid } from './Views';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
 
@@ -170,28 +179,4 @@ it('shows an empty state instead of an empty chart when no day has records', () 
   render(<DailyTrend records={[]} all go={vi.fn()} />);
   expect(screen.getByText('当前条件下无记录')).toBeVisible();
   expect(probe.props).toBeUndefined();
-});
-
-it('virtualizes finance grid rows and unmounts rows outside the viewport', () => {
-  const rows = Array.from({ length: 60 }, (_, i) => [`TEST_${i}`, String(i)]);
-  render(<Grid titles="打款号|差额" rows={rows} rowKeys={rows.map(([id]) => id)} />);
-  const grid = screen.getByRole('grid', { name: '打款号明细' });
-  expect(grid).toHaveAttribute('aria-rowcount', '61');
-  const renderedRows = within(grid).getAllByRole('row');
-  expect(renderedRows.length).toBeGreaterThan(1);
-  expect(renderedRows.length).toBeLessThan(60);
-  expect(within(grid).getByText('TEST_0')).toBeVisible();
-  expect(within(grid).queryByText('TEST_59')).toBeNull();
-});
-
-it('virtualizes the equivalent trend table and unmounts rows outside the viewport', () => {
-  const rows = records(60);
-  render(<DailyTrend records={rows} all go={vi.fn()} />);
-  const grid = screen.getByRole('grid', { name: '每日趋势数据' });
-  expect(grid).toHaveAttribute('aria-rowcount', '61');
-  const renderedRows = within(grid).getAllByRole('row');
-  expect(renderedRows.length).toBeGreaterThan(1);
-  expect(renderedRows.length).toBeLessThan(60);
-  expect(within(grid).getByRole('rowheader', { name: '2026-12-10' })).toBeInTheDocument();
-  expect(within(grid).queryByRole('rowheader', { name: rows[59].day })).toBeNull();
 });

@@ -14,6 +14,7 @@ from _pytest.terminal import TerminalReporter
 _collected: list[str] = []
 _declared_marks: dict[str, list[str]] = {}
 _allowed_skips: dict[str, dict[str, object]] = {}
+_durations: dict[str, dict[str, float]] = {}
 _shard_required: list[str] | None = None
 _shard: tuple[int, int] = (0, 1)
 
@@ -94,10 +95,16 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     _collected[:] = [item.nodeid for item in items]
     _declared_marks.clear()
     _allowed_skips.clear()
+    _durations.clear()
     _declared_marks.update({
         item.nodeid: sorted({mark.name for mark in item.iter_markers() if mark.name in {"skip", "skipif"}})
         for item in items
     })
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    phases = _durations.setdefault(report.nodeid, {"setup": 0.0, "call": 0.0, "teardown": 0.0})
+    phases[report.when] += report.duration
 
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
@@ -163,6 +170,12 @@ def pytest_terminal_summary(terminalreporter: TerminalReporter, exitstatus: int)
             progress = json.loads(Path(progress_path).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
+    slowest = [
+        {"nodeid": node, **{f"{phase}Seconds": round(seconds, 6) for phase, seconds in phases.items()}}
+        for node, phases in sorted(
+            _durations.items(), key=lambda item: sum(item[1].values()), reverse=True,
+        )[:20]
+    ]
     Path(os.environ["TTS_ERP_TEST_SELECTION_REPORT"]).write_text(
         json.dumps({
             "status": int(exitstatus), "ran": len(ran), "failed": sorted(failed), "missing": missing,
@@ -173,6 +186,7 @@ def pytest_terminal_summary(terminalreporter: TerminalReporter, exitstatus: int)
             "terminalOutcomes": terminal,
             "allowedSkips": [_allowed_skips[node] for node in sorted(_allowed_skips)],
             "timings": progress.get("timings", {}),
+            "slowest": slowest,
         }),
         encoding="utf-8",
     )

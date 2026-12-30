@@ -238,3 +238,46 @@ def test_explicit_required_node_cannot_pass_as_declared_skip(tmp_path, monkeypat
         "report": value, "exitCode": 0, "templateReceipt": {"schemaVersion": 1, "fingerprint": "a" * 64},
     }})
     assert result["status"] == 2 and "selection:zero-executions" in result["missing"]
+
+
+def test_external_vitest_omits_only_nested_adapter(tmp_path, monkeypatch):
+    runner = _collector_project(tmp_path, monkeypatch, Selection(frontend=True), _sources())
+    monkeypatch.setenv("TTS_ERP_TEST_EXTERNAL_VITEST", "1")
+    [phase] = runner.phase_plan(Selection(frontend=True), "auto")
+    assert phase.name == "frontend"
+    assert COMPONENTS not in phase.required and COMPONENTS not in phase.targets
+    assert "tests/frontend/test_contract.py" in phase.required
+    assert "tests/frontend/test_contract.py" in phase.targets
+
+
+def test_external_vitest_does_not_repeat_frontend_typecheck(tmp_path, monkeypatch):
+    plan = Selection(frontend=True)
+    runner = _collector_project(tmp_path, monkeypatch, plan, _sources())
+    monkeypatch.setenv("TTS_ERP_TEST_EXTERNAL_VITEST", "1")
+    real_run = subprocess.run
+    commands = []
+
+    def execute(args, **kwargs):
+        commands.append(args)
+        assert args[0] != "npm"
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(runner.subprocess, "run", execute)
+    report = tmp_path / "frontend.json"
+    assert runner.run("base", "head", str(report), [], "auto", "frontend") == 0
+    assert json.loads(report.read_text())["missing"] == []
+
+
+def test_external_vitest_flag_does_not_leak_into_test_processes(tmp_path, monkeypatch):
+    plan = Selection(frontend=True)
+    runner = _collector_project(tmp_path, monkeypatch, plan, _sources())
+    monkeypatch.setenv("TTS_ERP_TEST_EXTERNAL_VITEST", "1")
+    captured = []
+
+    def execute(args, **kwargs):
+        captured.append(kwargs["env"])
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(runner.subprocess, "run", execute)
+    assert runner.run("base", "head", str(tmp_path / "frontend.json"), [], "auto", "frontend") == 0
+    assert captured and all("TTS_ERP_TEST_EXTERNAL_VITEST" not in env for env in captured)

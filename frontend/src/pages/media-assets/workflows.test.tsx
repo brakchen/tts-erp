@@ -74,7 +74,7 @@ async function finishTransfer() {
 }
 
 it('opens the native picker from a visible control and preserves the selected file on an empty selection event', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   vi.stubGlobal('XMLHttpRequest', Upload);
   vi.stubGlobal('fetch', apiFetch(async (url) => url.endsWith('/upload-url') ? json(ticket, 201) : json(page())));
   render(<><MediaAssets bootstrap={bootstrap} /><Toast.Provider /></>);
@@ -106,7 +106,7 @@ it('opens the native picker from a visible control and preserves the selected fi
 });
 
 it('requires explicit upload, separates 100% transfer from confirmation, and retries the same asset', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   vi.stubGlobal('XMLHttpRequest', Upload);
   let finishConfirm!: (response: Response) => void;
   const firstConfirm = new Promise<Response>((resolve) => { finishConfirm = resolve; });
@@ -157,7 +157,7 @@ it('requires explicit upload, separates 100% transfer from confirmation, and ret
 });
 
 it('preserves a failed metadata edit and only writes changed fields', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const stored = { ...asset, description: 'TEST_保留说明 ', tags: ['TEST_有,标点'] };
   let writes = 0;
   const fetcher = apiFetch(async (url: string, init: RequestInit) => {
@@ -184,7 +184,7 @@ it('preserves a failed metadata edit and only writes changed fields', async () =
 });
 
 it('asks before discarding asset A and never applies its draft to asset B', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const second = { ...asset, asset_id: 4, filename: 'TEST_第二张.png' };
   const fetcher = apiFetch(async (url: string) => {
     if (url.endsWith(assetPath)) return json(asset);
@@ -206,7 +206,7 @@ it('asks before discarding asset A and never applies its draft to asset B', asyn
 });
 
 it('blocks deletion with fresh pack references', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   let detailReads = 0;
   let finishImpact!: (response: Response) => void;
   const impact = new Promise<Response>((resolve) => { finishImpact = resolve; });
@@ -234,7 +234,7 @@ it('blocks deletion with fresh pack references', async () => {
 });
 
 it('keeps the detail and refreshes pack references when a concurrent write rejects deletion', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   let blocked = false;
   const fetcher = apiFetch(async (url: string, init: RequestInit) => {
     if (init.method === 'DELETE') { blocked = true; return json({ detail: 'ASSET_IN_USE' }, 409); }
@@ -256,7 +256,7 @@ it('keeps the detail and refreshes pack references when a concurrent write rejec
 });
 
 it('distinguishes denied reads from empty results and renews a failed preview', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   let reads = 0;
   let detailReads = 0;
   vi.stubGlobal('fetch', apiFetch(async (url: string) => {

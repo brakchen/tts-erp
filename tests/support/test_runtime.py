@@ -26,19 +26,25 @@ _completed = 0
 _current = ""
 _stage = "starting"
 _progress_path: str | None = None
+_last_progress_write = float("-inf")
 
 
-def _progress() -> None:
+def _progress(*, force: bool = False) -> None:
+    global _last_progress_write
     if not _progress_path:
+        return
+    now = time.monotonic()
+    if not force and now - _last_progress_write < 0.2:
         return
     target = Path(_progress_path)
     temporary = target.with_suffix(target.suffix + f".{os.getpid()}.tmp")
     temporary.write_text(json.dumps({
         "phase": os.environ.get("TTS_ERP_TEST_PHASE", "pytest"), "stage": _stage,
         "current": _current, "collected": _collected, "completed": _completed,
-        "elapsed": round(time.monotonic() - _started, 3), "timings": dict(_phases),
+        "elapsed": round(now - _started, 3), "timings": dict(_phases),
     }), encoding="utf-8")
     temporary.replace(target)
+    _last_progress_write = now
 
 
 def record_phase(name: str, seconds: float) -> None:
@@ -47,8 +53,9 @@ def record_phase(name: str, seconds: float) -> None:
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
-    global _started, _collected, _completed, _current, _stage, _progress_path
+    global _started, _collected, _completed, _current, _stage, _progress_path, _last_progress_write
     _started = time.monotonic()
+    _last_progress_write = float("-inf")
     _phases.clear()
     _collected = _completed = 0
     _current = ""
@@ -140,7 +147,7 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     global _stage
     _stage = "complete"
     _phases["pytest_total"] = time.monotonic() - _started
-    _progress()
+    _progress(force=True)
 
 
 def pytest_terminal_summary(terminalreporter) -> None:

@@ -44,7 +44,7 @@ afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); window.history.repl
 describe('拦截统计 分布表列最小宽度', () => {
   it('给不换行的请求数与占比列保留最小宽度', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(stats)));
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<><InterceptMonitor bootstrap={bootstrap} /><Toast.Provider /></>);
     await within(screen.getByRole('region', { name: '总请求数' })).findByText('1,537');
     await user.click(screen.getByText('每日明细与分布'));
