@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.v2.media._helpers import _required_store
 from tts_erp_v2.db.models.media import MediaAsset
+from tts_erp_v2.db.models.runninghub import GenerationArtifact
 from tts_erp_v2.db.models.video_qc import QCJob, QCNode
 from tts_erp_v2.video_qc.contracts import Token
 
@@ -82,7 +83,7 @@ def claim(s: Session, nid: str) -> QCJob | None:
     j = s.scalar(
         select(QCJob)
         .where(
-            QCJob.source.is_not(None),
+            or_(QCJob.source.is_not(None), QCJob.generation_artifact_id.is_not(None)),
             QCJob.node == nid,
             QCJob.state == "running",
             QCJob.expires > now(),
@@ -95,7 +96,7 @@ def claim(s: Session, nid: str) -> QCJob | None:
         j = s.scalar(
             select(QCJob)
             .where(
-                QCJob.source.is_not(None),
+                or_(QCJob.source.is_not(None), QCJob.generation_artifact_id.is_not(None)),
                 or_(QCJob.target.is_(None), QCJob.target == nid),
                 or_(
                     QCJob.state == "queued",
@@ -114,9 +115,14 @@ def claim(s: Session, nid: str) -> QCJob | None:
             s.flush()
             continue
         try:
-            asset(s, j.source, "video")
+            if j.source is not None:
+                asset(s, j.source, "video")
             if j.reference:
                 asset(s, j.reference, "image")
+            if j.generation_artifact_id:
+                artifact = s.get(GenerationArtifact, j.generation_artifact_id)
+                if artifact is None or artifact.kind != "final":
+                    raise HTTPException(422, "生成成片已不可用")
         except HTTPException:
             j.state = "error"
             j.result = {"error": "素材已不可用"}

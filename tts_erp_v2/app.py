@@ -68,6 +68,7 @@ from tts_erp_v2.api.v2 import (
     media,
     oauth,
     order_sync,
+    outfit_video,
     pages,
     plugin_shops,
     reporting,
@@ -75,6 +76,7 @@ from tts_erp_v2.api.v2 import (
     sync_status,
     tiktok_shop,
     users,
+    video_generation,
     video_qc,
     video_search,
 )
@@ -125,6 +127,8 @@ def _build_routes(app: FastAPI) -> None:
     )  # cached exchange rates + local conversion (readonly; never dials upstream)
     app.include_router(spu_images.router)  # SPU image upload (presigned MinIO)
     app.include_router(media.router)  # global media asset library and shared video packs
+    app.include_router(video_generation.router)
+    app.include_router(outfit_video.router)
     app.include_router(video_qc.router)
     app.include_router(video_search.router)
     app.include_router(pages.router)
