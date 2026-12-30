@@ -92,10 +92,10 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | Intercept request statistics | `GET /v2/intercept/requests/stats` | readonly |
 | Analytics coverage / dump ingest (Chrome ext) | `GET /v2/analytics/sync/coverage`, `POST /v2/analytics/sync/dumps`, `POST /v2/analytics/sync/today-runs[/{snapshotId}/complete]` | readwrite + scope |
 | Order / logistics reconcile and dump ingest (Chrome ext) | `POST /v2/order-sync/{reconcile,has-data,dumps}` | readwrite + scope |
-| alibaba-collector 1688 买家订单采集 dump ingest (Chrome ext) | `POST /v2/alibaba-sync/{has-data,dumps}` | readwrite |
+| alibaba-collector 1688 买家订单采集与全量历史补缺 (Chrome ext) | `POST /v2/alibaba-sync/{has-data,backfill-plan,backfill-results,dumps}` | readwrite；补采计划按账号和游标分页，结果回传含逐单成功/错误类型与设备元数据，近期失败订单短暂退避 |
 | [财务中心](#财务中心) | `GET /v2/pages/finance`、`GET /v2/finance/*` | 站点会话，readonly 及以上并持有 `page:finance`。API key 单独访问被拒绝 |
 | [售后管理](#售后管理) | `/v2/after-sales/*` | 读取 readonly，跟进 readwrite，站点会话需 `page:after-sales` |
-| 1688 退款核对 | GET `/v2/alibaba/refunds`、`/detail`、`/logs`、`/reconciliation`（后三项为子路径） | 仅站点会话，readonly 及以上且有 `page:alibaba-refunds`，可见全部采购账号，拒绝 API key 和服务凭据 |
+| 1688 退款核对与采购覆盖 | GET `/v2/alibaba/refunds`、`/detail`、`/logs`、`/reconciliation`、`/procurement-coverage`（后四项为子路径） | 仅站点会话，readonly 及以上且有 `page:alibaba-refunds`，可见全部采购账号，拒绝 API key 和服务凭据；采购覆盖区分 1688、非 1688、未知平台、已发货缺关联、未发货无采购证据与缺 1688 订单头 |
 | Monitor 遥测 | `POST /v2/plugin/shops/{shop_id}/telemetry` | readwrite、店铺范围和 Monitor 登记，见 [ERP 转发至 Zabbix](../plugins/monitor/zabbix-monitor.md) |
 | buy-assistant 支揽率供应商台账（1688 图搜页） | `GET\|POST /v2/buy-assistant/suppliers` | GET readonly；写 readwrite；全站共享一份台账 |
 | Start TikTok seller authorization | `GET /v2/oauth/tiktok/authorize` | **readwrite** or above (handler-enforced) |

@@ -10,6 +10,10 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.v2._common import error_response, ok_response, request_id
 from tts_erp_v2.plugin.alibaba import refund_queries as queries
+from tts_erp_v2.plugin.alibaba.procurement_coverage import PROCUREMENT_CATEGORIES
+from tts_erp_v2.plugin.alibaba.procurement_coverage import (
+    procurement_coverage as procurement_coverage_query,
+)
 
 
 def require_session(request: Request) -> None:
@@ -95,6 +99,36 @@ def reconciliation(
     return ok_response(
         request_id=request_id(request),
         data=queries.reconciliation(session, clock(), account, order, offset, limit),
+    )
+
+
+@router.get("/procurement-coverage")
+def procurement_coverage_view(
+    request: Request,
+    session: Db,
+    shop_pk: Annotated[int | None, Query(alias="shopPk", gt=0)] = None,
+    category: Annotated[str | None, Query(max_length=64)] = None,
+    offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> JSONResponse:
+    """按平台与履约事实分类目标订单的采购覆盖。"""
+    if category is not None and category not in PROCUREMENT_CATEGORIES:
+        return error_response(
+            status=422,
+            code="INVALID_CATEGORY",
+            message="采购覆盖分类无效",
+            request_id=request_id(request),
+        )
+    return ok_response(
+        request_id=request_id(request),
+        data=procurement_coverage_query(
+            session,
+            clock(),
+            shop_pk=shop_pk,
+            category=category,
+            offset=offset,
+            limit=limit,
+        ),
     )
 
 
