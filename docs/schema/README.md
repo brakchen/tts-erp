@@ -166,7 +166,7 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 `media_assets` 保存图片和视频元数据与对象存储绑定。`is_portrait` 标记形象照，普通素材查询排除这些记录；
 `digital_humans` 保存数字人（人设档案）记录，`portrait_asset_id` 指向可选的形象照。素材和档案的卡片列表按 `updated_at` 与 `id` 降序续载；
 `digital_human_assets` 是数字人 ↔ 资产多对多链接（资产可无归属，也可同时挂多个数字人）。
-`media_packs` 保存包名与创建幂等令牌，`media_pack_videos` 关联包与视频，`digital_human_packs` 关联数字人与包。
+`media_packs` 保存包名与创建幂等令牌，`media_pack_videos` 以从 1 开始且包内唯一的 `position` 关联有序视频，`digital_human_packs` 关联数字人与包。
 对象字节流不进数据库，浏览器凭预签名 URL 直传对象存储。契约见
 [`docs/design/media-asset-library.md`](../design/media-asset-library.md)。
 

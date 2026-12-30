@@ -1,35 +1,13 @@
 import { useProgressToast } from '../../shared/read-toast';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Input, Label, Modal, TextField } from '@heroui/react';
-import { ApiError } from '../../shared/api/client';
 import { CursorTail, useCursorFeed } from './CursorFeed';
-import { decodeAssetList, decodeMediaPack, type MediaPack, type PackReference, type UploadTicket } from './contracts';
-import { confirmUpload, requestUpload, transferMediaFile, videoTypes } from './media-upload';
+import { decodeAssetList, decodeMediaPack, type MediaPack, type PackReference } from './contracts';
+import { uploadVideo, videoTypes, type UploadQueueItem } from './media-upload';
 import { ActionError, DiscardDialog, ReadStatus, mediaWrite, uncertainResult, useLeaveGuard, useMediaAction } from './media-ui';
 
-type QueuedVideo = { file: File; ticket?: UploadTicket; sent?: boolean; readyId?: string };
+type QueuedVideo = UploadQueueItem;
 const maximumVideosPerWrite = 200;
-
-async function uploadVideo(root: string, item: QueuedVideo, controller: AbortController, progress: (value: number) => void) {
-  if (!item.ticket || (!item.sent && Date.parse(item.ticket.uploadExpiresAt) <= Date.now())) {
-    item.ticket = await requestUpload(root, item.file, item.file.name.slice(0, 255), []);
-  }
-  if (!item.sent) {
-    await transferMediaFile(item.ticket, item.file, controller, progress);
-    item.sent = true;
-  }
-  try {
-    await confirmUpload(root, item.ticket);
-  } catch (failure) {
-    if (failure instanceof ApiError && failure.status === 409 &&
-      (failure.detail === 'UPLOAD_NOT_FOUND' || failure.detail === 'SIZE_MISMATCH')) {
-      item.ticket = undefined;
-      item.sent = false;
-    }
-    throw failure;
-  }
-  item.readyId = item.ticket.assetId;
-}
 
 export default function PackEditor({ root, target, human, initialAssetIds = [], onDone, onClose }: {
   root: string;

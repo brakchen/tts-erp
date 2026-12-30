@@ -17,7 +17,7 @@ export function mediaRequest<T>(root: string, path: string, decode: (data: unkno
     .then((response) => decode(response.data));
 }
 
-export function mediaWrite<T>(root: string, path: string, method: 'POST' | 'PATCH' | 'DELETE', decode: (data: unknown) => T, body?: object) {
+export function mediaWrite<T>(root: string, path: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', decode: (data: unknown) => T, body?: object) {
   return withinRequestLifetime(new AbortController(), (signal) =>
     mediaRequest(root, path, decode, { method, signal, body: body === undefined ? undefined : JSON.stringify(body) }));
 }
@@ -36,6 +36,8 @@ export function mediaError(error: unknown, writing = false) {
   if (error.status === 429) return error.retryAfter ? '请求过于频繁，请至少等待 ' + error.retryAfter + ' 秒后重试。' : '请求过于频繁，请稍后重试。';
   if (error.status === 503) return '服务暂不可用，请稍后重试。';
   if (error.detail === 'PACK_REQUIRES_READY_VIDEOS') return '素材包只接收已入库的视频。请重新选择。';
+  if (error.detail === 'PACK_ORDER_MEMBERS_REQUIRED') return '包内成员已变化，请刷新后重试。';
+  if (error.detail === 'PACK_VIDEO_LIMIT_EXCEEDED') return '每个素材包最多包含 200 段视频。';
   if (error.status === 400 || error.status === 422) return '资料未通过校验，请检查文件类型、大小或填写内容。';
   if (error.status === 409) {
     if (error.detail === 'ASSET_IN_USE' || error.code === 'ASSET_IN_USE') return '此素材仍被引用。请先解除全部引用，再从素材库删除。';

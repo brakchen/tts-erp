@@ -5,8 +5,9 @@ import AssetCard from './AssetCard';
 import { CursorTail, useCursorFeed } from './CursorFeed';
 import OperationConfirmation from './OperationConfirmation';
 import PackEditor from './PackEditor';
+import TemplateImport from './TemplateImport';
 import ViewAsset from './ViewAsset';
-import { decodeAssetList, decodeMediaPack, decodeMediaPackFeed, type Asset, type DigitalHuman, type MediaPack } from './contracts';
+import { decodeMediaPack, decodeMediaPackFeed, decodePackVideos, type Asset, type DigitalHuman, type MediaPack } from './contracts';
 import { useOperationToast } from '../../shared/operation-toast';
 import { ActionError, ReadStatus, mediaWrite, useMediaAction, useMediaRead } from './media-ui';
 
@@ -69,7 +70,7 @@ export function PackCatalog({ bootstrap, canWrite, human, revision, onOpen }: {
 }) {
   const root = bootstrap.rootPath;
   const [changes, setChanges] = useState(0);
-  const [mode, setMode] = useState<'create' | 'attach'>();
+  const [mode, setMode] = useState<'create' | 'attach' | 'import'>();
   const [detaching, setDetaching] = useState<MediaPack>();
   const notify = useOperationToast();
   const action = useMediaAction();
@@ -88,8 +89,10 @@ export function PackCatalog({ bootstrap, canWrite, human, revision, onOpen }: {
   return <section className="media-stack" aria-label="素材包">
     <div className="media-list-toolbar">
       <h2>素材包 {feed.data && <span className="text-muted">· {feed.data.total} 个</span>}</h2>
-      {canWrite && (!human || human.status === 'active') && <Button aria-haspopup="dialog"
-        onPress={() => setMode(human ? 'attach' : 'create')}>{human ? '添加素材包' : '新建素材包'}</Button>}
+      {canWrite && (!human || human.status === 'active') && <div className="media-actions">
+        {!human && <Button variant="secondary" aria-haspopup="dialog" onPress={() => setMode('import')}>导入模板文件夹</Button>}
+        <Button aria-haspopup="dialog" onPress={() => setMode(human ? 'attach' : 'create')}>{human ? '添加素材包' : '新建素材包'}</Button>
+      </div>}
     </div>
     <ReadStatus title="素材包" loading={feed.loading} error={!feed.data ? feed.error : undefined} onRetry={feed.retry} />
     {feed.data && !items.length && <p className="media-box">{human ? '还没有关联素材包。' : '资产库还没有素材包。'}</p>}
@@ -113,6 +116,10 @@ export function PackCatalog({ bootstrap, canWrite, human, revision, onOpen }: {
       setMode(undefined);
       if (refresh) setChanges((current) => current + 1);
     }} />}
+    {mode === 'import' && <TemplateImport root={root} onClose={(refresh) => {
+      setMode(undefined);
+      if (refresh) setChanges((current) => current + 1);
+    }} />}
     {human && detaching && <OperationConfirmation title={'解除关联「' + detaching.name + '」'}
       description="素材包仍保留在公共资产库。" confirmLabel="解除关联" pending={action.pending} error={action.error}
       onCancel={() => setDetaching(undefined)} onConfirm={() => action.run(async () => {
@@ -133,6 +140,7 @@ export function PackDetail({ bootstrap, id, canWrite, backLabel, onBack }: {
 }) {
   const root = bootstrap.rootPath;
   const [revision, setRevision] = useState(0);
+  const [ordered, setOrdered] = useState<ReturnType<typeof decodePackVideos>>();
   const [adding, setAdding] = useState(false);
   const [preview, setPreview] = useState<string>();
   const [removing, setRemoving] = useState<Asset>();
@@ -140,12 +148,23 @@ export function PackDetail({ bootstrap, id, canWrite, backLabel, onBack }: {
   const action = useMediaAction();
   const read = useMediaRead(root, '/packs/' + id, decodeMediaPack, revision);
   const pack = read.data;
-  const feed = useCursorFeed(root, pack ? '/assets?packId=' + id : null, decodeAssetList, revision);
-  const items = feed.data?.items ?? [];
+  const clips = useMediaRead(root, '/packs/' + id + '/videos', decodePackVideos, revision);
+  const items = (ordered ?? clips.data)?.items ?? [];
 
   function changed(message: string) {
+    setOrdered(undefined);
     notify.success(message);
     setRevision((current) => current + 1);
+  }
+
+  function move(index: number, delta: number) {
+    const ids = items.map((item) => item.asset.assetId);
+    [ids[index], ids[index + delta]] = [ids[index + delta], ids[index]];
+    void action.run(async () => {
+      const result = await mediaWrite(root, '/packs/' + id + '/videos/order', 'PUT', decodePackVideos, { assetIds: ids });
+      setOrdered(result);
+      notify.success('片段顺序已保存。');
+    });
   }
 
   return <section className="media-record">
@@ -161,19 +180,25 @@ export function PackDetail({ bootstrap, id, canWrite, backLabel, onBack }: {
       </div>
     </header>
     <ReadStatus title="素材包详情" loading={read.loading} error={read.error} onRetry={read.retry} />
-    <ReadStatus title="包内视频" loading={feed.loading} error={!feed.data ? feed.error : undefined} onRetry={feed.retry} />
-    {feed.data && !items.length && <p className="media-box">这个素材包里还没有视频。</p>}
+    <ReadStatus title="包内视频" loading={clips.loading} error={!clips.data ? clips.error : undefined} onRetry={clips.retry} />
+    <ActionError message={action.error} />
+    {clips.data && !items.length && <p className="media-box">这个素材包里还没有视频。</p>}
     <ul className="media-grid" data-media-grid aria-label="包内视频">
-      {items.map((video) => <li key={video.assetId} className="min-w-0"><AssetCard root={root} asset={video}>
-        <h3 className="font-semibold [overflow-wrap:anywhere]">{video.filename}</h3>
+      {items.map(({ position, asset: video }, index) => <li key={video.assetId} className="min-w-0"><AssetCard root={root} asset={video}>
+        <h3 className="font-semibold [overflow-wrap:anywhere]">{String(position).padStart(2, '0')} · {video.filename}</h3>
         <div className="media-card-actions">
           <Button variant="ghost" aria-label={'预览 ' + video.filename} onPress={() => setPreview(video.assetId)}>预览</Button>
-          {canWrite && <Button variant="ghost" aria-label={'移出 ' + video.filename}
-            onPress={() => { action.clearError(); setRemoving(video); }}>移出</Button>}
+          {canWrite && <>
+            <Button variant="ghost" isDisabled={action.pending || index === 0} aria-label={'上移 ' + video.filename}
+              onPress={() => move(index, -1)}>上移</Button>
+            <Button variant="ghost" isDisabled={action.pending || index === items.length - 1} aria-label={'下移 ' + video.filename}
+              onPress={() => move(index, 1)}>下移</Button>
+            <Button variant="ghost" aria-label={'移出 ' + video.filename}
+              onPress={() => { action.clearError(); setRemoving(video); }}>移出</Button>
+          </>}
         </div>
       </AssetCard></li>)}
     </ul>
-    <CursorTail {...feed} paused={Boolean(adding || preview || removing)} />
     {adding && pack && <PackEditor root={root} target={pack} onClose={() => setAdding(false)}
       onDone={() => { setAdding(false); changed('已添加视频。'); }} />}
     {preview && <ViewAsset bootstrap={bootstrap} id={preview} onClose={() => setPreview(undefined)} />}

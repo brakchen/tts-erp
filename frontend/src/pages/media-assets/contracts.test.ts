@@ -6,6 +6,7 @@ import {
   decodeDigitalHumanDetail,
   decodeUploadTicket,
   decodeTags,
+  decodePackVideos,
   displayBytes,
 } from './contracts';
 
@@ -48,6 +49,17 @@ describe('media asset wire contracts', () => {
     expect(() => decodeAsset(asset({ usageCount: -1 }))).toThrow();
     expect(decodeTags(['TEST_有,标点', 'all'])).toEqual(['TEST_有,标点', 'all']);
     expect(() => decodeTags({ items: [] })).toThrow();
+  });
+
+  it('decodes ordered pack videos with lossless asset identities and positions', () => {
+    const result = decodePackVideos({
+      items: [{ position: 1, asset: asset({ asset_id: '9007199254740993', kind: 'video' }) }],
+      total: 1,
+    });
+    expect(result.items[0]).toMatchObject({ position: 1 });
+    expect(result.items[0].asset.assetId).toBe('9007199254740993');
+    expect(result.total).toBe(1);
+    expect(() => decodePackVideos({ items: [{ position: 0, asset: asset() }], total: 1 })).toThrow();
   });
 
   it('rejects a non-object payload', () => {

@@ -223,6 +223,93 @@ def test_video_packs_share_assets_and_preserve_originals(
     fake_store.remove.assert_not_called()
 
 
+def test_pack_videos_preserve_append_remove_and_reorder_positions(
+    api_client_focused, readwrite_key, readonly_key
+):
+    client = api_client_focused
+    root = "/v2/media"
+    write = {"Authorization": f"Bearer {readwrite_key}"}
+    read = {"Authorization": f"Bearer {readonly_key}"}
+    first, second, third, fourth = [_ready_video(client, readwrite_key) for _ in range(4)]
+    created = client.post(
+        f"{root}/packs",
+        headers=write,
+        json={
+            "name": "TEST_ordered_pack",
+            "creationToken": str(uuid4()),
+            "assetIds": [second, first, third],
+        },
+    )
+    assert created.status_code == 201, created.text
+    pack_id = created.json()["packId"]
+    path = f"{root}/packs/{pack_id}/videos"
+
+    def ordered_ids(response=None):
+        result = response or client.get(path, headers=read)
+        assert result.status_code == 200, result.text
+        body = result.json()
+        assert body["total"] == len(body["items"])
+        assert [row["position"] for row in body["items"]] == list(range(1, len(body["items"]) + 1))
+        return [row["asset"]["asset_id"] for row in body["items"]]
+
+    assert client.get(path).status_code == 401
+    assert ordered_ids() == [second, first, third]
+    assert client.put(f"{path}/order", headers=read, json={"assetIds": [third, first, second]}).status_code == 403
+    for invalid in ([second, first], [second, first, third, third], [second, first, fourth]):
+        rejected = client.put(f"{path}/order", headers=write, json={"assetIds": invalid})
+        assert rejected.status_code == 422, rejected.text
+        assert rejected.json()["detail"] == "PACK_ORDER_MEMBERS_REQUIRED"
+        assert ordered_ids() == [second, first, third]
+
+    reordered = client.put(f"{path}/order", headers=write, json={"assetIds": [third, first, second]})
+    assert ordered_ids(reordered) == [third, first, second]
+    appended = client.post(path, headers=write, json={"assetIds": [fourth, second]})
+    assert appended.status_code == 200, appended.text
+    assert ordered_ids() == [third, first, second, fourth]
+
+    human = client.post(f"{root}/digital-humans", headers=write, json={"name": "TEST_ordered_human"}).json()
+    human_id = human["digital_human_id"]
+    linked = client.post(f"{root}/digital-humans/{human_id}/packs", headers=write, json={"packId": pack_id})
+    assert linked.status_code == 200, linked.text
+    candidates = client.get(
+        f"{root}/digital-humans/{human_id}", headers=read, params={"includePackVideos": "true"}
+    )
+    assert candidates.json()["asset_ids"] == [third, first, second, fourth]
+
+    assert client.delete(f"{path}/{second}", headers=write).status_code == 204
+    assert ordered_ids() == [third, first, fourth]
+
+
+def test_pack_rejects_appending_beyond_two_hundred_videos(
+    api_client_focused, readwrite_key, db_engine
+):
+    client = api_client_focused
+    write = {"Authorization": f"Bearer {readwrite_key}"}
+    with db_engine.begin() as conn:
+        ids = list(conn.execute(text("""
+            INSERT INTO media.media_assets
+                (kind, filename, content_type, size_bytes, bucket, object_key, status)
+            SELECT 'video', 'TEST_bulk_' || g || '.mp4', 'video/mp4', 1024,
+                   'tts-erp-media', 'TEST_bulk_' || g || '.mp4', 'ready'
+            FROM generate_series(1, 200) AS g
+            RETURNING id
+        """)).scalars())
+    created = client.post(
+        "/v2/media/packs",
+        headers=write,
+        json={"name": "TEST_full_pack", "creationToken": str(uuid4()), "assetIds": ids},
+    )
+    assert created.status_code == 201, created.text
+    pack_id = created.json()["packId"]
+    extra = _ready_video(client, readwrite_key)
+    rejected = client.post(
+        f"/v2/media/packs/{pack_id}/videos", headers=write, json={"assetIds": [extra]}
+    )
+    assert rejected.status_code == 422, rejected.text
+    assert rejected.json()["detail"] == "PACK_VIDEO_LIMIT_EXCEEDED"
+    assert client.get(f"/v2/media/packs/{pack_id}", headers=write).json()["videoCount"] == 200
+
+
 def test_failed_ticket_signing_does_not_leave_an_asset(
     api_client_focused, readwrite_key, fake_store
 ):

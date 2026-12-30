@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,12 @@ class PackSummary:
     video_count: int
 
 
+@dataclass(frozen=True, slots=True)
+class PackVideo:
+    position: int
+    asset: MediaAsset
+
+
 def _summary_query():
     count = (
         select(func.count())
@@ -44,6 +50,17 @@ def get_pack(session: Session, pack_id: int) -> PackSummary:
     if row is None:
         raise PackError("PACK_NOT_FOUND")
     return PackSummary(*row)
+
+
+def list_pack_videos(session: Session, pack_id: int) -> list[PackVideo]:
+    get_pack(session, pack_id)
+    rows = session.execute(
+        select(MediaPackVideo.position, MediaAsset)
+        .join(MediaAsset, MediaAsset.id == MediaPackVideo.asset_id)
+        .where(MediaPackVideo.pack_id == pack_id, MediaAsset.deleted_at.is_(None))
+        .order_by(MediaPackVideo.position)
+    ).all()
+    return [PackVideo(position, asset) for position, asset in rows]
 
 
 def list_packs(
@@ -128,10 +145,29 @@ def _add_videos(session: Session, pack_id: int, asset_ids: list[int]) -> None:
     ).all()
     if len(ready) != len(ids):
         raise PackError("PACK_REQUIRES_READY_VIDEOS")
+    existing = set(session.scalars(
+        select(MediaPackVideo.asset_id).where(
+            MediaPackVideo.pack_id == pack_id, MediaPackVideo.asset_id.in_(ids)
+        )
+    ).all())
+    added = [asset_id for asset_id in ids if asset_id not in existing]
+    if not added:
+        return
+    current_count = session.scalar(
+        select(func.count()).where(MediaPackVideo.pack_id == pack_id)
+    ) or 0
+    if current_count + len(added) > 200:
+        raise PackError("PACK_VIDEO_LIMIT_EXCEEDED")
+    next_position = (session.scalar(
+        select(func.coalesce(func.max(MediaPackVideo.position), 0)).where(
+            MediaPackVideo.pack_id == pack_id
+        )
+    ) or 0) + 1
     session.execute(
-        insert(MediaPackVideo)
-        .values([{"pack_id": pack_id, "asset_id": asset_id} for asset_id in ids])
-        .on_conflict_do_nothing(index_elements=["pack_id", "asset_id"])
+        insert(MediaPackVideo).values([
+            {"pack_id": pack_id, "asset_id": asset_id, "position": next_position + index}
+            for index, asset_id in enumerate(added)
+        ])
     )
 
 
@@ -175,14 +211,53 @@ def add_videos(session: Session, pack_id: int, asset_ids: list[int]) -> PackSumm
     return result
 
 
+def _rewrite_order(session: Session, pack_id: int, asset_ids: list[int]) -> None:
+    if not asset_ids:
+        return
+    session.execute(
+        update(MediaPackVideo)
+        .where(MediaPackVideo.pack_id == pack_id)
+        .values(position=MediaPackVideo.position + 1_000_000)
+    )
+    session.execute(
+        update(MediaPackVideo)
+        .where(MediaPackVideo.pack_id == pack_id)
+        .values(position=case(
+            {asset_id: index for index, asset_id in enumerate(asset_ids, 1)},
+            value=MediaPackVideo.asset_id,
+        ))
+    )
+
+
 def remove_video(session: Session, pack_id: int, asset_id: int) -> None:
     _lock_pack(session, pack_id)
-    session.execute(
+    result = session.execute(
         delete(MediaPackVideo).where(
             MediaPackVideo.pack_id == pack_id, MediaPackVideo.asset_id == asset_id
         )
     )
+    if result.rowcount:
+        remaining = list(session.scalars(
+            select(MediaPackVideo.asset_id)
+            .where(MediaPackVideo.pack_id == pack_id)
+            .order_by(MediaPackVideo.position)
+        ).all())
+        _rewrite_order(session, pack_id, remaining)
     session.commit()
+
+
+def reorder_videos(session: Session, pack_id: int, asset_ids: list[int]) -> list[PackVideo]:
+    _lock_pack(session, pack_id)
+    current = list(session.scalars(
+        select(MediaPackVideo.asset_id)
+        .where(MediaPackVideo.pack_id == pack_id)
+        .order_by(MediaPackVideo.position)
+    ).all())
+    if len(asset_ids) != len(current) or len(set(asset_ids)) != len(current) or set(asset_ids) != set(current):
+        raise PackError("PACK_ORDER_MEMBERS_REQUIRED")
+    _rewrite_order(session, pack_id, asset_ids)
+    session.commit()
+    return list_pack_videos(session, pack_id)
 
 
 def attach_pack(session: Session, human_id: int, pack_id: int) -> PackSummary:

@@ -81,7 +81,7 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | Media video captions | `POST /v2/media/assets/{id}/caption/upload-url`, `POST /v2/media/assets/{id}/caption/confirm` | readwrite；单份 WebVTT ≤1 MiB，读取资产返回 `captionUrl` / `captionLanguage` |
 | RunningHub artifact captions | `POST /v2/runninghub/jobs/{jobId}/artifacts/{artifactId}/caption/upload-url`, `POST /v2/runninghub/jobs/{jobId}/artifacts/{artifactId}/caption/confirm` | readwrite；仅当前 attempt 的 `final` 成片，契约同 WebVTT 字幕 |
 | Digital humans (personas) | `GET/POST /v2/media/digital-humans`, `GET/PATCH/DELETE /v2/media/digital-humans/{id}`, `POST /v2/media/digital-humans/{id}/assets`, `DELETE /v2/media/digital-humans/{id}/assets/{assetId}` | readonly / readwrite |
-| Shared video packs | `GET/POST /v2/media/packs`, `GET /v2/media/packs/{id}`, pack-video and persona-pack associations | readonly / readwrite |
+| Shared video packs | `GET/POST /v2/media/packs`, `GET /v2/media/packs/{id}`, ordered pack-video reads/reordering and persona-pack associations | readonly / readwrite |
 | RunningHub outfit generation | `/v2/runninghub/*`, page `/v2/pages/runninghub` | session `page:runninghub`; GET readonly, all commands (含 config/account/workflow/reconciliation) readwrite; [protocol and recovery](runninghub.md) |
 | Media asset / digital human pages (HTML) | `GET /v2/pages/media-assets`, `GET /v2/pages/digital-humans` | readonly (browser → 302 login)；页面权限点 `page:media-assets` / `page:digital-humans` |
 | Same-style video search | `POST /v2/video-search/upload`, `GET /v2/video-search/seed`, `POST /v2/video-search/rank`, page `GET /v2/pages/video-search` | readonly + `page:video-search`；上传 JPEG/PNG/WebP/MP4/WebM/MOV ≤64 MiB，选中后自动编码检索且不入库；[契约与冻结排序](../design/video-search-page.md) |
@@ -625,9 +625,10 @@ with a presigned URL. Design:
 ### Shared video packs
 
 - `GET /v2/media/packs` returns `{items, total, nextCursor}` with `{packId, name, videoCount}` items. Optional `digitalHumanId` or `excludeDigitalHumanId` scope the results. Pass the prior `nextCursor` to continue. `GET /packs/{packId}` returns the same item shape.
-- `POST /v2/media/packs` takes `{name, assetIds, creationToken, digitalHumanId?}` and returns 201. A UUID creation token identifies one logical create request. A replay returns the same pack. An optional persona is associated in the same transaction.
-- `POST /v2/media/packs/{packId}/videos` takes `{assetIds}` and returns the updated pack. Writes accept up to 200 IDs per request and only confirmed library videos. Repeated video IDs resolve to one membership.
-- `DELETE /v2/media/packs/{packId}/videos/{assetId}` returns 204 and removes membership. The original asset stays in the library.
+- `POST /v2/media/packs` takes `{name, assetIds, creationToken, digitalHumanId?}` and returns 201. A UUID creation token identifies one logical create request. A replay returns the same pack. An optional persona is associated in the same transaction. Initial `assetIds` order becomes the pack's clip order.
+- `GET /v2/media/packs/{packId}/videos` returns `{items, total}`; each item contains a 1-based `position` and the embedded asset with its preview fields. `POST /v2/media/packs/{packId}/videos` takes `{assetIds}` and returns the updated pack summary. Writes accept up to 200 IDs per request and only confirmed library videos. Repeated video IDs resolve to one membership; new videos append in request order. A pack is limited to 200 members; exceeding that total returns 422 `PACK_VIDEO_LIMIT_EXCEEDED`.
+- `PUT /v2/media/packs/{packId}/videos/order` takes the complete current membership as `{assetIds}` and returns the same ordered list as GET. Missing, duplicate, additional, or omitted member IDs return 422 `PACK_ORDER_MEMBERS_REQUIRED` without changing the stored order.
+- `DELETE /v2/media/packs/{packId}/videos/{assetId}` returns 204, removes membership, and compacts the remaining positions. The original asset stays in the library.
 - `POST /v2/media/digital-humans/{id}/packs` takes `{packId}`. `DELETE /v2/media/digital-humans/{id}/packs/{packId}` returns 204 and detaches the pack. The shared pack and its videos stay in the library.
 - Reads require readonly. Writes require readwrite and the existing cookie CSRF header. Persona details retain direct asset references by default. `includePackVideos=true` includes ready videos from linked packs with duplicate asset IDs removed.
 
