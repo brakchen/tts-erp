@@ -129,7 +129,7 @@ def test_heartbeat_continues_during_long_tool_call_and_stops_next_step(tmp_path)
     api.close()
 
 
-def test_heartbeat_tolerates_isolated_transport_blip(tmp_path):
+def test_heartbeat_tolerates_isolated_transport_blip(tmp_path, monkeypatch):
     calls = [0]
     blipped = threading.Event()
     def server(request):
@@ -140,6 +140,8 @@ def test_heartbeat_tolerates_isolated_transport_blip(tmp_path):
                 return httpx.Response(500, json={"detail": {"code": "TEST_BLIP"}})
             return httpx.Response(200, json={"controlVersion": 3})
         return grant(request)
+    # This case owns transient recovery, not the sustained-outage deadline.
+    monkeypatch.setattr("tts_erp_v2.publishing.daily.execution_client.time.monotonic", lambda: 0.0)
     api = client(tmp_path, server)
     with api.context("session", action()) as ctx:
         def slow_read():

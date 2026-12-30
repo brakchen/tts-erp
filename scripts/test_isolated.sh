@@ -2,6 +2,8 @@
 # Sole test entrypoint: validate one connection authority, refresh/clone under a
 # lock, execute against a unique test clone, then remove only that clone.
 set -euo pipefail
+# Match the UTC timestamp contract and CI, independent of the host timezone.
+export PGTZ=UTC
 cd "$(dirname "$0")/.."
 KEEP_DB=0
 REFRESH_TEMPLATE=0
