@@ -31,4 +31,4 @@ def test_provider_profile_and_batch_resource_are_registered() -> None:
     assert resource.batch_id == "TEST_batch"
     assert ProviderResource.__table__.c.status.default.arg == "PLANNED"
     assert attempt.provider_key == "aigate"
-    assert GenerationAttempt.__table__.c.provider_state.default.arg() == {}
+    assert GenerationAttempt.__table__.c.provider_state.default.arg(None) == {}
