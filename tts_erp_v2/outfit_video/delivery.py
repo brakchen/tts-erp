@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.db.models.outfit_video import DriveDelivery
 from tts_erp_v2.db.models.runninghub import GenerationArtifact
 from tts_erp_v2.db.models.video_qc import QCJob
+from tts_erp_v2.media.object_store import media_store_from_env
 from tts_erp_v2.outfit_video.drive_client import GoogleDriveDeliveryClient
 from tts_erp_v2.runninghub.media import ObjectStore
 from tts_erp_v2.video_qc.queue import key as qc_object_key
@@ -38,7 +39,9 @@ def delivery_is_ready(row: DriveDelivery, metadata: dict) -> bool:
     )
 
 
-def register_delivery(session: Session, job: QCJob) -> DriveDelivery | None:
+def register_delivery(
+    session: Session, job: QCJob, *, repair_store: Any = None
+) -> DriveDelivery | None:
     if not job.generation_artifact_id or not job.result:
         return None
     if job.result.get("final") != "通过":
@@ -48,11 +51,10 @@ def register_delivery(session: Session, job: QCJob) -> DriveDelivery | None:
         raise ValueError("GENERATED_FINAL_ARTIFACT_REQUIRED")
     rechecked = bool(job.result.get("rechecked"))
     if rechecked:
-        store = ObjectStore()
-        source_bucket = store.bucket
+        store = repair_store or media_store_from_env()
+        source_bucket = store.bucket()
         source_object_key = qc_object_key(job, "video.mp4")
-        client = store.client.with_bucket(source_bucket)
-        response = client._sdk.get_object(source_bucket, source_object_key)
+        response = store.client._sdk.get_object(source_bucket, source_object_key)
         try:
             digest = hashlib.sha256()
             for chunk in response.stream(8 * 1024 * 1024):
