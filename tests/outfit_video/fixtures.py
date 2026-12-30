@@ -17,7 +17,9 @@ from tts_erp_v2.video_qc.queue import now
 
 def make_final_artifact(session: Session) -> GenerationArtifact:
     marker = "TEST_" + uuid4().hex[:12]
-    batch = GenerationBatch(id=marker + "_batch", request_hash=marker, mode="dry-run")
+    batch = GenerationBatch(
+        id=marker + "_batch", request_hash=marker, mode="dry-run", config={}
+    )
     job = GenerationJob(
         id=marker + "_job",
         batch_id=batch.id,
