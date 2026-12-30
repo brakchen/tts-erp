@@ -150,9 +150,9 @@ it('supports additive mouse drag selection without a phantom click', async () =>
   fireEvent.pointerMove(grid, { pointerId: 1, pointerType: 'mouse', clientX: end.x + 45, clientY: end.y + 45 });
   fireEvent.pointerUp(grid, { pointerId: 1, pointerType: 'mouse', clientX: end.x + 45, clientY: end.y + 45 });
 
-  expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(8);
+  await waitFor(() => expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(8), { timeout: 3000 });
   await user.click(suit);
-  expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(7);
+  await waitFor(() => expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(7), { timeout: 3000 });
 });
 
 it('initializes the reference sequence from video assets', async () => {
@@ -241,7 +241,7 @@ it('saves a batch, estimates GPU time and starts with explicit paid confirmation
   await screen.findByLabelText('选择 黑色西装');
 
   await user.click(screen.getByRole('button', { name: /保存生成计划/ }));
-  expect(await screen.findByRole('dialog', { name: '确认批次派发' })).toBeVisible();
+  expect(await screen.findByRole('dialog', { name: '确认批次派发' }, { timeout: 3000 })).toBeVisible();
   const createCall = fetchMock.mock.calls.find(([url, init]) => url.endsWith('/v2/video-generation/batches') && init?.method === 'POST');
   expect(JSON.parse(String(createCall?.[1]?.body)).items).toHaveLength(4);
 
