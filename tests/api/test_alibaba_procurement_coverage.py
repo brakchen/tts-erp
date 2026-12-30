@@ -47,6 +47,7 @@ def _scenario(name, purchase_id, platform, *, shipped=True, header=False, struct
 
 SCENARIOS = [
     _scenario("linked", PURCHASE_PREFIX + "linked", "1688", header=True, structured=True),
+    _scenario("linked_miaoshou", PURCHASE_PREFIX + "linked_miaoshou", "1688妙手", header=True, structured=True),
     _scenario("missing_header", PURCHASE_PREFIX + "missing_header", "1688"),
     _scenario("pdd", PURCHASE_PREFIX + "pdd", "拼多多"),
     _scenario("unknown", "TEST_383cc734e3c149fe0a8080fb5c2acf1d", None),
@@ -161,7 +162,7 @@ def test_procurement_categories(client, category):
     response = client.get(URL, params={"category": category})
     assert response.status_code == 200
     data = response.json()["data"]
-    expected_count = 2 if category == "LINKED_1688" else 1
+    expected_count = 3 if category == "LINKED_1688" else 1
     assert data["summary"][category] == expected_count
     assert data["total"] == expected_count
     assert len(data["records"]) == expected_count
@@ -171,10 +172,11 @@ def test_procurement_categories(client, category):
 def test_procurement_legacy_numeric_alibaba_order_is_linked(client):
     response = client.get(URL, params={"category": "LINKED_1688"})
     data = response.json()["data"]
-    assert data["summary"]["LINKED_1688"] == 2
-    assert data["total"] == 2
+    assert data["summary"]["LINKED_1688"] == 3
+    assert data["total"] == 3
     assert {row["orderId"] for row in data["records"]} == {
         ORDER_PREFIX + "linked",
+        ORDER_PREFIX + "linked_miaoshou",
         ORDER_PREFIX + "legacy",
     }
 
