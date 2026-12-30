@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 264 |
-| 操作（method × path） | 287 |
+| 路径 | 265 |
+| 操作（method × path） | 288 |
 | 模型（components.schemas） | 168 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 125 / readwrite 134 / admin 21
+角色分布：公开 7 / readonly 126 / readwrite 134 / admin 21
 
 ## 端点
 
@@ -4531,6 +4531,17 @@ Manual cost workbench; existing APIs own identities, currency and persistence.
 ```text
 Global media asset library: upload, browse, preview and delete media.
 ```
+
+### `GET /v2/pages/runninghub` — Runninghub Page
+
+- 角色：`readonly`
+- 标签：pages
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `text/html` → string |
 
 ### `GET /v2/pages/runtime-configs` — Runtime Configs Page
 

@@ -49,7 +49,9 @@ def make_final_artifact(session: Session) -> GenerationArtifact:
         sha256="a" * 64,
         spec={},
     )
-    session.add_all([batch, job, quota, attempt, artifact])
+    session.add_all([batch, job, quota, attempt])
+    session.flush()
+    session.add(artifact)
     session.flush()
     job.current_attempt_id = attempt.id
     job.status = "SUCCEEDED"

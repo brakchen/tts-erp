@@ -8,7 +8,6 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import SessionDep
 from tts_erp_v2.api.v2.media._helpers import _actor, _csrf, _required_store
@@ -162,7 +161,7 @@ def local(body: c.Local, request: Request, s: SessionDep) -> dict:
     return q.ticket(j)
 
 
-def verify(s: Session, j: QCJob, result: c.QCResult) -> None:
+def verify(j: QCJob, result: c.QCResult) -> None:
     settings = c.Settings.model_validate(j.settings)
     if settings.requireReference and not result.hasReference:
         raise HTTPException(422, "缺少指定商品图")
@@ -170,13 +169,13 @@ def verify(s: Session, j: QCJob, result: c.QCResult) -> None:
         raise HTTPException(422, "成片不足最短时长")
     if result.initial == "可修复" and settings.autoRepair != result.rechecked:
         raise HTTPException(422, "复检状态不符合任务配置")
-    verify_generated_hash(s, j, result.sha256)
 
 
 @router.post("/jobs/{jid}/upload")
 def upload(jid: str, body: c.Finish, request: Request, s: SessionDep) -> dict:
     j = q.bound(s, request, jid, body)
-    verify(s, j, body.result)
+    verify(j, body.result)
+    verify_generated_hash(s, j, body.result.sha256)
     store = _required_store()
     urls = {"proof": store.presign_put(q.key(j, "proof.jpg"), "image/jpeg")}
     if body.result.final == "通过" and (not j.source or body.result.rechecked):
@@ -192,7 +191,8 @@ def finish(jid: str, body: c.Finish, request: Request, s: SessionDep) -> dict:
         return {"state": "done"}
     if j.state != "running":
         raise HTTPException(409, "任务已结束")
-    verify(s, j, body.result)
+    verify(j, body.result)
+    verify_generated_hash(s, j, body.result.sha256)
     files = [("proof.jpg", "image/jpeg", 8 * 1024 * 1024)]
     if body.result.final == "通过" and (not j.source or body.result.rechecked):
         files.append(("video.mp4", "video/mp4", MAX_VIDEO_BYTES))
