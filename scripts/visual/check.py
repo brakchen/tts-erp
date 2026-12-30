@@ -19,6 +19,7 @@ PAGES = {
     "spu-roi": "SPU 管理",
     "ad-daily": "广告日明细",
     "video-search": "同款检索",
+    "video-generation": "视频生成",
 }
 ORIGIN = "https://test.invalid"
 
@@ -60,6 +61,10 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
         "pageId": slug,
         "rootPath": "",
         "releaseId": "TEST_visual",
+        "roleCapabilities": {
+            "readwrite": slug == "video-generation",
+            "admin": False,
+        },
         "pageCapabilities": {
             "runtimeConfigs": False, "interceptConfigs": False,
             "interceptStats": False, "interceptRequests": False,
@@ -117,6 +122,13 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
                         },
                     }
                 return route.fulfill(json=data)
+            if key == "/v2/auth/me" and slug == "video-generation":
+                return route.fulfill(
+                    json={
+                        **DATA[key],
+                        "roleCapabilities": {"readwrite": True, "admin": False},
+                    }
+                )
             if key == "/v2/video-search/thumbnail":
                 query = parse_qs(urlsplit(req.url).query)
                 aweme_id = query.get("awemeId", [""])[0]
@@ -131,11 +143,21 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
                 return route.fulfill(json=video_search_payload())
             if key in DATA:
                 return route.fulfill(json=DATA[key])
-        if req.url.startswith(ORIGIN + "/") and req.method == "POST" and key == "/v2/video-search/rank":
-            payload = video_search_payload()
-            payload["confirmedCount"] = 2
-            payload["items"][41]["replacedByFeedback"] = True
-            return route.fulfill(json=payload)
+        if req.url.startswith(ORIGIN + "/") and req.method == "POST":
+            if key == "/v2/video-search/rank":
+                payload = video_search_payload()
+                payload["confirmedCount"] = 2
+                payload["items"][41]["replacedByFeedback"] = True
+                return route.fulfill(json=payload)
+            if key == "/v2/video-generation/batches/TEST_visual_batch/estimate":
+                return route.fulfill(json={
+                    "jobCount": 5,
+                    "gpuCount": 2,
+                    "benchmarkSeconds": 233.53,
+                    "estimatedSeconds": 700.59,
+                    "estimatedCompletedAt": "2026-12-12T02:11:40+00:00",
+                    "assumptions": ["不含开机、下载、排队和人工复核"],
+                })
         errors.append(f"unexpected {req.method} {key}")
         route.abort()
 
@@ -161,7 +183,21 @@ def check_spu_toast(page: Page) -> None:
 
 
 def check(page: Page, slug: str, out: Path, reference: bool = False):
-    if slug == "video-search":
+    if slug == "video-generation":
+        page.get_by_text("TEST_visual_batch").first.wait_for()
+        page.screenshot(path=out / "before.png", full_page=True, animations="disabled")
+        page.get_by_role("button", name="确认派发 TEST_visual_batch").click()
+        dialog = page.get_by_role("dialog", name="确认批次派发")
+        dialog.get_by_label("供应商", exact=True).click()
+        page.get_by_role("option", name="TEST_aigate_east1").click()
+        dialog.get_by_label("SKU", exact=True).click()
+        page.get_by_role("option", name="TEST_5090").click()
+        dialog.get_by_label("卡数（GPU）").click()
+        page.get_by_role("option", name="2 卡").click()
+        dialog.get_by_role("button", name="计算预计时间").click()
+        dialog.get_by_text("预计完成时间", exact=True).wait_for()
+        targets = dialog
+    elif slug == "video-search":
         page.get_by_label("作品号").fill("7627984850598792475")
         page.get_by_role("button", name="开始检索").click()
         page.get_by_text("TEST 博主").wait_for()
@@ -214,7 +250,8 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
         "page overflows"
     )
     button_name = (
-        "开始检索" if slug == "video-search"
+        "计算预计时间" if slug == "video-generation"
+        else "开始检索" if slug == "video-search"
         else "应用筛选" if slug == "ad-daily" else "查询"
     )
     button = page.get_by_role("button", name=button_name, exact=True).first
@@ -240,7 +277,7 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
         target.screenshot(path=path, animations="disabled")
         if slug == "bi-cockpit":
             check_lines(path, i)
-        elif slug != "video-search":
+        elif slug not in {"video-search", "video-generation"}:
             check_table(target, slug, out, reference)
             if slug == "spu-roi" and target.evaluate(
                 "el=>el.matches('.erp-table-scroll')"
@@ -473,7 +510,7 @@ def main():
         browser = pw.chromium.launch(channel="chrome" if args.chrome else None)
         for width in [args.width] if args.width else [390, 1440, 2560]:
             for slug in PAGES:
-                if args.root.resolve() != ROOT and slug == "video-search":
+                if args.root.resolve() != ROOT and slug in {"video-search", "video-generation"}:
                     continue
                 out = args.out / f"{slug}-{width}"
                 out.mkdir(parents=True, exist_ok=True)

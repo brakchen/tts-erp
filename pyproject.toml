@@ -27,6 +27,7 @@ dependencies = [
     "pgvector>=0.4,<1",  # Official pgvector Python adapter, MIT, https://github.com/pgvector/pgvector-python
     "google-auth>=2.63,<3",  # Official Google API auth, Apache-2.0, https://github.com/googleapis/google-auth-library-python
     "requests>=2.32,<3",  # Google AuthorizedSession transport, Apache-2.0, https://github.com/psf/requests
+    "paramiko>=3.5,<5",  # SSH/SFTP transport, LGPL-2.1, https://github.com/paramiko/paramiko
 ]
 
 [project.scripts]

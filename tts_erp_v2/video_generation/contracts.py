@@ -5,7 +5,9 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 JsonValue = Any
-RemoteStatus = Literal["ACCEPTED", "QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"]
+RemoteStatus = Literal[
+    "ACCEPTED", "QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"
+]
 ProviderAction = Literal["submit", "refresh", "cancel"]
 MAX_SEED = 2**53 - 1 - 100000
 
@@ -137,7 +139,8 @@ def main_output(outputs: list[OutputRef], *, output_node: str) -> OutputRef:
     candidates = [
         output
         for output in outputs
-        if output.node_id == output_node and output.content_type.lower() in {"mp4", "video", "video/mp4"}
+        if output.node_id == output_node
+        and output.content_type.lower() in {"mp4", "video", "video/mp4"}
     ]
     if not candidates:
         raise ContractError("MAIN_VIDEO_CANDIDATES_INVALID")

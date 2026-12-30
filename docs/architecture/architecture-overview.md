@@ -17,3 +17,7 @@
 ## 4. 上游凭证
 
 ERP 的访问身份与上游店铺授权分开管理。[凭证服务](../../tts_erp_v2/proxy/token_service.py)负责上游凭证生命周期，[刷新并发测试](../../tests/sync_worker/test_transaction_boundaries.py)验证旧请求不会覆盖新授权。留存与归档的未决事项见[数据库维护清单](../ops/database-maintenance-todos.md)。
+
+## 5. 多供应商视频生成
+
+[视频生成合同](../api/video-generation.md)以 workflowId/version 固定输入输出。中立 worker 复用 RunningHub 的持久任务与归档状态机，供应商 adapter 分别处理托管任务和云扉实例池；AIGate 资源按批次确认卡数创建并在批内复用，dry-run 全程本地模拟，不调用真实供应商。

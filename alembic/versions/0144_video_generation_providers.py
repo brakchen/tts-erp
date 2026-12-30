@@ -77,7 +77,19 @@ def upgrade() -> None:
         FROM runninghub.profiles WHERE id = 'default'
         ON CONFLICT (id) DO NOTHING
     """)
+    op.execute("""
+        INSERT INTO security.permissions(code, kind, name)
+        VALUES ('page:video-generation', 'page', '视频生成')
+        ON CONFLICT DO NOTHING
+    """)
+    op.execute("""
+        INSERT INTO security.role_permissions(role_code, permission_code)
+        SELECT code, 'page:video-generation' FROM security.roles
+        WHERE code IN ('admin', 'operator') ON CONFLICT DO NOTHING
+    """)
 
 
 def downgrade() -> None:
-    raise RuntimeError("Provider and generation audit history requires a reviewed restore")
+    raise RuntimeError(
+        "Provider and generation audit history requires a reviewed restore"
+    )

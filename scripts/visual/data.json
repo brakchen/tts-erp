@@ -316,6 +316,42 @@
       }
     ]
   },
+  "/v2/video-generation/batches": {
+    "items": [
+      {
+        "id": "TEST_visual_batch",
+        "workflowId": "motion-sol16",
+        "workflowVersion": 1,
+        "total": 5,
+        "mode": "live",
+        "status": "PLANNED"
+      }
+    ]
+  },
+  "/v2/video-generation/providers": {
+    "items": [
+      {
+        "id": "TEST_aigate_east1",
+        "provider": "aigate",
+        "enabled": true,
+        "config": {"areaName": "华东一区"}
+      }
+    ]
+  },
+  "/v2/video-generation/providers/TEST_aigate_east1/skus": {
+    "items": [
+      {
+        "skuName": "TEST_5090",
+        "vmSize": "32 GB",
+        "cpuCore": 16,
+        "memorySize": "64 GB",
+        "sysDiskSize": "100 GB",
+        "maxGpuCount": 4,
+        "price": "3.19"
+      }
+    ],
+    "note": "SKU 规格与价格来自供应商查询结果，不代表实时库存。"
+  },
   "/v2/auth/me": {
     "authenticated": true,
     "displayName": "TEST_viewer"

@@ -13,12 +13,25 @@ from tts_erp_v2.db.models.runninghub import (
     GenerationAttempt,
     GenerationBatch,
     GenerationJob,
+    ProviderResource,
     new_id,
 )
 
 LEASE = timedelta(minutes=15)
 LOCAL_PHASES = {"DOWNLOADING", "FINALIZING"}
 STOPPING_BATCH_STATES = {"TERMINATING", "TERMINATED"}
+RESOURCE_BUSY_JOB_STATUSES = frozenset(
+    {
+        "PREPARING",
+        "SUBMITTING",
+        "QUEUED",
+        "RUNNING",
+        "DOWNLOADING",
+        "FINALIZING",
+        "SUBMISSION_UNKNOWN",
+        "TRACKING_INTERRUPTED",
+    }
+)
 
 
 def reserve(session: Session, job_id: str, quota_id: str, limit: int) -> str | None:
@@ -273,3 +286,106 @@ def complete_batch(session: Session, batch: GenerationBatch) -> None:
         batch.status, batch.error = "FIRST_CLIP_READY", None
     elif not remaining:
         batch.status, batch.error = "SUCCEEDED", None
+
+
+def resource_busy(session: Session, resource_id: str) -> bool:
+    busy_job = (
+        select(GenerationJob.id)
+        .join(
+            GenerationAttempt,
+            GenerationJob.current_attempt_id == GenerationAttempt.id,
+        )
+        .where(
+            GenerationAttempt.resource_id == resource_id,
+            GenerationJob.status.in_(RESOURCE_BUSY_JOB_STATUSES),
+        )
+        .exists()
+    )
+    return bool(session.scalar(select(busy_job)))
+
+
+def reserve_for_resource(
+    session: Session,
+    job_id: str,
+    resource_id: str,
+    quota_id: str,
+    provider_key: str,
+    provider_profile_id: str,
+    limit: int = 1,
+) -> str | None:
+    quota_limit = max(1, min(int(limit), 8))
+    session.execute(
+        insert(CloudQuota)
+        .values(id=quota_id, limit_count=quota_limit)
+        .on_conflict_do_nothing()
+    )
+    quota = session.scalar(
+        select(CloudQuota)
+        .where(CloudQuota.id == quota_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    quota.limit_count = min(quota.limit_count, quota_limit)
+    used = session.scalar(
+        select(func.count())
+        .select_from(GenerationAttempt)
+        .where(
+            GenerationAttempt.quota_id == quota_id,
+            GenerationAttempt.reserved.is_(True),
+        )
+    )
+    if used >= quota.limit_count:
+        return None
+    job = session.get(GenerationJob, job_id)
+    if job is None:
+        return None
+    batch = session.scalar(
+        select(GenerationBatch)
+        .where(GenerationBatch.id == job.batch_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    job = session.scalar(
+        select(GenerationJob)
+        .where(GenerationJob.id == job_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if batch.status != "ACTIVE" or job.status != "PLANNED" or quota.paused_reason:
+        return None
+    resource = session.scalar(
+        select(ProviderResource)
+        .where(
+            ProviderResource.id == resource_id,
+            ProviderResource.batch_id == batch.id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if resource is None or resource.status != "READY":
+        return None
+    if resource_busy(session, resource.id):
+        return None
+    number = (
+        session.scalar(
+            select(func.count())
+            .select_from(GenerationAttempt)
+            .where(GenerationAttempt.job_id == job.id)
+        )
+        + 1
+    )
+    attempt = GenerationAttempt(
+        job_id=job.id,
+        number=number,
+        quota_id=quota_id,
+        provider_key=provider_key,
+        provider_profile_id=provider_profile_id,
+        resource_id=resource.id,
+        lease_token=new_id(),
+        lease_until=session.scalar(select(func.now())) + LEASE,
+    )
+    session.add(attempt)
+    session.flush()
+    resource.current_attempt_id = attempt.id
+    job.current_attempt_id, job.status, job.error = attempt.id, "PREPARING", None
+    return attempt.id

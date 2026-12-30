@@ -76,6 +76,7 @@ from tts_erp_v2.api.v2 import (
     sync_status,
     tiktok_shop,
     users,
+    video_generation,
     video_qc,
     video_search,
 )
@@ -129,6 +130,7 @@ def _build_routes(app: FastAPI) -> None:
     app.include_router(video_qc.router)
     app.include_router(video_search.router)
     app.include_router(runninghub.router)
+    app.include_router(video_generation.router)
     app.include_router(pages.router)
     app.include_router(llm_context.router)
     app.include_router(

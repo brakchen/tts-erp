@@ -410,6 +410,13 @@ RULES: tuple[RoutePageRule, ...] = (
         _codes("runninghub"),
         "换装视频全族（复刻 P1 前页面门）",
     ),
+    RoutePageRule(
+        ALL_METHODS,
+        "/v2/video-generation/",
+        (),
+        _codes("video-generation"),
+        "多供应商视频生成确认页及其任务接口",
+    ),
     # ── /v2/after-sales ────────────────────────────────────────────────
     RoutePageRule(
         READ_METHODS,

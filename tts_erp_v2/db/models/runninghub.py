@@ -98,7 +98,7 @@ class GenerationJob(Record, Base):
 class CloudQuota(Base):
     __tablename__ = "quotas"
     __table_args__ = (
-        CheckConstraint("limit_count BETWEEN 1 AND 5"),
+        CheckConstraint("limit_count BETWEEN 1 AND 8"),
         {"schema": "runninghub"},
     )
     id: Mapped[str] = mapped_column(Text, primary_key=True)

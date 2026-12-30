@@ -51,7 +51,9 @@ class WorkflowBinding:
                 seed,
                 self.validation.get("instructions", {}),
             )
-            return PreparedWorkflow(graph, nodes, self.contract.output_node, self.contract.output_spec)
+            return PreparedWorkflow(
+                graph, nodes, self.contract.output_node, self.contract.output_spec
+            )
         graph = copy.deepcopy(self.graph)
         graph["137"]["inputs"]["image"] = image
         graph["155"]["inputs"]["video"] = video
@@ -69,7 +71,9 @@ class WorkflowBinding:
                     "fieldValue": value,
                 }
             )
-        return PreparedWorkflow(graph, nodes, self.contract.output_node, self.contract.output_spec)
+        return PreparedWorkflow(
+            graph, nodes, self.contract.output_node, self.contract.output_spec
+        )
 
 
 CONTRACTS = {
@@ -164,7 +168,10 @@ def bind_workflow(
             or set(item) != {"nodeId", "fieldName", "offset"}
             or type(item["offset"]) is not int
             or item["offset"] < 0
-            or not isinstance(graph.get(item["nodeId"], {}).get("inputs", {}).get(item["fieldName"]), int)
+            or not isinstance(
+                graph.get(item["nodeId"], {}).get("inputs", {}).get(item["fieldName"]),
+                int,
+            )
         ):
             raise RegistryError("WORKFLOW_MAPPING_REQUIRED: seedNodes")
     return WorkflowBinding(contract, provider, copy.deepcopy(graph), validation)

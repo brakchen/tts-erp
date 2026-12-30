@@ -28,8 +28,12 @@ def test_workflow_id_and_version_select_benchmark() -> None:
     contract = workflow_contract("motion-sol16", 1)
     assert contract.benchmark_seconds == Decimal("233.53")
     assert contract.output_spec["frames"] == 360
-    assert estimate_duration("motion-sol16", 1, job_count=10, gpu_count=2) == Decimal("1167.65")
-    assert estimate_duration("motion-sol", 1, job_count=5, gpu_count=2) == Decimal("814.50")
+    assert estimate_duration("motion-sol16", 1, job_count=10, gpu_count=2) == Decimal(
+        "1167.65"
+    )
+    assert estimate_duration("motion-sol", 1, job_count=5, gpu_count=2) == Decimal(
+        "814.50"
+    )
 
 
 def test_estimate_rejects_unknown_workflow_or_card_count() -> None:
@@ -64,6 +68,10 @@ def test_binding_freezes_graph_and_provider_mapping() -> None:
 
 def test_binding_requires_explicit_seed_mapping_and_supported_provider() -> None:
     with pytest.raises(RegistryError, match="WORKFLOW_MAPPING_REQUIRED"):
-        bind_workflow("motion-sol16", 1, provider="aigate", graph=graph(), validation={})
+        bind_workflow(
+            "motion-sol16", 1, provider="aigate", graph=graph(), validation={}
+        )
     with pytest.raises(RegistryError, match="PROVIDER_WORKFLOW_UNSUPPORTED"):
-        bind_workflow("motion-sol16", 1, provider="runninghub", graph=graph(), validation={})
+        bind_workflow(
+            "motion-sol16", 1, provider="runninghub", graph=graph(), validation={}
+        )

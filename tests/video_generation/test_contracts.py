@@ -66,14 +66,20 @@ def test_fixed_job_snapshot_requires_frozen_assets() -> None:
 
 
 def test_main_output_selects_only_the_contract_node() -> None:
-    expected = OutputRef(kind="http", value="https://example.com/TEST.mp4", node_id="150")
-    other = OutputRef(kind="http", value="https://example.com/TEST_other.mp4", node_id="188")
+    expected = OutputRef(
+        kind="http", value="https://example.com/TEST.mp4", node_id="150"
+    )
+    other = OutputRef(
+        kind="http", value="https://example.com/TEST_other.mp4", node_id="188"
+    )
     assert main_output([other, expected], output_node="150") == expected
 
 
 def test_main_output_rejects_missing_or_ambiguous_results() -> None:
     with pytest.raises(ContractError, match="MAIN_VIDEO_CANDIDATES_INVALID"):
         main_output([], output_node="150")
-    duplicate = OutputRef(kind="http", value="https://example.com/TEST.mp4", node_id="150")
+    duplicate = OutputRef(
+        kind="http", value="https://example.com/TEST.mp4", node_id="150"
+    )
     with pytest.raises(ContractError, match="MAIN_VIDEO_AMBIGUOUS"):
         main_output([duplicate, duplicate], output_node="150")

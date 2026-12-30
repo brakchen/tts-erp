@@ -83,6 +83,7 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | Digital humans (personas) | `GET/POST /v2/media/digital-humans`, `GET/PATCH/DELETE /v2/media/digital-humans/{id}`, `POST /v2/media/digital-humans/{id}/assets`, `DELETE /v2/media/digital-humans/{id}/assets/{assetId}` | readonly / readwrite |
 | Shared video packs | `GET/POST /v2/media/packs`, `GET /v2/media/packs/{id}`, ordered pack-video reads/reordering and persona-pack associations | readonly / readwrite |
 | RunningHub outfit generation | `/v2/runninghub/*`, page `/v2/pages/runninghub` | session `page:runninghub`; GET readonly, all commands (含 config/account/workflow/reconciliation) readwrite; [protocol and recovery](runninghub.md) |
+| Multi-provider video generation | `/v2/video-generation/*`, page `/v2/pages/video-generation` | session `page:video-generation`; GET readonly, commands readwrite；[workflow、GPU 预估与资源恢复](video-generation.md) |
 | Media asset / digital human pages (HTML) | `GET /v2/pages/media-assets`, `GET /v2/pages/digital-humans` | readonly (browser → 302 login)；页面权限点 `page:media-assets` / `page:digital-humans` |
 | Same-style video search | `POST /v2/video-search/upload`, `GET /v2/video-search/seed`, `POST /v2/video-search/rank`, page `GET /v2/pages/video-search` | readonly + `page:video-search`；上传 JPEG/PNG/WebP/MP4/WebM/MOV ≤64 MiB，选中后自动编码检索且不入库；[契约与冻结排序](../design/video-search-page.md) |
 | Drive result thumbnail | `GET /v2/video-search/thumbnail?awemeId=<作品号>` | readonly + `page:video-search`；读取已回填 fileId 对应的 `thumbnailLink`，代理 JPEG/PNG/WebP ≤5 MiB；无映射或预览未生成返回 404 |
@@ -178,7 +179,7 @@ Two credential families share one authorization layer
    设计基准 [`user-account-authz-design.md`](../design/user-account-authz-design.md)。
    会话用户的授权档位取其角色的 `api_tier`（`readonly|readwrite|admin`），
    走**同一张路由角色矩阵**；页面路由以及页面级 API（如 `/v2/daily-video*`、
-   `/v2/runninghub*`）还要求对应的 `page:<id>` 权限点。
+   `/v2/runninghub*`、`/v2/video-generation*`）还要求对应的 `page:<id>` 权限点。
 2. **API key（程序化访问，不变）** — `Authorization: Bearer <key>` 或
    `X-API-Key: <key>`，两 header 形态：
 
