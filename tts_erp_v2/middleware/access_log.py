@@ -22,7 +22,7 @@ how, when, and what was the auth outcome":
 
     2026-08-30T22:15:30+08:00 123.118.222.5:54321 \\
         method=POST path=/v2/auth/login status=401 dur=0.023s \\
-        auth=cookie key=- role=- \\
+        auth=cookie key=- role=- deviceId=- instanceId=- pluginVersion=- \\
         xfp=/tts/ xfrp=https body=87 \\
         ua=Mozilla/5.0 ... ttfb=0.018
 
@@ -53,6 +53,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import sys
 import time
 
@@ -129,6 +130,20 @@ def _header(scope: dict, name: str) -> str:
         if hk.lower() == target:
             return hv.decode("latin-1").strip()
     return ""
+
+
+def _collector_metadata(scope: dict) -> dict[str, str]:
+    uuid_v4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+    device = _header(scope, "x-device-id").lower()
+    instance = _header(scope, "x-plugin-instance-id").lower()
+    version = _header(scope, "x-plugin-version")
+    return {
+        "deviceId": device if re.fullmatch(uuid_v4, device) else "-",
+        "instanceId": instance if re.fullmatch(uuid_v4, instance) else "-",
+        "pluginVersion": version
+        if re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,5}){1,3}", version)
+        else "-",
+    }
 
 
 def _truncate_ua(ua: str, limit: int = 60) -> str:
@@ -235,6 +250,7 @@ class AccessLogMiddleware:
         scope_role = scope.get("api_key_role") or "-"
         scope_key_hash = scope.get("api_key_hash") or ""
         key_prefix = scope_key_hash[:12] if scope_key_hash else "-"
+        collector = _collector_metadata(scope)
 
         # ISO-8601 local timestamp is unambiguous to grep + sort
         # and doesn't depend on locale or uvicorn's access-log
@@ -246,7 +262,7 @@ class AccessLogMiddleware:
         # by quoting (we strip nothing — UA tokens are ASCII).
         logger.info(
             "%s %s method=%s path=%s status=%d dur=%.3fs ttfb=%.3fs "
-            "auth=%s key=%s role=%s "
+            "auth=%s key=%s role=%s deviceId=%s instanceId=%s pluginVersion=%s "
             "xfp=%s xfrp=%s body=%s ua=%s",
             ts,
             client,
@@ -258,6 +274,9 @@ class AccessLogMiddleware:
             scope_auth,
             key_prefix,
             scope_role,
+            collector["deviceId"],
+            collector["instanceId"],
+            collector["pluginVersion"],
             xfp or "-",
             xfrp or "-",
             body_len,

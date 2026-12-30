@@ -539,6 +539,7 @@ def record_dump_health(
     parse_error_class: str | None,
     captured_at: datetime,
     report: OrderWriteReport | None = None,
+    collector: dict[str, str] | None = None,
 ) -> None:
     """Write per-domain dump health metric to plugin.plugin_logs.
 
@@ -554,6 +555,8 @@ def record_dump_health(
         "captured_at": captured_at.isoformat(),
         "server_received_at": datetime.now(UTC).isoformat(),
     }
+    if collector:
+        context["collector"] = collector
     if report and not parse_error_class:
         context.update(report.counts())
         if report.recheck or report.received > report.parsed:

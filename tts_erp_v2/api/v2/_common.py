@@ -7,6 +7,7 @@ _audit_and_error between order_sync.py and analytics.py.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from typing import Any
 
@@ -31,6 +32,24 @@ def key_prefix(request: Request) -> str | None:
     """Read the api key's 16-char prefix from ASGI scope."""
     key_hash = request.scope.get("api_key_hash")
     return key_hash[:16] if isinstance(key_hash, str) else None
+
+
+_UUID_V4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+
+
+def collector_metadata(request: Request, *, include_device: bool = False) -> dict[str, str]:
+    result = {}
+    version = request.headers.get("x-plugin-version", "")
+    if re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,5}){1,3}", version):
+        result["pluginVersion"] = version
+    instance = request.headers.get("x-plugin-instance-id", "").lower()
+    if re.fullmatch(_UUID_V4, instance):
+        result["instanceId"] = instance
+    if include_device:
+        device = request.headers.get("x-device-id", "").lower()
+        if re.fullmatch(_UUID_V4, device):
+            result["deviceId"] = device
+    return result
 
 
 # ─── Message sanitization ────────────────────────────────────────────

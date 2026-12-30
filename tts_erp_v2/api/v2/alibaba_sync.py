@@ -7,6 +7,8 @@
 domain 语义：
 - has-data: orders | order_details | refunds
 - dumps:    order_list（一页订单）| order_detail（单个详情）| refund_list（一页退款单）
+- 请求头：`X-Device-Id` / `X-Plugin-Instance-Id` / `X-Plugin-Version`
+  分别标识逻辑设备、插件实例和当前版本，仅用于接入日志与运维识别。
 
 接口逆向分析见 miaoshou 仓库 docs/1688-order-api.md。
 """
@@ -32,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.v2._common import audit_and_error as _audit_and_error
+from tts_erp_v2.api.v2._common import collector_metadata
 from tts_erp_v2.api.v2._common import key_prefix as _key_prefix
 from tts_erp_v2.api.v2._common import log_event as _log_event
 from tts_erp_v2.api.v2._common import ok_response as _ok_response
@@ -270,6 +273,7 @@ def post_dumps(
         response_body=payload.dump.response.body,
         main_order_id=payload.dump.mainOrderId,
         trade_status=trade_status,
+        collector=collector_metadata(request, include_device=True),
     )
     try:
         outcome = intake_dump(sess, request=intake_request)

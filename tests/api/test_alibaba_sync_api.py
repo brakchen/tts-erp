@@ -661,3 +661,34 @@ def test_order_list_rechecks_only_submitted_incomplete_orders(
     assert ORDER_ID_1 not in json.dumps(ctx)
     assert send([order], "2026-12-01T10:00:00Z") == {}
     assert send([incomplete, other], "2026-12-03T10:00:00Z") == {}
+
+
+def test_dumps_records_collector_identity(api_client, readwrite_key, db_engine):
+    device_id = str(uuid.uuid4())
+    instance_id = str(uuid.uuid4())
+    payload = _dump_payload("order_list", _order_list_response([ORDER_ID_1]))
+    response = api_client.post(
+        f"{BASE}/dumps",
+        headers={
+            **_headers(readwrite_key),
+            "X-Device-Id": device_id,
+            "X-Plugin-Instance-Id": instance_id,
+            "X-Plugin-Version": "0.7.7",
+        },
+        json=payload,
+    )
+    assert response.status_code == 200
+    with db_engine.connect() as conn:
+        context = conn.execute(
+            text(
+                "SELECT context FROM plugin.plugin_logs WHERE seller_id=:s "
+                "AND plugin_name='alibaba-sync' ORDER BY occurred_at DESC LIMIT 1"
+            ),
+            {"s": ACCOUNT_ID},
+        ).scalar_one()
+    collector = context["collector"]
+    assert collector == {
+        "deviceId": device_id,
+        "instanceId": instance_id,
+        "pluginVersion": "0.7.7",
+    }

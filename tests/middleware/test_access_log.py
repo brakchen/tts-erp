@@ -245,3 +245,41 @@ def _noop_receive():
         return {"type": "http.request", "body": b"", "more_body": False}
 
     return _r
+
+
+@pytest.mark.asyncio
+async def test_middleware_logs_collector_identity():
+    import uuid
+
+    device_id = str(uuid.uuid4())
+    instance_id = str(uuid.uuid4())
+    records: list[logging.LogRecord] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    access_logger = logging.getLogger("tts_erp_v2.access")
+    cap = _Capture()
+    access_logger.addHandler(cap)
+    try:
+        scope = _make_scope()
+        scope["headers"] = [
+            *scope["headers"],
+            (b"x-device-id", device_id.encode()),
+            (b"x-plugin-instance-id", instance_id.encode()),
+            (b"x-plugin-version", b"0.7.7"),
+        ]
+        await AccessLogMiddleware(_noop_app)(scope, _noop_receive(), _capture_send)
+    finally:
+        access_logger.removeHandler(cap)
+
+    assert len(records) == 1
+    line = records[0].getMessage()
+    assert f"deviceId={device_id}" in line
+    assert f"instanceId={instance_id}" in line
+    assert "pluginVersion=0.7.7" in line
+
+
+async def _capture_send(event):
+    pass
