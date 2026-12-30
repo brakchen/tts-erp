@@ -227,7 +227,11 @@ class Worker:
                     ProviderResource.provider_profile_id == profile.id,
                     ProviderResource.status == "READY",
                 )
-                .order_by(ProviderResource.created_at, ProviderResource.id)
+                .order_by(
+                    ProviderResource.current_attempt_id.asc().nulls_first(),
+                    ProviderResource.created_at,
+                    ProviderResource.id,
+                )
             )
         )
         for resource in resources:
