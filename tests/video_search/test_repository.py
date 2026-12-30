@@ -158,7 +158,7 @@ def test_load_bank_uses_a_server_side_cursor(tmp_path, db_url: str, db_engine) -
     importer = feature_module("tts_erp_v2.video_search.importer")
     importer.import_snapshot(destination, db_url, confirm=True)
     repository = feature_module("tts_erp_v2.video_search.repository")
-    cursor_names = []
+    declarations = []
 
     with repository._connection(db_url, vector=True) as conn:
         class RecordingConnection:
@@ -169,15 +169,13 @@ def test_load_bank_uses_a_server_side_cursor(tmp_path, db_url: str, db_engine) -
                 setattr(conn, name, value)
 
             def execute(self, statement, parameters=None):
+                if statement.startswith("DECLARE video_search_author_bank"):
+                    declarations.append(statement)
                 return conn.execute(statement, parameters)
-
-            def cursor(self, name):
-                cursor_names.append(name)
-                return conn.cursor(name)
 
         bank = repository._load_bank(RecordingConnection(), dataset, "100001", None)
 
-    assert cursor_names == ["video_search_author_bank"]
+    assert len(declarations) == 1
     assert bank.seed_index == 1
     assert bank.ids.tolist() == [0, 1, 2]
     assert bank.vectors.shape == (3, 768)

@@ -104,17 +104,30 @@ def _load_bank(conn, dataset_id: str, aweme_id: str, through_pk: int | None) -> 
     hashes: list[str] = []
     vectors: list[np.ndarray] = []
     seed_index = -1
-    # Named portals stay valid only while their transaction remains open.
-    with conn.driver_connection.transaction(), conn.driver_connection.cursor("video_search_author_bank") as rows:
-        for row in rows:
-            if not _SHA256.fullmatch(row[2] or ""):
-                raise SnapshotConflictError(aweme_id)
-            ids.append(int(row[0]))
-            aweme_ids.append(str(row[1]))
-            if row[1] == aweme_id:
-                seed_index = len(ids) - 1
-            hashes.append(row[2])
-            vectors.append(row[3].to_numpy())
+    driver = conn.driver_connection
+    driver.execute("BEGIN")
+    try:
+        driver.execute(
+            """DECLARE video_search_author_bank CURSOR FOR
+            SELECT video_pk,aweme_id,sha256,embedding FROM video_search.videos
+            WHERE dataset_id=%s AND author_name=%s AND video_pk<=%s ORDER BY video_pk""",
+            (dataset_id, seed[1], high_water),
+        )
+        while True:
+            rows = driver.execute("FETCH FORWARD 1000 FROM video_search_author_bank").fetchall()
+            if not rows:
+                break
+            for row in rows:
+                if not _SHA256.fullmatch(row[2] or ""):
+                    raise SnapshotConflictError(aweme_id)
+                ids.append(int(row[0]))
+                aweme_ids.append(str(row[1]))
+                if row[1] == aweme_id:
+                    seed_index = len(ids) - 1
+                hashes.append(row[2])
+                vectors.append(row[3].to_numpy())
+    finally:
+        driver.execute("ROLLBACK")
     if seed_index < 0:
         raise SnapshotConflictError(aweme_id)
     hash_array = np.asarray(hashes, dtype="S64")
