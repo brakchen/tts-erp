@@ -4,13 +4,15 @@ from types import SimpleNamespace
 
 from tts_erp_v2.outfit_video.delivery import delivery_is_ready, upload_delivery
 
+TEST_SHA256 = "0515db9085a2c90c76f797cb11eeb6b671c4cc0e63d6a447b74d993440ae0699"
+
 
 def make_delivery() -> SimpleNamespace:
     return SimpleNamespace(
         id="TEST_delivery_1",
         source_bucket="TEST_generated",
-        source_object_key="generated-final.mp4",
-        source_sha256="a" * 64,
+        source_object_key="final.mp4",
+        source_sha256=TEST_SHA256,
         content_type="video/mp4",
         size_bytes=None,
         drive_file_id=None,
@@ -21,9 +23,8 @@ def make_delivery() -> SimpleNamespace:
 
 
 class FakeStore:
-    def fetch(self, source: dict, destination) -> str:
+    def fetch_artifact(self, source: dict, destination) -> None:
         destination.write_bytes(b"TEST_video")
-        return "a" * 64
 
 
 class FakeDrive:
@@ -41,7 +42,7 @@ class FakeDrive:
         self.metadata = {
             "id": file_id,
             "size": "10",
-            "sha256Checksum": "a" * 64,
+            "sha256Checksum": TEST_SHA256,
             "trashed": False,
             "capabilities": {"canDownload": True},
             "webViewLink": f"https://drive.google.com/file/d/{file_id}/view",
@@ -81,7 +82,7 @@ def test_delivery_requires_download_capability_and_live_object() -> None:
     metadata = {
         "id": "TEST_drive_file",
         "size": "10",
-        "sha256Checksum": "a" * 64,
+        "sha256Checksum": TEST_SHA256,
         "trashed": True,
         "capabilities": {"canDownload": False},
     }

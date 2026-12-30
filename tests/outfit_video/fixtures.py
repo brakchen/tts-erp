@@ -45,7 +45,7 @@ def make_final_artifact(session: Session) -> GenerationArtifact:
         attempt_id=attempt.id,
         kind="final",
         bucket="TEST_generated",
-        object_key="generated-final.mp4",
+        object_key="final.mp4",
         sha256="a" * 64,
         spec={},
     )

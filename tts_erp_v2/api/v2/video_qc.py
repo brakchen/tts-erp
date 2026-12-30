@@ -15,6 +15,7 @@ from tts_erp_v2.api.v2.media._helpers import _actor, _csrf, _required_store
 from tts_erp_v2.db.models.video_qc import QCJob, QCNode
 from tts_erp_v2.media.domain import MAX_VIDEO_BYTES
 from tts_erp_v2.media.object_store import ObjectNotFound
+from tts_erp_v2.outfit_video.delivery import register_delivery
 from tts_erp_v2.outfit_video.qc_bridge import (
     generated_source_urls,
     verify_generated_hash,
@@ -206,6 +207,7 @@ def finish(jid: str, body: c.Finish, request: Request, s: SessionDep) -> dict:
     j.state = "done"
     j.result = result
     j.expires = None
+    register_delivery(s, j)
     s.commit()
     return {"state": "done"}
 

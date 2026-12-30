@@ -44,7 +44,7 @@ def test_generated_job_is_claimable_and_uses_frozen_reference(db_session) -> Non
     urls = generated_source_urls(db_session, queued, store=Store())
 
     assert claimed is not None and claimed.id == queued.id
-    assert urls["videoUrl"].endswith("generated-final.mp4?TEST=1")
+    assert urls["videoUrl"].endswith("final.mp4?TEST=1")
     assert urls["referenceUrl"].endswith("frozen-product.png?TEST=1")
 
 
