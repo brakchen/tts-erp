@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0145_video_generation_providers"
-down_revision = "0144_ordered_media_packs"
+revision = "0146_video_generation_providers"
+down_revision = "0145_runninghub_template_names"
 branch_labels = None
 depends_on = None
 
