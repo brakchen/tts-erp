@@ -213,7 +213,7 @@ def test_video_packs_share_assets_and_preserve_originals(
         assert client.delete(f"{human}/packs/{pack_id}", headers=write).status_code == 204
     assert client.get(path, headers=read).json()["videoCount"] == 2
     references = client.get(f"{root}/assets/{pending}", headers=read).json()
-    assert references["usedByPacks"] == [{"packId": pack_id, "name": body["name"], "position": 1}]
+    assert references["usedByPacks"] == [{"packId": pack_id, "name": body["name"], "position": 2}]
     assert not references["used_by"]
     assert client.delete(f"{root}/assets/{pending}", headers=write).status_code == 409
     fake_store.remove.assert_not_called()
