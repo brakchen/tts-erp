@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import re  # noqa: F401 — re-export
 import sys
 import uuid
 from typing import Any
