@@ -7,6 +7,7 @@ https://github.com/vitest-dev/vitest/blob/v5.0.5/packages/vitest/src/node/report
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import re
@@ -235,3 +236,34 @@ def component_summary(report: dict[str, Any], path: Path) -> str:
         f"tests={sum(counts.values())} passed={counts['passed']} failed={counts['failed']} "
         f"duration={report['durationMs'] / 1000:.2f}s; report={path}; log={report['artifacts']['log']}"
     )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--raw", required=True, type=Path)
+    parser.add_argument("--frontend", required=True, type=Path)
+    parser.add_argument("--log", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--selection", action="append", default=[])
+    parser.add_argument("--test-name-pattern")
+    parser.add_argument("--exit-code", required=True, type=int)
+    parser.add_argument("--duration-ms", required=True, type=float)
+    args = parser.parse_args(argv)
+    frontend = args.frontend.resolve()
+    report = build_component_report(
+        args.raw,
+        frontend=frontend,
+        log=args.log,
+        selections=args.selection,
+        test_name_pattern=args.test_name_pattern,
+        expected_files=expected_component_files(frontend, args.selection),
+        exit_code=args.exit_code,
+        duration_ms=args.duration_ms,
+    )
+    write_component_report(args.output, report)
+    print(component_summary(report, args.output))
+    return 0 if report["status"] == "passed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

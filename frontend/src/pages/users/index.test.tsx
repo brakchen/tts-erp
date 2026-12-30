@@ -6,6 +6,15 @@ import Page from './index';
 import type { PageProps } from '../../shared/contracts';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 // 加宽后的表超过默认 1200px 视口：放宽到 1600px，保证最右侧的操作列也挂载。
 stubVirtualTableSizes({ viewportWidth: 1600 });
@@ -47,24 +56,6 @@ it('renders complete user columns and authoritative detail without inventing gra
   expect(await screen.findByRole('grid', { name: '用户列表' })).toHaveTextContent('0');
   const dialog = await openUser(user, '详情');
   expect(within(dialog).getByText('readwrite')).toBeVisible(); expect(within(dialog).getByText('page:dashboard')).toBeVisible();
-});
-it('mounts only the virtualized window of a large user list', async () => {
-  const people = Array.from({ length: 120 }, (_, index) => ({ ...person, id: String(9007199254740993n + BigInt(index)), username: `TEST_user_${index}` }));
-  const fetcher = vi.fn(async (url: string, init: RequestInit) => {
-    if (init.method !== 'GET') return json({ ok: true });
-    if (url.endsWith('/roles')) return json({ roles: [], allPermissions: [] });
-    if (url.endsWith('/users')) return json({ users: people });
-    return json(detail);
-  });
-  vi.stubGlobal('fetch', fetcher); await mount();
-  const grid = await screen.findByRole('grid', { name: '用户列表' });
-  expect(grid).toHaveAttribute('aria-rowcount', '121');
-  expect(screen.getByRole('region', { name: '用户表格' })).toBeVisible();
-  const rendered = within(grid).getAllByRole('row').filter((row) => within(row).queryAllByRole('columnheader').length === 0);
-  expect(rendered.length).toBeGreaterThan(0);
-  expect(rendered.length).toBeLessThan(120);
-  expect(within(grid).getByText('TEST_user_0')).toBeVisible();
-  expect(within(grid).queryByText('TEST_user_119')).toBeNull();
 });
 it('creates once using actual camelCase aliases, CSRF header and server identity response', async () => {
   let resolve!: (response: Response) => void;

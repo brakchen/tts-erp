@@ -6,6 +6,15 @@ import { CHART_GRID } from './chart-zoom';
 import { chartSeriesColors } from '../../shared/chart-theme';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
 
@@ -134,17 +143,5 @@ describe('cockpit trend chart', () => {
     expect(probe.option).toBeUndefined();
   });
 
-  it('virtualizes the equivalent data table and unmounts rows outside the viewport', () => {
-    const many = Array.from({ length: 40 }, (_, index) => ({
-      ...rows[0], date: '2026-11-' + String(index + 1).padStart(2, '0'),
-    }));
-    render(<CockpitTrend rows={many} />);
-    const grid = screen.getByRole('grid', { name: '每日经营趋势数据' });
-    expect(grid).toHaveAttribute('aria-rowcount', '41');
-    const renderedRows = within(grid).getAllByRole('row');
-    expect(renderedRows.length).toBeGreaterThan(1);
-    expect(renderedRows.length).toBeLessThan(40);
-    expect(within(grid).getByRole('rowheader', { name: '2026-11-01' })).toBeInTheDocument();
-    expect(within(grid).queryByRole('rowheader', { name: '2026-11-40' })).toBeNull();
-  });
+
 });

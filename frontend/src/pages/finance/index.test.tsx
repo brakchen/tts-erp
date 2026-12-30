@@ -70,7 +70,7 @@ it('groups finance metadata into a hoverable explanation instead of inline clutt
   render(<Finance {...({ bootstrap: { rootPath: '' } } as PageProps)} />);
   expect(screen.queryByRole('navigation', { name: '当前财务范围' })).toBeNull();
   expect(screen.queryByText('汇率与币种')).toBeNull();
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   await user.hover(document.body);
   await user.hover(screen.getByRole('button', { name: '数据说明' }));
   const tooltip = await screen.findByRole('tooltip');

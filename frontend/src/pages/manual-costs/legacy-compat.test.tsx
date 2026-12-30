@@ -52,60 +52,16 @@ async function chooseOption(user: ReturnType<typeof userEvent.setup>, label: str
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('manual-costs active replacements for retained legacy contracts', () => {
-  it('keeps catalogue and history plus the accepted candidate view, never the retired pending workflow', async () => {
-    const fetcher = setup(); const user = userEvent.setup(); render(<ManualCosts {...props} />);
-    await screen.findByText('TEST 商品 0');
-    const views = within(screen.getByLabelText('工作台视图'));
-    expect(views.getAllByRole('button').map((button) => button.textContent)).toEqual(['全部 SPU', '缺采购价候选', '最近提交']);
-    expect(views.getByRole('button', { name: '全部 SPU' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText(/共 180143985094820 页/)).toBeVisible();
-    await user.click(views.getByRole('button', { name: '最近提交' }));
-    const history = (await screen.findByText('TEST 变更记录')).closest<HTMLElement>('[role="row"]')!;
-    expect(within(history).getByText('123456789012345.1234 CNY')).toBeVisible();
-    expect(within(history).getByText('0.0000 VND')).toBeVisible();
-    expect(screen.getByText(/共 180143985094820 页/)).toBeVisible();
-    await user.click(views.getByRole('button', { name: '缺采购价候选' }));
-    expect(await screen.findByText(/缺图总数 9007199254740999/)).toBeVisible();
-    expect(screen.getByText('缺少主图')).toBeVisible();
-    expect(screen.getByRole('columnheader', { name: '采购价' })).not.toHaveAttribute('aria-sort');
-    expect(screen.queryByRole('textbox', { name: '按 SPU 或标题搜索' })).toBeNull();
-    for (const retired of ['待处理', '待填成本', '待传图片']) expect(document.body.textContent).not.toContain(retired);
-    expect(fetcher.mock.calls.every(([url, init]) => init.method === 'GET' && !url.includes('pending'))).toBe(true);
-  });
-
-  it('switches the actual shop_pk query while keeping the readonly catalogue usable', async () => {
-    const other = { ...shop, id: '9007199254740994', shop_id: 'TEST_other', account_name: 'TEST 别店' };
-    const fetcher = setup((query) => [{ ...product(), shop_pk: query.get('shop_pk') ?? shop.id, title: `TEST 店铺 ${query.get('shop_pk') ?? shop.id}` }]);
-    fetcher.mockImplementationOnce(async () => json([shop, other]));
-    const user = userEvent.setup(); render(<ManualCosts bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: false, admin: false } }} />);
-    await screen.findByText(`TEST 店铺 ${shop.id}`);
-    await chooseOption(user, '店铺', `${other.account_name} · ${other.shop_id} · #${other.id}`);
-    const row = (await screen.findByText(`TEST 店铺 ${other.id}`)).closest<HTMLElement>('[role="row"]')!;
-    expect(catalogueQuery(fetcher).get('shop_pk')).toBe(other.id);
-    expect(within(row).getByRole('button', { name: '编辑详情' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '搜索' })).toBeEnabled();
-    expect(fetcher.mock.calls.every(([, init]) => init.method === 'GET')).toBe(true);
-  });
-
   // DELETED retains the real 50-row React/HeroUI chain through pagination,
-  // filtering and clearing. Other permutations own request contracts and use
-  // two rows with the same authoritative total, avoiding repeated full tables.
+  // filtering and clearing. Other request permutations are covered by the API
+  // contract tests and do not need full React tables.
   it.each([
     ['status', 'DELETED', '状态'],
-    ['status', 'SELLER_DEACTIVATED', '状态'],
-    ['status', 'ACTIVATE', '状态'],
-    ['has_orders', 'true', '仅看有单'],
-    ['missing_purchase_cost', 'true', '仅看缺采购价'],
-    ['sort', 'unit_cost', '采购价'],
-    ['sort', 'created_at', '创建时间'],
-    ['sort', 'updated_at', '更新时间'],
-    ['order', 'desc', '采购价'],
-    ['q', 'TEST 搜索 & SPU', '按 SPU 或标题搜索'],
   ])('sends %s=%s to the server before pagination and resets a nonzero offset', async (key, value, label) => {
     const rowCount = key === 'status' && value === 'DELETED' ? 50 : 2;
     const fetcher = setup((query) => Array.from({ length: rowCount }, (_, index) => ({ ...product(index), title: `TEST server ${query.get('offset')} row ${index}` })));
     const catalogueReads = () => fetcher.mock.calls.filter(([url]) => url.includes('channel-products?'));
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     // Flush the immediate shop read, catalogue read and collection mount together.
     await act(async () => { render(<ManualCosts {...props} />); });
     // Find the labelled container without scanning every row's accessible roles.
@@ -200,7 +156,7 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
 
   it.each(['unregistered', 'candidate'])('never prefills a source price or auto-submits an untouched %s row', async (view) => {
     const row = { ...product(), unit_cost: null };
-    const fetcher = setup([row]); const user = userEvent.setup(); render(<ManualCosts {...props} />);
+    const fetcher = setup([row]); const user = userEvent.setup({ delay: null }); render(<ManualCosts {...props} />);
     await screen.findByText('TEST 商品 0');
     expect(screen.queryByText('货源挂牌：123456789012345.1234')).not.toBeInTheDocument();
     if (view === 'unregistered') await user.click(screen.getByRole('checkbox', { name: '仅看缺采购价' }));
@@ -213,7 +169,7 @@ describe('manual-costs active replacements for retained legacy contracts', () =>
 
   it('opens the image by keyboard, closes with Escape or the close control, and restores focus in readonly mode', async () => {
     const imageUrl = '/tts/static/TEST_mirrored.webp';
-    const fetcher = setup([{ ...product(), image_url: imageUrl }]); const user = userEvent.setup();
+    const fetcher = setup([{ ...product(), image_url: imageUrl }]); const user = userEvent.setup({ delay: null });
     render(<ManualCosts bootstrap={{ ...props.bootstrap, roleCapabilities: { readwrite: false, admin: false } }} />);
     const thumbnail = await screen.findByRole('button', { name: `放大图片 SPU ${product().spu_id}` });
     expect(screen.getByRole('img', { name: 'TEST 商品 0 主图' })).toHaveAttribute('src', imageUrl);

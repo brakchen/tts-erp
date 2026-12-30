@@ -10,7 +10,7 @@ vi.mock('./api/file-transfer', () => ({ transferMediaFile: transfer }));
 afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); transfer.mockReset(); });
 
 it('uploads one WebVTT file and returns the confirmed caption', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const completed = vi.fn();
   const fetcher = vi.fn(async (url: string, init: RequestInit = {}) => {
     if (url.endsWith('/caption/upload-url')) return new Response(JSON.stringify({

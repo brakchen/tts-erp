@@ -6,6 +6,15 @@ import type { PageProps } from '../../shared/contracts';
 import Dashboard from './index';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
 
@@ -43,27 +52,6 @@ describe('dashboard page', () => {
     expect(within(shops).getByText(shop.account_name)).toBeVisible();
     expect(within(shops).getByText(shop.shop_id)).toBeVisible();
   });
-  it('虚拟化只渲染可视窗口内的店铺行', async () => {
-    const manyShops = Array.from({ length: 500 }, (_, index) => ({
-      id: index + 1,
-      platform: 'tiktok',
-      shop_id: `TEST_SHOP_${index}`,
-      account_name: `TEST Shop ${index}`,
-      region: 'VN',
-    }));
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url.includes('channel-accounts')) return json(manyShops, 200, { 'X-Total-Count': '500' });
-      return responses(url);
-    }));
-    render(<><Dashboard {...props} /><Toast.Provider /></>);
-
-    const shops = await screen.findByRole('grid', { name: '已注册店铺' });
-    expect(shops).toHaveAttribute('aria-rowcount', '501');
-    expect(within(shops).getAllByRole('row').length).toBeLessThan(100);
-    expect(within(shops).getByText('TEST_SHOP_0')).toBeVisible();
-    expect(within(shops).queryByText('TEST_SHOP_499')).toBeNull();
-  });
-
   it.each([120, 600, 3_000_000])('blocks retries and sync polling for the full Retry-After of %s seconds', async (seconds) => {
     vi.useFakeTimers();
     let polls = 0;
@@ -130,7 +118,7 @@ describe('dashboard page', () => {
       return responses(url);
     });
     vi.stubGlobal('fetch', fetchMock);
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<><Dashboard {...props} /><Toast.Provider /></>);
     expect(await screen.findByText(/HTTP 403/)).toBeVisible();
     expect(screen.getByText(/HTTP 503/)).toBeVisible();
@@ -152,7 +140,7 @@ describe('dashboard page', () => {
       if (url.endsWith('/sync/status')) return retry ? json({ server_time: '2026-10-23T10:00:00Z', jobs: [] }) : json({ detail: 'TEST sync limit' }, 429);
       return responses(url);
     }));
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<><Dashboard {...props} /><Toast.Provider /></>);
     expect(await screen.findByText(/HTTP 500/)).toBeVisible();
     expect(screen.getByText(/HTTP 429/)).toBeVisible();

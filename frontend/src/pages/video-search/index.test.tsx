@@ -35,7 +35,7 @@ afterEach(() => { toastQueue.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(
 
 describe('video search workflow', () => {
   it('searches, applies confirmations, switches rankings and copies IDs', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const calls: [string, RequestInit][] = [];
     vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
       calls.push([path, init]);
@@ -70,7 +70,7 @@ describe('video search workflow', () => {
   });
 
   it('uploads a video with local preview and searches the whole library', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const calls: [string, RequestInit][] = [];
     vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
       calls.push([path, init]);
@@ -104,7 +104,7 @@ describe('video search workflow', () => {
   });
 
   it('creates a Drive share link for one result on demand', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const calls: [string, RequestInit][] = [];
     vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
       calls.push([path, init]);
@@ -125,7 +125,7 @@ describe('video search workflow', () => {
   });
 
   it('previews and uploads an image through the same search workflow', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     vi.stubGlobal('fetch', vi.fn(async () => json({ ...uploadResult, mediaKind: 'image' })));
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:TEST-image') });
     render(<><VideoSearch {...props} /><Toast.Provider /></>);
@@ -145,7 +145,7 @@ describe('video search workflow', () => {
   });
 
   it('clears an in-flight aweme loading state when upload starts', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {
       if (path.includes('/seed?')) return new Promise<Response>(() => {});
       return json(uploadResult);
@@ -159,7 +159,7 @@ describe('video search workflow', () => {
   });
 
   it('keeps failures out of the empty state and supports retry', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     let allowed = false;
     vi.stubGlobal('fetch', vi.fn(async () => allowed ? json(initial) : json({ detail: 'not found' }, 404)));
     render(<><VideoSearch {...props} /><Toast.Provider /></>);
@@ -173,7 +173,7 @@ describe('video search workflow', () => {
   });
 
   it('drops stale confirmations and does not issue a write for a new seed', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const calls: [string, RequestInit][] = [];
     vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
       calls.push([path, init]);

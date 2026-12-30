@@ -64,7 +64,7 @@ describe('after-sales page', () => {
   });
   it('marks a case handled via POST and updates the row in place', async () => {
     const fetcher = mockFetch(); vi.stubGlobal('fetch', fetcher);
-    const user = userEvent.setup(); await mount();
+    const user = userEvent.setup({ delay: null }); await mount();
     const table = await screen.findByRole('grid', { name: '售后案例' });
     await user.click(await within(table).findByRole('button', { name: '标记已处理' }));
     const post = fetcher.mock.calls.find((call: unknown[]) => String(call[0]).includes('/handled'));
@@ -78,7 +78,7 @@ describe('after-sales page', () => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation((url: string) => Promise.resolve(
       String(url).includes('/shops') ? { shops: {}, readyShopPks: [] } : String(url).includes('/handled') ? json({ detail: 'denied' }, 403)
         : json(String(url).includes('/statuses') ? statuses : page))));
-    const user = userEvent.setup(); await mount();
+    const user = userEvent.setup({ delay: null }); await mount();
     const table = await screen.findByRole('grid', { name: '售后案例' });
     await user.click(await within(table).findByRole('button', { name: '标记已处理' }));
     expect(await screen.findByText(/标记已处理失败（HTTP 403）/)).toBeVisible();
@@ -106,7 +106,7 @@ describe('after-sales page', () => {
   });
   it('builds filter query params and resets offset on filter change', async () => {
     const fetcher = mockFetch(); vi.stubGlobal('fetch', fetcher);
-    const user = userEvent.setup(); await mount();
+    const user = userEvent.setup({ delay: null }); await mount();
     await screen.findByRole('grid', { name: '售后案例' });
     await user.selectOptions(screen.getByLabelText('类型'), 'RETURN_AND_REFUND');
     await user.selectOptions(screen.getByLabelText('处理'), 'false');
@@ -157,7 +157,7 @@ describe("analysis workspace",()=>{
   const fetcher = mockFetch()
   vi.stubGlobal("fetch", fetcher)
   render(<><Page {...props}/><Toast.Provider/></>)
-  const user = userEvent.setup()
+  const user = userEvent.setup({ delay: null })
   await user.selectOptions(screen.getByLabelText("处理"), "false")
   fireEvent.change(screen.getByLabelText("订单号"), {target:{value:"TEST_ORDER"}})
   await user.type(screen.getByLabelText("订单号"), "{Enter}")
@@ -185,7 +185,7 @@ describe("analysis workspace",()=>{
   render(<><Page {...props}/><Toast.Provider/></>)
   expect(await screen.findByText(/同步滞后/)).toBeVisible()
   expect(await screen.findByText("暂无匹配记录")).toBeVisible()
-  const user=userEvent.setup()
+  const user=userEvent.setup({ delay: null })
   await user.click(screen.getByRole("button",{name:/shopPk/}));await user.click(await screen.findByRole("option",{name:"TEST_shop"}))
   await user.click(screen.getByRole("button",{name:"签收批次"}))
   expect((await screen.findByText('售后数据不可用')).closest('[data-slot="toast"]')).toHaveTextContent("同步水位不足")

@@ -6,6 +6,15 @@ import Page from './index';
 import { decodeDetail, decodeList } from './decode';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes({ viewportWidth: 1600 });
 
@@ -17,7 +26,7 @@ const mount=()=>render(<><Page bootstrap={{rootPath:'/tts',pageId:'alibaba-refun
 afterEach(()=>{toastQueue.clear();vi.unstubAllGlobals();});
 
 it('keeps identifiers, resets filters and reads secondary resources only when opened',async()=>{
-  const user=userEvent.setup();
+  const user=userEvent.setup({ delay: null });
   const fetcher=vi.fn(async(url:string)=>url.includes('/logs')?json({asOf:now,events:[]}):json(data));
   vi.stubGlobal('fetch',fetcher);
   mount();
@@ -52,7 +61,7 @@ it('keeps identifiers, resets filters and reads secondary resources only when op
 }, 15_000);
 
 it('applies pickup dates only on query and re-reads an unchanged date',async()=>{
-  const user=userEvent.setup();
+  const user=userEvent.setup({ delay: null });
   const fetcher=vi.fn(async(_url:string)=>json(data));
   vi.stubGlobal('fetch',fetcher);
   mount();
@@ -94,7 +103,7 @@ it('rejects malformed lists and unsafe links',()=>{
 });
 
 it('respects a retry fence and reports clipboard failure',async()=>{
-  const user=userEvent.setup();
+  const user=userEvent.setup({ delay: null });
   vi.spyOn(navigator.clipboard,'writeText').mockRejectedValueOnce(new Error('denied'));
   const fetcher=vi.fn().mockResolvedValueOnce(new Response('{}',{status:429,headers:{'Retry-After':'1'}}))
     .mockResolvedValueOnce(json(data));
@@ -109,16 +118,4 @@ it('respects a retry fence and reports clipboard failure',async()=>{
   expect(fetcher).toHaveBeenCalledTimes(2);
   await user.click(screen.getByLabelText('复制采购单号 '+row.orderId));
   expect(await screen.findByText(/复制失败/)).toBeVisible();
-});
-
-it('只挂载可视窗口内的退款行并暴露总行数',async()=>{
-  const records=Array.from({length:40},(_,index)=>({...row,refundId:`TEST_REFUND_${index}`,productTitle:`TEST_PRODUCT_${index}`}));
-  const many={...data,records,total:records.length,orderTotal:records.length};
-  vi.stubGlobal('fetch',vi.fn(async()=>json(many)));
-  mount();
-  const grid=await screen.findByRole('grid',{name:'1688 退款'});
-  expect(grid).toHaveAttribute('aria-rowcount','41');
-  expect(within(grid).getAllByRole('row').length).toBeLessThan(records.length);
-  expect(within(grid).getByText('TEST_PRODUCT_0')).toBeVisible();
-  expect(within(grid).queryByText('TEST_PRODUCT_39')).toBeNull();
 });

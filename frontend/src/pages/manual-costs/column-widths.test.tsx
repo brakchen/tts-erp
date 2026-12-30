@@ -48,7 +48,7 @@ describe('人工成本表格列最小宽度', () => {
 
   it('最近提交记录的店铺、SPU、标题、备注、生效 / 结束、提交时间列不窄于内容所需宽度', async () => {
     stubReads();
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     render(<><PurchasePrices {...props} /><Toast.Provider /></>);
     await user.click(within(screen.getByLabelText('工作台视图')).getByRole('button', { name: '最近提交' }));
     const grid = await screen.findByRole('grid', { name: '最近提交记录' });

@@ -26,7 +26,7 @@ afterEach(() => { toastQueue.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(
 
 it('imports immediately after choosing a file and displays the backend result with one request', async () => {
   const fetcher = vi.fn().mockResolvedValue(json(result)); vi.stubGlobal('fetch', fetcher);
-  const callbacks = props(); render(<><CostImport {...callbacks} /><Toast.Provider /></>); const user = userEvent.setup();
+  const callbacks = props(); render(<><CostImport {...callbacks} /><Toast.Provider /></>); const user = userEvent.setup({ delay: null });
   expect(screen.getByRole('button', { name: '导入采购价' })).toBeEnabled();
   expect(screen.queryByRole('button', { name: '选择文件' })).not.toBeInTheDocument();
   expect(screen.queryByText('未选择文件')).not.toBeInTheDocument();
@@ -54,7 +54,7 @@ it('imports immediately after choosing a file and displays the backend result wi
 it('prevents duplicate uploads while parsing and writing', async () => {
   let finish!: (response: Response) => void;
   const fetcher = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; })); vi.stubGlobal('fetch', fetcher);
-  render(<><CostImport {...props()} /><Toast.Provider /></>); const user = userEvent.setup();
+  render(<><CostImport {...props()} /><Toast.Provider /></>); const user = userEvent.setup({ delay: null });
   const input = screen.getByLabelText('采购价 Excel 文件'); await user.upload(input, await file());
   expect(input).toBeDisabled(); expect(await screen.findByText('处理中')).toBeVisible();
   expect(await screen.findByText('正在上传并写入…')).toBeVisible();
@@ -67,7 +67,7 @@ it('prevents duplicate uploads while parsing and writing', async () => {
 
 it('reports a rejected file and permits choosing the corrected file without a confirmation step', async () => {
   const fetcher = vi.fn().mockResolvedValueOnce(json({ detail: '表头缺少产品ID' }, 422)).mockResolvedValueOnce(json(result));
-  vi.stubGlobal('fetch', fetcher); const callbacks = props(); render(<><CostImport {...callbacks} /><Toast.Provider /></>); const user = userEvent.setup();
+  vi.stubGlobal('fetch', fetcher); const callbacks = props(); render(<><CostImport {...callbacks} /><Toast.Provider /></>); const user = userEvent.setup({ delay: null });
   const input = screen.getByLabelText('采购价 Excel 文件'); const source = await file(); await user.upload(input, source);
   expect(await screen.findByText('处理失败')).toBeVisible();
   expect(screen.getByText('表头缺少产品ID')).toBeVisible(); expect(input).toBeEnabled();
@@ -78,14 +78,14 @@ it('reports a rejected file and permits choosing the corrected file without a co
 
 it('reports an all-skipped file as a completed import with zero updates', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...result, importedCount: 0, importRows: 0, skippedRows: 3 })));
-  render(<><CostImport {...props()} /><Toast.Provider /></>); const user = userEvent.setup(); await user.upload(screen.getByLabelText('采购价 Excel 文件'), await file());
+  render(<><CostImport {...props()} /><Toast.Provider /></>); const user = userEvent.setup({ delay: null }); await user.upload(screen.getByLabelText('采购价 Excel 文件'), await file());
   expect(await screen.findByText('处理成功')).toBeVisible();
   expect(screen.getByText('没有可更新的商品')).toBeVisible();
 });
 
 it.each(['network', 'invalid-success'] as const)('does not replay or report success after an unknown write: %s', async (failure) => {
   const fetcher = failure === 'network' ? vi.fn().mockRejectedValue(new TypeError('TEST offline')) : vi.fn().mockResolvedValue(json({ importedCount: 1 }));
-  vi.stubGlobal('fetch', fetcher); const callbacks = props(); render(<><CostImport {...callbacks} /><Toast.Provider /></>); const user = userEvent.setup();
+  vi.stubGlobal('fetch', fetcher); const callbacks = props(); render(<><CostImport {...callbacks} /><Toast.Provider /></>); const user = userEvent.setup({ delay: null });
   const input = screen.getByLabelText('采购价 Excel 文件'); await user.upload(input, await file());
   expect(await screen.findByText('处理失败')).toBeVisible();
   expect(screen.getByText(/导入结果未确认/)).toBeVisible();
@@ -102,7 +102,7 @@ it('disables uploads when the page blocks writing', () => {
 
 it('rejects a workbook with missing headers locally without calling the server or fencing', async () => {
   const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
-  const callbacks = props(); render(<><CostImport {...callbacks} /><Toast.Provider /></>); const user = userEvent.setup();
+  const callbacks = props(); render(<><CostImport {...callbacks} /><Toast.Provider /></>); const user = userEvent.setup({ delay: null });
   const input = screen.getByLabelText('采购价 Excel 文件');
   await user.upload(input, await file([['TEST wrong header']]));
   expect(await screen.findByText('处理失败')).toBeVisible();
@@ -113,7 +113,7 @@ it('rejects a workbook with missing headers locally without calling the server o
 
 it('reports an unreadable workbook locally without calling the server', async () => {
   const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
-  const callbacks = props(); render(<><CostImport {...callbacks} /><Toast.Provider /></>); const user = userEvent.setup();
+  const callbacks = props(); render(<><CostImport {...callbacks} /><Toast.Provider /></>); const user = userEvent.setup({ delay: null });
   const input = screen.getByLabelText('采购价 Excel 文件');
   await user.upload(input, new File(['TEST XLSX'], 'TEST_costs.xlsx'));
   expect(await screen.findByText('处理失败')).toBeVisible();

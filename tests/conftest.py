@@ -318,10 +318,22 @@ def _wipe_ua_rows(db_engine) -> None:
     service.clear_context_cache()
 
 
+_UA_PASSWORD_HASHES: dict[str, str] = {}
+
+
 @pytest.fixture()
-def ua_user_factory(db_engine):
+def ua_user_factory(db_engine, monkeypatch):
     """Create real ``security.users`` rows for auth tests; returns :class:`UaUser`."""
-    from tts_erp_v2.accounts import service
+    from tts_erp_v2.accounts import passwords, service
+
+    original_hash = passwords.hash_password
+
+    def cached_hash(plain: str) -> str:
+        if plain not in _UA_PASSWORD_HASHES:
+            _UA_PASSWORD_HASHES[plain] = original_hash(plain)
+        return _UA_PASSWORD_HASHES[plain]
+
+    monkeypatch.setattr(passwords, "hash_password", cached_hash)
 
     def _make(
         username: str,

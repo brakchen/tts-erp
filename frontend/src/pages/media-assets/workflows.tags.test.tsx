@@ -68,7 +68,7 @@ async function finishTransfer() {
 // Keep independent tag-editing scenarios separate: the former combined path
 // took 4.76s even alone on the validation VM, against Vitest's 5s case budget.
 it('normalizes and reuses existing tags on Enter without submitting the editor', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
     expect(init.method).toBe('GET');
     if (url.endsWith('/assets/tags')) return json(['TEST_有,标点', 'TEST_复用', 'TEST_a b']);
@@ -100,7 +100,7 @@ it('normalizes and reuses existing tags on Enter without submitting the editor',
 });
 
 it('adds whole comma-containing tags and button-added tags without duplicates or submission', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
     expect(init.method).toBe('GET');
     if (url.endsWith('/assets/tags')) return json(['TEST_有,标点']);
@@ -128,7 +128,7 @@ it('adds whole comma-containing tags and button-added tags without duplicates or
 });
 
 it('uses tag arrays and retains a pending tag after failed save until an explicit retry', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   let patchCount = 0;
   const existingTags = ['TEST_有,标点'];
   const savedTags = [...existingTags, 'TEST_待保存'];
@@ -161,7 +161,7 @@ it('uses tag arrays and retains a pending tag after failed save until an explici
 });
 
 it('filters and explicitly adds upload tags without writing discarded or unselected queries', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   vi.stubGlobal('XMLHttpRequest', Upload);
   const canonical = 'TEST_Existing Tag';
   const custom = 'TEST_上传,标签';
@@ -216,7 +216,7 @@ it('filters and explicitly adds upload tags without writing discarded or unselec
 });
 
 it('preserves a typed space after an existing tag prefix until the complete tag is explicitly added', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const prefix = 'TEST_厨房';
   const complete = prefix + ' 场景';
   let writes = 0;
@@ -252,7 +252,7 @@ it('preserves a typed space after an existing tag prefix until the complete tag 
 });
 
 it('reuses a pending existing tag at save without rewriting its raw input', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const canonical = 'TEST_Existing Tag';
   const raw = '  test_existing   TAG  ';
   let writes = 0;
@@ -281,7 +281,7 @@ it('reuses a pending existing tag at save without rewriting its raw input', asyn
 });
 
 it('waits for delayed tag candidates before saving a pending tag', async () => {
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   const canonical = 'TEST_Existing Tag';
   const raw = '  test_existing   TAG  ';
   let releaseCatalog!: (response: Response) => void;

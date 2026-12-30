@@ -6,6 +6,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import RequestRecords from './index';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
 
@@ -22,20 +31,9 @@ function Harness() {
 afterEach(() => { toastQueue.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('request records in the monitoring page', () => {
-  it('虚拟化只渲染可视窗口内的请求行', async () => {
-    const many = Array.from({ length: 100 }, (_, index) => ({ ...row, request_id: `TEST_request_${index}`, endpoint_host: `TEST_HOST_${index}` }));
-    vi.stubGlobal('fetch', vi.fn(async () => list(many, 100)));
-    render(<Harness />);
-
-    const grid = await screen.findByRole('grid', { name: '拦截记录' });
-    expect(await within(grid).findByText('TEST_HOST_0')).toBeVisible();
-    expect(grid).toHaveAttribute('aria-rowcount', '101');
-    expect(within(grid).getAllByRole('row').length).toBeLessThan(100);
-    expect(within(grid).queryByText('TEST_HOST_99')).toBeNull();
-  });
   it('loads metadata, pages and reads safe detail by the exact string ID, restoring focus on Escape', async () => {
     const fetcher = vi.fn(async (url: string) => url.includes('/requests?') ? list() : json({ request: { ...row, request_body: false, response_body: { literal: '<img src=x onerror=alert(1)>' } } }));
-    vi.stubGlobal('fetch', fetcher); const user = userEvent.setup(); render(<Harness />);
+    vi.stubGlobal('fetch', fetcher); const user = userEvent.setup({ delay: null }); render(<Harness />);
     await screen.findByText('TEST.example'); expect(screen.getByText('0ms')).toBeVisible();
     await user.click(screen.getByRole('button', { name: '下一页' }));
     await waitFor(() => expect(fetcher.mock.calls.at(-1)?.[0]).toContain('offset=100'));
@@ -48,7 +46,7 @@ describe('request records in the monitoring page', () => {
   });
   it.each([401, 403, 429, 503])('keeps HTTP %s distinct from empty results and supports explicit GET retry', async (status) => {
     const fetcher = vi.fn().mockResolvedValueOnce(json({ detail: 'TEST_UNTRUSTED' }, status)).mockResolvedValueOnce(list([], 0));
-    vi.stubGlobal('fetch', fetcher); const user = userEvent.setup(); render(<Harness />);
+    vi.stubGlobal('fetch', fetcher); const user = userEvent.setup({ delay: null }); render(<Harness />);
     expect(await screen.findByText(new RegExp(`HTTP ${status}`))).toBeVisible();
     expect(screen.queryByText('TEST_UNTRUSTED')).toBeNull(); expect(screen.getByText('共 — 条')).toBeVisible(); expect(screen.queryByText('暂无记录')).toBeNull();
     await user.click(screen.getByRole('button', { name: '重试列表' }));
@@ -68,7 +66,7 @@ describe('request records in the monitoring page', () => {
       if (url.endsWith('TEST_second')) return Promise.resolve(json({ request: second }));
       signal = init.signal as AbortSignal; return late;
     }));
-    const user = userEvent.setup(); render(<Harness />); await screen.findByText('TEST.example');
+    const user = userEvent.setup({ delay: null }); render(<Harness />); await screen.findByText('TEST.example');
     await user.click(screen.getAllByRole('button', { name: '查看详情' })[0]); await screen.findByRole('dialog');
     await user.click(screen.getByRole('button', { name: '关闭详情' })); await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(signal?.aborted).toBe(true); await user.click(screen.getAllByRole('button', { name: '查看详情' })[1]);

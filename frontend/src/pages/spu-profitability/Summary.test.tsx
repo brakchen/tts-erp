@@ -71,7 +71,7 @@ it('groups the original server values into sales, costs and profit without deriv
   expect(screen.getAllByText('270.30')).toHaveLength(1);
   expect(costs.querySelector('#sum-purchase-cost')).toHaveTextContent('—');
   expect(screen.queryByText(/缺少采购成本合计/)).toBeNull();
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   await user.hover(document.body);
   await user.hover(within(costs).getByRole('button', { name: /查看采购成本口径/ }));
   expect(await screen.findByRole('tooltip')).toHaveTextContent('缺少采购成本合计');
@@ -340,7 +340,7 @@ it('displays V15 coverage and labels partial profit using the whole selection, e
   const totals = { net_profit: '-9.00', projected_net_profit: '-9.00', forecast_quality: { total_count: 10, covered_count: 7, estimated_count: 2, missing_count: 1, coverage_rate: '0.7000' } };
   render(<><Summary modelProfit data={{ items: [], total: 4, totals, meta: { sources: { basis: 'daily' } } }} /><Toast.Provider /></>);
   expect(within(screen.getByLabelText('经营概览')).queryByText(/覆盖 70/)).toBeNull();
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   await user.hover(document.body);
   await user.hover(screen.getByRole('button', { name: /查看预测净利润 · V15口径/ }));
   const tip = await screen.findByRole('tooltip');
@@ -401,7 +401,7 @@ it('puts collection time and ROI explanations on the respective numbers while ke
   expect(notice).toHaveTextContent('2 家店广告采集已超过 90 分钟');
   expect(notice).toHaveTextContent('广告最近采集 2026/12/14 18:50');
   expect(within(screen.getByLabelText('经营概览')).queryByText(/2 家店广告采集已超过 90 分钟/)).toBeNull();
-  const user = userEvent.setup();
+  const user = userEvent.setup({ delay: null });
   await user.hover(document.body);
   await user.hover(screen.getByText('36.50'));
   expect(await screen.findByRole('tooltip')).toHaveTextContent('广告最近采集 2026/12/14 18:50');

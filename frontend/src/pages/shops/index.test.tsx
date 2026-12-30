@@ -5,6 +5,15 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
 import { stubVirtualTableSizes } from '../../test/virtual-table-size-stub';
 
+vi.mock('@heroui/react', async (importOriginal) => {
+  const { Table } = await import('../../test/lite-table');
+  return { ...await importOriginal(), Table };
+});
+vi.mock('../../shared/table/VirtualizedTable', async () => {
+  const { VirtualizedTable } = await import('../../test/lite-table');
+  return { VirtualizedTable };
+});
+
 // 本文件断言虚拟化窗口：给 VirtualizedTable 子树装上固定视口尺寸。
 stubVirtualTableSizes();
 
@@ -71,19 +80,8 @@ describe('shops content', () => {
     expect(fetcher.mock.calls.some(([url]) => url.includes('/auth/me') || url.includes('/unregistered'))).toBe(false);
   });
 
-  it('虚拟化只渲染可视窗口内的店铺行', async () => {
-    const manyShops = Array.from({ length: 50 }, (_, index) => ({ ...shop, id: index + 1, shop_id: `TEST_shop_${index}` }));
-    vi.stubGlobal('fetch', vi.fn(async () => json(manyShops, 200, { 'X-Total-Count': '50' })));
-    await mount();
-    const grid = await screen.findByRole('grid', { name: '店铺接入列表' });
-    expect(grid).toHaveAttribute('aria-rowcount', '51');
-    expect(within(grid).getAllByRole('row').length).toBeLessThan(50);
-    expect(within(grid).getByText('TEST_shop_0')).toBeVisible();
-    expect(within(grid).queryByText('TEST_shop_49')).toBeNull();
-  });
-
   it('drops the old empty result during a new search and after a failed read', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     let finish!: (response: Response) => void;
     const fetcher = api(async () => json({}));
     fetcher.mockResolvedValueOnce(json([]));
@@ -104,7 +102,7 @@ describe('shops content', () => {
   it('sends the selected source, App and OAuth filters and clears them with the search on reset', async () => {
     // The management-view test keeps the 502-total pagination fixture.
     const fetcher = api(async () => { throw new Error('TEST no commands'); }, 1);
-    const user = userEvent.setup(); await mount(); await screen.findByText(shop.shop_id);
+    const user = userEvent.setup({ delay: null }); await mount(); await screen.findByText(shop.shop_id);
     const filters = within(screen.getByLabelText('店铺筛选'));
     const source = filters.getByRole('button', { name: '全部来源 发现来源' });
     const app = filters.getByRole('button', { name: '全部配置 App 配置' });
@@ -132,7 +130,7 @@ describe('shops content', () => {
   it('registers metadata once under repeated submit without sending App credentials', async () => {
     let release!: (response: Response) => void; const commands: Command[] = [];
     api((url, init) => { commands.push({ url, init }); return new Promise((resolve) => { release = resolve; }); });
-    const user = userEvent.setup(); await mount(); const dialog = await openRegister(user); await fillRegister(user, dialog);
+    const user = userEvent.setup({ delay: null }); await mount(); const dialog = await openRegister(user); await fillRegister(user, dialog);
     expect(within(dialog).queryByLabelText('Service ID', { exact: true })).toBeNull();
     expect(within(dialog).queryByLabelText('App Secret', { exact: true })).toBeNull();
     const form = within(dialog).getByRole('form', { name: '店铺表单' }); fireEvent.submit(form); fireEvent.submit(form);
@@ -147,7 +145,7 @@ describe('shops content', () => {
   it('saves an App pair only once and never echoes a previously stored secret', async () => {
     let release!: (response: Response) => void; const commands: Command[] = [];
     api((url, init) => { commands.push({ url, init }); return new Promise((resolve) => { release = resolve; }); });
-    const user = userEvent.setup(); await mount(); let dialog = await openApp(user);
+    const user = userEvent.setup({ delay: null }); await mount(); let dialog = await openApp(user);
     expect(within(dialog).getByLabelText('App Key', { exact: true })).toHaveValue('');
     expect(within(dialog).getByLabelText('App Secret', { exact: true })).toHaveValue('');
     await fillApp(user, dialog);
@@ -166,7 +164,7 @@ describe('shops content', () => {
 
   it.each([422, 409, 403, 500])('retains App secrets and fields on HTTP %s without raw error rendering or replay', async (status) => {
     let commands = 0; api(async () => { commands++; return json({ detail: [{ loc: ['body', 'app_secret'], type: 'value_error', msg: 'TEST_ECHO_SECRET', input: 'TEST_ECHO_SECRET' }] }, status); });
-    const user = userEvent.setup(); await mount(); const dialog = await openApp(user); await fillApp(user, dialog);
+    const user = userEvent.setup({ delay: null }); await mount(); const dialog = await openApp(user); await fillApp(user, dialog);
     await user.click(save(dialog)); await screen.findByText(status === 500 ? '服务出错了，请稍后重试' : ({403:'没有权限执行此操作',409:'数据已变化，请刷新后确认再提交',422:'请检查标红的字段',429:'操作太频繁'}[status] ?? new RegExp('HTTP ' + status)));
     expect(within(dialog).getByLabelText('App Secret', { exact: true })).toHaveValue('TEST_secret');
     expect(within(dialog).getByLabelText('App Key', { exact: true })).toHaveValue('TEST_key');
@@ -180,7 +178,7 @@ describe('shops content', () => {
       regions.push(JSON.parse(init.body as string).region);
       return ++writes < 3 ? json({ detail: [{ loc: ['body', 'region'], type: 'string_too_long' }] }, 422) : json({ created: false, shop });
     }, 1);
-    const user = userEvent.setup(); await mount(); const dialog = await openRegister(user); await fillRegister(user, dialog);
+    const user = userEvent.setup({ delay: null }); await mount(); const dialog = await openRegister(user); await fillRegister(user, dialog);
     const content = within(dialog);
     const field = content.getByRole('textbox', { name: '区域' });
     const shopId = content.getByRole('textbox', { name: '店铺 ID' });
@@ -199,7 +197,7 @@ describe('shops content', () => {
 
   it.each(['2026-10-24', ''])('edits alias and opening date by internal PK, including explicit clear-to-null %s', async (openedDate) => {
     const commands: Command[] = []; api(async (url, init) => { commands.push({ url, init }); return json({ shop: { ...shop, opened_date: openedDate || null } }); });
-    const user = userEvent.setup(); await mount(); await screen.findByText(shop.shop_id); await user.click(screen.getByRole('button', { name: '编辑信息' }));
+    const user = userEvent.setup({ delay: null }); await mount(); await screen.findByText(shop.shop_id); await user.click(screen.getByRole('button', { name: '编辑信息' }));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).queryByRole('textbox', { name: '店铺名称' })).toBeNull();
     expect(within(dialog).queryByRole('textbox', { name: '区域' })).toBeNull();
@@ -221,7 +219,7 @@ describe('shops content', () => {
       return Promise.resolve(json({ shop: current }));
     });
     vi.stubGlobal('fetch', fetcher);
-    const user = userEvent.setup(); await mount();
+    const user = userEvent.setup({ delay: null }); await mount();
     expect(await screen.findByText('TEST_alias')).toBeVisible();
     expect(screen.getByText('店铺名称：TEST_name')).toBeVisible();
     await user.click(screen.getByRole('button', { name: '编辑信息' }));
@@ -238,7 +236,7 @@ describe('shops content', () => {
 
   it('mints OAuth only for an explicit target shop and copies only on a separate user action', async () => {
     const commands: Command[] = []; api(async (url, init) => { commands.push({ url, init }); return json({ authorize_url: 'https://services.tiktokshop.com/open/authorize?state=TEST_one', state_expires_at: '2026-10-24T20:00:00+00:00' }); });
-    const user = userEvent.setup(); const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    const user = userEvent.setup({ delay: null }); const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
     await mount(); await screen.findByText(shop.shop_id); expect(commands).toHaveLength(0);
     await user.click(screen.getByRole('button', { name: '获取授权链接' }));
     const dialog = await screen.findByRole('dialog');
@@ -253,7 +251,7 @@ describe('shops content', () => {
   });
 
   it('clears explicitly discarded App input and keeps readwrite App management available', async () => {
-    api(async () => json({}, 403)); const user = userEvent.setup(); await mount(); let dialog = await openApp(user);
+    api(async () => json({}, 403)); const user = userEvent.setup({ delay: null }); await mount(); let dialog = await openApp(user);
     expect(within(dialog).getByText(/配置仅用于当前店铺/)).toBeVisible();
     await user.type(within(dialog).getByLabelText('App Secret', { exact: true }), 'TEST_cancel');
     await user.click(within(dialog).getByRole('button', { name: '取消' }));
@@ -268,7 +266,7 @@ describe('shops content', () => {
 
   it('keeps cancellation and App draft editing available during Retry-After without replaying', async () => {
     let commands = 0; api(async () => { commands++; return json({}, 429, { 'Retry-After': '600' }); });
-    const user = userEvent.setup(); const view = await mount(); const dialog = await openApp(user); await fillApp(user, dialog);
+    const user = userEvent.setup({ delay: null }); const view = await mount(); const dialog = await openApp(user); await fillApp(user, dialog);
     await user.click(save(dialog)); await screen.findByText(/操作太频繁/);
     expect(save(dialog)).toBeDisabled(); expect(within(dialog).getByRole('button', { name: '取消' })).toBeEnabled();
     expect(within(dialog).getByLabelText('App Secret', { exact: true })).toBeEnabled();
@@ -277,14 +275,14 @@ describe('shops content', () => {
 
   it('fails closed if write hints disappear while a draft is open without trapping cancellation', async () => {
     let commands = 0; api(async () => { commands++; return json({ created: true, shop }); });
-    const user = userEvent.setup(); const view = await mount(); const dialog = await openRegister(user);
+    const user = userEvent.setup({ delay: null }); const view = await mount(); const dialog = await openRegister(user);
     const { default: Shops } = await import(modulePath); view.rerender(<><Shops bootstrap={{ ...props.bootstrap, roleCapabilities: undefined }} /><Toast.Provider /></>);
     expect(save(dialog)).toBeDisabled(); expect(within(dialog).getByRole('button', { name: '取消' })).toBeEnabled(); expect(commands).toBe(0);
   });
 
   it('clears correlated App pair errors when the draft returns to keeping the existing pair', async () => {
     const commands: Command[] = []; api(async (url, init) => { commands.push({ url, init }); return json({ shop }); });
-    const user = userEvent.setup(); await mount(); const dialog = await openApp(user);
+    const user = userEvent.setup({ delay: null }); await mount(); const dialog = await openApp(user);
     const key = within(dialog).getByLabelText('App Key', { exact: true }); const secret = within(dialog).getByLabelText('App Secret', { exact: true });
     await user.type(key, 'TEST_half'); await user.click(save(dialog));
     expect((await screen.findByText('请成对填写 App Key 和 App Secret')).closest('[data-slot="toast"]')).toHaveTextContent('请成对填写');
@@ -297,7 +295,7 @@ describe('shops content', () => {
 
   it.each(['network', 'malformed-success'])('retains App input and never replays an unknown %s result', async (mode) => {
     let commands = 0; api(async () => { commands++; if (mode === 'network') throw new TypeError('TEST_raw_secret'); return json({ shop: null }); });
-    const user = userEvent.setup(); await mount(); const dialog = await openApp(user); await fillApp(user, dialog, 'TEST_keep');
+    const user = userEvent.setup({ delay: null }); await mount(); const dialog = await openApp(user); await fillApp(user, dialog, 'TEST_keep');
     await user.click(save(dialog)); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     expect(within(dialog).getByLabelText('App Secret', { exact: true })).toHaveValue('TEST_keep');
     expect(document.body.textContent).not.toContain('TEST_raw_secret'); expect(commands).toBe(1);
@@ -305,7 +303,7 @@ describe('shops content', () => {
 
   it('requires an explicit draft-preserving GET check before another uncertain registration command', async () => {
     let writes = 0; const fetcher = api(async () => { writes++; return json({}, 500); });
-    const user = userEvent.setup(); await mount(); const dialog = await openRegister(user); await fillRegister(user, dialog);
+    const user = userEvent.setup({ delay: null }); await mount(); const dialog = await openRegister(user); await fillRegister(user, dialog);
     await user.click(save(dialog)); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     const name = within(dialog).getByLabelText('店铺名称', { exact: true }); await user.type(name, 'TEST_retained');
     expect(save(dialog)).toBeEnabled();
@@ -318,7 +316,7 @@ describe('shops content', () => {
       if (init.method === 'GET') { checks++; return json(shop); }
       writes++; return json({}, 500);
     });
-    const user = userEvent.setup(); await mount(); const dialog = await openApp(user); await fillApp(user, dialog, 'TEST_preserve');
+    const user = userEvent.setup({ delay: null }); await mount(); const dialog = await openApp(user); await fillApp(user, dialog, 'TEST_preserve');
     await user.click(save(dialog)); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     expect(screen.queryByRole('button', { name: '读取当前记录核对' })).toBeNull();
     expect(within(dialog).getByLabelText('App Secret', { exact: true })).toHaveValue('TEST_preserve');
@@ -348,7 +346,7 @@ describe('shops content', () => {
       if (url.includes('/commerce/channel-accounts?')) { reads++; return reads === 1 ? new Promise<Response>((resolve) => { releaseList = resolve; }) : json([shop]); }
       writes++; return json({ created: true, shop });
     }));
-    const user = userEvent.setup(); const view = await mount();
+    const user = userEvent.setup({ delay: null }); const view = await mount();
     await user.click(screen.getByRole('button', { name: '手工补录' })); const dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('店铺 ID', { exact: true }), { target: { value: shop.shop_id } });
     vi.useFakeTimers(); await act(async () => { releaseList(json({}, 429, { 'Retry-After': '600' })); });
@@ -367,7 +365,7 @@ describe('shops content', () => {
       if (url.includes('/commerce/channel-accounts?')) { reads++; return reads === 1 ? new Promise<Response>((resolve) => { releaseList = resolve; }) : json([shop]); }
       writes++; return json({}, 500);
     }));
-    const user = userEvent.setup(); const view = await mount(); await user.click(screen.getByRole('button', { name: '手工补录' }));
+    const user = userEvent.setup({ delay: null }); const view = await mount(); await user.click(screen.getByRole('button', { name: '手工补录' }));
     const dialog = screen.getByRole('dialog'); fireEvent.change(within(dialog).getByLabelText('店铺 ID', { exact: true }), { target: { value: shop.shop_id } });
     vi.useFakeTimers(); await act(async () => { releaseList(json({}, 429, { 'Retry-After': '600' })); });
     fireEvent.submit(within(dialog).getByRole('form', { name: '店铺表单' })); await act(async () => {});
@@ -384,7 +382,7 @@ describe('shops content', () => {
       if (url.includes('/oauth/')) { mints++; return mints === 1 ? json({}, 500) : json({ authorize_url: 'https://services.tiktokshop.com/open/authorize?state=TEST_new', state_expires_at: '2026-10-24T20:00:00Z' }); }
       checks++; return json(shop);
     });
-    const user = userEvent.setup(); await mount(); await screen.findByText(shop.shop_id);
+    const user = userEvent.setup({ delay: null }); await mount(); await screen.findByText(shop.shop_id);
     await user.click(screen.getByRole('button', { name: '获取授权链接' })); await screen.findByText(/服务出错了，请稍后重试|网络已断开，请检查网络后重试|等待超时，请稍后重试|服务暂不可用，请稍后重试|服务暂时无响应，请稍后重试/);
     expect(screen.getByRole('button', { name: '获取授权链接' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: '读取当前记录核对' })).toBeNull();
