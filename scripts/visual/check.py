@@ -132,12 +132,11 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
                 return route.fulfill(json=video_search_payload())
             if key in DATA:
                 return route.fulfill(json=DATA[key])
-        if req.url.startswith(ORIGIN + "/") and req.method == "POST":
-            if key == "/v2/video-search/rank":
-                payload = video_search_payload()
-                payload["confirmedCount"] = 2
-                payload["items"][41]["replacedByFeedback"] = True
-                return route.fulfill(json=payload)
+        if req.url.startswith(ORIGIN + "/") and req.method == "POST" and key == "/v2/video-search/rank":
+            payload = video_search_payload()
+            payload["confirmedCount"] = 2
+            payload["items"][41]["replacedByFeedback"] = True
+            return route.fulfill(json=payload)
         errors.append(f"unexpected {req.method} {key}")
         route.abort()
 

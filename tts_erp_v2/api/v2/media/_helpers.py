@@ -10,7 +10,6 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from fastapi import HTTPException, Request, status
-from sqlalchemy.orm import Session
 
 from tts_erp_v2.db.models.media import MediaAsset
 from tts_erp_v2.media import repository

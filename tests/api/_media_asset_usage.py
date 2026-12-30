@@ -85,9 +85,7 @@ def test_media_router_exposes_only_assets_and_packs(api_client_focused):
     }
     assert paths
     assert all(
-        path == "/v2/media/assets"
-        or path.startswith("/v2/media/assets/")
-        or path == "/v2/media/packs"
-        or path.startswith("/v2/media/packs/")
+        path in {"/v2/media/assets", "/v2/media/packs"}
+        or path.startswith(("/v2/media/assets/", "/v2/media/packs/"))
         for path in paths
     )
