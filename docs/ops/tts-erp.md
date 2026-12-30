@@ -15,6 +15,8 @@
 
 外部视频 FashionSigLIP 向量的 pgvector 表、只读快照、显式确认回填与验收命令见[视频向量 pgvector 接入](../design/video-search-pgvector.md)。生产 `vector` 扩展预检和快照上传属于该流程的一部分。
 
+换装视频的智算云扉生成 Worker、边缘 QC 和 Google Drive 交付 Worker 见[换装视频运维](outfit-video.md)。
+
 ### 上传检索 GPU Worker
 
 上传图片/视频的现场编码在装有原始 FashionSigLIP 环境的 Windows 主机执行。Worker 仅监听本机 `127.0.0.1:9765`，SSH 反向隧道把它映射到生产机同一回环地址；生产 API 默认请求 `http://127.0.0.1:9765/encode`，可用 `TTS_ERP_VIDEO_ENCODER_URL` 覆盖。隧道使用已有 SSH 配置，不新增公开端口或长期凭据。
