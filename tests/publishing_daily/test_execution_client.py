@@ -141,7 +141,7 @@ def test_heartbeat_tolerates_isolated_transport_blip(tmp_path):
             return httpx.Response(200, json={"controlVersion": 3})
         return grant(request)
     api = client(tmp_path, server)
-    with api.context("session", action()) as ctx:
+    with api.context("session", action(heartbeatSeconds=0.2)) as ctx:
         def slow_read():
             assert blipped.wait(timeout=2)
             time.sleep(0.3)  # outlast the blip so later pulses succeed again

@@ -22,7 +22,7 @@ bash scripts/envsetup/install-local-test-env.sh --dry-run
 
 ### 6.1 隔离测试
 
-体检通过后，按需预览选测或运行单项。模板陈旧时核实目标再加 `--refresh-template`。模板与临时库仅供[隔离运行器](../../scripts/test_isolated.sh)使用。
+体检通过后，按需预览选测或运行单项。模板陈旧时核实目标再加 `--refresh-template`。模板与临时库仅供[隔离运行器](../../scripts/test_isolated.sh)使用。运行器固定 `PGTZ=UTC`，使时区相关断言与 CI 一致，不受宿主机时区影响。
 
 ```bash
 export PG_DOCKER=''
