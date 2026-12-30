@@ -3,6 +3,8 @@
 > 状态：产品与技术评审稿，未实施。日期：2026-12-30。
 >
 > 原型：[outfit-video-gpu.html](../../prd/prototypes/outfit-video-gpu.html)。本文描述目标交互和模块连接，现行行为分别以 `docs/api/video-generation.md`、`docs/guides/video-qc.md` 和实际路由为准。
+>
+> [完整交互长图](assets/outfit-video-gpu-full-interaction.png)：包含选材、拖选、派发、生成、批次详情、质检、证据、异常和下载共 10 个真实 Chromium 操作画面。
 
 ![创建生成工作区](assets/outfit-video-gpu-overview.png)
 
