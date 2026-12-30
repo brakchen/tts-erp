@@ -81,6 +81,8 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | Media video captions | `POST /v2/media/assets/{id}/caption/upload-url`, `POST /v2/media/assets/{id}/caption/confirm` | readwrite；单份 WebVTT ≤1 MiB，读取资产返回 `captionUrl` / `captionLanguage` |
 | Shared video packs | `GET/POST /v2/media/packs`, `GET /v2/media/packs/{id}`, ordered pack-video reads and reordering | readonly / readwrite |
 | Media asset page (HTML) | `GET /v2/pages/media-assets` | readonly (browser → 302 login)；页面权限点 `page:media-assets` |
+| Outfit video generation | `GET /v2/pages/runninghub`, `GET/POST /v2/video-generation/batches*`, `GET /v2/video-generation/providers`, `GET /v2/video-generation/workflows` | readonly / readwrite + `page:runninghub`（兼容 `page:video-generation`）；新页面只派发智算云扉，[生成/QC/交付契约](video-generation.md) |
+| Outfit Drive downloads | `GET /v2/video-generation/downloads[/{id}]`, `GET /v2/video-generation/downloads/{id}/content`, `POST /v2/video-generation/downloads/export` | readonly / readwrite + `page:runninghub`；Drive 实时核验、Range 流式下载、ZIP 与 manifest 导出 |
 | Same-style video search | `POST /v2/video-search/upload`, `GET /v2/video-search/seed`, `POST /v2/video-search/rank`, page `GET /v2/pages/video-search` | readonly + `page:video-search`；上传 JPEG/PNG/WebP/MP4/WebM/MOV ≤64 MiB，选中后自动编码检索且不入库；[契约与冻结排序](../design/video-search-page.md) |
 | Drive result thumbnail | `GET /v2/video-search/thumbnail?awemeId=<作品号>` | readonly + `page:video-search`；读取已回填 fileId 对应的 `thumbnailLink`，代理 JPEG/PNG/WebP ≤5 MiB；无映射或预览未生成返回 404 |
 | Drive single-file share link | `POST /v2/video-search/drive-link` | readwrite + `page:video-search`；按单个作品读取已回填 fileId，点击后创建 `anyone/reader` 权限并返回 `driveUrl`、`permissionCreated` |

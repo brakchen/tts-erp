@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 248 |
-| 操作（method × path） | 270 |
-| 模型（components.schemas） | 164 |
+| 路径 | 265 |
+| 操作（method × path） | 288 |
+| 模型（components.schemas） | 173 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 115 / readwrite 127 / admin 21
+角色分布：公开 7 / readonly 126 / readwrite 134 / admin 21
 
 ## 端点
 
@@ -4532,6 +4532,17 @@ Manual cost workbench; existing APIs own identities, currency and persistence.
 Global media asset library: upload, browse, preview and delete media.
 ```
 
+### `GET /v2/pages/runninghub` — Runninghub Page
+
+- 角色：`readonly`
+- 标签：pages
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `text/html` → string |
+
 ### `GET /v2/pages/runtime-configs` — Runtime Configs Page
 
 - 角色：`readwrite`
@@ -5386,6 +5397,304 @@ Live read-through to TikTok Shop Partner API's
 | 200 | Successful Response | `application/json` → any |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
+### `GET /v2/video-generation/batches` — List Batches
+
+- 角色：`readonly`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| limit | query | 否 | integer | default=30, min=1, max=100 |
+| offset | query | 否 | integer | default=0, min=0 |
+| status | query | 否 | string nullable | maxLength=32 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-generation/batches` — Create Batch
+
+- 角色：`readwrite`
+- 标签：video-generation
+
+请求体（必填）：`application/json` → `VideoGenerationBatchIn`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 201 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-generation/batches/{batch_id}` — Get Batch
+
+- 角色：`readonly`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| batch_id | path | 是 | string | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-generation/batches/{batch_id}/cancel` — Cancel Batch
+
+- 角色：`readwrite`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| batch_id | path | 是 | string | — |
+
+请求体（可选）：`application/json` → `VideoGenerationCancelIn`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-generation/batches/{batch_id}/estimate` — Estimate Batch
+
+- 角色：`readwrite`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| batch_id | path | 是 | string | — |
+
+请求体（必填）：`application/json` → `VideoGenerationEstimateIn`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-generation/batches/{batch_id}/start` — Start Batch
+
+- 角色：`readwrite`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| batch_id | path | 是 | string | — |
+
+请求体（必填）：`application/json` → `VideoGenerationStartIn`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-generation/downloads` — List Downloads
+
+- 角色：`readonly`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| limit | query | 否 | integer | default=40, min=1, max=100 |
+| offset | query | 否 | integer | default=0, min=0 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-generation/downloads/export` — Create Export
+
+- 角色：`readwrite`
+- 标签：video-generation
+
+请求体（必填）：`application/json` → `ExportIn`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-generation/downloads/{delivery_id}` — Download Detail
+
+- 角色：`readonly`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| delivery_id | path | 是 | string | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-generation/downloads/{delivery_id}/content` — Download Content
+
+- 角色：`readonly`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| delivery_id | path | 是 | string | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-generation/jobs/{job_id}` — Get Job
+
+- 角色：`readonly`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_id | path | 是 | string | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-generation/jobs/{job_id}/artifacts` — Get Job Artifacts
+
+- 角色：`readonly`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| job_id | path | 是 | string | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-generation/providers` — List Providers
+
+- 角色：`readonly`
+- 标签：video-generation
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+
+### `PUT /v2/video-generation/providers/{provider_id}` — Put Provider
+
+- 角色：`readwrite`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| provider_id | path | 是 | string | — |
+
+请求体（必填）：`application/json` → `VideoGenerationProviderProfileIn`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-generation/providers/{provider_id}/skus` — List Provider Skus
+
+- 角色：`readonly`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| provider_id | path | 是 | string | — |
+| areaName | query | 是 | string | minLength=1, maxLength=100 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-generation/providers/{provider_id}/workflow-bindings` — Add Workflow Binding
+
+- 角色：`readwrite`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| provider_id | path | 是 | string | — |
+
+请求体（必填）：`application/json` → `VideoGenerationWorkflowBindingIn`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-generation/workflows` — List Workflows
+
+- 角色：`readonly`
+- 标签：video-generation
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+
 ### `POST /v2/video-qc/claim` — Claim
 
 - 角色：`readwrite`
@@ -6090,6 +6399,13 @@ Historical derived-table versions are not part of this live read model.
 | enrollmentId | string(uuid) | 是 | — |
 | code | string | 是 | — |
 | expiresAt | string(date-time) | 是 | — |
+
+### `ExportIn`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string | 是 | pattern='^[A-Za-z0-9_-]{1,100}$' |
+| deliveryIds | array<string> | 是 | minItems=1, maxItems=200 |
 
 ### `Failure`
 
@@ -7468,6 +7784,75 @@ TikTok shop that can be selected for a per-shop manual run.
 | type | string | 是 | — |
 | input | any | 否 | — |
 | ctx | object | 否 | — |
+
+### `VideoGenerationBatchIn`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string | 是 | pattern='^[A-Za-z0-9_-]{1,100}$' |
+| workflowId | string | 是 | minLength=1, maxLength=120 |
+| workflowVersion | integer | 是 | min=1.0 |
+| mode | string enum[dry-run, live] | 否 | default='dry-run' |
+| items | array<`VideoGenerationBatchItemIn`> | 是 | minItems=1, maxItems=2000 |
+
+### `VideoGenerationBatchItemIn`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| productImage | `VideoGenerationMediaRefIn` | 是 | — |
+| referenceVideo | `VideoGenerationMediaRefIn` | 是 | — |
+| seed | integer nullable | 否 | min=0.0, max=9007199254640991.0 |
+
+### `VideoGenerationCancelIn`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| reason | string nullable | 否 | maxLength=500 |
+
+### `VideoGenerationEstimateIn`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| providerProfileId | string | 是 | minLength=1, maxLength=100 |
+| skuName | string | 是 | minLength=1, maxLength=150 |
+| gpuCount | integer | 是 | min=1.0, max=8.0 |
+
+### `VideoGenerationMediaRefIn`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| assetId | string | 是 | minLength=1, maxLength=32 |
+
+### `VideoGenerationProviderProfileIn`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| provider | string nullable | 否 | pattern='^[a-z][a-z0-9_-]{0,31}$' |
+| credentialRef | string nullable | 否 | maxLength=150 |
+| config | object | 否 | — |
+| concurrency | integer | 否 | default=1, min=1.0, max=8.0 |
+| priority | integer | 否 | default=100, min=0.0, max=100000.0 |
+| enabled | boolean | 否 | default=False |
+
+### `VideoGenerationStartIn`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| providerProfileId | string | 是 | minLength=1, maxLength=100 |
+| skuName | string | 是 | minLength=1, maxLength=150 |
+| gpuCount | integer | 是 | min=1.0, max=8.0 |
+| confirmPaid | boolean | 否 | default=False |
+
+### `VideoGenerationWorkflowBindingIn`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| workflowId | string | 是 | minLength=1, maxLength=120 |
+| workflowVersion | integer | 是 | min=1.0 |
+| graph | object nullable | 否 | — |
+| validation | object | 否 | — |
+| workflowVersionId | string nullable | 否 | maxLength=100 |
+| default | boolean | 否 | default=False |
 
 ### `tts_erp_v2__api__v2__media___schemas__ConfirmOut`
 

@@ -31,12 +31,16 @@ class QCJob(Base):
             "state IN ('queued','running','done','error')", name="qc_job_state"
         ),
         Index("ix_qc_queue", "state", "created_at"),
+        Index("ix_qc_generation_artifact", "generation_artifact_id", unique=True),
         {"schema": "media"},
     )
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     name: Mapped[str] = mapped_column(Text)
     actor: Mapped[str] = mapped_column(Text)
     source: Mapped[int | None] = mapped_column(ForeignKey("media.media_assets.id"))
+    generation_artifact_id: Mapped[str | None] = mapped_column(
+        ForeignKey("runninghub.artifacts.id")
+    )
     reference: Mapped[int | None] = mapped_column(ForeignKey("media.media_assets.id"))
     target: Mapped[str | None] = mapped_column(ForeignKey("media.qc_nodes.id"))
     node: Mapped[str | None] = mapped_column(ForeignKey("media.qc_nodes.id"))

@@ -33,6 +33,7 @@ SCHEMAS: tuple[str, ...] = (
     "config",
     "publishing",
     "media",
+    "runninghub",
     "video_search",
 )
 

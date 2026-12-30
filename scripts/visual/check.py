@@ -19,8 +19,88 @@ PAGES = {
     "spu-roi": "SPU 管理",
     "ad-daily": "广告日明细",
     "video-search": "同款检索",
+    "runninghub": "换装视频",
 }
+DATA.update({
+    "/v2/media/packs": {
+        "items": [{"packId": "7", "name": "TEST 换装素材包", "videoCount": 3, "category": "TEST", "templateNumber": 1}],
+        "total": 1, "nextCursor": None,
+    },
+    "/v2/video-generation/workflows": {
+        "items": [{
+            "key": "motion-sol16@1", "workflowId": "motion-sol16", "workflowVersion": 1,
+            "providers": ["aigate"], "benchmarkSeconds": 233.53,
+            "outputSpec": {"width": 720, "height": 1280, "fps": 24, "durationSeconds": 15},
+        }],
+    },
+    "/v2/video-generation/batches": {
+        "items": [{
+            "id": "TEST_batch_visual", "workflowId": "motion-sol16", "workflowVersion": 1,
+            "mode": "live", "status": "ACTIVE", "total": 2, "counts": {"RUNNING": 1, "SUCCEEDED": 1},
+        }],
+        "total": 1, "limit": 30, "offset": 0,
+    },
+    "/v2/video-qc/dashboard": {
+        "jobs": [{
+            "jobId": "TEST_qc_visual", "name": "generated-final.mp4", "nodeId": "TEST_node",
+            "target": None, "state": "done", "expired": False, "attempts": 1,
+            "created": "2026-12-12T01:00:00Z",
+            "result": {
+                "initial": "可修复", "final": "通过", "reason": "TEST 自动修复复检通过",
+                "seconds": 18.2, "version": "qc-outfit-v3", "retained": 14.8,
+                "rechecked": True, "incidents": [{"start": 2.0, "end": 3.0, "reason": "TEST 重影"}],
+            },
+        }],
+        "nodes": [{
+            "nodeId": "TEST_node", "name": "TEST 边缘节点", "enabled": True, "online": True,
+            "seen": "2026-12-12T01:59:00Z",
+            "info": {"gpu": "TEST GPU", "freeMiB": 20480, "pending": 1, "status": "idle", "version": "1.0.0"},
+        }],
+        "counts": {"通过": 1}, "states": {"done": 1}, "quality": {}, "total": 1,
+    },
+    "/v2/video-generation/downloads": {
+        "items": [
+            {
+                "id": "TEST_delivery_visual", "name": "final.mp4", "kind": "repaired", "sizeBytes": 10240,
+                "sha256": "a" * 64, "downloadEligible": True, "driveFileId": "TEST_drive_visual",
+                "webViewLink": "https://drive.google.com/file/d/TEST_drive_visual/view",
+            },
+            {
+                "id": "TEST_delivery_pending", "name": "pending.mp4", "kind": "original", "sizeBytes": None,
+                "sha256": "b" * 64, "downloadEligible": False, "reason": "DRIVE_UPLOAD_PENDING",
+            },
+        ],
+        "total": 2, "limit": 40, "offset": 0,
+    },
+})
 ORIGIN = "https://test.invalid"
+
+
+def outfit_media_payload(kind: str) -> dict:
+    names = (
+        ["薄荷绿衬衫", "白色连衣裙", "黑色西装", "印花T恤", "米色针织开衫", "浅蓝牛仔外套",
+         "印花半裙", "卡其风衣", "灰色连帽卫衣", "真丝衬衫", "运动套装", "针织连衣裙"]
+        if kind == "image" else ["TEST 参考视频 1", "TEST 参考视频 2", "TEST 参考视频 3"]
+    )
+    items = [{
+        "asset_id": index + 1 if kind == "image" else 100 + index,
+        "kind": kind,
+        "filename": filename,
+        "content_type": "image/png" if kind == "image" else "video/mp4",
+        "size_bytes": 1024,
+        "description": None,
+        "tags": ["TEST"],
+        "status": "ready",
+        "failure_reason": None,
+        "uploaded_at": None,
+        "uploaded_by_prefix": None,
+        "created_at": "2026-12-12T01:00:00Z",
+        "url": None,
+        "url_expires_at": None,
+        "captionUrl": None,
+        "captionLanguage": None,
+    } for index, filename in enumerate(names, 1)]
+    return {"items": items, "total": len(items), "limit": 100, "offset": 0, "nextCursor": None}
 
 
 def video_search_payload() -> dict:
@@ -94,6 +174,9 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
                 return route.fulfill(content_type="text/html", body=html)
             if key in assets:
                 return route.fulfill(path=assets[key])
+            if key == "/v2/media/assets":
+                query = parse_qs(urlsplit(req.url).query)
+                return route.fulfill(json=outfit_media_payload(query.get("kind", ["image"])[0]))
             if key == "/v2/analytics/spu-roi":
                 query = parse_qs(urlsplit(req.url).query)
                 data = {**DATA[key], "meta": {"profit_basis": "model"}}
@@ -161,8 +244,24 @@ def check_spu_toast(page: Page) -> None:
     assert page.locator("#summaries").get_by_text("部分汇总 · 1 单未计入").count() == 0
 
 
+def check_runninghub_views(page: Page, out: Path) -> None:
+    for view, marker in (
+        ("generation", "TEST_batch_visual"),
+        ("quality", "generated-final.mp4"),
+        ("downloads", "final.mp4"),
+    ):
+        page.locator(f'.ov-workspace-nav a[href="#{view}"]').click()
+        page.get_by_text(marker, exact=True).first.wait_for()
+        page.evaluate("document.fonts.ready.then(()=>true)")
+        page.screenshot(path=out / f"{view}.png", full_page=True, animations="disabled")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), view
+
+
 def check(page: Page, slug: str, out: Path, reference: bool = False):
-    if slug == "video-search":
+    if slug == "runninghub":
+        page.get_by_label("选择 黑色西装").wait_for()
+        targets = page.locator("#image-grid")
+    elif slug == "video-search":
         page.get_by_label("作品号").fill("7627984850598792475")
         page.get_by_role("button", name="开始检索").click()
         page.get_by_text("TEST 博主").wait_for()
@@ -216,6 +315,7 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
     )
     button_name = (
         "开始检索" if slug == "video-search"
+        else "全选当前页" if slug == "runninghub"
         else "应用筛选" if slug == "ad-daily" else "查询"
     )
     button = page.get_by_role("button", name=button_name, exact=True).first
@@ -241,7 +341,7 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
         target.screenshot(path=path, animations="disabled")
         if slug == "bi-cockpit":
             check_lines(path, i)
-        elif slug != "video-search":
+        elif slug not in {"video-search", "runninghub"}:
             check_table(target, slug, out, reference)
             if slug == "spu-roi" and target.evaluate(
                 "el=>el.matches('.erp-table-scroll')"
@@ -257,6 +357,8 @@ def check(page: Page, slug: str, out: Path, reference: bool = False):
                 page.get_by_role(
                     "button", name="导出产品 ID（请先勾选商品）"
                 ).wait_for()
+    if slug == "runninghub":
+        check_runninghub_views(page, out)
 
 
 def check_spu_mobile_controls(page: Page) -> None:
@@ -474,7 +576,7 @@ def main():
         browser = pw.chromium.launch(channel="chrome" if args.chrome else None)
         for width in [args.width] if args.width else [390, 1440, 2560]:
             for slug in PAGES:
-                if args.root.resolve() != ROOT and slug == "video-search":
+                if args.root.resolve() != ROOT and slug in {"video-search", "runninghub"}:
                     continue
                 out = args.out / f"{slug}-{width}"
                 out.mkdir(parents=True, exist_ok=True)

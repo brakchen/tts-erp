@@ -42,7 +42,7 @@ def test_access_contract() -> None:
     ]:
         route = "/v2/video-qc/" + suffix
         assert required_role(method, route) is role
-        assert required_pages(method, route, {}) == ("page:video-qc",)
+        assert required_pages(method, route, {}) == ("page:runninghub", "page:video-qc")
     with pytest.raises(HTTPException):
         q.owner(Request({"type": "http", "auth_method": "cookie"}))
 
