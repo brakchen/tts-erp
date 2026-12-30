@@ -1693,8 +1693,8 @@ CREATE TABLE IF NOT EXISTS media.media_pack_videos (
     asset_id bigint NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    position integer NOT NULL,
-    CONSTRAINT ck_media_pack_videos_position_positive CHECK ((position > 0))
+    "position" integer NOT NULL,
+    CONSTRAINT ck_media_pack_videos_position_positive CHECK (("position" > 0))
 );
 
 
@@ -5250,7 +5250,7 @@ ALTER TABLE ONLY media.digital_human_assets
 -- Name: media_pack_videos uq_media_pack_videos_pack_position; Type: CONSTRAINT; Schema: media; Owner: -
 
 ALTER TABLE ONLY media.media_pack_videos
-    ADD CONSTRAINT uq_media_pack_videos_pack_position UNIQUE (pack_id, position);
+    ADD CONSTRAINT uq_media_pack_videos_pack_position UNIQUE (pack_id, "position");
 
 
 -- Name: media_packs uq_media_packs_creation_token; Type: CONSTRAINT; Schema: media; Owner: -
