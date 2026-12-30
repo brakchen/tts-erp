@@ -25,7 +25,7 @@
 | --- | --- |
 | 路径 | 265 |
 | 操作（method × path） | 288 |
-| 模型（components.schemas） | 168 |
+| 模型（components.schemas） | 173 |
 | 未进入 OpenAPI 的路由 | 11 |
 
 角色分布：公开 7 / readonly 126 / readwrite 134 / admin 21
@@ -5901,7 +5901,7 @@ Live read-through to TikTok Shop Partner API's
 
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
+| 200 | Successful Response | `application/json` → `DriveLinkResponse` |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ### `POST /v2/video-search/rank` — Rank Seed
@@ -5915,7 +5915,7 @@ Live read-through to TikTok Shop Partner API's
 
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
+| 200 | Successful Response | `application/json` → `SearchResponse` |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ### `GET /v2/video-search/seed` — Search Seed
@@ -5935,7 +5935,7 @@ Live read-through to TikTok Shop Partner API's
 
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
+| 200 | Successful Response | `application/json` → `SearchResponse` |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ### `GET /v2/video-search/thumbnail` — Get Thumbnail
@@ -5978,7 +5978,7 @@ Live read-through to TikTok Shop Partner API's
 
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
+| 200 | Successful Response | `application/json` → `UploadSearchResponse` |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ## 未进入 OpenAPI 的路由
@@ -6375,6 +6375,14 @@ Historical derived-table versions are not part of this live read model.
 | --- | --- | --- | --- |
 | datasetId | string | 否 | default='sq_v1', pattern='^[A-Za-z0-9_-]{1,64}$' |
 | awemeId | string | 是 | minLength=1, maxLength=32, pattern='^[0-9]+$' |
+
+### `DriveLinkResponse`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| awemeId | string | 是 | — |
+| driveUrl | string | 是 | — |
+| permissionCreated | boolean | 是 | — |
 
 ### `EnrollmentCreate`
 
@@ -7265,6 +7273,34 @@ admin that triggered a particular change.
 | advertiserId | string | 是 | minLength=1, maxLength=128 |
 | shopName | string nullable | 否 | — |
 
+### `SearchItemResponse`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| rank | integer | 是 | — |
+| awemeId | string | 是 | — |
+| videoPk | integer | 是 | — |
+| similarity | number | 是 | — |
+| confirmedAllowed | boolean | 是 | — |
+| replacedByFeedback | boolean | 是 | — |
+
+### `SearchResponse`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| datasetId | string | 是 | — |
+| author | string | 是 | — |
+| throughPk | integer | 是 | — |
+| totalWorks | integer | 是 | — |
+| distinctFiles | integer | 是 | — |
+| candidateCount | integer | 是 | — |
+| nearThreshold | number nullable | 是 | — |
+| rankerVersion | string | 是 | — |
+| ranking | string enum[frozen, base-small-pool] | 是 | — |
+| confirmedCount | integer | 是 | — |
+| driveIndexUrl | string | 是 | — |
+| items | array<`SearchItemResponse`> | 是 | — |
+
 ### `SessionIn`
 
 ```text
@@ -7696,6 +7732,31 @@ TikTok shop that can be selected for a per-shop manual run.
 | --- | --- | --- | --- |
 | day | string | 是 | — |
 | totals | `Metrics` | 是 | — |
+
+### `UploadSearchItemResponse`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| rank | integer | 是 | — |
+| awemeId | string | 是 | — |
+| videoPk | integer | 是 | — |
+| similarity | number | 是 | — |
+| confirmedAllowed | boolean | 是 | — |
+| replacedByFeedback | boolean | 是 | — |
+| author | string | 是 | — |
+
+### `UploadSearchResponse`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| datasetId | string | 是 | — |
+| mediaKind | string enum[video, image] | 是 | — |
+| throughPk | integer | 是 | — |
+| totalWorks | integer | 是 | — |
+| distinctFiles | integer | 是 | — |
+| candidateCount | integer | 是 | — |
+| driveIndexUrl | string | 是 | — |
+| items | array<`UploadSearchItemResponse`> | 是 | — |
 
 ### `UserCreate`
 

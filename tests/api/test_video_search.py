@@ -271,7 +271,7 @@ def test_upload_expands_candidates_when_duplicates_dominate_the_first_batch(tmp_
 
 def test_drive_link_uses_the_backend_file_id(api_client, readwrite_key: str, monkeypatch) -> None:
     module = importlib.import_module("tts_erp_v2.api.v2.video_search")
-    monkeypatch.setattr(module, "video_drive_reference", lambda *args, **kwargs: ("TEST_author", "TEST_file_id"), raising=False)
+    monkeypatch.setattr(module, "video_drive_file_id", lambda *args, **kwargs: "TEST_file_id", raising=False)
 
     class Client:
         def create_share_link(self, aweme_id, file_id):
@@ -297,7 +297,7 @@ def test_drive_link_uses_the_backend_file_id(api_client, readwrite_key: str, mon
 
 def test_thumbnail_proxy_returns_image_bytes(api_client, readonly_key: str, monkeypatch) -> None:
     module = importlib.import_module("tts_erp_v2.api.v2.video_search")
-    monkeypatch.setattr(module, "video_drive_reference", lambda *args, **kwargs: ("TEST_author", "TEST_file_id"), raising=False)
+    monkeypatch.setattr(module, "video_drive_file_id", lambda *args, **kwargs: "TEST_file_id", raising=False)
 
     class Client:
         def thumbnail(self, file_id):
@@ -317,7 +317,7 @@ def test_thumbnail_proxy_returns_image_bytes(api_client, readonly_key: str, monk
 
 def test_thumbnail_missing_returns_404(api_client, readonly_key: str, monkeypatch) -> None:
     module = importlib.import_module("tts_erp_v2.api.v2.video_search")
-    monkeypatch.setattr(module, "video_drive_reference", lambda *args, **kwargs: ("TEST_author", "TEST_file_id"), raising=False)
+    monkeypatch.setattr(module, "video_drive_file_id", lambda *args, **kwargs: "TEST_file_id", raising=False)
     errors = importlib.import_module("tts_erp_v2.video_search.drive_client")
 
     class Client:
@@ -341,7 +341,7 @@ def test_thumbnail_missing_returns_404(api_client, readonly_key: str, monkeypatc
 def test_thumbnail_maps_drive_failures(api_client, readonly_key: str, monkeypatch, error_name, status) -> None:
     module = importlib.import_module("tts_erp_v2.api.v2.video_search")
     errors = importlib.import_module("tts_erp_v2.video_search.drive_client")
-    monkeypatch.setattr(module, "video_drive_reference", lambda *args, **kwargs: ("TEST_author", "TEST_file_id"), raising=False)
+    monkeypatch.setattr(module, "video_drive_file_id", lambda *args, **kwargs: "TEST_file_id", raising=False)
 
     class Client:
         def thumbnail(self, file_id):
@@ -353,6 +353,33 @@ def test_thumbnail_maps_drive_failures(api_client, readonly_key: str, monkeypatc
         headers={"X-API-Key": readonly_key},
     )
     assert response.status_code == status
+
+
+def test_video_search_routes_publish_response_schemas(api_client) -> None:
+    response = api_client.get("/openapi.json")
+    assert response.status_code == 200
+    document = response.json()
+    routes = {
+        "/v2/video-search/seed": ("get", "SearchResponse"),
+        "/v2/video-search/rank": ("post", "SearchResponse"),
+        "/v2/video-search/upload": ("post", "UploadSearchResponse"),
+        "/v2/video-search/drive-link": ("post", "DriveLinkResponse"),
+    }
+    for path, (method, model_name) in routes.items():
+        schema = document["paths"][path][method]["responses"]["200"]["content"]["application/json"]["schema"]
+        assert schema == {"$ref": f"#/components/schemas/{model_name}"}
+
+    models = document["components"]["schemas"]
+    assert set(models["SearchResponse"]["required"]) == {
+        "datasetId", "author", "throughPk", "totalWorks", "distinctFiles", "candidateCount",
+        "nearThreshold", "rankerVersion", "ranking", "confirmedCount", "driveIndexUrl", "items",
+    }
+    assert set(models["UploadSearchResponse"]["required"]) == {
+        "datasetId", "mediaKind", "throughPk", "totalWorks", "distinctFiles", "candidateCount",
+        "driveIndexUrl", "items",
+    }
+    assert models["UploadSearchResponse"]["properties"]["mediaKind"]["enum"] == ["video", "image"]
+    assert set(models["DriveLinkResponse"]["required"]) == {"awemeId", "driveUrl", "permissionCreated"}
 
 
 def test_async_handlers_offload_vector_and_database_work() -> None:

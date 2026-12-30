@@ -216,6 +216,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
     activeRequest.current?.abort();
     activeUpload.current?.abort();
     setUploading(false);
+    setApplying(false);
     setUpload(undefined);
     setUploadError(undefined);
     const controller = new AbortController();
@@ -245,6 +246,9 @@ export default function VideoSearch({ bootstrap }: PageProps) {
   function applyConfirmation() {
     if (!base) return;
     const sequence = ++requestId.current;
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
     setApplying(true);
     setError(undefined);
     void requestJson<SearchResponse>(root, '/v2/video-search/rank', {
@@ -255,6 +259,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
         near: base.nearThreshold !== null,
         confirmed: firstTwenty.filter((item) => confirmed.has(item.awemeId)).map((item) => item.awemeId),
       }),
+      signal: controller.signal,
     }, decodeSearchResponse)
       .then(({ data }) => {
         if (sequence !== requestId.current) return;
@@ -262,7 +267,7 @@ export default function VideoSearch({ bootstrap }: PageProps) {
         setMode('frozen');
       })
       .catch((failure) => {
-        if (sequence === requestId.current) setError(errorMessage(failure));
+        if (sequence === requestId.current && !controller.signal.aborted) setError(errorMessage(failure));
       })
       .finally(() => {
         if (sequence === requestId.current) setApplying(false);
