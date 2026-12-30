@@ -1,5 +1,5 @@
 [Unit]
-Description=ttsERP RunningHub generation worker
+Description=ttsERP multi-provider video generation worker
 After=network-online.target
 Wants=network-online.target
 
@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/tts-erp
 EnvironmentFile=%h/.config/tts-erp/runtime.env
-ExecStart=%h/tts-erp/.venv/bin/python -m tts_erp_v2.runninghub.worker
+ExecStart=%h/tts-erp/.venv/bin/python -m tts_erp_v2.video_generation.worker
 Restart=always
 RestartSec=5
 TimeoutStopSec=30

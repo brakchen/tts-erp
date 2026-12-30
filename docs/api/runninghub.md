@@ -1,5 +1,7 @@
 # RunningHub 换装视频
 
+多供应商任务派发、云扉 GPU 规格/卡数确认和批内实例池见[视频生成](video-generation.md)。本文保留 RunningHub 原页面、协议和恢复合同。
+
 入口 `/v2/pages/runninghub`，由现有 React/HeroUI 应用壳展示。API 前缀 `/v2/runninghub`；公网部署沿用应用的 root_path（如 `/tts`）。本功能不调用 TikTok 写接口，也不自动发布视频。
 
 ## 配置与上线

@@ -80,6 +80,26 @@ def load_runninghub_api_key(session: Session, reference: str) -> str:
     return value
 
 
+def load_aigate_api_key(session: Session | None, reference: str) -> str:
+    """Resolve an AIGate key from its own env namespace or encrypted store."""
+    import re
+
+    if not isinstance(reference, str):
+        raise SigningError("Invalid AIGate credential reference")
+    if reference.startswith("env:") and re.fullmatch(r"AIGATE_[A-Z0-9_]*API_KEY", reference[4:]):
+        value = os.environ.get(reference[4:], "").strip()
+    elif reference.startswith("integration:") and reference[12:] and session is not None:
+        credential = load_credentials(
+            session, provider="aigate", external_account_id=reference[12:]
+        )
+        value = credential.access_token if credential else ""
+    else:
+        raise SigningError("Invalid AIGate credential reference")
+    if not value:
+        raise SigningError("AIGate credential is not configured")
+    return value
+
+
 def _resolve_key() -> str | None:
     """Read TTS_ERP_FERNET_KEY from env. Empty / unset → None."""
     raw = os.environ.get("TTS_ERP_FERNET_KEY", "").strip()
@@ -603,6 +623,7 @@ __all__ = [
     "decrypt",
     "encrypt",
     "is_expired",
+    "load_aigate_api_key",
     "load_credentials",
     "mask_secret",
     "refresh_if_needed",

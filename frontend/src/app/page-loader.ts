@@ -22,6 +22,7 @@ const loaders: Record<string, () => Promise<{ default: ComponentType<PageProps> 
   'media-assets': () => import('../pages/media-assets'),
   'digital-humans': () => import('../pages/digital-humans'),
   runninghub: () => import('../pages/runninghub'),
+  'video-generation': () => import('../pages/video-generation'),
   'video-qc': () => import('../pages/video-qc'),
   'video-search': () => import('../pages/video-search'),
   login: () => import('../pages/login'),

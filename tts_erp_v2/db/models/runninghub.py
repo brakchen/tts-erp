@@ -98,12 +98,52 @@ class GenerationJob(Record, Base):
 class CloudQuota(Base):
     __tablename__ = "quotas"
     __table_args__ = (
-        CheckConstraint("limit_count BETWEEN 1 AND 5"),
+        CheckConstraint("limit_count BETWEEN 1 AND 8"),
         {"schema": "runninghub"},
     )
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     limit_count: Mapped[int] = mapped_column(Integer, default=5)
     paused_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class ProviderProfile(Record, Base):
+    __tablename__ = "provider_profiles"
+    __table_args__ = (
+        CheckConstraint("concurrency BETWEEN 1 AND 8"),
+        {"schema": "runninghub"},
+    )
+    provider: Mapped[str] = mapped_column(Text)
+    credential_ref: Mapped[str] = mapped_column(Text)
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    concurrency: Mapped[int] = mapped_column(Integer, default=1)
+    priority: Mapped[int] = mapped_column(Integer, default=100)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    workflow_bindings: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    default_workflows: Mapped[list[str]] = mapped_column(JSONB, default=list)
+
+
+class ProviderResource(Record, Base):
+    __tablename__ = "provider_resources"
+    __table_args__ = (
+        UniqueConstraint("remote_id"),
+        Index("ix_rh_provider_resources_batch", "batch_id", "status"),
+        {"schema": "runninghub"},
+    )
+    batch_id: Mapped[str] = mapped_column(ForeignKey("runninghub.batches.id"))
+    provider_profile_id: Mapped[str] = mapped_column(
+        ForeignKey("runninghub.provider_profiles.id")
+    )
+    remote_id: Mapped[str | None] = mapped_column(Text)
+    sku_name: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default="PLANNED")
+    provider_state: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    request_hash: Mapped[str | None] = mapped_column(Text)
+    receipt: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    error: Mapped[str | None] = mapped_column(Text)
+    current_attempt_id: Mapped[str | None] = mapped_column(Text)
+    lease_token: Mapped[str | None] = mapped_column(Text)
+    lease_until: Mapped[datetime | None] = mapped_column()
+    next_poll_at: Mapped[datetime | None] = mapped_column()
 
 
 class GenerationAttempt(Record, Base):
@@ -131,6 +171,18 @@ class GenerationAttempt(Record, Base):
     last_polled_at: Mapped[datetime | None] = mapped_column()
     poll_failures: Mapped[int] = mapped_column(Integer, default=0)
     resolution: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    provider_key: Mapped[str] = mapped_column(
+        Text, default="runninghub", server_default="runninghub"
+    )
+    provider_profile_id: Mapped[str | None] = mapped_column(
+        ForeignKey("runninghub.provider_profiles.id")
+    )
+    resource_id: Mapped[str | None] = mapped_column(
+        ForeignKey("runninghub.provider_resources.id")
+    )
+    provider_state: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    cleanup_status: Mapped[str | None] = mapped_column(Text)
+    cleanup_error: Mapped[str | None] = mapped_column(Text)
 
 
 class AssetUpload(Record, Base):
