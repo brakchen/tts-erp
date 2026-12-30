@@ -376,8 +376,8 @@ def test_pack_cursor_handles_long_names_and_template_number_edges(
     read = {"Authorization": f"Bearer {readonly_key}"}
     clip = _ready_video(client, readwrite_key)
     names = [
-        "TEST_长游标_分类" + "长" * 50 + "A / 模板10",
-        "TEST_长游标_分类" + "长" * 50 + "B / 模板2",
+        "TEST_长游标_分类" + "长" * 50 + " / 模板10",
+        "TEST_长游标_分类" + "长" * 50 + " / 模板2",
         "TEST_A / 模板2 / 模板10",
         "TEST_模板99999999999",
     ]
@@ -392,7 +392,7 @@ def test_pack_cursor_handles_long_names_and_template_number_edges(
     first = client.get(f"{root}/packs", headers=read, params={"keyword": "长游标", "limit": 1})
     assert first.status_code == 200, first.text
     assert len(first.json()["nextCursor"]) > 256
-    assert first.json()["items"][0]["name"].endswith("B / 模板2")
+    assert first.json()["items"][0]["name"].endswith(" / 模板2")
     first_id = first.json()["items"][0]["packId"]
     second = client.get(
         f"{root}/packs", headers=read,
@@ -401,7 +401,7 @@ def test_pack_cursor_handles_long_names_and_template_number_edges(
     assert second.status_code == 200, second.text
     assert len(second.json()["items"]) == 1
     assert second.json()["items"][0]["packId"] != first_id
-    assert second.json()["items"][0]["name"].endswith("A / 模板10")
+    assert second.json()["items"][0]["name"].endswith(" / 模板10")
     grouped = client.get(f"{root}/packs", headers=read, params={"keyword": "A /"})
     assert grouped.json()["items"][0]["templateNumber"] == 2
     large = client.get(f"{root}/packs", headers=read, params={"keyword": "99999999999"})
