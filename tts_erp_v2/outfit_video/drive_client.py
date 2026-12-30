@@ -136,16 +136,17 @@ class GoogleDriveDeliveryClient:
             raise DriveUnavailableError
         return self._json(response)
 
-    def open_content(self, file_id: str):
+    def open_content(self, file_id: str, *, range_header: str | None = None):
         if not _FILE_ID.fullmatch(file_id):
             raise DriveNotFoundError(file_id)
         response = self._request(
             "GET",
             f"https://www.googleapis.com/drive/v3/files/{file_id}",
             params={"alt": "media", "supportsAllDrives": "true"},
+            headers={"Range": range_header} if range_header else {},
             stream=True,
         )
-        if response.status_code != 200:
+        if response.status_code not in {200, 206}:
             raise DriveUnavailableError
         return response
 

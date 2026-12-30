@@ -27,17 +27,25 @@ def require_downloadable(
     return row, metadata
 
 
-def delivery_out(row: DriveDelivery, metadata: dict) -> dict:
+def delivery_out(row: DriveDelivery, metadata: dict | None) -> dict:
+    eligible = metadata is not None and delivery_is_ready(row, metadata)
+    if eligible:
+        reason = None
+    elif row.upload_state == "ready":
+        reason = "DRIVE_OBJECT_UNAVAILABLE"
+    else:
+        reason = row.error or f"DRIVE_UPLOAD_{row.upload_state.upper()}"
     return {
         "id": row.id,
         "name": row.source_object_key.rsplit("/", 1)[-1],
         "kind": row.kind,
         "sizeBytes": row.size_bytes,
         "sha256": row.source_sha256,
-        "downloadEligible": True,
-        "webViewLink": row.web_view_link,
+        "downloadEligible": eligible,
+        "reason": reason,
+        "webViewLink": row.web_view_link if eligible else None,
         "driveFileId": row.drive_file_id,
-        "driveId": metadata.get("driveId"),
+        "driveId": metadata.get("driveId") if metadata else row.drive_id,
     }
 
 

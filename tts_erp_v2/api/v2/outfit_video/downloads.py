@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
@@ -52,10 +52,20 @@ def _export_out(row: DriveExport) -> dict:
         "zip": {
             "fileId": row.zip_file_id,
             "sha256": row.zip_sha256,
+            "webViewLink": (
+                f"https://drive.google.com/file/d/{row.zip_file_id}/view"
+                if row.zip_file_id
+                else None
+            ),
         },
         "manifest": {
             "fileId": row.manifest_file_id,
             "sha256": row.manifest_sha256,
+            "webViewLink": (
+                f"https://drive.google.com/file/d/{row.manifest_file_id}/view"
+                if row.manifest_file_id
+                else None
+            ),
         },
     }
 
@@ -69,33 +79,21 @@ def list_downloads(
 ) -> dict:
     rows = session.scalars(
         select(DriveDelivery)
-        .where(DriveDelivery.upload_state == "ready")
         .order_by(DriveDelivery.created_at.desc(), DriveDelivery.id)
         .offset(offset)
         .limit(limit)
     ).all()
-    total = session.scalar(
-        select(func.count())
-        .select_from(DriveDelivery)
-        .where(DriveDelivery.upload_state == "ready")
-    )
+    total = session.scalar(select(func.count()).select_from(DriveDelivery))
     items = []
     for row in rows:
+        if row.upload_state != "ready" or not row.drive_file_id:
+            items.append(delivery_out(row, None))
+            continue
         try:
             metadata = drive.metadata(row.drive_file_id)
             items.append(delivery_out(row, metadata))
         except (RuntimeError, ValueError):
-            items.append(
-                {
-                    "id": row.id,
-                    "name": row.source_object_key.rsplit("/", 1)[-1],
-                    "kind": row.kind,
-                    "sizeBytes": row.size_bytes,
-                    "sha256": row.source_sha256,
-                    "downloadEligible": False,
-                    "reason": "DRIVE_OBJECT_UNAVAILABLE",
-                }
-            )
+            items.append(delivery_out(row, None))
     return {"items": items, "total": total or 0, "limit": limit, "offset": offset}
 
 
@@ -106,19 +104,38 @@ def download_detail(delivery_id: str, session: SessionDep, drive: DriveDep) -> d
 
 
 @router.get("/downloads/{delivery_id}/content")
-def download_content(delivery_id: str, session: SessionDep, drive: DriveDep) -> StreamingResponse:
+def download_content(
+    delivery_id: str, request: Request, session: SessionDep, drive: DriveDep
+) -> StreamingResponse:
     row, metadata = require_downloadable(session, delivery_id, drive=drive)
-    upstream = drive.open_content(row.drive_file_id)
+    upstream = drive.open_content(
+        row.drive_file_id, range_header=request.headers.get("range")
+    )
     filename = Path(row.source_object_key).name or f"{row.id}.mp4"
+    headers = {
+        "Content-Length": upstream.headers.get("Content-Length", str(row.size_bytes)),
+        "Content-Disposition": f'attachment; filename="{filename}"',
+        "X-Drive-File-Id": row.drive_file_id,
+        "X-Content-SHA256": metadata["sha256Checksum"],
+    }
+    if upstream.headers.get("Content-Range"):
+        headers["Content-Range"] = upstream.headers["Content-Range"]
+    if upstream.headers.get("Accept-Ranges"):
+        headers["Accept-Ranges"] = upstream.headers["Accept-Ranges"]
+
+    def chunks():
+        try:
+            yield from upstream.iter_content(1024 * 1024)
+        finally:
+            close = getattr(upstream, "close", None)
+            if callable(close):
+                close()
+
     return StreamingResponse(
-        upstream.iter_content(1024 * 1024),
+        chunks(),
+        status_code=upstream.status_code,
         media_type=row.content_type,
-        headers={
-            "Content-Length": str(row.size_bytes),
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "X-Drive-File-Id": row.drive_file_id,
-            "X-Content-SHA256": metadata["sha256Checksum"],
-        },
+        headers=headers,
     )
 
 
@@ -131,14 +148,21 @@ def create_export(body: ExportIn, session: SessionDep, drive: DriveDep, store: S
     if existing is not None:
         if existing.request_hash != request_hash:
             raise HTTPException(409, "REQUEST_ID_REUSED_WITH_DIFFERENT_PLAN")
-        return _export_out(existing)
-    row = DriveExport(
-        id=body.requestId,
-        request_hash=request_hash,
-        delivery_ids=body.deliveryIds,
-        state="pending",
-    )
-    session.add(row)
+        if existing.state == "ready":
+            return _export_out(existing)
+        if existing.state == "pending":
+            raise HTTPException(409, "DRIVE_EXPORT_IN_PROGRESS")
+        row = existing
+        row.state = "pending"
+        row.error = None
+    else:
+        row = DriveExport(
+            id=body.requestId,
+            request_hash=request_hash,
+            delivery_ids=body.deliveryIds,
+            state="pending",
+        )
+        session.add(row)
     session.commit()
     try:
         result = export_zip(

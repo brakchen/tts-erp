@@ -20,11 +20,14 @@ from tts_erp_v2.video_qc.queue import key as qc_object_key
 
 
 def delivery_is_ready(row: DriveDelivery, metadata: dict) -> bool:
+    try:
+        remote_size = int(metadata["size"])
+    except (KeyError, TypeError, ValueError):
+        return False
     return (
         row.upload_state == "ready"
         and metadata.get("id") == row.drive_file_id
-        and metadata.get("size") is not None
-        and int(metadata["size"]) == row.size_bytes
+        and remote_size == row.size_bytes
         and metadata.get("sha256Checksum") == row.source_sha256
         and metadata.get("trashed") is False
         and metadata.get("capabilities", {}).get("canDownload") is True
@@ -89,8 +92,17 @@ def upload_delivery(
     row.upload_state = "uploading"
     row.error = None
     try:
-        if not row.drive_file_id:
-            row.drive_file_id = drive.generate_id()
+        if row.drive_file_id:
+            metadata = drive.metadata(row.drive_file_id)
+            row.drive_id = metadata.get("driveId")
+            row.size_bytes = int(metadata["size"])
+            row.upload_state = "ready"
+            if not delivery_is_ready(row, metadata):
+                raise ValueError("DRIVE_CONTENT_HASH_MISMATCH")
+            row.web_view_link = metadata.get("webViewLink")
+            row.error = None
+            return row
+        row.drive_file_id = drive.generate_id()
         with tempfile.TemporaryDirectory(prefix="outfit-drive-") as directory:
             path = Path(directory) / "delivery.mp4"
             source = SimpleNamespace(

@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from tests.outfit_video.fixtures import make_final_artifact
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.v2.outfit_video import downloads
-from tts_erp_v2.db.models.outfit_video import DriveDelivery
+from tts_erp_v2.db.models.outfit_video import DriveDelivery, DriveExport
 from tts_erp_v2.outfit_video.qc_bridge import enqueue_generated_artifact
 
 
@@ -240,3 +240,24 @@ def test_export_returns_drive_links(harness) -> None:
     payload = response.json()
     assert payload["zip"]["webViewLink"].endswith("/view")
     assert payload["manifest"]["webViewLink"].endswith("/view")
+
+
+def test_pending_export_does_not_return_an_empty_success(harness) -> None:
+    body = {"requestId": "TEST_export_pending", "deliveryIds": [harness["row"].id]}
+    request_hash = hashlib.sha256(
+        json.dumps(body, sort_keys=True).encode()
+    ).hexdigest()
+    harness["session"].add(
+        DriveExport(
+            id=body["requestId"],
+            request_hash=request_hash,
+            delivery_ids=body["deliveryIds"],
+            state="pending",
+        )
+    )
+    harness["session"].flush()
+
+    response = harness["client"].post("/v2/video-generation/downloads/export", json=body)
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "DRIVE_EXPORT_IN_PROGRESS"
