@@ -74,6 +74,7 @@ class AssetOut(BaseModel):
     caption_url: str | None = Field(default=None, serialization_alias="captionUrl")
     caption_language: str | None = Field(default=None, serialization_alias="captionLanguage")
     usage_count: int | None = Field(default=None, alias="usageCount")
+    used_by_packs: list[PackReferenceOut] | None = Field(default=None, serialization_alias="usedByPacks")
 
 
 class DigitalHumanReferenceOut(BaseModel):
@@ -85,6 +86,7 @@ class DigitalHumanReferenceOut(BaseModel):
 class PackReferenceOut(BaseModel):
     pack_id: int = Field(serialization_alias="packId")
     name: str
+    position: int | None = None
 
 
 class AssetDetailOut(AssetOut):

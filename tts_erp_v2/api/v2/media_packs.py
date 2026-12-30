@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Annotated
@@ -25,6 +28,8 @@ class PackOut(BaseModel):
     pack_id: int = Field(serialization_alias="packId")
     name: str
     video_count: int = Field(serialization_alias="videoCount")
+    category: str
+    template_number: int = Field(serialization_alias="templateNumber")
 
 
 class PackPageOut(BaseModel):
@@ -58,13 +63,51 @@ class PackLinkIn(BaseModel):
 
 
 def _out(pack: packs.PackSummary) -> PackOut:
-    return PackOut(pack_id=pack.id, name=pack.name, video_count=pack.video_count)
+    return PackOut(
+        pack_id=pack.id,
+        name=pack.name,
+        video_count=pack.video_count,
+        category=pack.category,
+        template_number=pack.template_number,
+    )
+
+
+def _cursor(pack: packs.PackSummary) -> str:
+    category, template, name, pack_id = pack.sort_key
+    raw = json.dumps(
+        {"category": category, "template": template, "name": name, "id": pack_id},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def _after_cursor(value: str) -> tuple[str, int, str, int]:
+    try:
+        payload = json.loads(base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True))
+        if (
+            not isinstance(payload["category"], str) or len(payload["category"]) > 80
+            or type(payload["template"]) is not int or payload["template"] < 0
+            or not isinstance(payload["name"], str) or len(payload["name"]) > 80
+            or type(payload["id"]) is not int or payload["id"] <= 0
+        ):
+            raise ValueError
+        return payload["category"], payload["template"], payload["name"], payload["id"]
+    except (ValueError, TypeError, KeyError, binascii.Error) as error:
+        raise HTTPException(400, "INVALID_CURSOR") from error
 
 
 def _videos_out(session: Session, pack_id: int, rows: list[packs.PackVideo] | None = None) -> PackVideoListOut:
     rows = packs.list_pack_videos(session, pack_id) if rows is None else rows
+    contexts = packs.pack_contexts_for_assets(session, [row.asset.id for row in rows])
     return PackVideoListOut(
-        items=[PackVideoOut(position=row.position, asset=_asset_with_preview(row.asset)) for row in rows],
+        items=[
+            PackVideoOut(
+                position=row.position,
+                asset=_asset_with_preview(row.asset, pack_contexts=contexts.get(row.asset.id, [])),
+            )
+            for row in rows
+        ],
         total=len(rows),
     )
 
@@ -97,26 +140,32 @@ def list_packs(
     exclude_digital_human_id: int | None = Query(
         default=None, alias="excludeDigitalHumanId", ge=1
     ),
-    cursor: str = Query(default="", max_length=19),
+    category: str | None = Query(default=None, max_length=80),
+    keyword: str | None = Query(default=None, max_length=120),
+    cursor: str = Query(default="", max_length=2048),
     limit: int = Query(default=12, ge=1, le=200),
 ) -> PackPageOut:
-    if cursor and (
-        not cursor.isascii() or not cursor.isdecimal() or not 0 < int(cursor) < 2**63
-    ):
-        raise HTTPException(400, "INVALID_CURSOR")
+    after = _after_cursor(cursor) if cursor else None
     with _operation(session):
         rows, total = packs.list_packs(
             session,
             digital_human_id=digital_human_id,
             exclude_digital_human_id=exclude_digital_human_id,
-            after=int(cursor) if cursor else None,
+            after=after,
             limit=limit + 1,
+            category=category,
+            keyword=keyword,
         )
     return PackPageOut(
         items=[_out(row) for row in rows[:limit]],
         total=total,
-        next_cursor=str(rows[limit - 1].id) if len(rows) > limit else None,
+        next_cursor=_cursor(rows[limit - 1]) if len(rows) > limit else None,
     )
+
+
+@router.get("/packs/categories", dependencies=[Depends(_read)])
+def list_pack_categories(session: SessionDep) -> list[str]:
+    return packs.list_pack_categories(session)
 
 
 @router.get("/packs/{pack_id}", dependencies=[Depends(_read)])

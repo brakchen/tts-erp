@@ -7,6 +7,7 @@ import { NoticeToast } from '../../shared/notice-toast';
 import { navigateTo } from '../../app/router';
 import AssetCard from './AssetCard';
 import AssetReferences from './AssetReferences';
+import ClipSource from './ClipSource';
 import { CursorTail, useCursorFeed } from './CursorFeed';
 import OperationConfirmation from './OperationConfirmation';
 import PackEditor from './PackEditor';
@@ -204,7 +205,7 @@ export default function MediaAssets({ bootstrap }: PageProps) {
           <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
         </Checkbox>}
         <div className="media-card-title">
-          <h3 title={asset.filename}>{asset.filename}</h3>
+          <h3 title={asset.filename}><ClipSource asset={asset} /></h3>
           <Chip size="sm" className="media-kind"><Chip.Label>{assetType(asset)}</Chip.Label></Chip>
         </div>
         {asset.status !== 'ready' && <span className="text-muted">{assetStatus(asset.status)}</span>}

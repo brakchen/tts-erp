@@ -20,7 +20,7 @@ export interface Asset {
   captionUrl: string | null;
   captionLanguage: string | null;
   usedBy: AssetReference[] | null;
-  usedByPacks?: PackReference[];
+  usedByPacks?: PackReference[] | null;
   usageCount: Count | null;
 }
 
@@ -33,10 +33,13 @@ export interface AssetReference {
 export interface PackReference {
   packId: string;
   name: string;
+  position?: number;
 }
 
 export interface MediaPack extends PackReference {
   videoCount: Count;
+  category: string;
+  templateNumber: number;
 }
 
 export interface PackVideo {
@@ -122,11 +125,23 @@ function decodeReferences(value: unknown): AssetReference[] | null {
 
 function decodePackReference(value: unknown): PackReference {
   const row = object(value);
-  return { packId: identity(row.packId), name: text(row.name) };
+  if (row.position !== undefined && row.position !== null
+    && (typeof row.position !== 'number' || !Number.isSafeInteger(row.position) || row.position < 1)) return invalid();
+  return {
+    packId: identity(row.packId),
+    name: text(row.name),
+    ...(typeof row.position === 'number' && { position: row.position }),
+  };
 }
 
 export function decodeMediaPack(value: unknown): MediaPack {
-  return { ...decodePackReference(value), videoCount: count(object(value).videoCount) };
+  const row = object(value);
+  const name = text(row.name);
+  const category = row.category === undefined ? name.split(' / ', 1)[0].trim() : text(row.category);
+  const fallback = Number(/模板([0-9]+)/.exec(name)?.[1] ?? 0);
+  const templateNumber = row.templateNumber === undefined ? fallback : row.templateNumber;
+  if (typeof templateNumber !== 'number' || !Number.isSafeInteger(templateNumber) || templateNumber < 0) return invalid();
+  return { ...decodePackReference(row), videoCount: count(row.videoCount), category, templateNumber };
 }
 
 export function decodeMediaPackFeed(value: unknown): FeedPage<MediaPack> {
@@ -150,7 +165,7 @@ export function decodePackVideos(value: unknown): PackVideoList {
 
 export function decodeAsset(value: unknown): Asset {
   const row = object(value);
-  if (row.usedByPacks !== undefined && !Array.isArray(row.usedByPacks)) return invalid();
+  if (row.usedByPacks !== undefined && row.usedByPacks !== null && !Array.isArray(row.usedByPacks)) return invalid();
   return {
     assetId: identity(row.asset_id),
     kind: text(row.kind),
@@ -169,7 +184,9 @@ export function decodeAsset(value: unknown): Asset {
     captionUrl: nullableText(row.captionUrl),
     captionLanguage: nullableText(row.captionLanguage),
     usedBy: decodeReferences(row.used_by),
-    ...(row.usedByPacks !== undefined && { usedByPacks: row.usedByPacks.map(decodePackReference) }),
+    ...(row.usedByPacks !== undefined && {
+      usedByPacks: row.usedByPacks === null ? null : row.usedByPacks.map(decodePackReference),
+    }),
     usageCount: row.usageCount === null || row.usageCount === undefined ? null : count(row.usageCount),
   };
 }

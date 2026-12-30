@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import Numeric, case, delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -27,6 +28,19 @@ class PackSummary:
     id: int
     name: str
     video_count: int
+
+    @property
+    def category(self) -> str:
+        return self.name.split(" / ", 1)[0].strip()
+
+    @property
+    def template_number(self) -> int:
+        match = re.search(r"模板([0-9]+)", self.name)
+        return int(match.group(1)) if match else 0
+
+    @property
+    def sort_key(self) -> tuple[str, int, str, int]:
+        return self.category.lower(), self.template_number, self.name, self.id
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,13 +77,26 @@ def list_pack_videos(session: Session, pack_id: int) -> list[PackVideo]:
     return [PackVideo(position, asset) for position, asset in rows]
 
 
+def _category_expression():
+    return func.lower(func.trim(func.split_part(MediaPack.name, " / ", 1)))
+
+
+def _template_expression():
+    return func.coalesce(
+        func.cast(func.substring(MediaPack.name, "模板([0-9]+)"), Numeric),
+        0,
+    )
+
+
 def list_packs(
     session: Session,
     *,
     digital_human_id: int | None,
     exclude_digital_human_id: int | None,
-    after: int | None,
+    after: tuple[str, int, str, int] | None,
     limit: int,
+    category: str | None = None,
+    keyword: str | None = None,
 ) -> tuple[list[PackSummary], int]:
     filters = []
     if digital_human_id is not None:
@@ -98,12 +125,30 @@ def list_packs(
                 )
             )
         )
+    if category:
+        filters.append(_category_expression() == category.strip().lower())
+    if keyword:
+        filters.append(MediaPack.name.icontains(keyword, autoescape=True))
     total = session.scalar(select(func.count()).select_from(MediaPack).where(*filters))
     query = _summary_query().where(*filters)
     if after is not None:
-        query = query.where(MediaPack.id < after)
-    rows = session.execute(query.order_by(MediaPack.id.desc()).limit(limit))
+        query = query.where(
+            tuple_(_category_expression(), _template_expression(), MediaPack.name, MediaPack.id) > tuple_(*after)
+        )
+    rows = session.execute(
+        query.order_by(
+            _category_expression(), _template_expression(), MediaPack.name, MediaPack.id
+        ).limit(limit)
+    )
     return [PackSummary(*row) for row in rows], total or 0
+
+
+def list_pack_categories(session: Session) -> list[str]:
+    expression = func.trim(func.split_part(MediaPack.name, " / ", 1))
+    rows = session.scalars(
+        select(func.min(expression)).group_by(func.lower(expression)).order_by(func.lower(expression))
+    ).all()
+    return [row for row in rows if row]
 
 
 def _lock_human(session: Session, human_id: int) -> None:
@@ -279,13 +324,20 @@ def detach_pack(session: Session, human_id: int, pack_id: int) -> None:
     session.commit()
 
 
-def packs_for_video(session: Session, asset_id: int) -> list[tuple[int, str]]:
-    return [
-        (pack_id, name)
-        for pack_id, name in session.execute(
-            select(MediaPack.id, MediaPack.name)
-            .join(MediaPackVideo, MediaPackVideo.pack_id == MediaPack.id)
-            .where(MediaPackVideo.asset_id == asset_id)
-            .order_by(MediaPack.id.desc())
-        )
-    ]
+def pack_contexts_for_assets(session: Session, asset_ids: list[int]) -> dict[int, list[tuple[int, str, int]]]:
+    if not asset_ids:
+        return {}
+    rows = session.execute(
+        select(MediaPackVideo.asset_id, MediaPack.id, MediaPack.name, MediaPackVideo.position)
+        .join(MediaPack, MediaPack.id == MediaPackVideo.pack_id)
+        .where(MediaPackVideo.asset_id.in_(asset_ids))
+        .order_by(MediaPack.id.desc(), MediaPackVideo.position)
+    ).all()
+    result: dict[int, list[tuple[int, str, int]]] = {}
+    for asset_id, pack_id, name, position in rows:
+        result.setdefault(asset_id, []).append((pack_id, name, position))
+    return result
+
+
+def packs_for_video(session: Session, asset_id: int) -> list[tuple[int, str, int]]:
+    return pack_contexts_for_assets(session, [asset_id]).get(asset_id, [])

@@ -12,7 +12,7 @@ export default function OperationConfirmation({ title, description, children, pe
 }) {
   return <AlertDialog.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={pending}
     onOpenChange={(open) => { if (!open && !pending) onCancel(); }}>
-    <AlertDialog.Container><AlertDialog.Dialog>
+    <AlertDialog.Container><AlertDialog.Dialog className="media-dialog">
       <AlertDialog.Header><AlertDialog.Heading>{title}</AlertDialog.Heading></AlertDialog.Header>
       <AlertDialog.Body className="media-stack">
         <p>{description}</p>

@@ -13,6 +13,14 @@
   line-height: 1.2;
   font-weight: 700;
 }
+
+.rh-page button[data-disabled="true"],
+.rh-modal button[data-disabled="true"] {
+  opacity: .45;
+  cursor: not-allowed;
+  filter: saturate(.35);
+  box-shadow: none;
+}
 .rh-workbench {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(255px, .46fr);

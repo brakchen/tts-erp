@@ -6,7 +6,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from tts_erp_v2.runninghub.media import MediaError, component
 
 
 class ArtifactCaptionUploadOut(BaseModel):
@@ -34,10 +36,22 @@ class CheckIn(Input):
 
 class TemplateIn(Input):
     humanId: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
-    name: Literal["A", "B", "C"]
+    name: str = Field(min_length=1, max_length=80)
     assetIds: list[Annotated[str, Field(pattern=r"^[1-9][0-9]{0,18}$")]] = Field(
         min_length=1
     )
+
+    @field_validator("name")
+    @classmethod
+    def name_is_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("TEMPLATE_NAME_REQUIRED")
+        try:
+            component(value)
+        except MediaError:
+            raise ValueError("INVALID_EXPORT_NAME") from None
+        return value
 
 
 class ImageIn(Input):

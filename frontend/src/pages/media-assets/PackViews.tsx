@@ -5,6 +5,7 @@ import AssetCard from './AssetCard';
 import { CursorTail, useCursorFeed } from './CursorFeed';
 import OperationConfirmation from './OperationConfirmation';
 import PackEditor from './PackEditor';
+import PackFilters, { type PackFilterValues } from './PackFilters';
 import TemplateImport from './TemplateImport';
 import ViewAsset from './ViewAsset';
 import { decodeMediaPack, decodeMediaPackFeed, decodePackVideos, type Asset, type DigitalHuman, type MediaPack } from './contracts';
@@ -20,8 +21,13 @@ export function PackPicker({ root, human, assetIds, onClose, onCreate, onDone }:
   onDone: (pack: MediaPack) => void;
 }) {
   const [selected, select] = useState<MediaPack>();
+  const [filters, setFilters] = useState<PackFilterValues>({ keyword: '', category: '' });
   const action = useMediaAction();
-  const path = human ? '/packs?excludeDigitalHumanId=' + human.digitalHumanId : '/packs';
+  const params = new URLSearchParams();
+  if (human) params.set('excludeDigitalHumanId', human.digitalHumanId);
+  if (filters.keyword) params.set('keyword', filters.keyword);
+  if (filters.category) params.set('category', filters.category);
+  const path = '/packs?' + params;
   const feed = useCursorFeed(root, path, decodeMediaPackFeed);
   const items = feed.data?.items ?? [];
   function save() {
@@ -35,11 +41,12 @@ export function PackPicker({ root, human, assetIds, onClose, onCreate, onDone }:
   }
   return <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={action.pending}
     onOpenChange={(open) => { if (!open && !action.pending) onClose(); }}>
-    <Modal.Container scroll="inside"><Modal.Dialog>
+    <Modal.Container scroll="inside"><Modal.Dialog className="media-dialog">
       <Modal.Header><Modal.Heading>{human ? '添加素材包' : '加入已有包'}</Modal.Heading>
         <p>{human ? '为「' + human.name + '」选择公共素材包' : '已选 ' + assetIds?.length + ' 段视频'}</p>
       </Modal.Header>
       <Modal.Body className="media-stack">
+        <PackFilters root={root} values={filters} onChange={setFilters} />
         <ReadStatus title="公共素材包" loading={feed.loading} error={!feed.data ? feed.error : undefined} onRetry={feed.retry} />
         {feed.data && !items.length && <p>没有可选择的素材包。</p>}
         <ul className="media-pack-options" aria-label="已有素材包" data-feed-scroll>{items.map((pack) => <li key={pack.packId}>
@@ -72,9 +79,14 @@ export function PackCatalog({ bootstrap, canWrite, human, revision, onOpen }: {
   const [changes, setChanges] = useState(0);
   const [mode, setMode] = useState<'create' | 'attach' | 'import'>();
   const [detaching, setDetaching] = useState<MediaPack>();
+  const [filters, setFilters] = useState<PackFilterValues>({ keyword: '', category: '' });
   const notify = useOperationToast();
   const action = useMediaAction();
-  const path = human ? '/packs?digitalHumanId=' + human.digitalHumanId : '/packs';
+  const params = new URLSearchParams();
+  if (human) params.set('digitalHumanId', human.digitalHumanId);
+  if (filters.keyword) params.set('keyword', filters.keyword);
+  if (filters.category) params.set('category', filters.category);
+  const path = '/packs?' + params;
   const feed = useCursorFeed(root, path, decodeMediaPackFeed, revision + ':' + changes);
   const items = feed.data?.items ?? [];
   const target = human && { id: human.digitalHumanId, name: human.name };
@@ -94,6 +106,7 @@ export function PackCatalog({ bootstrap, canWrite, human, revision, onOpen }: {
         <Button aria-haspopup="dialog" onPress={() => setMode(human ? 'attach' : 'create')}>{human ? '添加素材包' : '新建素材包'}</Button>
       </div>}
     </div>
+    <PackFilters root={root} values={filters} onChange={setFilters} revision={revision + ':' + changes} />
     <ReadStatus title="素材包" loading={feed.loading} error={!feed.data ? feed.error : undefined} onRetry={feed.retry} />
     {feed.data && !items.length && <p className="media-box">{human ? '还没有关联素材包。' : '资产库还没有素材包。'}</p>}
     <ul className="media-grid" data-media-grid aria-label="素材包列表">

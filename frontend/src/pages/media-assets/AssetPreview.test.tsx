@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
 import AssetPreview from './AssetPreview';
 import type { Asset } from './contracts';
 
@@ -14,10 +14,11 @@ it('defers compact video downloads and keeps the detail preview eager', () => {
   const { rerender } = render(<AssetPreview asset={video} root="" compact />);
   const compact = screen.getByLabelText('视频预览 TEST_video.mp4');
   expect(compact).toHaveAttribute('loading', 'lazy');
-  expect(compact).toHaveAttribute('preload', 'none');
+  expect(compact).toHaveAttribute('preload', 'metadata');
   expect(compact).toHaveAttribute('width', '640');
   expect(compact).toHaveAttribute('height', '360');
-  expect(screen.getByText('未提供字幕')).toBeVisible();
+  expect(compact).toHaveAttribute('crossorigin', 'anonymous');
+  expect(screen.queryByText('未提供字幕')).toBeNull();
 
   rerender(<AssetPreview asset={video} root="" />);
   const detail = screen.getByLabelText('视频预览 TEST_video.mp4');
@@ -25,6 +26,23 @@ it('defers compact video downloads and keeps the detail preview eager', () => {
   expect(detail).toHaveAttribute('preload', 'metadata');
   expect(detail).toHaveAttribute('width', '1280');
   expect(detail).toHaveAttribute('height', '720');
+});
+
+it('captures a compact first-frame poster with a safe fallback', () => {
+  const context = { drawImage: vi.fn(), fillRect: vi.fn() };
+  const getContext = vi.fn(() => context);
+  const toDataURL = vi.fn(() => 'data:image/jpeg;base64,TEST_poster');
+  Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { configurable: true, value: getContext });
+  Object.defineProperty(HTMLCanvasElement.prototype, 'toDataURL', { configurable: true, value: toDataURL });
+  Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, value: 1280 });
+  Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', { configurable: true, value: 720 });
+  render(<AssetPreview asset={video} root="" compact />);
+  fireEvent.loadedData(screen.getByLabelText('视频预览 TEST_video.mp4'));
+
+  expect(context.drawImage).toHaveBeenCalled();
+  expect(screen.getByRole('img', { name: '视频封面 TEST_video.mp4' })).toHaveAttribute('src', 'data:image/jpeg;base64,TEST_poster');
+  expect(screen.queryByLabelText('视频预览 TEST_video.mp4')).toBeNull();
+  expect(screen.queryByText('未提供字幕')).toBeNull();
 });
 
 it('renders a server-provided WebVTT caption track', () => {

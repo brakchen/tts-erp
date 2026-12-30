@@ -1,9 +1,50 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@heroui/react';
 import { decodeAsset, type Asset } from './contracts';
 import { mediaRequest, useMediaAction } from './media-ui';
 import CaptionUpload from '../../shared/CaptionUpload';
 import { NoticeToast } from '../../shared/notice-toast';
+
+function CompactVideoPoster({ url, filename, onError, children }: {
+  url: string;
+  filename: string;
+  onError: () => void;
+  children?: ReactNode;
+}) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [poster, setPoster] = useState<string>();
+  useEffect(() => setPoster(undefined), [url]);
+
+  function capture() {
+    const element = video.current;
+    if (!element || !element.videoWidth || !element.videoHeight) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 360;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    const scale = Math.min(canvas.width / element.videoWidth, canvas.height / element.videoHeight);
+    const width = element.videoWidth * scale;
+    const height = element.videoHeight * scale;
+    try {
+      context.fillStyle = '#172822';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(element, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+      setPoster(canvas.toDataURL('image/jpeg', 0.72));
+    } catch {
+      // CORS or codec limitations keep the native placeholder and do not block playback.
+    }
+  }
+
+  return poster
+    ? <img src={poster} alt={'视频封面 ' + filename} width={640} height={360} />
+    : <video ref={video} key={url} src={url} aria-label={'视频预览 ' + filename} controls={false}
+      preload="metadata" playsInline muted crossOrigin="anonymous"
+      {...({ loading: 'lazy' } as any)} width={640} height={360}
+      onLoadedData={capture} onError={onError}>
+      {children}
+    </video>;
+}
 
 export default function AssetPreview({ asset, root, compact = false, canWrite = false }: { asset: Asset; root: string; compact?: boolean; canWrite?: boolean }) {
   const [replacement, setReplacement] = useState<Asset>();
@@ -31,17 +72,20 @@ export default function AssetPreview({ asset, root, compact = false, canWrite = 
   return <>
     <div className={'media-preview ' + (compact ? 'media-preview-compact' : 'media-preview-large')}>
       {source.kind === 'video'
-        ? <video key={url} src={url} aria-label={'视频预览 ' + source.filename} controls={!compact} preload={compact ? 'none' : 'metadata'} playsInline
-            {...(compact ? ({ loading: 'lazy' } as any) : {})} width={compact ? 640 : 1280} height={compact ? 360 : 720}
-            onError={() => setFailedUrl(url)}>
-          {captionUrl && <track kind="captions" src={captionUrl} srcLang={captionLanguage ?? 'zh-CN'} label="字幕" default />}
-        </video>
+        ? compact
+          ? <CompactVideoPoster url={url} filename={source.filename} onError={() => setFailedUrl(url)}>
+            {captionUrl && <track kind="captions" src={captionUrl} srcLang={captionLanguage ?? 'zh-CN'} label="字幕" default />}
+          </CompactVideoPoster>
+          : <video key={url} src={url} aria-label={'视频预览 ' + source.filename} controls preload="metadata" playsInline
+            width={1280} height={720} onError={() => setFailedUrl(url)}>
+            {captionUrl && <track kind="captions" src={captionUrl} srcLang={captionLanguage ?? 'zh-CN'} label="字幕" default />}
+          </video>
         : <img key={url} src={url} alt={'图片预览 ' + source.filename}
             {...(compact ? ({ loading: 'lazy' } as any) : {})} width={compact ? 640 : 1280} height={compact ? 360 : 720}
             onError={() => setFailedUrl(url)} />}
       {compact && source.kind === 'video' && <span className="media-video-mark" aria-hidden="true">▶</span>}
     </div>
-    {source.kind === 'video' && !captionUrl && <p className="media-muted">未提供字幕</p>}
+    {!compact && source.kind === 'video' && !captionUrl && <p className="media-muted">未提供字幕</p>}
     {!compact && canWrite && source.kind === 'video' && <CaptionUpload root={root} path={`/v2/media/assets/${source.assetId}/caption`} idField="asset_id" onComplete={setCaptionOverride} />}
   </>;
 }

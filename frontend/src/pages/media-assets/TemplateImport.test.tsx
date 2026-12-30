@@ -3,6 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import TemplateImport from './TemplateImport';
+import { readFileSync } from 'node:fs';
+
+const disabledStyles = readFileSync('src/pages/media-assets/media-workspace.css', 'utf8');
 
 const root = '/tts';
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
@@ -35,6 +38,14 @@ afterEach(() => {
   toastQueue.clear();
   vi.unstubAllGlobals();
   Upload.instances = [];
+});
+
+it('shows an empty import action as visibly disabled', () => {
+  render(<><TemplateImport root={root} onClose={vi.fn()} /><Toast.Provider /></>);
+  const start = screen.getByRole('button', { name: '开始导入' });
+  expect(start).toBeDisabled();
+  expect(disabledStyles).toContain('.media-dialog button[data-disabled="true"]');
+  expect(disabledStyles).toContain('cursor: not-allowed');
 });
 
 it('previews filtered groups and changes their order without requesting before confirmation', async () => {

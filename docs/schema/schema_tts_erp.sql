@@ -4516,8 +4516,7 @@ CREATE TABLE IF NOT EXISTS runninghub.templates (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     human_id bigint NOT NULL,
     name text NOT NULL,
-    clips jsonb NOT NULL,
-    CONSTRAINT templates_name_check CHECK ((name = ANY (ARRAY['A'::text, 'B'::text, 'C'::text])))
+    clips jsonb NOT NULL
 );
 
 

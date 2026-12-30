@@ -30,6 +30,7 @@ from tts_erp_v2.db.models.runninghub import (
 )
 from tts_erp_v2.media.packs import create_pack
 from tts_erp_v2.runninghub.client import RemoteError
+from tts_erp_v2.runninghub.media import archive_path
 from tts_erp_v2.runninghub.planner import (
     batch_summary,
 )
@@ -460,3 +461,44 @@ def test_download_query_keeps_additional_usage_without_double_counting(
         summary = batch_summary(session, session.get(GenerationBatch, setup["batch"]))
         assert summary["costs"] == {"consumeCoins": "0.10", "consumeMoney:CNY": "0.20"}
     assert fake.create.call_count == 1
+
+
+def test_template_accepts_custom_name_and_rejects_blank_or_long_names(
+    setup, runninghub_api, media_store, monkeypatch
+):
+    _patch_get_store(monkeypatch, media_store)
+    with setup["sessions"]() as session:
+        template = session.get(VideoTemplate, setup["template"])
+        asset_ids = [clip["assetId"] for clip in template.clips[:2]]
+    response = runninghub_api.post(
+        "/v2/runninghub/templates",
+        json={"humanId": setup["human"], "name": "短袖首版", "assetIds": asset_ids},
+    )
+    assert response.status_code == 201, response.text
+    created = response.json()
+    setup["extraTemplates"].append(created["id"])
+    assert created["name"] == "短袖首版"
+    exported = archive_path({
+        "style": "STYLE",
+        "skuLabel": "SKU",
+        "humanName": "人物",
+        "archiveTemplateName": "短袖模板 / 模板1-v1",
+        "clip": 1,
+    })
+    assert exported == "成果/STYLE/模板短袖模板 _ 模板1-v1/人物/SKU/STYLE_SKU_人物_短袖模板 _ 模板1-v101.mp4"
+    assert ".." not in exported
+    for invalid in (" ", "x" * 81, ".", "..."):
+        rejected = runninghub_api.post(
+            "/v2/runninghub/templates",
+            json={"humanId": setup["human"], "name": invalid, "assetIds": asset_ids},
+        )
+        assert rejected.status_code == 422, rejected.text
+    with setup["sessions"]() as session:
+        session.get(VideoTemplate, created["id"]).name = "."
+        session.commit()
+    invalid_plan = runninghub_api.post(
+        "/v2/runninghub/plan",
+        json={"images": [setup["image"]], "templateIds": [created["id"]]},
+    )
+    assert invalid_plan.status_code == 422, invalid_plan.text
+    assert invalid_plan.json()["detail"] == "INVALID_EXPORT_NAME"

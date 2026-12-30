@@ -221,8 +221,14 @@ def list_assets(
     usage_counts = repository.usage_counts_for_assets(
         sess, [asset.id for asset in rows]
     )
+    contexts = packs.pack_contexts_for_assets(sess, [asset.id for asset in rows])
     items = [
-        _asset_with_preview(asset, usage_count=usage_counts[asset.id]) for asset in rows
+        _asset_with_preview(
+            asset,
+            usage_count=usage_counts[asset.id],
+            pack_contexts=contexts.get(asset.id, []),
+        )
+        for asset in rows
     ]
     return AssetListOut(
         items=items,
@@ -261,8 +267,10 @@ def get_asset_detail(
             f"asset not found: {asset_id}",
         )
     humans = repository.digital_humans_for_asset(sess, asset_id)
+    details = _asset_with_preview(asset, usage_count=len(humans)).model_dump()
+    details.pop("used_by_packs", None)
     return AssetDetailOut(
-        **_asset_with_preview(asset, usage_count=len(humans)).model_dump(),
+        **details,
         used_by=[
             DigitalHumanReferenceOut(
                 digital_human_id=human.id,
@@ -272,8 +280,8 @@ def get_asset_detail(
             for human in humans
         ],
         used_by_packs=[
-            PackReferenceOut(pack_id=pack_id, name=name)
-            for pack_id, name in packs.packs_for_video(sess, asset_id)
+            PackReferenceOut(pack_id=pack_id, name=name, position=position)
+            for pack_id, name, position in packs.packs_for_video(sess, asset_id)
         ],
     )
 

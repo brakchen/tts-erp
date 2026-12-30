@@ -220,6 +220,7 @@ describe('RunningHub workbench and write boundaries', () => {
     const videos = template.clips.slice(0, 2).map((clip) => ({ ...asset, asset_id: clip.assetId, filename: clip.filename, kind: 'video', content_type: 'video/mp4' }));
     const save = vi.fn(async () => json({ ...template, version: 2, clips: [template.clips[1], template.clips[0]] }));
     vi.stubGlobal('fetch', api(save, undefined, (path) => {
+      if (path.includes('/packs?digitalHumanId=')) return json({ items: [], total: 0, nextCursor: null });
       if (path.includes('/digital-humans?')) return json([person, empty]);
       if (path.endsWith('/digital-humans/2?includePackVideos=true')) return json({ ...empty, assets: [] });
       if (path.endsWith('/digital-humans/1?includePackVideos=true')) return json({ ...person, assets: videos });

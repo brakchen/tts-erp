@@ -186,7 +186,7 @@ export default function UploadAsset({ bootstrap, target, onClose, onComplete }: 
     <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={pending || discard}
       onOpenChange={(open) => { if (!open) close(); }}>
       <Modal.Container size="lg" scroll="inside">
-        <Modal.Dialog>
+        <Modal.Dialog className="media-dialog">
           <Modal.Header>
             <Modal.Heading>{target ? '上传新素材' : '上传素材'}</Modal.Heading>
             <p className="text-sm text-muted [overflow-wrap:anywhere]">{target ? '上传后添加到「' + target.name + '」。' : '上传后添加到全局素材库。'}</p>
