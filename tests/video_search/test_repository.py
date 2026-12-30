@@ -162,6 +162,12 @@ def test_load_bank_uses_a_server_side_cursor(tmp_path, db_url: str, db_engine) -
 
     with repository._connection(db_url, vector=True) as conn:
         class RecordingConnection:
+            def __getattr__(self, name):
+                return getattr(conn, name)
+
+            def __setattr__(self, name, value):
+                setattr(conn, name, value)
+
             def execute(self, statement, parameters=None):
                 return conn.execute(statement, parameters)
 

@@ -104,16 +104,22 @@ def _load_bank(conn, dataset_id: str, aweme_id: str, through_pk: int | None) -> 
     hashes: list[str] = []
     vectors: list[np.ndarray] = []
     seed_index = -1
-    with conn.cursor("video_search_author_bank") as rows:
-        for row in rows:
-            if not _SHA256.fullmatch(row[2] or ""):
-                raise SnapshotConflictError(aweme_id)
-            ids.append(int(row[0]))
-            aweme_ids.append(str(row[1]))
-            if row[1] == aweme_id:
-                seed_index = len(ids) - 1
-            hashes.append(row[2])
-            vectors.append(row[3].to_numpy())
+    # Named portals stay valid only while their transaction remains open.
+    previous_autocommit = conn.autocommit
+    conn.autocommit = False
+    try:
+        with conn.cursor("video_search_author_bank") as rows:
+            for row in rows:
+                if not _SHA256.fullmatch(row[2] or ""):
+                    raise SnapshotConflictError(aweme_id)
+                ids.append(int(row[0]))
+                aweme_ids.append(str(row[1]))
+                if row[1] == aweme_id:
+                    seed_index = len(ids) - 1
+                hashes.append(row[2])
+                vectors.append(row[3].to_numpy())
+    finally:
+        conn.autocommit = previous_autocommit
     if seed_index < 0:
         raise SnapshotConflictError(aweme_id)
     hash_array = np.asarray(hashes, dtype="S64")
