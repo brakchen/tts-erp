@@ -276,9 +276,9 @@ def check_runninghub_views(page: Page, out: Path) -> None:
             page.get_by_text("证据与异常", exact=True).first.click()
             source = page.locator('video[aria-label$="原片"]')
             source.wait_for()
-            page.get_by_role("button", name="3–6 秒 · TEST 重影").click()
+            page.get_by_role("button", name="2–3 秒 · TEST 重影").click()
             page.wait_for_function(
-                "video => Math.abs(video.currentTime - 2.5) < 1",
+                "video => Math.abs(video.currentTime - 1.5) < 1",
                 arg=source.element_handle(),
             )
 
