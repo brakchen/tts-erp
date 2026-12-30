@@ -37,7 +37,7 @@ class FakeDrive:
         self.generated_ids.append("TEST_drive_file")
         return "TEST_drive_file"
 
-    def upload_resumable(self, path, *, file_id: str, name: str, content_type: str) -> dict:
+    def upload_resumable(self, path, *, file_id: str, name: str, content_type: str, on_chunk=None) -> dict:
         self.uploads.append({"path": path, "file_id": file_id, "name": name, "content_type": content_type})
         self.metadata_payload = {
             "id": file_id,
@@ -47,6 +47,8 @@ class FakeDrive:
             "capabilities": {"canDownload": True},
             "webViewLink": f"https://drive.google.com/file/d/{file_id}/view",
         }
+        if on_chunk:
+            on_chunk()
         return self.metadata_payload
 
     def metadata(self, file_id: str) -> dict:
@@ -114,3 +116,16 @@ def test_completed_remote_upload_is_recovered_without_uploading_twice() -> None:
     assert result.size_bytes == 10
     assert drive.generated_ids == []
     assert drive.uploads == []
+
+
+def test_upload_renews_the_delivery_lease_after_remote_progress() -> None:
+    delivery = make_delivery()
+    drive = FakeDrive()
+    renewals = []
+
+    result = upload_delivery(
+        delivery, store=FakeStore(), drive=drive, renew=lambda: renewals.append("renewed")
+    )
+
+    assert result.upload_state == "ready"
+    assert renewals == ["renewed"]

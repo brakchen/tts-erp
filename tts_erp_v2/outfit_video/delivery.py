@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import tempfile
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -17,6 +19,8 @@ from tts_erp_v2.db.models.video_qc import QCJob
 from tts_erp_v2.outfit_video.drive_client import GoogleDriveDeliveryClient
 from tts_erp_v2.runninghub.media import ObjectStore
 from tts_erp_v2.video_qc.queue import key as qc_object_key
+
+DELIVERY_LEASE = timedelta(minutes=30)
 
 
 def delivery_is_ready(row: DriveDelivery, metadata: dict) -> bool:
@@ -86,8 +90,34 @@ def register_delivery(session: Session, job: QCJob) -> DriveDelivery | None:
     )
 
 
+def next_delivery_id(session: Session) -> str | None:
+    now = datetime.now(UTC)
+    return session.scalar(
+        select(DriveDelivery.id)
+        .where(
+            or_(
+                DriveDelivery.upload_state.in_(["pending", "error"]),
+                and_(
+                    DriveDelivery.upload_state == "uploading",
+                    or_(
+                        DriveDelivery.expires.is_(None),
+                        DriveDelivery.expires <= now,
+                    ),
+                ),
+            )
+        )
+        .order_by(DriveDelivery.created_at, DriveDelivery.id)
+        .with_for_update(skip_locked=True)
+        .limit(1)
+    )
+
+
 def upload_delivery(
-    row: DriveDelivery, *, store: Any, drive: GoogleDriveDeliveryClient
+    row: DriveDelivery,
+    *,
+    store: Any,
+    drive: GoogleDriveDeliveryClient,
+    renew: Callable[[], None] | None = None,
 ) -> DriveDelivery:
     row.upload_state = "uploading"
     row.error = None
@@ -121,6 +151,7 @@ def upload_delivery(
                 file_id=row.drive_file_id,
                 name=row.source_object_key.rsplit("/", 1)[-1],
                 content_type=row.content_type,
+                **({"on_chunk": renew} if renew else {}),
             )
         row.drive_id = metadata.get("driveId")
         row.upload_state = "ready"
@@ -150,11 +181,18 @@ def process_delivery_once(
         return row
     row.upload_state = "uploading"
     row.lease = uuid4().hex
+    row.expires = datetime.now(UTC) + DELIVERY_LEASE
     session.commit()
+
+    def renew() -> None:
+        row.expires = datetime.now(UTC) + DELIVERY_LEASE
+        session.commit()
+
     upload_delivery(
         row,
         store=store or ObjectStore(),
         drive=drive or GoogleDriveDeliveryClient(),
+        renew=renew,
     )
     row.lease = None
     row.expires = None
@@ -176,13 +214,7 @@ def main() -> None:
         if args.delivery_id:
             delivery_id = args.delivery_id
         else:
-            delivery_id = session.scalar(
-                select(DriveDelivery.id)
-                .where(DriveDelivery.upload_state.in_(["pending", "error"]))
-                .order_by(DriveDelivery.created_at, DriveDelivery.id)
-                .with_for_update(skip_locked=True)
-                .limit(1)
-            )
+            delivery_id = next_delivery_id(session)
         if delivery_id:
             process_delivery_once(session, delivery_id)
     if args.once:
@@ -191,13 +223,7 @@ def main() -> None:
 
     while True:
         with sessions() as session:
-            delivery_id = session.scalar(
-                select(DriveDelivery.id)
-                .where(DriveDelivery.upload_state.in_(["pending", "error"]))
-                .order_by(DriveDelivery.created_at, DriveDelivery.id)
-                .with_for_update(skip_locked=True)
-                .limit(1)
-            )
+            delivery_id = next_delivery_id(session)
             if delivery_id:
                 process_delivery_once(session, delivery_id)
         time.sleep(5)

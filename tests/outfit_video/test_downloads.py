@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import zipfile
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ from tests.outfit_video.fixtures import make_final_artifact
 from tts_erp_v2.api.deps import get_session
 from tts_erp_v2.api.v2.outfit_video import downloads
 from tts_erp_v2.db.models.outfit_video import DriveDelivery, DriveExport
+from tts_erp_v2.outfit_video.delivery import next_delivery_id
 from tts_erp_v2.outfit_video.qc_bridge import enqueue_generated_artifact
 
 
@@ -261,3 +263,16 @@ def test_pending_export_does_not_return_an_empty_success(harness) -> None:
 
     assert response.status_code == 409
     assert response.json()["detail"] == "DRIVE_EXPORT_IN_PROGRESS"
+
+
+def test_only_expired_uploading_delivery_returns_to_the_queue(harness) -> None:
+    row = harness["row"]
+    row.upload_state = "uploading"
+    row.expires = datetime.now(UTC) + timedelta(minutes=30)
+    harness["session"].flush()
+
+    assert next_delivery_id(harness["session"]) is None
+
+    row.expires = datetime.now(UTC) - timedelta(seconds=1)
+    harness["session"].flush()
+    assert next_delivery_id(harness["session"]) == row.id

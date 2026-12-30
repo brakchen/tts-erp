@@ -50,7 +50,7 @@ journalctl -u tts-erp-outfit-generation.service -u tts-erp-outfit-delivery.servi
 
 - **生成或提交回执未知**：沿用 Attempt/ProviderResource 的远端 ID 和 fencing 核对，禁止直接再开实例或重提 prompt。
 - **QC 租约过期**：由合格节点重新领取原任务，旧租约不能覆盖新结果；技术重试不新建 GPU 任务。
-- **Drive 上传失败**：检查 `media.drive_deliveries.error` 和 Worker 日志。已有 file ID 时先读取 Drive 元数据；哈希与权限均符合才恢复 ready，禁止盲目新建文件。
+- **Drive 上传失败**：检查 `media.drive_deliveries.error` 和 Worker 日志。上传租约默认 30 分钟，每个远端分片确认后续租；过期 uploading 才重新领取。已有 file ID 时先读取 Drive 元数据，哈希与权限均符合才恢复 ready，禁止盲目新建文件。
 - **下载资格关闭**：核对文件是否回收站、SHA-256/大小是否一致、`capabilities.canDownload` 是否仍为 true。页面不能人工覆盖。
 - **ZIP 重复请求**：ready 返回同一导出；pending 返回 409，先核对原请求是否仍在执行；error 可按相同 `requestId + deliveryIds` 重试。不同内容复用 requestId 返回 409。
 - **配额或权限错误**：保持 error，修复目标 Shared Drive 配额/权限后再核对，不切换公共链接，不删除历史对象。

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -95,7 +96,13 @@ class GoogleDriveDeliveryClient:
         )
 
     def upload_resumable(
-        self, path: Path, *, file_id: str, name: str, content_type: str
+        self,
+        path: Path,
+        *,
+        file_id: str,
+        name: str,
+        content_type: str,
+        on_chunk: Callable[[], None] | None = None,
     ) -> dict:
         total = path.stat().st_size
         session_uri = self._start_resumable(
@@ -118,9 +125,13 @@ class GoogleDriveDeliveryClient:
                 )
                 if uploaded.status_code == 308:
                     offset = end + 1
+                    if on_chunk:
+                        on_chunk()
                     continue
                 if uploaded.status_code not in {200, 201}:
                     raise DriveUnavailableError
+                if on_chunk:
+                    on_chunk()
                 return self._json(uploaded)
         raise DriveUnavailableError
 
