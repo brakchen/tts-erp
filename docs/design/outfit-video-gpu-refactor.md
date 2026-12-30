@@ -156,13 +156,15 @@
 
 ### 4.6 内容下载
 
-- 列表只包含当前有效、机器最终「通过」且交付对象完整的记录。
+- **长期存储选择 Google Drive 共享云端硬盘**。合格成片和 ZIP 由服务端写入专用 Shared Drive，内容下载不占用 MinIO 的长期下载副本。
+- 列表只包含当前有效、机器最终「通过」且 Drive 交付对象完整的记录。
 - 筛选项：批次、工作流、款式、SKU、素材包、通过时间。
 - 每行显示文件名、批次、最终结论、交付版本、保留时长、文件大小、通过时间和操作。
-- 支持单文件下载、跨页多选 ZIP、按批次选择全部合格内容。
-- ZIP 由服务端重新核对资格，只包含请求时仍有效的产物，并附 manifest：批次、任务、Attempt、QCJob、原 Artifact、交付对象 SHA-256、模型策略版本。
+- 支持单文件下载、跨页多选 ZIP、按批次选择全部合格内容；有 Drive 权限的用户也可打开 `webViewLink`。
+- ZIP 由服务端重新核对资格，只包含请求时仍有效的产物，并附 manifest：批次、任务、Attempt、QCJob、原 Artifact、Drive file ID、交付对象 SHA-256、模型策略版本。
 - 文件路径包含款式、SKU、段号/任务短 ID 和版本，避免同名覆盖。
-- 重新生成不会静默替换已审核对象；每个交付版本独立质检和授权。
+- 浏览器下载由 ERP 校验权限后从 Drive 流式读取，不创建 `anyone/reader` 公共权限，也不把 OAuth token 或永久下载地址交给前端。
+- 重新生成不会静默替换已审核对象；每个交付版本独立质检、独立 Drive file ID 和独立授权。
 
 ## 5. 状态与异常口径
 
@@ -219,9 +221,13 @@ video_generation Worker
   ├─ FFmpeg + SenseNova + 自动修复与复检
   └─ 预签名 GET 输入 / PUT 证据和修复副本
 
-PostgreSQL + MinIO
+PostgreSQL + MinIO（现有过程文件）
   ├─ runninghub：生成批次、Attempt、ProviderResource、Artifact
-  └─ media：素材、QCNode、QCJob、QC 证据与交付对象
+  └─ media：素材、QCNode、QCJob、QC 证据
+
+Google Drive Shared Drive（下载长期存储）
+  ├─ 合格原片 / 修复复检副本 / ZIP / manifest
+  └─ Drive file ID、SHA-256、大小、权限与导出状态
 ```
 
 ### 6.2 生成 Artifact 进入 QC
@@ -237,30 +243,46 @@ PostgreSQL + MinIO
 
 生成 Worker 的 SUCCEEDED 仍表示生成和归档完成，使现行实例释放逻辑保持稳定。QC 资格是独立读模型，不把 QC 等待塞进生成 Worker 的终态。
 
-### 6.3 交付对象模型
+### 6.3 Google Drive 交付对象模型
 
-新增 QC 交付对象记录，或在 QCJob 中保存结构化交付引用，至少包含：
+新增 QC 交付对象记录，至少包含：
 
-- `qc_job_id`、`generation_artifact_id`、`kind=original|repaired`。
-- bucket、object key、size、content type、SHA-256。
+- `qc_job_id`、`generation_artifact_id`、`kind=original|repaired|zip|manifest`。
+- `storage_provider=google_drive`、`drive_id`、`drive_file_id`、`parent_id`。
+- `size`、`content_type`、`sha256`、`upload_state=uploading|ready|error`、`web_view_link`。
 - `model_version/policy_version`、`created_at`、证据对象引用。
 
 选择规则：
 
-1. `final != 通过`：无交付对象。
-2. `final=通过 且 rechecked=true`：必须存在复检修复视频，交付 `kind=repaired`。
-3. `final=通过 且 rechecked=false`：交付当前 Attempt 的原 final Artifact，交付 `kind=original`。
-4. 对象缺失、大小/类型不合规或 SHA-256 不一致：无下载资格，显示产物异常。
+1. `final != 通过`：不创建交付对象。
+2. `final=通过 且 rechecked=true`：必须上传复检修复视频，交付 `kind=repaired`。
+3. `final=通过 且 rechecked=false`：上传当前 Attempt 的原 final Artifact，交付 `kind=original`。
+4. Drive 元数据中的 `size`、`sha256Checksum`、`trashed=false` 和 `capabilities.canDownload` 必须满足要求；对象缺失、类型或 SHA-256 不一致时无下载资格。
+5. 每个交付版本使用新的 Drive file ID，不能以同名覆盖旧版本；文件名只用于展示，file ID 与内容哈希用于身份和审计。
 
-### 6.4 下载 API
+目录建议：
 
-建议由生成域提供：
+```text
+换装视频/
+  {year}/{batchId}/{style}/{sku}/{taskId}-{kind}.mp4
+  exports/{exportId}.zip
+  exports/{exportId}.manifest.json
+```
 
-- `GET /v2/video-generation/downloads`：服务端分页、筛选、返回逐行 `downloadEligible` 与原因。
-- `GET /v2/video-generation/downloads/{id}`：交付详情与短期预签名 URL。
-- `POST /v2/video-generation/downloads/export`：按明确 ID 集合请求 ZIP，服务端重新核验，不用前端传入的通过状态作为依据。
+### 6.4 Google Drive 上传与下载 API
 
-列表汇总和可下载数量在同一查询范围内由后端计算。前端只格式化时长、大小和时间。
+复用 `video_search.drive_client` 的 file ID 校验、OAuth 会话刷新、错误分类和 Drive 元数据读取边界；新下载链路不得调用现有 `create_share_link()` 创建公共权限。OAuth 凭据通过统一 token service resolver 读取，目标身份只授予指定 Shared Drive 的必要权限。
+
+- **大文件上传**：按 [Drive 官方 resumable upload](https://developers.google.com/workspace/drive/api/guides/manage-uploads) 分片上传，分片为 256 KiB 的整数倍；session URI 与已确认 Range 仅暂存于 Worker 的私有执行状态，普通业务表保存 Drive file ID 和完成状态。
+- **幂等**：使用 `files.generateIds` 预生成 file ID。上传结果未知时按原 ID 核对，已成功不重复创建；同时以数据库唯一键约束 `qc_job_id + kind + sha256`。
+- **完整性**：上传后读取 `id/size/sha256Checksum/md5Checksum/capabilities/webViewLink`，其中 SHA-256 同时保存在 ERP；Drive 元数据未就绪时保持 `uploading`，不能提前开放下载。
+- **ZIP**：逐段读取已合格视频，ZIP 字节流直接写入 resumable upload，避免整包落 API 本地磁盘；manifest 单独上传并记录 file ID。
+- **单文件下载**：`GET /v2/video-generation/downloads/{id}/content`，ERP 校验页面权限、QC 结果和交付记录后，以 [files.get + alt=media](https://developers.google.com/workspace/drive/api/guides/manage-downloads) 流式读取 Drive，支持 Range；不返回公共链接。
+- **列表**：`GET /v2/video-generation/downloads`，服务端分页、筛选并返回逐行 `downloadEligible`、Drive 状态和不可下载原因。
+- **导出**：`POST /v2/video-generation/downloads/export` 创建导出任务；只有 Drive ZIP 和 manifest 均核验完成后才返回 `/content` 下载入口。
+- **Drive 查看**：`webViewLink` 只作为有 Drive 权限用户的辅助入口，ERP 权限与 Drive 权限分别校验。
+
+列表汇总和可下载数量在同一查询范围内由后端计算。前端只格式化时长、大小和时间。Drive [Files 资源](https://developers.google.com/workspace/drive/api/reference/rest/v3/files) 中的 `driveId/headRevisionId/sha256Checksum/capabilities.canDownload` 用于核对归属与内容，不用文件名推断唯一性。
 
 ### 6.5 可靠性与安全
 
@@ -269,6 +291,8 @@ PostgreSQL + MinIO
 - 节点只取得当前任务所需的短期预签名 URL，媒体请求不携带 ERP 密钥；不把 MinIO 主密钥部署到边缘机器。
 - 模型、FFmpeg、证据和修复文件都在边缘节点处理，ERP API 不启动本地模型，也不接受任意文件路径。
 - 写接口沿用现有角色、CSRF 和页面授权；供应商 Profile 不回传 credentialRef，密钥仍通过 token service。
+- Drive OAuth token、refresh token、resumable session URI 不写日志、不进入浏览器或业务表；服务端按目标 Shared Drive 最小授权，禁止 `anyone/reader`。
+- Drive 上传失败与配额不足保持 `error` 并允许按原 file ID 恢复；配额不足、文件被移入回收站或 `canDownload=false` 时关闭对应下载入口。容量告警只展示 Drive 实际回执，清理历史版本需要另行授权和共享破坏性操作保护。
 - 共享手机发布/GPU 的机器沿用 ComfyUI 让行和资源保护，节点停用只影响领取，不吊销凭据的既有语义需在运维中保留。
 
 ## 7. 分阶段实施建议
@@ -276,7 +300,7 @@ PostgreSQL + MinIO
 1. **产品壳与选材**：整合导航，复用素材包/视频组件，形成创建计划和服务端派发确认。
 2. **生成管理**：补齐批次、任务、AIGate 资源和 Attempt 的读模型与详情。
 3. **QC 来源连接**：扩展 QCJob 的生成 Artifact 来源、冻结参考图、入队幂等和哈希校验。
-4. **交付与下载**：登记 original/repaired 交付对象，增加下载查询和 ZIP 门禁。
+4. **Drive 交付与下载**：配置专用 Shared Drive，完成 resumable upload、file ID 幂等、original/repaired 交付对象、ZIP 流式上传和下载权限门禁。
 5. **异常与运维**：补齐重试、节点状态、实例清理告警、权限和文档。
 6. **隔离联调**：dry-run 生成 → 真实可解码夹具 QC → 通过/不通过/修复复检/异常 → 下载；最后再单独验收真实 AIGate 计费链路。
 
@@ -288,7 +312,7 @@ PostgreSQL + MinIO
 - QC 初判通过、可修复后复检通过、不通过、处理失败、租约过期分别得到正确展示与下载资格。
 - 修复副本与原片哈希不同，下载不会混用；旧 Attempt 与旧 QC 结果完整保留。
 - 部分任务通过时可以只下载合格内容；ZIP 不包含待检、失败或不通过对象。
-- 无权限、只读、节点停用、素材不可用、对象缺失和签名 URL 失效都有明确反馈。
+- 无权限、只读、节点停用、素材不可用、Drive 对象缺失、配额不足、上传中断恢复和 `canDownload=false` 都有明确反馈；浏览器与日志不暴露 OAuth 凭据。
 - 1440px 桌面、390px 窄屏和超宽屏下导航、表格、抽屉、视频与证据可操作，无全页横向溢出。
 
 ## 9. 实施前需要校准的输入
@@ -296,6 +320,6 @@ PostgreSQL + MinIO
 - AIGate 实际 Profile、私有镜像、SSH host key、SKU/价格回执、账单与释放结果。
 - 边缘节点现有模型文件、策略版本、FFmpeg 和推理二进制版本，以及各节点并发能力。
 - 已标注的合格/不合格/可修复样本，用于校准阈值和评估误拦、漏检；模型选项权重未做概率校准时不得伪造分数。
-- 端到端网络：GPU 实例和边缘节点分别能否访问签发的 MinIO 地址。
+- 端到端网络：GPU 实例和边缘节点分别能否访问过程素材的 MinIO 地址；ERP 与 Drive API 的 OAuth、上传、下载连通性，以及目标 Shared Drive 的配额和权限。
 
 原型中的供应商状态、节点、时间、质检结果和文件信息全部是演示数据，不代表真实生产状态或模型效果。

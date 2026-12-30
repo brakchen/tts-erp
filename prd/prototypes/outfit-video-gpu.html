@@ -461,7 +461,8 @@
         </section>
 
         <section id="view-downloads" data-view="downloads" aria-labelledby="downloads-title" hidden>
-          <div class="ov-download-head"><div><h2 id="downloads-title">内容下载</h2><p>只列出机器最终「通过」且交付对象完整的视频，支持部分合格先下载。</p></div><button class="ov-btn" id="download-selected" type="button" disabled>下载选中 ZIP</button></div>
+          <div class="ov-download-head"><div><h2 id="downloads-title">内容下载</h2><p>合格成片与 ZIP 长期保存在 Google Drive，支持部分合格先下载。</p></div><button class="ov-btn" id="download-selected" type="button" disabled>下载选中 ZIP</button></div>
+          <div class="ov-resource-strip"><span class="ov-pack-icon" aria-hidden="true">G</span><div><strong>Google Drive · 共享云端硬盘</strong><p>专用 Shared Drive · ERP 校验权限后流式下载 · 有 Drive 权限的用户可直接查看</p></div><span class="ov-tag-success ov-tag">长期存储</span></div>
           <div class="ov-toolbar">
             <label class="ov-field ov-search"><span>搜索内容</span><input class="ov-input" id="download-search" type="search" placeholder="文件名、批次、款式或 SKU"></label>
             <label class="ov-field"><span>交付版本</span><select class="ov-select" id="delivery-filter" style="min-width:150px"><option value="all">全部版本</option><option value="original">原始生成</option><option value="repaired">修复复检</option></select></label>
@@ -749,7 +750,7 @@
         const matchesQuery = !query || `${item.name} ${item.batch} ${item.style} ${item.sku}`.toLowerCase().includes(query);
         return matchesDelivery && matchesQuery;
       });
-      $('#download-rows').innerHTML = rows.length ? rows.map((item) => `<tr><td><input type="checkbox" data-download-check="${item.id}" aria-label="选择 ${item.name}" ${state.selectedDownloads.has(item.id) ? 'checked' : ''}></td><td><div class="ov-file-name"><span class="ov-file-icon">MP4</span><div class="ov-primary-cell"><strong>${item.name}</strong><small>${item.batch} · ${item.sku}</small></div></div></td><td><span class="ov-verdict pass">通过</span></td><td><span class="ov-tag-${item.delivery === 'repaired' ? 'warning' : 'info'} ov-tag">${item.delivery === 'repaired' ? '修复复检' : '原始生成'}</span></td><td>${item.retained.toFixed(1)} 秒</td><td>${item.size}</td><td><button class="ov-btn ov-btn-small ov-btn-secondary" type="button" data-download="${item.id}">下载</button></td></tr>`).join('') : '<tr><td colspan="7" style="text-align:center;padding:30px">当前筛选没有合格内容</td></tr>';
+      $('#download-rows').innerHTML = rows.length ? rows.map((item) => `<tr><td><input type="checkbox" data-download-check="${item.id}" aria-label="选择 ${item.name}" ${state.selectedDownloads.has(item.id) ? 'checked' : ''}></td><td><div class="ov-file-name"><span class="ov-file-icon">MP4</span><div class="ov-primary-cell"><strong>${item.name}</strong><small>${item.batch} · ${item.sku}</small></div></div></td><td><span class="ov-verdict pass">通过</span></td><td><span class="ov-tag-${item.delivery === 'repaired' ? 'warning' : 'info'} ov-tag">${item.delivery === 'repaired' ? '修复复检' : '原始生成'}</span></td><td>${item.retained.toFixed(1)} 秒</td><td>${item.size}</td><td><div class="ov-icon-actions"><button class="ov-btn ov-btn-small ov-btn-secondary" type="button" data-download="${item.id}">下载</button><button class="ov-btn ov-btn-small ov-btn-ghost" type="button" data-drive="${item.id}">Drive 查看</button></div></td></tr>`).join('') : '<tr><td colspan="7" style="text-align:center;padding:30px">当前筛选没有合格内容</td></tr>';
       $('#download-total').textContent = `共 ${rows.length} 个合格视频`;
       $('#nav-download-count').textContent = state.downloads.length;
       updateDownloadSelection();
@@ -823,7 +824,8 @@
         closeDialog('qc-dialog'); openDialog('retry-dialog');
       }
       if (target.dataset.downloadCheck) { /* checkbox change handles state */ }
-      if (target.dataset.download) notify('单文件下载已准备（示例）', `${target.dataset.download} · 原型不传输真实文件。`);
+      if (target.dataset.download) notify('单文件下载已准备（示例）', `${target.dataset.download} · ERP 校验后从 Google Drive 流式读取。`);
+      if (target.dataset.drive) notify('Drive 查看入口（示例）', `${target.dataset.drive} · 仅允许拥有目标 Shared Drive 权限的用户打开。`);
       if (target.dataset.seek) {
         const video = $('#qc-detail video');
         if (video) { video.currentTime = Number(target.dataset.seek); video.play().catch(() => {}); }
@@ -960,7 +962,7 @@
       $$('[data-download-check]').forEach((input) => { input.checked = true; state.selectedDownloads.add(input.dataset.downloadCheck); });
       updateDownloadSelection();
     });
-    $('#download-selected').addEventListener('click', () => notify('ZIP 打包请求已提交（示例）', `服务端将重新核验 ${state.selectedDownloads.size} 个对象并生成 manifest。`));
+    $('#download-selected').addEventListener('click', () => notify('ZIP 打包请求已提交（示例）', `服务端将重新核验 ${state.selectedDownloads.size} 个对象，流式上传 ZIP 与 manifest 到 Google Drive。`));
     $('#menu-button').addEventListener('click', () => {
       const open = $('#sidebar').classList.toggle('is-open');
       $('#menu-button').setAttribute('aria-expanded', String(open));
