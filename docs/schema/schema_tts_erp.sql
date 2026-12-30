@@ -4449,7 +4449,13 @@ CREATE TABLE IF NOT EXISTS runninghub.attempts (
     next_poll_at timestamp with time zone,
     last_polled_at timestamp with time zone,
     poll_failures integer NOT NULL,
-    resolution jsonb
+    resolution jsonb,
+    provider_key text DEFAULT 'runninghub'::text NOT NULL,
+    provider_profile_id text,
+    resource_id text,
+    provider_state jsonb DEFAULT '{}'::jsonb NOT NULL,
+    cleanup_status text,
+    cleanup_error text
 );
 
 
@@ -4499,13 +4505,51 @@ CREATE TABLE IF NOT EXISTS runninghub.profiles (
 );
 
 
+-- Name: provider_profiles; Type: TABLE; Schema: runninghub; Owner: -
+
+CREATE TABLE IF NOT EXISTS runninghub.provider_profiles (
+    id text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    provider text NOT NULL,
+    credential_ref text NOT NULL,
+    config jsonb DEFAULT '{}'::jsonb NOT NULL,
+    concurrency integer NOT NULL,
+    priority integer DEFAULT 100 NOT NULL,
+    enabled boolean DEFAULT false NOT NULL,
+    workflow_bindings jsonb DEFAULT '{}'::jsonb NOT NULL,
+    default_workflows jsonb DEFAULT '[]'::jsonb NOT NULL,
+    CONSTRAINT provider_profiles_concurrency_check CHECK (((concurrency >= 1) AND (concurrency <= 8)))
+);
+
+
+-- Name: provider_resources; Type: TABLE; Schema: runninghub; Owner: -
+
+CREATE TABLE IF NOT EXISTS runninghub.provider_resources (
+    id text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    batch_id text NOT NULL,
+    provider_profile_id text NOT NULL,
+    remote_id text,
+    sku_name text,
+    status text DEFAULT 'PLANNED'::text NOT NULL,
+    provider_state jsonb DEFAULT '{}'::jsonb NOT NULL,
+    request_hash text,
+    receipt jsonb DEFAULT '{}'::jsonb NOT NULL,
+    error text,
+    current_attempt_id text,
+    lease_token text,
+    lease_until timestamp with time zone,
+    next_poll_at timestamp with time zone
+);
+
+
 -- Name: quotas; Type: TABLE; Schema: runninghub; Owner: -
 
 CREATE TABLE IF NOT EXISTS runninghub.quotas (
     id text NOT NULL,
     limit_count integer NOT NULL,
     paused_reason text,
-    CONSTRAINT quotas_limit_count_check CHECK (((limit_count >= 1) AND (limit_count <= 5)))
+    CONSTRAINT rh_quota_limit_count CHECK (((limit_count >= 1) AND (limit_count <= 8)))
 );
 
 
@@ -6224,6 +6268,24 @@ ALTER TABLE ONLY runninghub.profiles
     ADD CONSTRAINT profiles_pkey PRIMARY KEY (id);
 
 
+-- Name: provider_profiles provider_profiles_pkey; Type: CONSTRAINT; Schema: runninghub; Owner: -
+
+ALTER TABLE ONLY runninghub.provider_profiles
+    ADD CONSTRAINT provider_profiles_pkey PRIMARY KEY (id);
+
+
+-- Name: provider_resources provider_resources_pkey; Type: CONSTRAINT; Schema: runninghub; Owner: -
+
+ALTER TABLE ONLY runninghub.provider_resources
+    ADD CONSTRAINT provider_resources_pkey PRIMARY KEY (id);
+
+
+-- Name: provider_resources provider_resources_remote_id_key; Type: CONSTRAINT; Schema: runninghub; Owner: -
+
+ALTER TABLE ONLY runninghub.provider_resources
+    ADD CONSTRAINT provider_resources_remote_id_key UNIQUE (remote_id);
+
+
 -- Name: quotas quotas_pkey; Type: CONSTRAINT; Schema: runninghub; Owner: -
 
 ALTER TABLE ONLY runninghub.quotas
@@ -7249,6 +7311,11 @@ CREATE INDEX IF NOT EXISTS ix_rh_attempts_quota ON runninghub.attempts USING btr
 -- Name: ix_rh_jobs_dispatch; Type: INDEX; Schema: runninghub; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_rh_jobs_dispatch ON runninghub.jobs USING btree (status, created_at);
+
+
+-- Name: ix_rh_provider_resources_batch; Type: INDEX; Schema: runninghub; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_rh_provider_resources_batch ON runninghub.provider_resources USING btree (batch_id, status);
 
 
 -- Name: ix_api_keys_role; Type: INDEX; Schema: security; Owner: -
@@ -8614,10 +8681,22 @@ ALTER TABLE ONLY runninghub.attempts
     ADD CONSTRAINT attempts_job_id_fkey FOREIGN KEY (job_id) REFERENCES runninghub.jobs(id);
 
 
+-- Name: attempts attempts_provider_profile_id_fkey; Type: FK CONSTRAINT; Schema: runninghub; Owner: -
+
+ALTER TABLE ONLY runninghub.attempts
+    ADD CONSTRAINT attempts_provider_profile_id_fkey FOREIGN KEY (provider_profile_id) REFERENCES runninghub.provider_profiles(id);
+
+
 -- Name: attempts attempts_quota_id_fkey; Type: FK CONSTRAINT; Schema: runninghub; Owner: -
 
 ALTER TABLE ONLY runninghub.attempts
     ADD CONSTRAINT attempts_quota_id_fkey FOREIGN KEY (quota_id) REFERENCES runninghub.quotas(id);
+
+
+-- Name: attempts attempts_resource_id_fkey; Type: FK CONSTRAINT; Schema: runninghub; Owner: -
+
+ALTER TABLE ONLY runninghub.attempts
+    ADD CONSTRAINT attempts_resource_id_fkey FOREIGN KEY (resource_id) REFERENCES runninghub.provider_resources(id);
 
 
 -- Name: jobs jobs_batch_id_fkey; Type: FK CONSTRAINT; Schema: runninghub; Owner: -
@@ -8630,6 +8709,18 @@ ALTER TABLE ONLY runninghub.jobs
 
 ALTER TABLE ONLY runninghub.profiles
     ADD CONSTRAINT profiles_workflow_version_id_fkey FOREIGN KEY (workflow_version_id) REFERENCES runninghub.workflow_versions(id);
+
+
+-- Name: provider_resources provider_resources_batch_id_fkey; Type: FK CONSTRAINT; Schema: runninghub; Owner: -
+
+ALTER TABLE ONLY runninghub.provider_resources
+    ADD CONSTRAINT provider_resources_batch_id_fkey FOREIGN KEY (batch_id) REFERENCES runninghub.batches(id);
+
+
+-- Name: provider_resources provider_resources_provider_profile_id_fkey; Type: FK CONSTRAINT; Schema: runninghub; Owner: -
+
+ALTER TABLE ONLY runninghub.provider_resources
+    ADD CONSTRAINT provider_resources_provider_profile_id_fkey FOREIGN KEY (provider_profile_id) REFERENCES runninghub.provider_profiles(id);
 
 
 -- Name: templates templates_human_id_fkey; Type: FK CONSTRAINT; Schema: runninghub; Owner: -
