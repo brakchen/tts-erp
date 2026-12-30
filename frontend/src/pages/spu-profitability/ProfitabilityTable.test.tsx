@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ProfitabilityTable, sortLabel } from './ProfitabilityTable';
+import { createSelectionStore, ProfitabilityTable, sortLabel } from './ProfitabilityTable';
 import type { ProfitRow } from './contracts';
 
 vi.mock('./native-hint', () => ({ ensureNativeHintSupport: vi.fn().mockResolvedValue(undefined) }));
@@ -115,4 +115,18 @@ it('only reports changed ids when selecting the page', async () => {
   render(<ProfitabilityTable {...props} selected={[base.spu_id]} rows={rows} />);
   fireEvent.click(screen.getByLabelText('全选本页商品'));
   expect(props.onSelect.mock.calls).toEqual([['TEST_2', true]]);
+});
+
+it('batches range selection into one store notification per change', () => {
+  const store = createSelectionStore([]);
+  let notifications = 0;
+  store.subscribe(() => { notifications += 1; });
+  store.updateMany(['TEST_A', 'TEST_B', 'TEST_C'], true);
+  expect(notifications).toBe(1);
+  expect(store.count(['TEST_A', 'TEST_B', 'TEST_C'])).toBe(3);
+  store.updateMany(['TEST_A', 'TEST_B'], false);
+  expect(notifications).toBe(2);
+  expect(store.count(['TEST_A', 'TEST_B', 'TEST_C'])).toBe(1);
+  store.updateMany(['TEST_A', 'TEST_B'], false);
+  expect(notifications).toBe(2);
 });

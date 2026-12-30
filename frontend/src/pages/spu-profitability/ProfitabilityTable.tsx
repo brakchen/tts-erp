@@ -113,7 +113,7 @@ const RowDetails = memo(function RowDetails({ row, visible, showShops, modelProf
 });
 
 type SelectionStore = ReturnType<typeof createSelectionStore>;
-function createSelectionStore(initial: readonly string[]) {
+export function createSelectionStore(initial: readonly string[]) {
   let selected = new Set(initial);
   const listeners = new Set<() => void>();
   const notify = () => { for (const listener of listeners) listener(); };
@@ -122,11 +122,18 @@ function createSelectionStore(initial: readonly string[]) {
     count(ids: readonly string[]) { return ids.filter(id => selected.has(id)).length; },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     replace(ids: readonly string[]) { selected = new Set(ids); notify(); },
-    update(id: string, picked: boolean) {
+    updateMany(ids: readonly string[], picked: boolean) {
       const next = new Set(selected);
-      if (picked) next.add(id); else next.delete(id);
+      let changed = false;
+      for (const id of ids) {
+        if (next.has(id) === picked) continue;
+        if (picked) next.add(id); else next.delete(id);
+        changed = true;
+      }
+      if (!changed) return;
       selected = next; notify();
     },
+    update(id: string, picked: boolean) { this.updateMany([id], picked); },
   };
 }
 
@@ -171,9 +178,9 @@ export function ProfitabilityTable({ rows, sort, order, prices, showShops, model
     if (!ranged) { updateSelection(id, next); return; }
     const start = ids.indexOf(from);
     const end = ids.indexOf(id);
-    for (const rangeId of ids.slice(Math.min(start, end), Math.max(start, end) + 1)) {
-      if (!selection.has(rangeId)) updateSelection(rangeId, true);
-    }
+    const changed = ids.slice(Math.min(start, end), Math.max(start, end) + 1).filter(rangeId => !selection.has(rangeId));
+    selection.updateMany(changed, true);
+    for (const rangeId of changed) latest.current.onSelect(rangeId, true);
   }
   const visible = useMemo(() => visibleColumns(modelProfit, prices), [modelProfit, prices]);
   const host = useRef<HTMLDivElement>(null);

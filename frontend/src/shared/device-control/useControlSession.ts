@@ -4,6 +4,7 @@ import { runLegacy, type Runtime } from './legacy';
 import { StreamMetrics } from './streamMetrics';
 import { ApiError, requestJson } from '../api/client';
 import { errorCopy } from '../api/error-copy';
+import { isRequestTimeoutError, withinRequestLifetime } from '../api/request-lifetime';
 import { RECONNECT_MAX_ATTEMPTS, reconnectDelay, sessionReconnectable } from './reconnect';
 import { decodeDeviceControlSession, type DeviceControlSession } from './websocket-adb';
 
@@ -82,22 +83,9 @@ function controlError(error: unknown): string {
         return errorCopy(error);
     }
   }
-  if (error instanceof Error && error.name === 'TimeoutError') return '等待 ERP 响应超时，请检查网络后重试。';
+  if (isRequestTimeoutError(error) || (error instanceof Error && error.name === 'TimeoutError')) return '等待 ERP 响应超时，请检查网络后重试。';
   if (error instanceof Error) return error.message;
   return '远程操控连接失败';
-}
-
-
-function deadline(ms: number, parent?: AbortSignal) {
-  const controller = new AbortController();
-  const cancel = () => controller.abort();
-  parent?.addEventListener('abort', cancel, { once: true });
-  if (parent?.aborted) cancel();
-  const timer = setTimeout(() => controller.abort(new DOMException('超时', 'TimeoutError')), ms);
-  return {
-    signal: controller.signal,
-    clear() { clearTimeout(timer); parent?.removeEventListener('abort', cancel); },
-  };
 }
 
 function leaseBody(current: DeviceControlSession) {
@@ -153,10 +141,10 @@ export function useControlSession(rootPath: string, open: boolean, target?: Devi
     setOccupied(undefined);
 
     function release(current: DeviceControlSession) {
-      const limit = deadline(4000);
-      pendingRelease.current = requestJson(rootPath, endpoint(current, 'release'), {
-        method: 'POST', keepalive: true, body: leaseBody(current), signal: limit.signal,
-      }).catch(() => undefined).finally(limit.clear);
+      const controller = new AbortController();
+      pendingRelease.current = withinRequestLifetime(controller, signal => requestJson(rootPath, endpoint(current, 'release'), {
+        method: 'POST', keepalive: true, body: leaseBody(current), signal,
+      }), undefined, 4000).catch(() => undefined);
     }
 
     function shutdown() {
@@ -180,13 +168,13 @@ export function useControlSession(rootPath: string, open: boolean, target?: Devi
 
     async function request(path: string, body: string, initial = false) {
       // Let a late session grant finish after close so it can be released.
-      const limit = deadline(initial ? 12000 : 6000, initial ? undefined : abort.signal);
+      const controller = new AbortController();
       const started = performance.now();
-      try {
-        const response = await requestJson<unknown>(rootPath, path, { method: 'POST', body, signal: limit.signal });
-        stats.ack(performance.now() - started);
-        return response.data;
-      } finally { limit.clear(); }
+      const response = await withinRequestLifetime(controller,
+        signal => requestJson<unknown>(rootPath, path, { method: 'POST', body, signal }),
+        initial ? undefined : abort.signal, initial ? 12000 : 6000);
+      stats.ack(performance.now() - started);
+      return response.data;
     }
 
     function heartbeat(current: DeviceControlSession, wait = 20000) {
