@@ -148,3 +148,31 @@ def test_vector_candidates_reads_each_candidate_row_once(
     assert len({item.aweme_id for item in result.items}) == 100
     assert result.items[0].aweme_id == "100000"
     assert row_counts == [1000, 100]
+
+
+def test_load_bank_uses_a_server_side_cursor(tmp_path, db_url: str, db_engine) -> None:
+    dataset = "TEST_query_streaming_bank"
+    destination, _ = make_snapshot(
+        tmp_path, normalized([[1, 0], [0, 1], [1, 1]]), dataset_id=dataset
+    )
+    importer = feature_module("tts_erp_v2.video_search.importer")
+    importer.import_snapshot(destination, db_url, confirm=True)
+    repository = feature_module("tts_erp_v2.video_search.repository")
+    cursor_names = []
+
+    with repository._connection(db_url, vector=True) as conn:
+        class RecordingConnection:
+            def execute(self, statement, parameters=None):
+                return conn.execute(statement, parameters)
+
+            def cursor(self, name):
+                cursor_names.append(name)
+                return conn.cursor(name)
+
+        bank = repository._load_bank(RecordingConnection(), dataset, "100001", None)
+
+    assert cursor_names == ["video_search_author_bank"]
+    assert bank.seed_index == 1
+    assert bank.ids.tolist() == [0, 1, 2]
+    assert bank.vectors.shape == (3, 768)
+    assert bank.distinct_files == 3
