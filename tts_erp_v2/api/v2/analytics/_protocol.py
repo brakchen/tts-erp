@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import logging
-import re
+import re  # noqa: F401 — re-export
 import sys
 import uuid
 from typing import Any
@@ -18,6 +18,8 @@ from pydantic import ValidationError
 # ═════════════════════════════════════════════════════════════════════
 from tts_erp_v2.analytics.cockpit import router as cockpit_router  # noqa: F401 — re-export
 from tts_erp_v2.analytics.spu_roi import roi_router  # noqa: F401 — re-export
+
+from .._common import collector_metadata as _collector_metadata
 
 # ─── Config ───────────────────────────────────────────────────────────
 
@@ -136,19 +138,6 @@ def _parse_content_length(value: str | None) -> int | None:
         return int(value)
     except ValueError:
         return None
-
-
-def _collector_metadata(request: Request) -> dict[str, str]:
-    result = {}
-    version = request.headers.get("x-plugin-version", "")
-    if re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,5}){1,3}", version):
-        result["pluginVersion"] = version
-    instance = request.headers.get("x-plugin-instance-id", "").lower()
-    if re.fullmatch(
-        r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", instance
-    ):
-        result["instanceId"] = instance
-    return result
 
 
 def _log_run_collector(request: Request, phase: str, snapshot_id: str) -> None:

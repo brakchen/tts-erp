@@ -99,6 +99,7 @@ DEFAULT_CORS_ALLOW_HEADERS = [
     "MCP-Protocol-Version",
     "Mcp-Method",
     "Mcp-Name",
+    "X-Device-Id",
     "X-Plugin-Version",
     "X-Plugin-Instance-Id",
     "X-Collection-Generation",

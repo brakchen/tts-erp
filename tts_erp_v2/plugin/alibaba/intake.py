@@ -61,6 +61,7 @@ class DumpIntakeRequest:
     response_body: dict[str, Any] | None
     main_order_id: str | None = None
     trade_status: str | None = None
+    collector: dict[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +153,7 @@ def _record_health(
         parse_error_class=parse_error,
         report=report,
         captured_at=request.captured_at,
+        collector=request.collector,
     )
 
 
