@@ -35,6 +35,7 @@ function mediaAsset(id: string, filename: string, kind: 'image' | 'video') {
 
 const assets = names.map((filename, index) => mediaAsset(String(index + 1), filename, 'image'));
 const videos = [1, 2, 3].map((index) => mediaAsset(String(100 + index), `参考视频 ${index}`, 'video'));
+const manyVideos = Array.from({ length: 30 }, (_, index) => mediaAsset(String(100 + index), `参考视频 ${index + 1}`, 'video'));
 const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200 });
 const nativeShowModal = HTMLDialogElement.prototype.showModal as (() => void) | undefined;
 const nativeDialogClose = HTMLDialogElement.prototype.close as (() => void) | undefined;
@@ -44,13 +45,15 @@ interface MockOptions {
   batchDetail?: Record<string, unknown>;
   qcDashboard?: Record<string, unknown>;
   liveDispatch?: boolean;
+  manyVideos?: boolean;
 }
 
 function mockFetch(options: MockOptions = {}) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.includes('/v2/media/assets')) {
       const isVideo = url.includes('kind=video');
-      return json({ items: isVideo ? videos : assets, total: isVideo ? 3 : 12, limit: 24, offset: 0, nextCursor: null });
+      const items = isVideo ? (options.manyVideos ? manyVideos : videos) : assets;
+      return json({ items, total: items.length, limit: 24, offset: 0, nextCursor: null });
     }
     if (url.endsWith('/v2/video-generation/batches') && init?.method === 'POST') {
       return json({ id: 'batch-new', workflowId: 'motion-sol16', workflowVersion: 1, mode: 'live', status: 'PLANNED', total: 4, counts: { PLANNED: 4 } });
@@ -90,6 +93,9 @@ function mockFetch(options: MockOptions = {}) {
     }
     if (url.includes('/v2/video-generation/batches')) {
       return json({ items: options.batches ?? [], total: options.batches?.length ?? 0, limit: 30, offset: 0 });
+    }
+    if (url.includes('/v2/video-qc/jobs/') && url.includes('/preview')) {
+      return json({ source: '/TEST_original.webm', video: '/TEST_repaired.webm', proof: '/TEST_proof.png' });
     }
     if (url.includes('/v2/video-qc/dashboard')) {
       return json(options.qcDashboard ?? { jobs: [], nodes: [], counts: {}, states: {}, quality: {}, total: 0 });
@@ -258,4 +264,55 @@ it('saves a batch, estimates GPU time and starts with explicit paid confirmation
   expect(JSON.parse(String(startCall?.[1]?.body))).toMatchObject({
     providerProfileId: 'aigate-test', skuName: 'TEST_GPU', gpuCount: 1, confirmPaid: true,
   });
+});
+
+
+it('seeks the original video to the incident timestamp and plays it', async () => {
+  const user = userEvent.setup({ delay: null });
+  mockFetch({
+    qcDashboard: {
+      jobs: [{
+        jobId: 'qc-1', name: 'generated-final.mp4', nodeId: 'node-1', target: null,
+        state: 'done', expired: false, attempts: 1, created: '2026-12-30T00:00:00Z',
+        result: {
+          initial: '可修复', final: '通过', reason: '机器检查完成', seconds: 12, version: 'qc-outfit-v3', retained: 12, rechecked: true,
+          incidents: [{ start: 3, end: 6, reason: 'TEST 异常' }],
+        },
+      }],
+      nodes: [], counts: { 通过: 1 }, states: { done: 1 }, quality: {}, total: 1,
+    },
+  });
+  history.replaceState(null, '', '#quality');
+  renderPage();
+
+  await user.click(await screen.findByText('证据与异常'));
+  const video = await screen.findByLabelText('generated-final.mp4 原片') as HTMLVideoElement;
+  video.currentTime = 15;
+  const play = vi.spyOn(video, 'play').mockResolvedValue(undefined);
+  await user.click(screen.getByRole('button', { name: '3–6 秒 · TEST 异常' }));
+
+  expect(video.currentTime).toBe(2.5);
+  expect(play).toHaveBeenCalledTimes(1);
+});
+
+it('blocks saving and explains when no AIGate profile is enabled', async () => {
+  mockFetch();
+  renderPage();
+  await screen.findByLabelText('选择 黑色西装');
+
+  expect(await screen.findByText('未配置智算云扉，无法保存生成计划')).toBeVisible();
+  expect(screen.getByRole('button', { name: /保存生成计划/ })).toBeDisabled();
+});
+
+it('searches and paginates the full reference video catalog', async () => {
+  const user = userEvent.setup({ delay: null });
+  mockFetch({ manyVideos: true });
+  renderPage();
+  await screen.findByRole('list', { name: '本批视频序列' });
+
+  await user.click(await screen.findByRole('button', { name: '下一页参考视频' }));
+  expect(await screen.findByRole('button', { name: '加入 参考视频 13' })).toBeVisible();
+  await user.type(screen.getByRole('textbox', { name: '筛选参考视频' }), '参考视频 26');
+  expect(await screen.findByRole('button', { name: '加入 参考视频 26' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: '加入 参考视频 13' })).not.toBeInTheDocument();
 });

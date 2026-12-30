@@ -26,6 +26,13 @@ DATA.update({
         "items": [{"packId": "7", "name": "TEST 换装素材包", "videoCount": 3, "category": "TEST", "templateNumber": 1}],
         "total": 1, "nextCursor": None,
     },
+    "/v2/video-generation/providers": {
+        "items": [{
+            "id": "TEST_aigate", "provider": "aigate", "enabled": True,
+            "concurrency": 1, "defaultWorkflows": ["motion-sol16@1"],
+            "config": {"areaName": "华东一区"},
+        }],
+    },
     "/v2/video-generation/workflows": {
         "items": [{
             "key": "motion-sol16@1", "workflowId": "motion-sol16", "workflowVersion": 1,
@@ -57,6 +64,11 @@ DATA.update({
             "info": {"gpu": "TEST GPU", "freeMiB": 20480, "pending": 1, "status": "idle", "version": "1.0.0"},
         }],
         "counts": {"通过": 1}, "states": {"done": 1}, "quality": {}, "total": 1,
+    },
+    "/v2/video-qc/jobs/TEST_qc_visual/preview": {
+        "source": "/__visual/TEST_preview.webm",
+        "video": "/__visual/TEST_preview.webm",
+        "proof": None,
     },
     "/v2/video-generation/downloads": {
         "items": [
@@ -174,6 +186,11 @@ def load(page: Page, root: Path, slug: str, errors: list[str]):
                 return route.fulfill(content_type="text/html", body=html)
             if key in assets:
                 return route.fulfill(path=assets[key])
+            if key == "/__visual/TEST_preview.webm":
+                return route.fulfill(
+                    path=root / "tests/fixtures/media/TEST_preview.webm",
+                    content_type="video/webm",
+                )
             if key == "/v2/media/assets":
                 query = parse_qs(urlsplit(req.url).query)
                 return route.fulfill(json=outfit_media_payload(query.get("kind", ["image"])[0]))
@@ -255,6 +272,15 @@ def check_runninghub_views(page: Page, out: Path) -> None:
         page.evaluate("document.fonts.ready.then(()=>true)")
         page.screenshot(path=out / f"{view}.png", full_page=True, animations="disabled")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), view
+        if view == "quality":
+            page.get_by_text("证据与异常", exact=True).first.click()
+            source = page.locator('video[aria-label$="原片"]')
+            source.wait_for()
+            page.get_by_role("button", name="2–3 秒 · TEST 重影").click()
+            page.wait_for_function(
+                "video => Math.abs(video.currentTime - 1.5) < 1",
+                arg=source.element_handle(),
+            )
 
 
 def check(page: Page, slug: str, out: Path, reference: bool = False):

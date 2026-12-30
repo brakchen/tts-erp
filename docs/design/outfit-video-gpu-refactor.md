@@ -326,7 +326,7 @@ Google Drive Shared Drive（下载长期存储）
 
 ## 10. 当前实现范围
 
-本次代码交付四个 React 工作区和真实 API 连接：公共图片/视频与素材包选材、跨页多选和鼠标拖选、批次保存与智算云扉派发、生成任务和 GPU 资源详情、机器质检与证据、Google Drive 单文件下载及 ZIP/manifest 导出。页面 hash 为 `#create`、`#generation`、`#quality`、`#downloads`。
+本次代码交付四个 React 工作区和真实 API 连接：公共图片/视频与素材包选材、跨页多选和鼠标拖选、批次保存与智算云扉派发、生成任务和 GPU 资源详情、机器质检与证据、Google Drive 单文件下载及 ZIP/manifest 导出。页面 hash 为 `#create`、`#generation`、`#quality`、`#downloads`。创建页在保存前检查 AIGate Profile，缺失时提示并禁用保存；参考视频候选按 12 个分页并支持全目录搜索。异常时段定位有真实 Chromium 媒体场景回归。
 
 生成 final Artifact 自动进入现有边缘 QC；QC 机器最终通过后登记 original 或 repaired 交付。Drive 列表同时展示待上传、上传中、就绪和失败记录，每行下载资格由服务端实时核验。长期交付使用 `GOOGLE_DRIVE_DELIVERY_PARENT_ID` 指向的 Shared Drive 目录，过程素材仍使用现有 MinIO。
 

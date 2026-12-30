@@ -4,10 +4,11 @@ import { useOperationToast } from '../../shared/operation-toast';
 import { ReadToast } from '../../shared/read-toast';
 import { decodeAssetList, decodeMediaPackFeed, decodePackVideos, type Asset } from '../media-assets/contracts';
 import DispatchDialog from './DispatchDialog';
-import { decodeBatch, decodeWorkflows, type Batch } from './contracts';
+import { decodeBatch, decodeProviders, decodeWorkflows, type Batch } from './contracts';
 import { command, errorText, useRead } from './requests';
 
 const PAGE_SIZE = 24;
+const VIDEO_PAGE_SIZE = 12;
 
 interface DragState {
   pointerId: number;
@@ -31,10 +32,13 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
   const videos = useRead(root, '/v2/media/assets?kind=video&status=ready&limit=100&offset=0', 0, decodeAssetList);
   const packs = useRead(root, '/v2/media/packs?limit=20', 0, decodeMediaPackFeed);
   const workflows = useRead(root, '/v2/video-generation/workflows', 0, decodeWorkflows, 0);
+  const providers = useRead(root, '/v2/video-generation/providers', 0, decodeProviders, 0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [sequence, setSequence] = useState<string[]>([]);
   const [extraVideos, setExtraVideos] = useState<Map<string, Asset>>(new Map());
   const [query, setQuery] = useState('');
+  const [videoQuery, setVideoQuery] = useState('');
+  const [videoPage, setVideoPage] = useState(0);
   const [busy, setBusy] = useState(false);
   const [batch, setBatch] = useState<Batch>();
   const initializedImages = useRef(false);
@@ -162,7 +166,7 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
   }
 
   async function save() {
-    if (!canWrite || !selected.size || !sequence.length || saving.current) return;
+    if (!canWrite || !aigate || providers.loading || providers.error || !selected.size || !sequence.length || saving.current) return;
     saving.current = true;
     setBusy(true);
     const closePending = notify.pending('正在保存生成计划');
@@ -188,7 +192,16 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
     || `${item.filename} ${item.tags.join(' ')}`.toLowerCase().includes(query.trim().toLowerCase())) ?? [];
   const videoById = new Map([...(videos.data?.items ?? []), ...extraVideos.values()].map((item) => [item.assetId, item]));
   const workflow = workflows.data?.items.find((item) => item.key === 'motion-sol16@1');
+  const aigate = providers.data?.items.find((item) => item.provider === 'aigate' && item.enabled);
   const imageTotal = Number(images.data?.total ?? 0);
+  const filteredVideos = (videos.data?.items ?? []).filter((item) => !videoQuery.trim()
+    || `${item.filename} ${item.tags.join(' ')}`.toLowerCase().includes(videoQuery.trim().toLowerCase()));
+  const videoPageCount = Math.max(1, Math.ceil(filteredVideos.length / VIDEO_PAGE_SIZE));
+  const currentVideoPage = Math.min(videoPage, videoPageCount - 1);
+  const pageVideos = filteredVideos.slice(
+    currentVideoPage * VIDEO_PAGE_SIZE,
+    (currentVideoPage + 1) * VIDEO_PAGE_SIZE,
+  );
 
   return <div className="ov-create-grid">
     <ReadToast loading={images.loading} title="正在读取公共图片素材" />
@@ -197,6 +210,8 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
     <ReadToast title="视频素材读取失败" error={videos.error} retry={videos.retry} blocked={videos.blocked} />
     <ReadToast title="素材包读取失败" error={packs.error} retry={packs.retry} blocked={packs.blocked} />
     <ReadToast title="工作流读取失败" error={workflows.error} retry={workflows.retry} blocked={workflows.blocked} />
+    <ReadToast loading={providers.loading} title="正在读取智算云扉配置" />
+    <ReadToast title="供应商配置读取失败" error={providers.error} retry={providers.retry} blocked={providers.blocked} />
 
     <div className="ov-stack">
       <section className="ov-card" aria-labelledby="ov-images-title">
@@ -266,10 +281,21 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
             </div>
           </li>)}
         </ol>
-        <div className="ov-reference-grid">
-          {videos.data?.items.map((asset) => <Button key={asset.assetId} size="sm" variant="secondary"
+        <TextField value={videoQuery} onChange={(value) => { setVideoQuery(value); setVideoPage(0); }}>
+          <Label>筛选参考视频</Label><Input placeholder="搜索全部候选名称或标签" />
+        </TextField>
+        <ul className="ov-reference-grid" aria-label="参考视频候选">
+          {pageVideos.map((asset) => <li key={asset.assetId}><Button size="sm" variant="secondary"
             aria-pressed={sequence.includes(asset.assetId)} isDisabled={sequence.includes(asset.assetId)}
-            onPress={() => addSequence(asset.assetId)}>{sequence.includes(asset.assetId) ? '已加入 ' : '加入 '}{asset.filename}</Button>)}
+            onPress={() => addSequence(asset.assetId)}>{sequence.includes(asset.assetId) ? '已加入 ' : '加入 '}{asset.filename}</Button></li>)}
+        </ul>
+        {videos.data && !filteredVideos.length && <p className="ov-muted">没有匹配参考视频。</p>}
+        <div className="ov-pagination">
+          <span>共 {filteredVideos.length} 段 · 第 {currentVideoPage + 1} / {videoPageCount} 页</span>
+          <Button size="sm" variant="ghost" isDisabled={currentVideoPage === 0}
+            onPress={() => setVideoPage(currentVideoPage - 1)}>上一页参考视频</Button>
+          <Button size="sm" variant="ghost" isDisabled={currentVideoPage + 1 >= videoPageCount}
+            onPress={() => setVideoPage(currentVideoPage + 1)}>下一页参考视频</Button>
         </div>
       </section>
     </div>
@@ -279,15 +305,16 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
       <div className="ov-summary-total"><strong>{batch?.total ?? '—'}</strong><span>保存后由服务端返回任务数</span></div>
       <p className="ov-muted">{selected.size} 张服装图 · {sequence.length} 段参考视频</p>
       <dl className="ov-summary-list">
-        <div><dt>供应商</dt><dd>智算云扉</dd></div>
+        <div><dt>供应商</dt><dd>{aigate ? `智算云扉 · ${aigate.id}` : providers.data ? '未配置智算云扉' : '读取中…'}</dd></div>
         <div><dt>工作流</dt><dd>{workflow?.key ?? (workflows.data ? 'motion-sol16@1 未注册' : '读取中…')}</dd></div>
         <div><dt>下游流程</dt><dd>边缘机器质检 → Google Drive</dd></div>
         <div><dt>计划状态</dt><dd>{batch?.status ?? '尚未保存'}</dd></div>
       </dl>
       {workflow && <div className="ov-specs">{Object.entries(workflow.outputSpec).map(([key, value]) =>
         <Chip size="sm" key={key}>{key}: {typeof value === 'object' ? JSON.stringify(value) : String(value)}</Chip>)}</div>}
-      <Button className="ov-full" isDisabled={!canWrite || busy || !selected.size || !sequence.length}
+      <Button className="ov-full" isDisabled={!canWrite || !aigate || providers.loading || Boolean(providers.error) || busy || !selected.size || !sequence.length}
         isPending={busy} onPress={() => void save()}>保存生成计划 →</Button>
+      {providers.data && !aigate && <p className="ov-danger" role="status">未配置智算云扉，无法保存生成计划</p>}
       {!canWrite && <p role="status">当前为只读权限。</p>}
       <p className="ov-summary-note">保存只冻结素材与计划，不启动计费。</p>
     </aside>
