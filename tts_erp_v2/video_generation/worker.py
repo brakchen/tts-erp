@@ -1078,8 +1078,6 @@ class Worker:
                 )
                 return
             attempt.request_hash, job.status = request_hash, "SUBMITTING"
-            if attempt_snapshot is not None:
-                attempt_snapshot.provider_state = dict(attempt.provider_state or {})
         if attempt_snapshot is None:
             attempt_snapshot = AttemptSnapshot(
                 id=attempt_id, number=1, task_id=None, provider_state={}
