@@ -36,12 +36,22 @@ function CompactVideoPoster({ url, filename, onError, children }: {
     }
   }
 
+  function presentFrame() {
+    const element = video.current;
+    if (!element) return;
+    if (Number.isFinite(element.duration) && element.duration > 0 && element.currentTime === 0) {
+      element.currentTime = Math.min(0.05, element.duration / 2);
+      return;
+    }
+    requestAnimationFrame(capture);
+  }
+
   return poster
     ? <img src={poster} alt={'视频封面 ' + filename} width={640} height={360} />
     : <video ref={video} key={url} src={url} aria-label={'视频预览 ' + filename} controls={false}
       preload="metadata" playsInline muted crossOrigin="anonymous"
       {...({ loading: 'lazy' } as any)} width={640} height={360}
-      onLoadedData={capture} onError={onError}>
+      onLoadedData={presentFrame} onSeeked={() => requestAnimationFrame(capture)} onError={onError}>
       {children}
     </video>;
 }
