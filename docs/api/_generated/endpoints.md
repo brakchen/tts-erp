@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 265 |
-| 操作（method × path） | 288 |
+| 路径 | 268 |
+| 操作（method × path） | 291 |
 | 模型（components.schemas） | 173 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 126 / readwrite 134 / admin 21
+角色分布：公开 7 / readonly 127 / readwrite 136 / admin 21
 
 ## 端点
 
@@ -653,6 +653,40 @@ Submit queued shop or system runs to the worker and keep legacy dispatch otherwi
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → `AfterSalesStatusesOut` |
 
+### `POST /v2/alibaba-sync/backfill-plan` — Post Backfill Plan
+
+- 角色：`readwrite`
+- 标签：alibaba-sync
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+
+说明：
+
+```text
+分页返回账号全部缺详情订单，游标只推进本次分页。
+```
+
+### `POST /v2/alibaba-sync/backfill-results` — Post Backfill Results
+
+- 角色：`readwrite`
+- 标签：alibaba-sync
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+
+说明：
+
+```text
+逐单记录补采结果；成功回执必须已有持久化详情。
+```
+
 ### `POST /v2/alibaba-sync/dumps` — Post Dumps
 
 - 角色：`readwrite`
@@ -749,6 +783,33 @@ Submit queued shop or system runs to the worker and keep legacy dispatch otherwi
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → any |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/alibaba/refunds/procurement-coverage` — Procurement Coverage View
+
+- 角色：`readonly`
+- 标签：alibaba-refunds
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| shopPk | query | 否 | integer nullable | exclusiveMin=0 |
+| category | query | 否 | string nullable | maxLength=64 |
+| offset | query | 否 | integer | default=0, min=0, max=9223372036854775807 |
+| limit | query | 否 | integer | default=20, min=1, max=100 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+说明：
+
+```text
+按平台与履约事实分类目标订单的采购覆盖。
+```
 
 ### `GET /v2/alibaba/refunds/reconciliation` — Reconciliation
 

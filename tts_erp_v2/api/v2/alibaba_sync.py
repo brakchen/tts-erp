@@ -2,6 +2,8 @@
 
 插件从 1688 mtop 网关抓取的 HTTP 响应通过此端点写入后端：
 - POST /has-data: 批量查业务表存在性（插件只对缺口发请求）
+- POST /backfill-plan: 按账号与游标分页返回全量历史详情缺口
+- POST /backfill-results: 逐单记录补采结果、设备元数据与失败退避
 - POST /dumps: wire adapter → alibaba dump intake（解析 → 幂等 upsert）
 
 domain 语义：
@@ -28,6 +30,7 @@ from pydantic import (
     Field,
     ValidationError,
     field_validator,
+    model_validator,
 )
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -45,6 +48,11 @@ from tts_erp_v2.plugin.alibaba import (
     IntakeStatus,
     intake_dump,
 )
+from tts_erp_v2.plugin.alibaba.backfill import (
+    BackfillDetailMissingError,
+    backfill_plan,
+    record_backfill_results,
+)
 from tts_erp_v2.plugin.alibaba.detail_plan import detail_plan
 from tts_erp_v2.plugin.alibaba.repository import has_data_bulk
 
@@ -58,6 +66,8 @@ HAS_DATA_DOMAINS = {"orders", "order_details", "refunds"}
 DUMP_DOMAINS = {domain.value for domain in DumpDomain}
 
 _PATH_HAS_DATA = "/v2/alibaba-sync/has-data"
+_PATH_BACKFILL_PLAN = "/v2/alibaba-sync/backfill-plan"
+_PATH_BACKFILL_RESULTS = "/v2/alibaba-sync/backfill-results"
 _PATH_DUMPS = "/v2/alibaba-sync/dumps"
 
 
@@ -87,6 +97,31 @@ class HasDataRequest(BaseModel):
         if any(not isinstance(v, str) or not v.strip() for v in values):
             raise ValueError("ids must contain non-blank strings")
         return values
+
+
+class BackfillPlanRequest(BaseModel):
+    scope: ScopeIn
+    cursor: str = Field(default="", max_length=128)
+    limit: int = Field(default=30, ge=1, le=100)
+
+
+class BackfillResultIn(BaseModel):
+    orderId: str = Field(min_length=1, max_length=128, pattern=r"\S")
+    success: bool
+    errorClass: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]{0,63}$")
+    message: str | None = Field(default=None, max_length=500)
+    attempt: int = Field(default=1, ge=1, le=1000)
+
+    @model_validator(mode="after")
+    def _failure_has_error(self):
+        if not self.success and not self.errorClass:
+            raise ValueError("errorClass is required for failed backfill")
+        return self
+
+
+class BackfillResultsRequest(BaseModel):
+    scope: ScopeIn
+    results: list[BackfillResultIn] = Field(min_length=1, max_length=200)
 
 
 class DumpRequestIn(BaseModel):
@@ -204,6 +239,140 @@ def post_has_data(
     if payload.includeRefreshPlan and payload.domain == "order_details":
         data.update(detail_plan(sess, payload.scope.accountId, payload.ids))
     return _ok_response(request_id=request_id, data=data)
+
+
+# ─── account-wide backfill endpoint ──────────────────────────────────
+
+
+@router.post("/backfill-plan")
+def post_backfill_plan(
+    request: Request,
+    body_bytes: bytes = Depends(_raw_body),
+    sess: Session = Depends(get_session),  # noqa: B008
+) -> JSONResponse:
+    """分页返回账号全部缺详情订单，游标只推进本次分页。"""
+    request_id = _request_id(request)
+    key_prefix = _key_prefix(request)
+    if len(body_bytes) > MAX_BODY_BYTES:
+        return _audit_and_error(
+            request_id=request_id,
+            status=413,
+            code="PAYLOAD_TOO_LARGE",
+            message=f"body size {len(body_bytes)} exceeds maximum {MAX_BODY_BYTES}",
+            key_prefix=key_prefix,
+            method="POST",
+            path=_PATH_BACKFILL_PLAN,
+            logger=log,
+        )
+    try:
+        payload = BackfillPlanRequest.model_validate_json(body_bytes)
+    except ValidationError as exc:
+        return _audit_and_error(
+            request_id=request_id,
+            status=400,
+            code="SCHEMA_INVALID",
+            message=str(exc),
+            key_prefix=key_prefix,
+            method="POST",
+            path=_PATH_BACKFILL_PLAN,
+            logger=log,
+        )
+    data = backfill_plan(
+        sess,
+        account_id=payload.scope.accountId,
+        cursor=payload.cursor,
+        limit=payload.limit,
+    )
+    _log_event(
+        logger=log,
+        level=logging.INFO,
+        request_id=request_id,
+        key_prefix=key_prefix,
+        method="POST",
+        path=_PATH_BACKFILL_PLAN,
+        status=200,
+        records_in=1,
+        records_ok=len(data["tasks"]),
+    )
+    return _ok_response(request_id=request_id, data=data)
+
+
+@router.post("/backfill-results")
+def post_backfill_results(
+    request: Request,
+    body_bytes: bytes = Depends(_raw_body),
+    sess: Session = Depends(get_session),  # noqa: B008
+) -> JSONResponse:
+    """逐单记录补采结果；成功回执必须已有持久化详情。"""
+    request_id = _request_id(request)
+    key_prefix = _key_prefix(request)
+    if len(body_bytes) > MAX_BODY_BYTES:
+        return _audit_and_error(
+            request_id=request_id,
+            status=413,
+            code="PAYLOAD_TOO_LARGE",
+            message=f"body size {len(body_bytes)} exceeds maximum {MAX_BODY_BYTES}",
+            key_prefix=key_prefix,
+            method="POST",
+            path=_PATH_BACKFILL_RESULTS,
+            logger=log,
+        )
+    try:
+        payload = BackfillResultsRequest.model_validate_json(body_bytes)
+    except ValidationError as exc:
+        return _audit_and_error(
+            request_id=request_id,
+            status=400,
+            code="SCHEMA_INVALID",
+            message=str(exc),
+            key_prefix=key_prefix,
+            method="POST",
+            path=_PATH_BACKFILL_RESULTS,
+            logger=log,
+        )
+    try:
+        with sess.begin():
+            received = record_backfill_results(
+                sess,
+                account_id=payload.scope.accountId,
+                results=payload.results,
+                collector=collector_metadata(request, include_device=True),
+            )
+    except BackfillDetailMissingError:
+        return _audit_and_error(
+            request_id=request_id,
+            status=422,
+            code="DETAIL_NOT_PERSISTED",
+            message="detail must be persisted before reporting backfill success",
+            key_prefix=key_prefix,
+            method="POST",
+            path=_PATH_BACKFILL_RESULTS,
+            logger=log,
+        )
+    except SQLAlchemyError:
+        log.exception("backfill result persistence failed account_id=%s", payload.scope.accountId)
+        return _audit_and_error(
+            request_id=request_id,
+            status=500,
+            code="INTERNAL_ERROR",
+            message="backfill result persistence failed",
+            key_prefix=key_prefix,
+            method="POST",
+            path=_PATH_BACKFILL_RESULTS,
+            logger=log,
+        )
+    _log_event(
+        logger=log,
+        level=logging.INFO,
+        request_id=request_id,
+        key_prefix=key_prefix,
+        method="POST",
+        path=_PATH_BACKFILL_RESULTS,
+        status=200,
+        records_in=len(payload.results),
+        records_ok=received,
+    )
+    return _ok_response(request_id=request_id, data={"received": received})
 
 
 # ─── dumps endpoint ──────────────────────────────────────────────────
