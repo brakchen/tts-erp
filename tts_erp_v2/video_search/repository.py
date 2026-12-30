@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import numpy as np
-import psycopg
 from pgvector.psycopg import register_vector
+from sqlalchemy.pool import PoolProxiedConnection
+
+from tts_erp_v2.db.base import get_engine
 
 from .ranker_v1.ranker import Ranker
 from .ranker_v1.subset import near_subset
@@ -71,10 +75,18 @@ class _AuthorBank:
     distinct_files: int
 
 
-def _plain_url(url: str) -> str:
-    if url.startswith("postgresql+psycopg://"):
-        return "postgresql://" + url[len("postgresql+psycopg://") :]
+def _sqlalchemy_url(url: str) -> str:
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
     return url
+
+
+@contextmanager
+def _connection(db_url: str, *, vector: bool = False) -> Iterator[PoolProxiedConnection]:
+    with get_engine(_sqlalchemy_url(db_url)).raw_connection() as conn:
+        if vector:
+            register_vector(conn.driver_connection)
+        yield conn
 
 
 def _load_bank(conn, dataset_id: str, aweme_id: str, through_pk: int | None) -> _AuthorBank:
@@ -154,8 +166,7 @@ def rank_candidates(
     confirmed: list[str] | None = None,
 ) -> SearchResult:
     chosen = list(dict.fromkeys(confirmed or []))
-    with psycopg.connect(_plain_url(db_url)) as conn:
-        register_vector(conn)
+    with _connection(db_url, vector=True) as conn:
         bank = _load_bank(conn, dataset_id, aweme_id, through_pk)
     base, result, ranked = _rank(bank, chosen, near)
     base_ids = {ranked.aweme_ids[index] for index in base}
@@ -200,15 +211,15 @@ class VectorSearchResult:
     items: list[VectorCandidate]
 
 
-def video_drive_reference(db_url: str, *, dataset_id: str, aweme_id: str) -> tuple[str, str | None]:
-    with psycopg.connect(_plain_url(db_url)) as conn:
+def video_drive_file_id(db_url: str, *, dataset_id: str, aweme_id: str) -> str | None:
+    with _connection(db_url) as conn:
         row = conn.execute(
-            "SELECT author_name,drive_file_id FROM video_search.videos WHERE dataset_id=%s AND aweme_id=%s",
+            "SELECT drive_file_id FROM video_search.videos WHERE dataset_id=%s AND aweme_id=%s",
             (dataset_id, aweme_id),
         ).fetchone()
     if row is None:
         raise SeedNotFoundError(aweme_id)
-    return row[0], row[1]
+    return row[0]
 
 
 def vector_candidates(
@@ -227,8 +238,7 @@ def vector_candidates(
         or abs(float(np.linalg.norm(vector)) - 1.0) > 0.001
     ):
         raise ValueError("invalid query vector")
-    with psycopg.connect(_plain_url(db_url)) as conn:
-        register_vector(conn)
+    with _connection(db_url, vector=True) as conn:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         stats = conn.execute(
             """SELECT count(*),count(DISTINCT sha256),max(video_pk)
@@ -239,15 +249,25 @@ def vector_candidates(
             raise SeedNotFoundError(dataset_id)
         items = []
         seen = set()
-        fetch_size = min(int(stats[0]), max(1000, limit * 10))
+        total = int(stats[0])
+        scanned = 0
+        fetch_size = min(total, max(1000, limit * 10))
+        after = None
         while True:
-            rows = conn.execute(
-                """SELECT aweme_id,video_pk,author_name,sha256,
-                    -(embedding <#> %s::vector) AS similarity
-                FROM video_search.videos WHERE dataset_id=%s AND video_pk<=%s
-                ORDER BY embedding <#> %s::vector,video_pk ASC LIMIT %s""",
-                (vector, dataset_id, stats[2], vector, fetch_size),
-            ).fetchall()
+            query = """SELECT aweme_id,video_pk,author_name,sha256,
+                embedding <#> %s::vector AS distance
+                FROM video_search.videos WHERE dataset_id=%s AND video_pk<=%s"""
+            parameters = [vector, dataset_id, stats[2]]
+            if after is not None:
+                query += """ AND (
+                    (embedding <#> %s::vector) > %s
+                    OR ((embedding <#> %s::vector) = %s AND video_pk > %s)
+                )"""
+                parameters.extend([vector, after[0], vector, after[0], after[1]])
+            query += " ORDER BY embedding <#> %s::vector,video_pk ASC LIMIT %s"
+            parameters.extend([vector, fetch_size])
+            rows = conn.execute(query, tuple(parameters)).fetchall()
+            scanned += len(rows)
             for row in rows:
                 if row[3] in seen:
                     continue
@@ -257,14 +277,15 @@ def vector_candidates(
                         aweme_id=row[0],
                         video_pk=int(row[1]),
                         author_name=row[2],
-                        similarity=float(row[4]),
+                        similarity=float(-row[4]),
                     )
                 )
                 if len(items) == limit:
                     break
-            if len(items) == limit or len(rows) < fetch_size or fetch_size >= int(stats[0]):
+            if len(items) == limit or len(rows) < fetch_size or scanned >= total:
                 break
-            fetch_size = min(int(stats[0]), fetch_size * 4)
+            after = (float(rows[-1][4]), int(rows[-1][1]))
+            fetch_size = min(total - scanned, fetch_size * 4)
     return VectorSearchResult(
         through_pk=int(stats[2]),
         total_works=int(stats[0]),
@@ -284,8 +305,7 @@ def base_candidates(
     if not 1 <= limit <= 100:
         raise ValueError("limit must be between 1 and 100")
     high_water = (2**63 - 1) if through_pk is None else through_pk
-    with psycopg.connect(_plain_url(db_url)) as conn:
-        register_vector(conn)
+    with _connection(db_url, vector=True) as conn:
         seed = conn.execute(
             """SELECT video_pk,author_name,sha256 FROM video_search.videos
             WHERE dataset_id=%s AND aweme_id=%s""",

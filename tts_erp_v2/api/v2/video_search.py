@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import wraps
 from typing import Annotated, Literal
 
 import psycopg
@@ -27,7 +29,7 @@ from tts_erp_v2.video_search.repository import (
     SnapshotConflictError,
     rank_candidates,
     vector_candidates,
-    video_drive_reference,
+    video_drive_file_id,
 )
 
 router = APIRouter(prefix="/v2/video-search", tags=["video-search"])
@@ -41,6 +43,17 @@ _MEDIA_KINDS = {
     "video/webm": "video",
     "video/quicktime": "video",
 }
+
+
+def _map_database_errors[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+    @wraps(func)
+    def wrapped(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return func(*args, **kwargs)
+        except psycopg.Error as exc:
+            raise HTTPException(status_code=503, detail="视频检索暂时不可用，请稍后重试") from exc
+
+    return wrapped
 
 
 class _ResponseModel(BaseModel):
@@ -128,6 +141,7 @@ def _database_url() -> str:
     return value
 
 
+@_map_database_errors
 def _call(
     dataset_id: str, aweme_id: str, through_pk: int | None, near: bool, confirmed: list[str]
 ) -> SearchResponse:
@@ -144,8 +158,6 @@ def _call(
             else "确认项必须来自同一快照的首屏前 20 条"
         )
         raise HTTPException(status_code=422, detail=detail) from exc
-    except psycopg.Error as exc:
-        raise HTTPException(status_code=503, detail="视频检索暂时不可用，请稍后重试") from exc
 
 
 @router.get("/seed", response_model=SearchResponse)
@@ -164,6 +176,7 @@ async def rank_seed(body: RankRequest):
     )
 
 
+@_map_database_errors
 def _upload_call(dataset_id: str, data: bytes, media_kind: str) -> UploadSearchResponse:
     try:
         result = vector_candidates(
@@ -181,8 +194,6 @@ def _upload_call(dataset_id: str, data: bytes, media_kind: str) -> UploadSearchR
         raise HTTPException(status_code=503, detail="向量化服务暂时不可用，请稍后重试") from exc
     except SeedNotFoundError as exc:
         raise HTTPException(status_code=404, detail="未找到所属数据集") from exc
-    except psycopg.Error as exc:
-        raise HTTPException(status_code=503, detail="视频检索暂时不可用，请稍后重试") from exc
     return UploadSearchResponse.model_validate({
         **vars(result),
         "dataset_id": dataset_id,
@@ -224,9 +235,10 @@ async def search_upload(
     return await run_in_threadpool(_upload_call, datasetId, data, media_kind)
 
 
+@_map_database_errors
 def _thumbnail_call(dataset_id: str, aweme_id: str):
     try:
-        _author, file_id = video_drive_reference(_database_url(), dataset_id=dataset_id, aweme_id=aweme_id)
+        file_id = video_drive_file_id(_database_url(), dataset_id=dataset_id, aweme_id=aweme_id)
         content, content_type = DriveClient().thumbnail(file_id)
         return Response(
             content=content,
@@ -241,8 +253,6 @@ def _thumbnail_call(dataset_id: str, aweme_id: str):
         raise HTTPException(status_code=403, detail="当前 Drive 授权不允许读取原片预览") from exc
     except DriveUnavailableError as exc:
         raise HTTPException(status_code=503, detail="Drive 预览服务暂时不可用，请稍后重试") from exc
-    except psycopg.Error as exc:
-        raise HTTPException(status_code=503, detail="视频检索暂时不可用，请稍后重试") from exc
 
 
 @router.get("/thumbnail", responses={
@@ -262,9 +272,10 @@ async def get_thumbnail(
     return await run_in_threadpool(_thumbnail_call, datasetId, awemeId)
 
 
+@_map_database_errors
 def _drive_call(dataset_id: str, aweme_id: str) -> DriveLinkResponse:
     try:
-        _author, file_id = video_drive_reference(_database_url(), dataset_id=dataset_id, aweme_id=aweme_id)
+        file_id = video_drive_file_id(_database_url(), dataset_id=dataset_id, aweme_id=aweme_id)
         return DriveLinkResponse.model_validate(DriveClient().create_share_link(aweme_id, file_id))
     except SeedNotFoundError as exc:
         raise HTTPException(status_code=404, detail="未找到该作品或所属数据集") from exc
@@ -276,8 +287,6 @@ def _drive_call(dataset_id: str, aweme_id: str) -> DriveLinkResponse:
         raise HTTPException(status_code=403, detail="当前 Drive 授权不允许分享该文件") from exc
     except DriveUnavailableError as exc:
         raise HTTPException(status_code=503, detail="Drive 分享服务暂时不可用，请稍后重试") from exc
-    except psycopg.Error as exc:
-        raise HTTPException(status_code=503, detail="视频检索暂时不可用，请稍后重试") from exc
 
 
 @router.post("/drive-link", response_model=DriveLinkResponse)

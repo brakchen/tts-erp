@@ -191,6 +191,32 @@ describe('video search workflow', () => {
     expect(calls.filter(([, init]) => (init.method ?? 'GET') !== 'GET')).toHaveLength(0);
   });
 
+  it('aborts an in-flight confirmation when a new seed starts', async () => {
+    const user = userEvent.setup({ delay: null });
+    let rankInit: RequestInit | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit = {}) => {
+      if (path.endsWith('/rank')) {
+        rankInit = init;
+        return new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+        });
+      }
+      return json(initial);
+    }));
+    render(<><VideoSearch {...props} /><Toast.Provider /></>);
+    await user.type(screen.getByLabelText('作品号'), '123');
+    await user.click(screen.getByRole('button', { name: '开始检索' }));
+    await screen.findByText('TEST 博主');
+    await user.click(screen.getByRole('checkbox', { name: '确认作品 100000' }));
+    await user.click(screen.getByRole('button', { name: '应用确认并生成 100 条' }));
+    expect(rankInit).toBeDefined();
+
+    await user.click(screen.getByRole('button', { name: '开始检索' }));
+
+    expect(rankInit?.signal?.aborted).toBe(true);
+    await waitFor(() => expect(screen.queryByText('正在应用确认并重排')).toBeNull());
+  });
+
   it('shows small-pool facts without confirmation controls', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ ...initial,
       ranking: 'base-small-pool', candidateCount: 7, nearThreshold: 0.99,
