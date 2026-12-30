@@ -17,6 +17,7 @@ import pytest
 from tts_erp_v2.middleware.access_log import (
     AccessLogMiddleware,
     _client_ip,
+    _collector_metadata,
     _header,
     _is_enabled,
     _truncate_ua,
@@ -283,3 +284,18 @@ async def test_middleware_logs_collector_identity():
 
 async def _capture_send(event):
     pass
+
+
+def test_collector_metadata_rejects_invalid_values():
+    scope = _make_scope()
+    scope["headers"] = [
+        *scope["headers"],
+        (b"x-device-id", b"not-a-uuid"),
+        (b"x-plugin-instance-id", b"00000000-0000-0000-0000-000000000000"),
+        (b"x-plugin-version", b"0.7.7 beta"),
+    ]
+    assert _collector_metadata(scope) == {
+        "deviceId": "-",
+        "instanceId": "-",
+        "pluginVersion": "-",
+    }
