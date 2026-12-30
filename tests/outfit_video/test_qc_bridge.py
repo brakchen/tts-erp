@@ -36,7 +36,12 @@ def test_generated_job_is_claimable_and_uses_frozen_reference(db_session) -> Non
     node = make_enabled_node(db_session)
 
     claimed = claim(db_session, node.id)
-    urls = generated_source_urls(db_session, queued)
+
+    class Store:
+        def url(self, bucket: str, key: str) -> str:
+            return f"https://example.com/{key}?TEST=1"
+
+    urls = generated_source_urls(db_session, queued, store=Store())
 
     assert claimed is not None and claimed.id == queued.id
     assert urls["videoUrl"].endswith("generated-final.mp4?TEST=1")
@@ -47,7 +52,7 @@ def test_generated_hash_must_match_the_current_artifact(db_session) -> None:
     artifact = make_final_artifact(db_session)
     queued = enqueue_generated_artifact(db_session, artifact.id)
 
-    verify_generated_hash(queued, "a" * 64)
+    verify_generated_hash(db_session, queued, "a" * 64)
     with pytest.raises(HTTPException) as error:
-        verify_generated_hash(queued, "0" * 64)
+        verify_generated_hash(db_session, queued, "0" * 64)
     assert error.value.status_code == 409

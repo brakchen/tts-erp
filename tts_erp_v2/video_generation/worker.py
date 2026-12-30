@@ -39,6 +39,7 @@ from tts_erp_v2.db.models.runninghub import (
     WorkflowVersion,
     new_id,
 )
+from tts_erp_v2.outfit_video.qc_bridge import enqueue_generated_artifact
 from tts_erp_v2.proxy.errors import DecryptionError, SigningError
 from tts_erp_v2.proxy.token_service import load_runninghub_api_key
 from tts_erp_v2.runninghub.client import (
@@ -1636,6 +1637,15 @@ class Worker:
                     None,
                 )
                 session.flush()
+                final_artifact = session.scalar(
+                    select(GenerationArtifact).where(
+                        GenerationArtifact.attempt_id == attempt_id,
+                        GenerationArtifact.kind == "final",
+                    )
+                )
+                if final_artifact is None:
+                    raise MediaError("FINAL_ARTIFACT_MISSING")
+                enqueue_generated_artifact(session, final_artifact.id)
                 complete_batch(session, state[2])
 
 

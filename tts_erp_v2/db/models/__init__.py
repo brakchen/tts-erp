@@ -9,6 +9,7 @@ from __future__ import annotations
 from sqlalchemy import MetaData
 
 from tts_erp_v2.db.base import Base
+from tts_erp_v2.db.models import outfit_video as outfit_video
 from tts_erp_v2.db.models import publishing_daily as publishing_daily
 from tts_erp_v2.db.models import publishing_legacy as publishing_legacy
 from tts_erp_v2.db.models import runninghub as runninghub
