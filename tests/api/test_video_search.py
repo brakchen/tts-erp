@@ -355,6 +355,33 @@ def test_thumbnail_maps_drive_failures(api_client, readonly_key: str, monkeypatc
     assert response.status_code == status
 
 
+def test_video_search_routes_publish_response_schemas(api_client) -> None:
+    response = api_client.get("/openapi.json")
+    assert response.status_code == 200
+    document = response.json()
+    routes = {
+        "/v2/video-search/seed": ("get", "SearchResponse"),
+        "/v2/video-search/rank": ("post", "SearchResponse"),
+        "/v2/video-search/upload": ("post", "UploadSearchResponse"),
+        "/v2/video-search/drive-link": ("post", "DriveLinkResponse"),
+    }
+    for path, (method, model_name) in routes.items():
+        schema = document["paths"][path][method]["responses"]["200"]["content"]["application/json"]["schema"]
+        assert schema == {"$ref": f"#/components/schemas/{model_name}"}
+
+    models = document["components"]["schemas"]
+    assert set(models["SearchResponse"]["required"]) == {
+        "datasetId", "author", "throughPk", "totalWorks", "distinctFiles", "candidateCount",
+        "nearThreshold", "rankerVersion", "ranking", "confirmedCount", "driveIndexUrl", "items",
+    }
+    assert set(models["UploadSearchResponse"]["required"]) == {
+        "datasetId", "mediaKind", "throughPk", "totalWorks", "distinctFiles", "candidateCount",
+        "driveIndexUrl", "items",
+    }
+    assert models["UploadSearchResponse"]["properties"]["mediaKind"]["enum"] == ["video", "image"]
+    assert set(models["DriveLinkResponse"]["required"]) == {"awemeId", "driveUrl", "permissionCreated"}
+
+
 def test_async_handlers_offload_vector_and_database_work() -> None:
     import inspect
 
