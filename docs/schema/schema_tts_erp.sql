@@ -1645,6 +1645,51 @@ ALTER TABLE media.digital_humans ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTIT
 );
 
 
+-- Name: drive_deliveries; Type: TABLE; Schema: media; Owner: -
+
+CREATE TABLE IF NOT EXISTS media.drive_deliveries (
+    id text NOT NULL,
+    qc_job_id text NOT NULL,
+    generation_artifact_id text NOT NULL,
+    kind text NOT NULL,
+    source_bucket text NOT NULL,
+    source_object_key text NOT NULL,
+    source_sha256 text NOT NULL,
+    content_type text DEFAULT 'video/mp4'::text NOT NULL,
+    size_bytes bigint,
+    drive_id text,
+    drive_file_id text,
+    parent_id text,
+    upload_state text DEFAULT 'pending'::text NOT NULL,
+    web_view_link text,
+    error text,
+    lease text,
+    expires timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT drive_delivery_kind CHECK ((kind = ANY (ARRAY['original'::text, 'repaired'::text]))),
+    CONSTRAINT drive_delivery_state CHECK ((upload_state = ANY (ARRAY['pending'::text, 'uploading'::text, 'ready'::text, 'error'::text])))
+);
+
+
+-- Name: drive_exports; Type: TABLE; Schema: media; Owner: -
+
+CREATE TABLE IF NOT EXISTS media.drive_exports (
+    id text NOT NULL,
+    request_hash text NOT NULL,
+    delivery_ids jsonb NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    zip_file_id text,
+    manifest_file_id text,
+    zip_sha256 text,
+    manifest_sha256 text,
+    error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT drive_export_state CHECK ((state = ANY (ARRAY['pending'::text, 'ready'::text, 'error'::text])))
+);
+
+
 -- Name: media_assets; Type: TABLE; Schema: media; Owner: -
 
 CREATE TABLE IF NOT EXISTS media.media_assets (
@@ -1740,6 +1785,7 @@ CREATE TABLE IF NOT EXISTS media.qc_jobs (
     review jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    generation_artifact_id text,
     CONSTRAINT qc_job_state CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'done'::text, 'error'::text])))
 );
 
@@ -5254,6 +5300,30 @@ ALTER TABLE ONLY media.digital_humans
     ADD CONSTRAINT digital_humans_pkey PRIMARY KEY (id);
 
 
+-- Name: drive_deliveries drive_deliveries_pkey; Type: CONSTRAINT; Schema: media; Owner: -
+
+ALTER TABLE ONLY media.drive_deliveries
+    ADD CONSTRAINT drive_deliveries_pkey PRIMARY KEY (id);
+
+
+-- Name: drive_deliveries drive_delivery_file_unique; Type: CONSTRAINT; Schema: media; Owner: -
+
+ALTER TABLE ONLY media.drive_deliveries
+    ADD CONSTRAINT drive_delivery_file_unique UNIQUE (drive_file_id);
+
+
+-- Name: drive_deliveries drive_delivery_identity; Type: CONSTRAINT; Schema: media; Owner: -
+
+ALTER TABLE ONLY media.drive_deliveries
+    ADD CONSTRAINT drive_delivery_identity UNIQUE (qc_job_id, kind, source_sha256);
+
+
+-- Name: drive_exports drive_exports_pkey; Type: CONSTRAINT; Schema: media; Owner: -
+
+ALTER TABLE ONLY media.drive_exports
+    ADD CONSTRAINT drive_exports_pkey PRIMARY KEY (id);
+
+
 -- Name: media_assets media_assets_pkey; Type: CONSTRAINT; Schema: media; Owner: -
 
 ALTER TABLE ONLY media.media_assets
@@ -6743,6 +6813,11 @@ CREATE INDEX IF NOT EXISTS ix_digital_humans_portrait_asset ON media.digital_hum
 CREATE INDEX IF NOT EXISTS ix_digital_humans_status ON media.digital_humans USING btree (status);
 
 
+-- Name: ix_drive_delivery_queue; Type: INDEX; Schema: media; Owner: -
+
+CREATE INDEX IF NOT EXISTS ix_drive_delivery_queue ON media.drive_deliveries USING btree (upload_state, created_at);
+
+
 -- Name: ix_media_assets_created; Type: INDEX; Schema: media; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_media_assets_created ON media.media_assets USING btree (created_at DESC, id DESC);
@@ -6761,6 +6836,11 @@ CREATE INDEX IF NOT EXISTS ix_media_assets_status ON media.media_assets USING bt
 -- Name: ix_media_pack_videos_asset; Type: INDEX; Schema: media; Owner: -
 
 CREATE INDEX IF NOT EXISTS ix_media_pack_videos_asset ON media.media_pack_videos USING btree (asset_id);
+
+
+-- Name: ix_qc_generation_artifact; Type: INDEX; Schema: media; Owner: -
+
+CREATE UNIQUE INDEX IF NOT EXISTS ix_qc_generation_artifact ON media.qc_jobs USING btree (generation_artifact_id);
 
 
 -- Name: ix_qc_queue; Type: INDEX; Schema: media; Owner: -
@@ -7543,6 +7623,16 @@ CREATE OR REPLACE TRIGGER trg_digital_human_packs_touch BEFORE UPDATE ON media.d
 CREATE OR REPLACE TRIGGER trg_digital_humans_touch BEFORE UPDATE ON media.digital_humans FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
 
 
+-- Name: drive_deliveries trg_drive_deliveries_touch; Type: TRIGGER; Schema: media; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_drive_deliveries_touch BEFORE UPDATE ON media.drive_deliveries FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
+-- Name: drive_exports trg_drive_exports_touch; Type: TRIGGER; Schema: media; Owner: -
+
+CREATE OR REPLACE TRIGGER trg_drive_exports_touch BEFORE UPDATE ON media.drive_exports FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
+
+
 -- Name: media_assets trg_media_assets_touch; Type: TRIGGER; Schema: media; Owner: -
 
 CREATE OR REPLACE TRIGGER trg_media_assets_touch BEFORE UPDATE ON media.media_assets FOR EACH ROW EXECUTE FUNCTION public.fn_touch_updated_at();
@@ -8195,6 +8285,18 @@ ALTER TABLE ONLY media.digital_human_packs
     ADD CONSTRAINT digital_human_packs_pack_id_fkey FOREIGN KEY (pack_id) REFERENCES media.media_packs(id) ON DELETE CASCADE;
 
 
+-- Name: drive_deliveries drive_deliveries_generation_artifact_id_fkey; Type: FK CONSTRAINT; Schema: media; Owner: -
+
+ALTER TABLE ONLY media.drive_deliveries
+    ADD CONSTRAINT drive_deliveries_generation_artifact_id_fkey FOREIGN KEY (generation_artifact_id) REFERENCES runninghub.artifacts(id);
+
+
+-- Name: drive_deliveries drive_deliveries_qc_job_id_fkey; Type: FK CONSTRAINT; Schema: media; Owner: -
+
+ALTER TABLE ONLY media.drive_deliveries
+    ADD CONSTRAINT drive_deliveries_qc_job_id_fkey FOREIGN KEY (qc_job_id) REFERENCES media.qc_jobs(id);
+
+
 -- Name: digital_humans fk_digital_humans_portrait_asset; Type: FK CONSTRAINT; Schema: media; Owner: -
 
 ALTER TABLE ONLY media.digital_humans
@@ -8211,6 +8313,12 @@ ALTER TABLE ONLY media.media_pack_videos
 
 ALTER TABLE ONLY media.media_pack_videos
     ADD CONSTRAINT media_pack_videos_pack_id_fkey FOREIGN KEY (pack_id) REFERENCES media.media_packs(id) ON DELETE CASCADE;
+
+
+-- Name: qc_jobs qc_jobs_generation_artifact_id_fkey; Type: FK CONSTRAINT; Schema: media; Owner: -
+
+ALTER TABLE ONLY media.qc_jobs
+    ADD CONSTRAINT qc_jobs_generation_artifact_id_fkey FOREIGN KEY (generation_artifact_id) REFERENCES runninghub.artifacts(id);
 
 
 -- Name: qc_jobs qc_jobs_node_fkey; Type: FK CONSTRAINT; Schema: media; Owner: -

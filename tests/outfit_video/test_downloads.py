@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import zipfile
 from io import BytesIO
@@ -8,10 +9,10 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from tts_erp_v2.api.v2.outfit_video import downloads
 
 from tests.outfit_video.fixtures import make_final_artifact
 from tts_erp_v2.api.deps import get_session
+from tts_erp_v2.api.v2.outfit_video import downloads
 from tts_erp_v2.db.models.outfit_video import DriveDelivery
 from tts_erp_v2.outfit_video.qc_bridge import enqueue_generated_artifact
 
@@ -19,6 +20,44 @@ from tts_erp_v2.outfit_video.qc_bridge import enqueue_generated_artifact
 class FakeContent:
     def iter_content(self, chunk_size: int):
         yield b"TEST_video"
+
+
+class FakeStore:
+    def fetch_artifact(self, source, path) -> None:
+        path.write_bytes(b"TEST_video")
+
+
+class FakeWriter:
+    def __init__(self, drive: FakeDrive, file_id: str, name: str) -> None:
+        self.drive = drive
+        self.file_id = file_id
+        self.name = name
+        self.data = bytearray()
+        self.sha256 = hashlib.sha256()
+        self.metadata = None
+
+    def tell(self) -> int:
+        return len(self.data)
+
+    def seekable(self) -> bool:
+        return False
+
+    def write(self, data: bytes) -> int:
+        self.data.extend(data)
+        self.sha256.update(data)
+        return len(data)
+
+    def close(self) -> None:
+        raw = bytes(self.data)
+        self.drive.uploads.append((self.file_id, self.name, raw))
+        self.metadata = {
+            "id": self.file_id,
+            "size": str(len(raw)),
+            "sha256Checksum": self.sha256.hexdigest(),
+            "trashed": False,
+            "capabilities": {"canDownload": True},
+            "webViewLink": f"https://drive.google.com/file/d/{self.file_id}/view",
+        }
 
 
 class FakeDrive:
@@ -41,6 +80,9 @@ class FakeDrive:
 
     def generate_id(self) -> str:
         return "TEST_export_" + uuid4().hex[:12]
+
+    def open_upload(self, *, file_id: str, name: str, content_type: str) -> FakeWriter:
+        return FakeWriter(self, file_id, name)
 
     def upload_resumable(self, path, *, file_id: str, name: str, content_type: str) -> dict:
         data = path.read_bytes()
@@ -89,6 +131,7 @@ def harness(db_session):
 
     app.dependency_overrides[get_session] = override_session
     app.dependency_overrides[downloads.get_drive_client] = lambda: drive
+    app.dependency_overrides[downloads.get_object_store] = FakeStore
     return {"client": TestClient(app), "row": row, "drive": drive}
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from pathlib import Path
@@ -60,13 +61,10 @@ class GoogleDriveDeliveryClient:
             raise DriveUnavailableError
         return ids[0]
 
-    def upload_resumable(
-        self, path: Path, *, file_id: str, name: str, content_type: str
-    ) -> dict:
+    def _start_resumable(self, *, file_id: str, name: str, content_type: str) -> str:
         parent_id = os.environ.get("GOOGLE_DRIVE_DELIVERY_PARENT_ID", "").strip()
         if not parent_id:
             raise DriveUnavailableError("GOOGLE_DRIVE_DELIVERY_PARENT_ID")
-        total = path.stat().st_size
         response = self._request(
             "POST",
             "https://www.googleapis.com/upload/drive/v3/files",
@@ -78,16 +76,31 @@ class GoogleDriveDeliveryClient:
                 "parents": [parent_id],
                 "appProperties": {"source": "tts-erp-outfit-video"},
             },
-            headers={
-                "X-Upload-Content-Type": content_type,
-                "X-Upload-Content-Length": str(total),
-            },
+            headers={"X-Upload-Content-Type": content_type},
         )
         if response.status_code != 200:
             raise DriveUnavailableError
         session_uri = response.headers.get("Location")
         if not session_uri:
             raise DriveUnavailableError
+        return session_uri
+
+    def open_upload(self, *, file_id: str, name: str, content_type: str):
+        return ResumableDriveWriter(
+            self,
+            self._start_resumable(
+                file_id=file_id, name=name, content_type=content_type
+            ),
+            content_type,
+        )
+
+    def upload_resumable(
+        self, path: Path, *, file_id: str, name: str, content_type: str
+    ) -> dict:
+        total = path.stat().st_size
+        session_uri = self._start_resumable(
+            file_id=file_id, name=name, content_type=content_type
+        )
         with path.open("rb") as stream:
             offset = 0
             while offset < total:
@@ -135,3 +148,85 @@ class GoogleDriveDeliveryClient:
         if response.status_code != 200:
             raise DriveUnavailableError
         return response
+
+
+class ResumableDriveWriter:
+    def __init__(
+        self, client: GoogleDriveDeliveryClient, session_uri: str, content_type: str
+    ) -> None:
+        self.client = client
+        self.session_uri = session_uri
+        self.content_type = content_type
+        self.position = 0
+        self.buffer = bytearray()
+        self.sha256 = hashlib.sha256()
+        self.metadata: dict | None = None
+        self.closed = False
+
+    def tell(self) -> int:
+        return self.position + len(self.buffer)
+
+    def seekable(self) -> bool:
+        return False
+
+    def write(self, data: bytes) -> int:
+        if self.closed:
+            raise ValueError("DRIVE_UPLOAD_CLOSED")
+        self.sha256.update(data)
+        self.buffer.extend(data)
+        while len(self.buffer) >= _CHUNK_BYTES:
+            self._flush(final=False)
+        return len(data)
+
+    def flush(self) -> None:
+        while len(self.buffer) >= _CHUNK_BYTES:
+            self._flush(final=False)
+
+    def _flush(self, *, final: bool) -> None:
+        if not self.buffer:
+            if not final:
+                return
+            response = self.client._request(
+                "PUT",
+                self.session_uri,
+                data=b"",
+                headers={
+                    "Content-Length": "0",
+                    "Content-Range": f"bytes */{self.position}",
+                    "Content-Type": self.content_type,
+                },
+            )
+            if response.status_code not in {200, 201}:
+                raise DriveUnavailableError
+            self.metadata = self.client._json(response)
+            return
+        start = self.position
+        chunk_size = min(len(self.buffer), _CHUNK_BYTES)
+        end = start + chunk_size - 1
+        total = self.tell()
+        chunk = bytes(self.buffer[:chunk_size])
+        response = self.client._request(
+            "PUT",
+            self.session_uri,
+            data=chunk,
+            headers={
+                "Content-Length": str(chunk_size),
+                "Content-Range": f"bytes {start}-{end}/{total if final else '*'}",
+                "Content-Type": self.content_type,
+            },
+        )
+        if response.status_code == 308 and not final:
+            self.position = end + 1
+            del self.buffer[:chunk_size]
+            return
+        if response.status_code not in {200, 201}:
+            raise DriveUnavailableError
+        self.position = end + 1
+        del self.buffer[:chunk_size]
+        self.metadata = self.client._json(response)
+
+    def close(self) -> None:
+        if self.closed:
+            return
+        self._flush(final=True)
+        self.closed = True

@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 260 |
-| 操作（method × path） | 283 |
-| 模型（components.schemas） | 167 |
+| 路径 | 264 |
+| 操作（method × path） | 287 |
+| 模型（components.schemas） | 168 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 122 / readwrite 133 / admin 21
+角色分布：公开 7 / readonly 125 / readwrite 134 / admin 21
 
 ## 端点
 
@@ -5498,6 +5498,75 @@ Live read-through to TikTok Shop Partner API's
 | 200 | Successful Response | `application/json` → object |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
+### `GET /v2/video-generation/downloads` — List Downloads
+
+- 角色：`readonly`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| limit | query | 否 | integer | default=40, min=1, max=100 |
+| offset | query | 否 | integer | default=0, min=0 |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `POST /v2/video-generation/downloads/export` — Create Export
+
+- 角色：`readwrite`
+- 标签：video-generation
+
+请求体（必填）：`application/json` → `ExportIn`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-generation/downloads/{delivery_id}` — Download Detail
+
+- 角色：`readonly`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| delivery_id | path | 是 | string | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → object |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/video-generation/downloads/{delivery_id}/content` — Download Content
+
+- 角色：`readonly`
+- 标签：video-generation
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| delivery_id | path | 是 | string | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → any |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ### `GET /v2/video-generation/jobs/{job_id}` — Get Job
 
 - 角色：`readonly`
@@ -6311,6 +6380,13 @@ Historical derived-table versions are not part of this live read model.
 | enrollmentId | string(uuid) | 是 | — |
 | code | string | 是 | — |
 | expiresAt | string(date-time) | 是 | — |
+
+### `ExportIn`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| requestId | string | 是 | pattern='^[A-Za-z0-9_-]{1,100}$' |
+| deliveryIds | array<string> | 是 | minItems=1, maxItems=200 |
 
 ### `Failure`
 
