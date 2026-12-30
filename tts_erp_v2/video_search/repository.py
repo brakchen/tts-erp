@@ -99,24 +99,32 @@ def _load_bank(conn, dataset_id: str, aweme_id: str, through_pk: int | None) -> 
         raise SeedNotFoundError(aweme_id)
     if seed[0] > high_water:
         raise SnapshotConflictError(aweme_id)
-    rows = conn.execute(
-        """SELECT video_pk,aweme_id,sha256,embedding FROM video_search.videos
-        WHERE dataset_id=%s AND author_name=%s AND video_pk<=%s ORDER BY video_pk""",
-        (dataset_id, seed[1], high_water),
-    ).fetchall()
-    aweme_ids = [str(row[1]) for row in rows]
-    if aweme_id not in aweme_ids or any(not _SHA256.fullmatch(row[2] or "") for row in rows):
+    ids: list[int] = []
+    aweme_ids: list[str] = []
+    hashes: list[str] = []
+    vectors: list[np.ndarray] = []
+    seed_index = -1
+    with conn.cursor("video_search_author_bank") as rows:
+        for row in rows:
+            if not _SHA256.fullmatch(row[2] or ""):
+                raise SnapshotConflictError(aweme_id)
+            ids.append(int(row[0]))
+            aweme_ids.append(str(row[1]))
+            if row[1] == aweme_id:
+                seed_index = len(ids) - 1
+            hashes.append(row[2])
+            vectors.append(row[3].to_numpy())
+    if seed_index < 0:
         raise SnapshotConflictError(aweme_id)
-    hashes = np.asarray([row[2] for row in rows], dtype="S64")
-    vectors = np.asarray([row[3].to_numpy() for row in rows], dtype=np.float32)
+    hash_array = np.asarray(hashes, dtype="S64")
     return _AuthorBank(
         author_name=seed[1],
-        ids=np.asarray([row[0] for row in rows], dtype=np.int64),
+        ids=np.asarray(ids, dtype=np.int64),
         aweme_ids=aweme_ids,
-        hashes=hashes,
-        vectors=vectors,
-        seed_index=aweme_ids.index(aweme_id),
-        distinct_files=len(np.unique(hashes)),
+        hashes=hash_array,
+        vectors=np.asarray(vectors, dtype=np.float32),
+        seed_index=seed_index,
+        distinct_files=len(np.unique(hash_array)),
     )
 
 

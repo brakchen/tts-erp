@@ -36,7 +36,7 @@
 
 - `video_search.encoder_client`：生产 API 到回环编码服务的固定客户端，校验 768 维单位向量，区分媒体错误与服务不可用。
 - `video_search.encoder_worker`：仅在装有原 GPU 环境的 Windows 主机运行；模型保持热加载，单路推理，HTTP 仅监听 `127.0.0.1:9765`。
-- `video_search.repository`：通过现有 SQLAlchemy 连接池借还连接；上传查询按全库相似度键集分页取候选，Python 按 SHA-256 去重；作品号查询读取种子、作者和快照候选，保持 FP32、负内积与 `video_pk` 稳定排序。
+- `video_search.repository`：通过现有 SQLAlchemy 连接池借还连接；上传查询按全库相似度键集分页取候选，Python 按 SHA-256 去重；作品号查询用服务端游标逐行读取种子、作者和快照候选，避免额外保存整份行列表，保持 FP32、负内积与 `video_pk` 稳定排序。
 - `video_search.drive_backfill`：读取总索引和作者明细，校验作品号与 fileId，只写 NULL；相同映射幂等跳过，冲突中止并回滚。
 - `video_search.drive_client`：按 fileId 读取元数据、缩略图和分享权限；缩略图仅允许 Google HTTPS 图片，OAuth access token 在进程内按有效期复用。
 - `video_search.ranker_v1`：冻结包逐字携带 `model.json` 及校验和，实现首屏确认、直接重排、16 特征评分与严格替换规则。近似折叠沿用 seed-first、稳定 0.99 greedy 过滤。
