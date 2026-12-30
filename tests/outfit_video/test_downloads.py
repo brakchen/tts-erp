@@ -18,8 +18,16 @@ from tts_erp_v2.outfit_video.qc_bridge import enqueue_generated_artifact
 
 
 class FakeContent:
+    def __init__(self, content: bytes = b"TEST_video", status_code: int = 200) -> None:
+        self.content = content
+        self.status_code = status_code
+        self.headers = {
+            "Content-Length": str(len(content)),
+            "Content-Range": f"bytes 0-{len(content) - 1}/10" if status_code == 206 else "",
+        }
+
     def iter_content(self, chunk_size: int):
-        yield b"TEST_video"
+        yield self.content
 
 
 class FakeStore:
@@ -64,6 +72,7 @@ class FakeDrive:
     def __init__(self, artifact_sha256: str) -> None:
         self.artifact_sha256 = artifact_sha256
         self.uploads = []
+        self.range_requests = []
 
     def metadata(self, file_id: str) -> dict:
         return {
@@ -75,7 +84,10 @@ class FakeDrive:
             "webViewLink": f"https://drive.google.com/file/d/{file_id}/view",
         }
 
-    def open_content(self, file_id: str) -> FakeContent:
+    def open_content(self, file_id: str, range_header: str | None = None) -> FakeContent:
+        self.range_requests.append(range_header)
+        if range_header == "bytes=0-3":
+            return FakeContent(b"TEST", 206)
         return FakeContent()
 
     def generate_id(self) -> str:
@@ -132,7 +144,7 @@ def harness(db_session):
     app.dependency_overrides[get_session] = override_session
     app.dependency_overrides[downloads.get_drive_client] = lambda: drive
     app.dependency_overrides[downloads.get_object_store] = FakeStore
-    return {"client": TestClient(app), "row": row, "drive": drive}
+    return {"client": TestClient(app), "row": row, "drive": drive, "session": db_session}
 
 
 def test_only_verified_drive_delivery_is_downloadable(harness) -> None:
@@ -177,3 +189,54 @@ def test_zip_export_contains_manifest_and_is_idempotent(harness) -> None:
     )
     assert repeated.status_code == 200
     assert repeated.json()["zip"]["fileId"] == payload["zip"]["fileId"]
+
+
+def test_pending_delivery_is_visible_but_not_downloadable(harness) -> None:
+    harness["row"].upload_state = "pending"
+    harness["session"].flush()
+
+    listed = harness["client"].get("/v2/video-generation/downloads")
+
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["downloadEligible"] is False
+    assert listed.json()["items"][0]["reason"] == "DRIVE_UPLOAD_PENDING"
+    assert harness["client"].get(
+        f"/v2/video-generation/downloads/{harness['row'].id}/content"
+    ).status_code == 404
+
+
+def test_list_rechecks_drive_metadata_before_offering_download(harness) -> None:
+    harness["drive"].artifact_sha256 = "0" * 64
+
+    listed = harness["client"].get("/v2/video-generation/downloads")
+
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["downloadEligible"] is False
+    assert harness["client"].get(
+        f"/v2/video-generation/downloads/{harness['row'].id}/content"
+    ).status_code == 409
+
+
+def test_content_download_forwards_single_range(harness) -> None:
+    response = harness["client"].get(
+        f"/v2/video-generation/downloads/{harness['row'].id}/content",
+        headers={"Range": "bytes=0-3"},
+    )
+
+    assert response.status_code == 206
+    assert response.content == b"TEST"
+    assert response.headers["Content-Range"] == "bytes 0-3/10"
+    assert response.headers["Content-Length"] == "4"
+    assert harness["drive"].range_requests == ["bytes=0-3"]
+
+
+def test_export_returns_drive_links(harness) -> None:
+    response = harness["client"].post(
+        "/v2/video-generation/downloads/export",
+        json={"requestId": "TEST_export_links", "deliveryIds": [harness["row"].id]},
+    )
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["zip"]["webViewLink"].endswith("/view")
+    assert payload["manifest"]["webViewLink"].endswith("/view")

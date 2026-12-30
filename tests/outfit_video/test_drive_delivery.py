@@ -31,7 +31,7 @@ class FakeDrive:
     def __init__(self) -> None:
         self.generated_ids = []
         self.uploads = []
-        self.metadata = None
+        self.metadata_payload = None
 
     def generate_id(self) -> str:
         self.generated_ids.append("TEST_drive_file")
@@ -39,7 +39,7 @@ class FakeDrive:
 
     def upload_resumable(self, path, *, file_id: str, name: str, content_type: str) -> dict:
         self.uploads.append({"path": path, "file_id": file_id, "name": name, "content_type": content_type})
-        self.metadata = {
+        self.metadata_payload = {
             "id": file_id,
             "size": "10",
             "sha256Checksum": TEST_SHA256,
@@ -47,7 +47,12 @@ class FakeDrive:
             "capabilities": {"canDownload": True},
             "webViewLink": f"https://drive.google.com/file/d/{file_id}/view",
         }
-        return self.metadata
+        return self.metadata_payload
+
+    def metadata(self, file_id: str) -> dict:
+        if self.metadata_payload is None:
+            raise RuntimeError("DRIVE_OBJECT_UNAVAILABLE")
+        return self.metadata_payload
 
 
 def test_upload_uses_preassigned_id_and_marks_delivery_ready() -> None:
@@ -69,7 +74,7 @@ def test_delivery_is_not_ready_when_drive_hash_differs() -> None:
 
     result = upload_delivery(delivery, store=FakeStore(), drive=drive)
     result.upload_state = "pending"
-    metadata = {**drive.metadata, "sha256Checksum": "0" * 64}
+    metadata = {**drive.metadata_payload, "sha256Checksum": "0" * 64}
 
     assert delivery_is_ready(result, metadata) is False
 
@@ -88,3 +93,24 @@ def test_delivery_requires_download_capability_and_live_object() -> None:
     }
 
     assert delivery_is_ready(delivery, metadata) is False
+
+
+def test_completed_remote_upload_is_recovered_without_uploading_twice() -> None:
+    delivery = make_delivery()
+    delivery.drive_file_id = "TEST_drive_file"
+    drive = FakeDrive()
+    drive.metadata_payload = {
+        "id": "TEST_drive_file",
+        "size": "10",
+        "sha256Checksum": TEST_SHA256,
+        "trashed": False,
+        "capabilities": {"canDownload": True},
+        "webViewLink": "https://drive.google.com/file/d/TEST_drive_file/view",
+    }
+
+    result = upload_delivery(delivery, store=FakeStore(), drive=drive)
+
+    assert result.upload_state == "ready"
+    assert result.size_bytes == 10
+    assert drive.generated_ids == []
+    assert drive.uploads == []

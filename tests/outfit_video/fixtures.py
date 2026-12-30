@@ -49,7 +49,11 @@ def make_final_artifact(session: Session) -> GenerationArtifact:
         sha256="a" * 64,
         spec={},
     )
-    session.add_all([batch, job, quota, attempt])
+    session.add(batch)
+    session.flush()
+    session.add_all([job, quota])
+    session.flush()
+    session.add(attempt)
     session.flush()
     session.add(artifact)
     session.flush()
