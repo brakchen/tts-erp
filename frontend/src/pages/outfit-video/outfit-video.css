@@ -184,7 +184,9 @@
   background: var(--paper);
 }
 .ov-sequence-item > div:nth-child(2) { display: grid; min-inline-size: 0; }
-.ov-reference-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.ov-reference-grid { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.ov-reference-grid li { min-inline-size: 0; }
+.ov-reference-grid button { max-inline-size: 100%; block-size: auto; white-space: normal; text-align: start; }
 .ov-summary { position: sticky; inset-block-start: 16px; }
 .ov-summary-total { display: grid; padding-block: 12px; }
 .ov-summary-total strong { color: var(--accent); font-size: 2.5rem; line-height: 1.1; }
