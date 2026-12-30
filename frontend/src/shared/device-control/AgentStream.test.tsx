@@ -778,6 +778,23 @@ it('只在首帧发送票据，重连换票，强抢停止，卸载释放', asyn
   expect(second.close).toHaveBeenCalled();
 });
 
+it('关闭时未响应的心跳不会遗留等待计时器', async () => {
+  vi.stubGlobal('WebSocket', Socket);
+  vi.stubGlobal('VideoDecoder', class {});
+  vi.stubGlobal('fetch', vi.fn((url: string) => url.endsWith('/release')
+    ? Promise.resolve(Response.json({}))
+    : new Promise<Response>(() => {})));
+  const view = render(<DeviceControlDialog rootPath="" open target={{ deviceSerial: 'TEST01' }}
+    sessionOverride={session} onClose={() => {}} />);
+  await waitFor(() => expect(Socket.all).toHaveLength(1));
+  vi.useFakeTimers();
+  await act(async () => { vi.advanceTimersByTime(20_000); });
+  expect(vi.getTimerCount()).toBeGreaterThan(0);
+  view.unmount();
+  await act(async () => { await Promise.resolve(); });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it('终止错误立即释放租约，用户重试仅普通申请，不复用上次强抢', async () => {
   vi.stubGlobal('WebSocket', Socket);
   vi.stubGlobal('VideoDecoder', class {});
