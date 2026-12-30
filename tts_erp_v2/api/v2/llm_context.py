@@ -45,7 +45,7 @@ _SCHEMAS = [
     ("reporting", "Shop fees and focused products"),
     ("fx", "Cached exchange rates"),
     ("security", "Access control"),
-    ("media", "Media assets and digital humans"),
+    ("media", "Media assets and shared video packs"),
 ]
 
 

@@ -171,13 +171,8 @@ def test_video_packs_share_assets_and_preserve_originals(
     image = _upload_one(client, readwrite_key, filename="TEST_pack.jpg")
     for asset_id in (video, image):
         assert client.post(f"{root}/assets/{asset_id}/confirm", headers=write).status_code == 200
-    humans = [
-        client.post(f"{root}/digital-humans", headers=write, json={"name": f"TEST_pack_{i}"}).json()["digital_human_id"]
-        for i in range(2)
-    ]
-    human_path = f"{root}/digital-humans/{humans[0]}"
     packs_path = f"{root}/packs"
-    body = {"name": "TEST_indoor", "creationToken": str(uuid4()), "assetIds": [video], "digitalHumanId": humans[0]}
+    body = {"name": "TEST_indoor", "creationToken": str(uuid4()), "assetIds": [video]}
     assert client.post(packs_path, headers=read, json=body).status_code == 403
     for invalid_id in (pending, image):
         rejected = client.post(packs_path, headers=write, json={**body, "assetIds": [video, invalid_id]})
@@ -191,17 +186,7 @@ def test_video_packs_share_assets_and_preserve_originals(
     assert client.post(packs_path, headers=write, json=body).json() == pack
     pack_id = pack["packId"]
     path = f"{packs_path}/{pack_id}"
-    assert client.get(packs_path, headers=read, params={"digitalHumanId": humans[0]}).json()["items"] == [pack]
-    assert client.get(packs_path, headers=read, params={"excludeDigitalHumanId": humans[0]}).json()["items"] == []
-    assert client.get(human_path, headers=read).json()["asset_ids"] == []
-    combined = client.get(human_path, headers=read, params={"includePackVideos": "true"}).json()
-    assert combined["asset_ids"] == [video]
-    assert combined["assets"][0]["asset_id"] == video
-    assert client.post(f"{human_path}/assets", headers=write, json={"assetId": video}).status_code == 200
-    other = f"{root}/digital-humans/{humans[1]}"
-    for _ in range(2):
-        assert client.post(f"{other}/packs", headers=write, json={"packId": pack_id}).json() == pack
-    assert client.get(f"{root}/assets/{video}", headers=read).json()["usageCount"] == 2
+    assert client.get(packs_path, headers=read).json()["items"] == [pack]
 
     assert client.post(f"{root}/assets/{pending}/confirm", headers=write).status_code == 200
     for _ in range(2):
@@ -209,12 +194,9 @@ def test_video_packs_share_assets_and_preserve_originals(
         assert added.status_code == 200 and added.json()["videoCount"] == 2
     members = client.get(f"{root}/assets", headers=read, params={"packId": pack_id}).json()
     assert {item["asset_id"] for item in members["items"]} == {video, pending}
-    for human in (human_path, other):
-        assert client.delete(f"{human}/packs/{pack_id}", headers=write).status_code == 204
     assert client.get(path, headers=read).json()["videoCount"] == 2
     references = client.get(f"{root}/assets/{pending}", headers=read).json()
     assert references["usedByPacks"] == [{"packId": pack_id, "name": body["name"], "position": 2}]
-    assert not references["used_by"]
     assert client.delete(f"{root}/assets/{pending}", headers=write).status_code == 409
     fake_store.remove.assert_not_called()
     for _ in range(2):
@@ -266,15 +248,6 @@ def test_pack_videos_preserve_append_remove_and_reorder_positions(
     appended = client.post(path, headers=write, json={"assetIds": [fourth, second]})
     assert appended.status_code == 200, appended.text
     assert ordered_ids() == [third, first, second, fourth]
-
-    human = client.post(f"{root}/digital-humans", headers=write, json={"name": "TEST_ordered_human"}).json()
-    human_id = human["digital_human_id"]
-    linked = client.post(f"{root}/digital-humans/{human_id}/packs", headers=write, json={"packId": pack_id})
-    assert linked.status_code == 200, linked.text
-    candidates = client.get(
-        f"{root}/digital-humans/{human_id}", headers=read, params={"includePackVideos": "true"}
-    )
-    assert candidates.json()["asset_ids"] == [third, first, second, fourth]
 
     assert client.delete(f"{path}/{second}", headers=write).status_code == 204
     assert ordered_ids() == [third, first, fourth]

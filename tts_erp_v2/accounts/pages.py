@@ -46,9 +46,6 @@ PAGES: tuple[PageDef, ...] = (
     PageDef("daily-video", "日", "每日发布", "数据工具"),
     PageDef("daily-video-devices", "机", "设备绑定", "数据工具"),
     PageDef("media-assets", "资", "资产管理", "内容资产"),
-    PageDef("digital-humans", "人", "数字人", "内容资产"),
-    PageDef("runninghub", "换", "换装视频", "内容资产"),
-    PageDef("video-generation", "视", "视频生成", "内容资产"),
     PageDef("video-qc", "质", "视频质检", "内容资产"),
     PageDef("video-search", "检", "同款检索", "内容资产"),
 )
@@ -156,9 +153,6 @@ PAGE_MIN_WRITE_TIER: dict[str, str] = {
     "daily-video": "readwrite",
     "daily-video-devices": "readwrite",
     "media-assets": "readwrite",
-    "digital-humans": "readwrite",
-    "runninghub": "readwrite",
-    "video-generation": "readwrite",
 }
 
 
@@ -183,8 +177,6 @@ def required_page_permission(route_path: str) -> str | None:
         return "page:daily-video-devices"
     if path.startswith("/v2/daily-video/"):
         return "page:daily-video"
-    if path.startswith("/v2/runninghub/"):
-        return "page:runninghub"
     if path.startswith("/v2/after-sales"):
         return "page:after-sales"
     return None

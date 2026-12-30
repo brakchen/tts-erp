@@ -19,15 +19,7 @@ export interface Asset {
   urlExpiresAt: string | null;
   captionUrl: string | null;
   captionLanguage: string | null;
-  usedBy: AssetReference[] | null;
   usedByPacks?: PackReference[] | null;
-  usageCount: Count | null;
-}
-
-export interface AssetReference {
-  id: string;
-  name: string;
-  status: string;
 }
 
 export interface PackReference {
@@ -71,20 +63,6 @@ export interface UploadTicket {
   requiredHeaders: Record<string, string>;
 }
 
-export interface DigitalHuman {
-  digitalHumanId: string;
-  name: string;
-  description: string | null;
-  status: string;
-  createdAt: string;
-  assetIds: string[];
-  portraitUrl?: string | null;
-}
-
-export interface DigitalHumanDetail extends DigitalHuman {
-  assets: Asset[];
-}
-
 function invalid(): never {
   throw new Error('媒体资产响应格式错误');
 }
@@ -112,15 +90,6 @@ function identity(value: unknown): string {
 function tags(value: unknown): string[] {
   if (!Array.isArray(value)) return invalid();
   return value.map((item) => text(item));
-}
-
-function decodeReferences(value: unknown): AssetReference[] | null {
-  if (value === null || value === undefined) return null;
-  if (!Array.isArray(value)) return invalid();
-  return value.map((entry) => {
-    const row = object(entry);
-    return { id: identity(row.digital_human_id), name: text(row.name), status: text(row.status) };
-  });
 }
 
 function decodePackReference(value: unknown): PackReference {
@@ -183,11 +152,9 @@ export function decodeAsset(value: unknown): Asset {
     urlExpiresAt: nullableText(row.url_expires_at),
     captionUrl: nullableText(row.captionUrl),
     captionLanguage: nullableText(row.captionLanguage),
-    usedBy: decodeReferences(row.used_by),
     ...(row.usedByPacks !== undefined && {
       usedByPacks: row.usedByPacks === null ? null : row.usedByPacks.map(decodePackReference),
     }),
-    usageCount: row.usageCount === null || row.usageCount === undefined ? null : count(row.usageCount),
   };
 }
 
@@ -229,37 +196,6 @@ export function decodeUploadTicket(value: unknown): UploadTicket {
       Object.entries(headers).map(([key, item]) => [key, text(item)]),
     ),
   };
-}
-
-export function decodeDigitalHuman(value: unknown): DigitalHuman {
-  const row = object(value);
-  if (!Array.isArray(row.asset_ids)) return invalid();
-  return {
-    digitalHumanId: identity(row.digital_human_id),
-    name: text(row.name),
-    description: nullableText(row.description),
-    status: text(row.status),
-    createdAt: text(row.created_at),
-    assetIds: row.asset_ids.map(identity),
-    portraitUrl: nullableText(row.portraitUrl),
-  };
-}
-
-export function decodeDigitalHumanDetail(value: unknown): DigitalHumanDetail {
-  const row = object(value);
-  if (!Array.isArray(row.assets)) return invalid();
-  return { ...decodeDigitalHuman(value), assets: row.assets.map(decodeAsset) };
-}
-
-export function decodeDigitalHumanList(value: unknown): DigitalHuman[] {
-  if (!Array.isArray(value)) return invalid();
-  return value.map(decodeDigitalHuman);
-}
-
-export function decodeDigitalHumanFeed(value: unknown): FeedPage<DigitalHuman> {
-  const row = object(value);
-  if (!Array.isArray(row.items)) return invalid();
-  return { items: row.items.map(decodeDigitalHuman), total: count(row.total), nextCursor: nullableText(row.nextCursor) };
 }
 
 /** Display-only byte formatting. It never feeds a business decision. */

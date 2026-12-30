@@ -8,33 +8,29 @@ import PackEditor from './PackEditor';
 import PackFilters, { type PackFilterValues } from './PackFilters';
 import TemplateImport from './TemplateImport';
 import ViewAsset from './ViewAsset';
-import { decodeMediaPack, decodeMediaPackFeed, decodePackVideos, type Asset, type DigitalHuman, type MediaPack } from './contracts';
+import { decodeMediaPack, decodeMediaPackFeed, decodePackVideos, type Asset, type MediaPack } from './contracts';
 import { useOperationToast } from '../../shared/operation-toast';
 import { ActionError, ReadStatus, mediaWrite, useMediaAction, useMediaRead } from './media-ui';
 
-export function PackPicker({ root, human, assetIds, onClose, onCreate, onDone }: {
+export function PackPicker({ root, assetIds, onClose, onDone }: {
   root: string;
-  human?: DigitalHuman;
   assetIds?: string[];
   onClose: () => void;
-  onCreate?: () => void;
   onDone: (pack: MediaPack) => void;
 }) {
   const [selected, select] = useState<MediaPack>();
   const [filters, setFilters] = useState<PackFilterValues>({ keyword: '', category: '' });
   const action = useMediaAction();
   const params = new URLSearchParams();
-  if (human) params.set('excludeDigitalHumanId', human.digitalHumanId);
   if (filters.keyword) params.set('keyword', filters.keyword);
   if (filters.category) params.set('category', filters.category);
-  const path = '/packs?' + params;
-  const feed = useCursorFeed(root, path, decodeMediaPackFeed);
+  const feed = useCursorFeed(root, '/packs?' + params, decodeMediaPackFeed);
   const items = feed.data?.items ?? [];
   function save() {
     if (!selected) return;
     void action.run(async () => {
-      const pack = await mediaWrite(root, human ? '/digital-humans/' + human.digitalHumanId + '/packs' : '/packs/' + selected.packId + '/videos',
-        'POST', decodeMediaPack, human ? { packId: selected.packId } : { assetIds });
+      const pack = await mediaWrite(root, '/packs/' + selected.packId + '/videos',
+        'POST', decodeMediaPack, { assetIds });
       if (pack.packId !== selected.packId) throw new Error('素材包结果不符');
       onDone(pack);
     });
@@ -42,8 +38,8 @@ export function PackPicker({ root, human, assetIds, onClose, onCreate, onDone }:
   return <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={action.pending}
     onOpenChange={(open) => { if (!open && !action.pending) onClose(); }}>
     <Modal.Container scroll="inside"><Modal.Dialog className="media-dialog">
-      <Modal.Header><Modal.Heading>{human ? '添加素材包' : '加入已有包'}</Modal.Heading>
-        <p>{human ? '为「' + human.name + '」选择公共素材包' : '已选 ' + assetIds?.length + ' 段视频'}</p>
+      <Modal.Header><Modal.Heading>加入已有包</Modal.Heading>
+        <p>已选 {assetIds?.length} 段视频</p>
       </Modal.Header>
       <Modal.Body className="media-stack">
         <PackFilters root={root} values={filters} onChange={setFilters} />
@@ -58,57 +54,48 @@ export function PackPicker({ root, human, assetIds, onClose, onCreate, onDone }:
         <ActionError message={action.error} />
       </Modal.Body>
       <Modal.Footer className="media-pack-footer">
-        {onCreate && <Button variant="secondary" isDisabled={action.pending} onPress={onCreate}>新建素材包</Button>}
         <div className="media-actions">
           <Button variant="secondary" isDisabled={action.pending} onPress={onClose}>取消</Button>
-          <Button isDisabled={!selected || action.pending} isPending={action.pending} onPress={save}>{human ? '确认关联' : '确认加入'}</Button>
+          <Button isDisabled={!selected || action.pending} isPending={action.pending} onPress={save}>确认加入</Button>
         </div>
       </Modal.Footer>
     </Modal.Dialog></Modal.Container>
   </Modal.Backdrop>;
 }
 
-export function PackCatalog({ bootstrap, canWrite, human, revision, onOpen }: {
+export function PackCatalog({ bootstrap, canWrite, revision, onOpen }: {
   bootstrap: FrontendBootstrap;
   canWrite: boolean;
-  human?: DigitalHuman;
   revision: number;
   onOpen: (id: string) => void;
 }) {
   const root = bootstrap.rootPath;
   const [changes, setChanges] = useState(0);
-  const [mode, setMode] = useState<'create' | 'attach' | 'import'>();
-  const [detaching, setDetaching] = useState<MediaPack>();
+  const [mode, setMode] = useState<'create' | 'import'>();
   const [filters, setFilters] = useState<PackFilterValues>({ keyword: '', category: '' });
-  const notify = useOperationToast();
-  const action = useMediaAction();
   const params = new URLSearchParams();
-  if (human) params.set('digitalHumanId', human.digitalHumanId);
   if (filters.keyword) params.set('keyword', filters.keyword);
   if (filters.category) params.set('category', filters.category);
-  const path = '/packs?' + params;
-  const feed = useCursorFeed(root, path, decodeMediaPackFeed, revision + ':' + changes);
+  const feed = useCursorFeed(root, '/packs?' + params, decodeMediaPackFeed, revision + ':' + changes);
   const items = feed.data?.items ?? [];
-  const target = human && { id: human.digitalHumanId, name: human.name };
 
   function saved(pack: MediaPack) {
     setMode(undefined);
     setChanges((current) => current + 1);
-    if (human) notify.success('已关联「' + pack.name + '」。');
-    else onOpen(pack.packId);
+    onOpen(pack.packId);
   }
 
   return <section className="media-stack" aria-label="素材包">
     <div className="media-list-toolbar">
       <h2>素材包 {feed.data && <span className="text-muted">· {feed.data.total} 个</span>}</h2>
-      {canWrite && (!human || human.status === 'active') && <div className="media-actions">
-        {!human && <Button variant="secondary" aria-haspopup="dialog" onPress={() => setMode('import')}>导入模板文件夹</Button>}
-        <Button aria-haspopup="dialog" onPress={() => setMode(human ? 'attach' : 'create')}>{human ? '添加素材包' : '新建素材包'}</Button>
+      {canWrite && <div className="media-actions">
+        <Button variant="secondary" aria-haspopup="dialog" onPress={() => setMode('import')}>导入模板文件夹</Button>
+        <Button aria-haspopup="dialog" onPress={() => setMode('create')}>新建素材包</Button>
       </div>}
     </div>
     <PackFilters root={root} values={filters} onChange={setFilters} revision={revision + ':' + changes} />
     <ReadStatus title="素材包" loading={feed.loading} error={!feed.data ? feed.error : undefined} onRetry={feed.retry} />
-    {feed.data && !items.length && <p className="media-box">{human ? '还没有关联素材包。' : '资产库还没有素材包。'}</p>}
+    {feed.data && !items.length && <p className="media-box">资产库还没有素材包。</p>}
     <ul className="media-grid" data-media-grid aria-label="素材包列表">
       {items.map((pack) => <li key={pack.packId} className="min-w-0">
         <Card className="media-box media-card shadow-none"><Card.Content className="media-card-content">
@@ -116,16 +103,12 @@ export function PackCatalog({ bootstrap, canWrite, human, revision, onOpen }: {
           <p className="text-muted">{pack.videoCount} 段视频</p>
           <div className="media-actions">
             <Button variant="secondary" aria-label={'打开素材包 ' + pack.name} onPress={() => onOpen(pack.packId)}>打开素材包</Button>
-            {canWrite && human && <Button variant="ghost" aria-label={'解除关联 ' + pack.name}
-              onPress={() => { action.clearError(); setDetaching(pack); }}>解除关联</Button>}
           </div>
         </Card.Content></Card>
       </li>)}
     </ul>
-    <CursorTail {...feed} paused={Boolean(mode || detaching)} />
-    {mode === 'attach' && human && <PackPicker root={root} human={human} onDone={saved}
-      onClose={() => setMode(undefined)} onCreate={() => setMode('create')} />}
-    {mode === 'create' && <PackEditor root={root} human={target} onDone={saved} onClose={(refresh) => {
+    <CursorTail {...feed} paused={Boolean(mode)} />
+    {mode === 'create' && <PackEditor root={root} onDone={saved} onClose={(refresh) => {
       setMode(undefined);
       if (refresh) setChanges((current) => current + 1);
     }} />}
@@ -133,14 +116,6 @@ export function PackCatalog({ bootstrap, canWrite, human, revision, onOpen }: {
       setMode(undefined);
       if (refresh) setChanges((current) => current + 1);
     }} />}
-    {human && detaching && <OperationConfirmation title={'解除关联「' + detaching.name + '」'}
-      description="素材包仍保留在公共资产库。" confirmLabel="解除关联" pending={action.pending} error={action.error}
-      onCancel={() => setDetaching(undefined)} onConfirm={() => action.run(async () => {
-        await mediaWrite(root, '/digital-humans/' + human.digitalHumanId + '/packs/' + detaching.packId, 'DELETE', () => undefined);
-        setDetaching(undefined);
-        setChanges((current) => current + 1);
-        notify.success('已解除关联。素材包仍在公共资产库。');
-      })} />}
   </section>;
 }
 
@@ -216,7 +191,7 @@ export function PackDetail({ bootstrap, id, canWrite, backLabel, onBack }: {
       onDone={() => { setAdding(false); changed('已添加视频。'); }} />}
     {preview && <ViewAsset bootstrap={bootstrap} id={preview} onClose={() => setPreview(undefined)} />}
     {removing && <OperationConfirmation title={'移出「' + removing.filename + '」'}
-      description="原视频仍保留在公共资产库。所有关联此包的档案都会看到更新。" confirmLabel="移出视频"
+      description="原视频仍保留在公共资产库。" confirmLabel="移出视频"
       pending={action.pending} error={action.error} onCancel={() => setRemoving(undefined)}
       onConfirm={() => action.run(async () => {
         await mediaWrite(root, '/packs/' + id + '/videos/' + removing.assetId, 'DELETE', () => undefined);

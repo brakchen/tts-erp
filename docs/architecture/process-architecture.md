@@ -4,7 +4,7 @@
 
 API 托管 [MCP](../guides/mcp-server.md)。[请求顺序测试](../../tests/access/test_app_middleware_order.py)保证鉴权先于按身份限流。Sync Worker 独立运行，与 API 共用数据库。涉及队列协议变更时，两端版本需兼容。部署和回退见[运维手册](../ops/tts-erp.md#发布与回退)。
 
-[RunningHub](../api/runninghub.md) 和[每日发布通知](../video-publish/daily/rollout.md)由独立消费者处理。交付服务模板无法证明线上已启用。[运行状态与日志](../ops/tts-erp.md#运行状态与日志)列出核实方法。
+[每日发布通知](../video-publish/daily/rollout.md)由独立消费者处理。交付服务模板无法证明线上已启用。[运行状态与日志](../ops/tts-erp.md#运行状态与日志)列出核实方法。
 
 ## 同步任务
 

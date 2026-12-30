@@ -5,7 +5,7 @@
 - 页面在哪里、数字怎么核对，先看[运营页面与数据来源](guides/current-pages.md)。
 - 查利润与财务，读[盈利公式](business/spu-profitability.md)、[预测与结算复盘](business/profit-forecast-audit.md)、[财务中心](api/external-api.md#财务中心)、[财务切换观察清单](ops/rollout-followups.md)和[数据库索引](schema/README.md)。
 - 查数据延迟，读[同步任务](architecture/process-architecture.md)、[广告采集](ops/analytics-sync.md)、[售后水位](ops/after-sales-v2.md)和[中断批次核查](ops/tts-erp.md#中断批次核查与恢复)。
-- 查内容生产，读[资产管理](design/media-asset-library.md)、[换装生成](api/runninghub.md)、[每日发布](video-publish/daily/architecture.md)和[设备控制](video-publish/daily/device-control.md)。
+- 查内容生产，读[资产管理](design/media-asset-library.md)、[每日发布](video-publish/daily/architecture.md)和[设备控制](video-publish/daily/device-control.md)。
 - 追溯已下线的页面、旧部署和迁移方案，读[归档索引](archive/README.md)。
 
 ## 目录与适用范围

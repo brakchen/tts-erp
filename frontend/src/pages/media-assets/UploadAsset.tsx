@@ -4,13 +4,13 @@ import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
 import { Button, Input, Label, Modal, ProgressBar, TextField } from '@heroui/react';
 import { ApiError } from '../../shared/api/client';
 import type { FrontendBootstrap } from '../../shared/contracts';
-import { decodeDigitalHuman, type UploadTicket } from './contracts';
+import type { UploadTicket } from './contracts';
 import { UploadTags } from './TagEditor';
-import { DiscardDialog, mediaError, mediaWrite, recordLink, uncertainResult, useLeaveGuard } from './media-ui';
+import { DiscardDialog, mediaError, uncertainResult, useLeaveGuard } from './media-ui';
 import { confirmUpload, imageTypes, requestUpload, transferMediaFile, videoTypes } from './media-upload';
 
 const acceptedTypes = (imageTypes + ',' + videoTypes).split(',');
-type Phase = 'draft' | 'preparing' | 'sending' | 'confirming' | 'attaching' | 'prepare-error' | 'send-error' | 'confirm-error' | 'restart' | 'attach-error';
+type Phase = 'draft' | 'preparing' | 'sending' | 'confirming' | 'prepare-error' | 'send-error' | 'confirm-error' | 'restart';
 
 function LocalFilePreview({ file }: { file: File }) {
   const [preview, setPreview] = useState<{ file: File; url: string | null; failed: boolean }>();
@@ -34,9 +34,8 @@ function LocalFilePreview({ file }: { file: File }) {
   </section>;
 }
 
-export default function UploadAsset({ bootstrap, target, onClose, onComplete }: {
+export default function UploadAsset({ bootstrap, onClose, onComplete }: {
   bootstrap: FrontendBootstrap;
-  target?: { id: string; name: string };
   onClose: (completedAssetId?: string) => void;
   onComplete: (assetId: string, filename: string) => void;
 }) {
@@ -55,15 +54,12 @@ export default function UploadAsset({ bootstrap, target, onClose, onComplete }: 
   const busy = useRef(false);
   const putUncertain = useRef(false);
   const transfer = useRef<AbortController | undefined>(undefined);
-  const pending = phase === 'preparing' || phase === 'sending' || phase === 'confirming' || phase === 'attaching';
+  const pending = phase === 'preparing' || phase === 'sending' || phase === 'confirming';
   useProgressToast(
     phase === 'preparing' ? '正在准备上传…'
       : phase === 'sending' ? (progress === 100 ? '文件已发送，等待存储响应…' : '正在传输文件')
-      : phase === 'confirming' ? '传输完成，正在确认入库'
-      : phase === 'attaching' ? `资产已入库，正在添加到 ${target?.name}…` : ''
+      : phase === 'confirming' ? '传输完成，正在确认入库' : ''
   );
-  const readyAsset = phase === 'attach-error' ? ticket?.assetId : undefined;
-  const href = recordLink(bootstrap, 'media-assets', 'asset', readyAsset);
   const root = bootstrap.rootPath;
 
   useLeaveGuard(Boolean(file || filename.trim() || tags.length) || pending);
@@ -95,21 +91,6 @@ export default function UploadAsset({ bootstrap, target, onClose, onComplete }: 
     setError('');
   }
 
-  async function attach(current: UploadTicket) {
-    if (target) {
-      setPhase('attaching');
-      try {
-        const linked = await mediaWrite(root, '/digital-humans/' + target.id + '/assets', 'POST', decodeDigitalHuman, { assetId: current.assetId });
-        if (linked.digitalHumanId !== target.id || !linked.assetIds.includes(current.assetId)) throw new Error('关联结果不符');
-      } catch (failure) {
-        setError(mediaError(failure, true));
-        setPhase('attach-error');
-        return;
-      }
-    }
-    onComplete(current.assetId, filename);
-  }
-
   async function confirm(current: UploadTicket) {
     setPhase('confirming');
     try {
@@ -126,7 +107,7 @@ export default function UploadAsset({ bootstrap, target, onClose, onComplete }: 
       return;
     }
     putUncertain.current = false;
-    await attach(current);
+    onComplete(current.assetId, filename);
   }
 
   async function send(current: UploadTicket, source: File) {
@@ -174,11 +155,9 @@ export default function UploadAsset({ bootstrap, target, onClose, onComplete }: 
 
   const editable = phase === 'draft' || phase === 'prepare-error' || phase === 'restart';
   const phaseTitle = phase === 'send-error' ? '文件传输结果尚未确认'
-    : phase === 'confirm-error' ? '已发送文件，入库状态待核对'
-      : phase === 'attach-error' ? `资产「${filename}」已入库，但尚未确认添加到「${target?.name}」` : '';
+    : phase === 'confirm-error' ? '已发送文件，入库状态待核对' : '';
   const phaseDescription = phase === 'send-error' ? '先检查原记录是否可以入库，也可重试同一个上传。'
-    : phase === 'confirm-error' ? '重试确认会继续处理原记录。'
-      : phase === 'attach-error' ? '重试只会添加这项资产。' : '';
+    : phase === 'confirm-error' ? '重试确认会继续处理原记录。' : '';
   const noticeDescription = [phaseDescription, phaseTitle && error,
     phase === 'prepare-error' && prepareUncertain ? '上传准备结果未确认。再次开始前请在资产库核对同名记录。' : '',
   ].filter(Boolean).join('；');
@@ -188,8 +167,8 @@ export default function UploadAsset({ bootstrap, target, onClose, onComplete }: 
       <Modal.Container size="lg" scroll="inside">
         <Modal.Dialog className="media-dialog">
           <Modal.Header>
-            <Modal.Heading>{target ? '上传新素材' : '上传素材'}</Modal.Heading>
-            <p className="text-sm text-muted [overflow-wrap:anywhere]">{target ? '上传后添加到「' + target.name + '」。' : '上传后添加到全局素材库。'}</p>
+            <Modal.Heading>上传素材</Modal.Heading>
+            <p className="text-sm text-muted">上传后添加到全局素材库。</p>
           </Modal.Header>
           <Modal.Body>
             <form id={formId} className="media-form" onSubmit={(event) => {
@@ -211,20 +190,20 @@ export default function UploadAsset({ bootstrap, target, onClose, onComplete }: 
               <UploadTags root={root} selected={tags} onChange={setTags} disabled={!editable} />
               {phase === 'sending' && <>
                 <ProgressBar aria-label="传输进度" maxValue={100} value={progress}>
-                  <ProgressBar.Output /><ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
+                  <ProgressBar.Output /><ProgressBar.Track /><ProgressBar.Fill />
                 </ProgressBar>
                 <Button variant="secondary" onPress={() => transfer.current?.abort()}>中止传输</Button>
               </>}
               {phase === 'confirming' && <>
                 <ProgressBar aria-label="传输完成" maxValue={100} value={100}>
-                  <ProgressBar.Output /><ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
+                  <ProgressBar.Output /><ProgressBar.Track /><ProgressBar.Fill />
                 </ProgressBar>
               </>}
               <NoticeToast source="media-upload-feedback" title={phaseTitle || error} description={noticeDescription} tone="warning" timeout={0} />
             </form>
           </Modal.Body>
           <Modal.Footer className="flex-wrap">
-            {!pending && <Button variant="secondary" onPress={close}>{readyAsset ? '关闭' : '取消'}</Button>}
+            {!pending && <Button variant="secondary" onPress={close}>取消</Button>}
             {editable && <Button type="submit" form={formId} isDisabled={!file?.size || !filename.trim()}>
               {phase === 'restart' ? '重新上传文件' : '开始上传'}
             </Button>}
@@ -239,14 +218,11 @@ export default function UploadAsset({ bootstrap, target, onClose, onComplete }: 
               }
               void run(() => send(ticket, file));
             }}>重试原文件传输</Button>}
-            {phase === 'attach-error' && ticket && <Button onPress={() => void run(() => attach(ticket))}>重试添加</Button>}
-            {readyAsset && href && <a className="self-center underline" href={href} target="_blank" rel="noreferrer">在新标签页查看已入库资产</a>}
           </Modal.Footer>
         </Modal.Dialog>
       </Modal.Container>
     </Modal.Backdrop>
-    <DiscardDialog open={discard} onKeep={() => setDiscard(false)} onDiscard={() => onClose(readyAsset)}
-      description={readyAsset ? '已入库的资产会保留，你可以稍后通过「选择已有资产」添加。'
-        : ticket ? '结束后会丢弃本次上传的本地进度。请在资产库核对已完成的记录。' : '所选文件和填写的名称将清除。'} />
+    <DiscardDialog open={discard} onKeep={() => setDiscard(false)} onDiscard={() => onClose()}
+      description={ticket ? '结束后会丢弃本次上传的本地进度。请在资产库核对已完成的记录。' : '所选文件和填写的名称将清除。'} />
   </>;
 }

@@ -157,12 +157,6 @@ def required_role(method: str, route_path: str) -> Role | None:
         if normalized_method in {"GET", "HEAD", "OPTIONS"}:
             return Role.READONLY
         return Role.READWRITE
-    if path.startswith("/v2/video-generation/"):
-        return Role.READONLY if normalized_method in {"GET", "HEAD", "OPTIONS"} else Role.READWRITE
-    if path.startswith("/v2/runninghub/"):
-        if normalized_method != "GET" and (path.endswith(("/config", "/account", "/workflow/check", "/resolve", "/dispatch/resume"))):
-            return Role.READWRITE
-        return Role.READONLY if normalized_method in {"GET", "HEAD", "OPTIONS"} else Role.READWRITE
     # 显式化用户/角色管理档位，避免依赖「未知路径默认 READWRITE」（方案 §4.3 B）。
     if path.startswith(("/v2/users", "/v2/roles")):
         return Role.READWRITE

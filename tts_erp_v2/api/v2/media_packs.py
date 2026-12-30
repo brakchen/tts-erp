@@ -55,11 +55,6 @@ class PackVideosIn(BaseModel):
 class PackCreateIn(PackVideosIn):
     name: str = Field(min_length=1, max_length=80)
     creation_token: UUID = Field(alias="creationToken")
-    digital_human_id: int | None = Field(default=None, alias="digitalHumanId", ge=1)
-
-
-class PackLinkIn(BaseModel):
-    pack_id: int = Field(alias="packId", ge=1)
 
 
 def _out(pack: packs.PackSummary) -> PackOut:
@@ -136,10 +131,6 @@ def _operation(session: Session) -> Iterator[None]:
 @router.get("/packs", dependencies=[Depends(_read)])
 def list_packs(
     session: SessionDep,
-    digital_human_id: int | None = Query(default=None, alias="digitalHumanId", ge=1),
-    exclude_digital_human_id: int | None = Query(
-        default=None, alias="excludeDigitalHumanId", ge=1
-    ),
     category: str | None = Query(default=None, max_length=80),
     keyword: str | None = Query(default=None, max_length=120),
     cursor: str = Query(default="", max_length=2048),
@@ -149,8 +140,6 @@ def list_packs(
     with _operation(session):
         rows, total = packs.list_packs(
             session,
-            digital_human_id=digital_human_id,
-            exclude_digital_human_id=exclude_digital_human_id,
             after=after,
             limit=limit + 1,
             category=category,
@@ -199,7 +188,6 @@ def create_pack(body: PackCreateIn, session: SessionDep) -> PackOut:
                 name,
                 body.creation_token,
                 body.asset_ids,
-                body.digital_human_id,
             )
         )
 
@@ -218,23 +206,4 @@ def add_videos(pack_id: int, body: PackVideosIn, session: SessionDep) -> PackOut
 def remove_video(pack_id: int, asset_id: int, session: SessionDep) -> Response:
     with _operation(session):
         packs.remove_video(session, pack_id, asset_id)
-    return Response(status_code=204)
-
-
-@router.post("/digital-humans/{digital_human_id}/packs", dependencies=[Depends(_write)])
-def attach_pack(
-    digital_human_id: int, body: PackLinkIn, session: SessionDep
-) -> PackOut:
-    with _operation(session):
-        return _out(packs.attach_pack(session, digital_human_id, body.pack_id))
-
-
-@router.delete(
-    "/digital-humans/{digital_human_id}/packs/{pack_id}",
-    status_code=204,
-    dependencies=[Depends(_write)],
-)
-def detach_pack(digital_human_id: int, pack_id: int, session: SessionDep) -> Response:
-    with _operation(session):
-        packs.detach_pack(session, digital_human_id, pack_id)
     return Response(status_code=204)

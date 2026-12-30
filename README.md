@@ -13,7 +13,7 @@
 | 查售后异常 | 售后管理查看异常、签收批次与证据。跟进记录保存在 ERP。 |
 | 维护采购与采集 | 采购工作台维护采购价，广告日明细核查采集，运行配置维护规则，拦截监控查记录。 |
 | 排查任务 | 定时任务查看周期、批次、目标和尝试。中断批次按[恢复手册](docs/ops/tts-erp.md#中断批次核查与恢复)核实。 |
-| 管理内容 | 资产管理、数字人和换装视频提供素材。每日发布与设备绑定见[执行架构](docs/video-publish/daily/architecture.md)。 |
+| 管理内容 | 资产管理维护图片、视频与公共素材包。每日发布与设备绑定见[执行架构](docs/video-publish/daily/architecture.md)。 |
 
 登录[生产工作台](https://chen.daqiangplatform.com/tts/v2/auth/login)后，服务端按权限生成菜单。下文路径均相对服务根地址，公网带 `/tts` 前缀，本地示例使用未配置前缀的回环实例。查看全部入口、权限和数据来源请读[页面索引](docs/guides/current-pages.md)。
 
@@ -24,7 +24,7 @@
 | Sync Worker | TikTok Shop 的订单、物流、售后与财务，妙手包裹和采购价，汇率、费率与预测 | 驾驶舱、SPU、售后和财务按不同日期与覆盖范围读取 |
 | Chrome 扩展 | 广告、订单、1688 和拦截数据通过独立接入接口写入 `plugin` | 广告明细核对快照，1688 核对采购退款。插件订单与平台订单保留各自的来源 |
 | 运营人员 | 在 ERP 内维护采购价、关注集合、授权、配置和跟进记录 | 页面同时受角色和功能权限约束。提交跟进不会对店铺发起退款 |
-| 内容服务与设备 | 媒体文件存入 MinIO，RunningHub 处理生成任务，授权设备领取每日发布任务 | [资产库](docs/design/media-asset-library.md)、[换装视频](docs/api/runninghub.md)和[每日发布](docs/video-publish/daily/architecture.md)各有自己的任务与状态 |
+| 内容服务与设备 | 媒体文件存入 MinIO，授权设备领取每日发布任务 | [资产库](docs/design/media-asset-library.md)和[每日发布](docs/video-publish/daily/architecture.md)各有自己的任务与状态 |
 
 生产应用机运行 Nginx、FastAPI 和独立 Sync Worker。Nginx 提供版本化前端资源，业务数据存入云 PostgreSQL，MinIO 位于同一云主机。前端、API 和 Worker 的运行版本按[部署手册](docs/ops/tts-erp.md)核实。
 

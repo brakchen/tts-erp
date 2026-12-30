@@ -11,7 +11,6 @@ from sqlalchemy import MetaData
 from tts_erp_v2.db.base import Base
 from tts_erp_v2.db.models import publishing_daily as publishing_daily
 from tts_erp_v2.db.models import publishing_legacy as publishing_legacy
-from tts_erp_v2.db.models import runninghub as runninghub
 from tts_erp_v2.db.models import video_qc as video_qc
 from tts_erp_v2.db.models import video_search as video_search
 from tts_erp_v2.db.models.after_sales import (
@@ -64,11 +63,7 @@ from tts_erp_v2.db.models.intercept import (
     InterceptSession,
     InterceptSyncCursor,
 )
-from tts_erp_v2.db.models.media import (
-    DigitalHuman,
-    DigitalHumanAsset,
-    MediaAsset,
-)
+from tts_erp_v2.db.models.media import MediaAsset
 from tts_erp_v2.db.models.miaoshou import (
     MiaoshouPackage,
     MiaoshouPackageGiftItem,
@@ -140,8 +135,6 @@ __all__ = [
     "ChromeShipment",
     "ChromeTrackingEvent",
     "Credentials",
-    "DigitalHuman",
-    "DigitalHumanAsset",
     "ExchangeRate",
     "ExchangeRateSnapshot",
     "FocusedSpu",

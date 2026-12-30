@@ -35,9 +35,9 @@ export async function uploadVideo(root: string, item: UploadQueueItem, controlle
   item.readyId = item.ticket.assetId;
 }
 
-export function requestUpload(root: string, file: File, filename: string, tags: string[], isPortrait = false) {
+export function requestUpload(root: string, file: File, filename: string, tags: string[]) {
   return mediaWrite(root, '/assets/upload-url', 'POST', decodeUploadTicket, {
-    filename, contentType: file.type, sizeBytes: file.size, tags, ...(isPortrait && { isPortrait }),
+    filename, contentType: file.type, sizeBytes: file.size, tags,
   });
 }
 

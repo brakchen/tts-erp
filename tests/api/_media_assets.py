@@ -3,12 +3,8 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
-
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session
 
 from tests.api._media_harness import _upload_one
 
@@ -268,7 +264,6 @@ def test_update_asset_metadata(api_client_focused, readwrite_key):
     assert body["filename"] == "TEST_renamed.jpg"
     assert body["description"] == "TEST 说明"
     assert body["tags"] == ["a", "b c"]
-    assert body["usageCount"] is None
 
 
 def test_update_unknown_asset_is_404(api_client_focused, readwrite_key):
@@ -318,185 +313,45 @@ def test_delete_asset_is_soft_and_removes_object(
 def test_referenced_asset_cannot_be_deleted_until_the_last_reference_is_removed(
     api_client_focused, readwrite_key, fake_store, db_engine
 ):
+    from uuid import uuid4
+
     headers = {"Authorization": f"Bearer {readwrite_key}"}
-    asset_id = _upload_one(api_client_focused, readwrite_key)
+    asset_id = _upload_one(
+        api_client_focused, readwrite_key, filename="TEST_reference.webm", contentType="video/webm"
+    )
     asset_path = f"/v2/media/assets/{asset_id}"
     confirmed = api_client_focused.post(f"{asset_path}/confirm", headers=headers)
     object_key = confirmed.json()["object_key"]
     stored_bytes = {object_key: b"TEST_original_object_bytes"}
     fake_store.remove.side_effect = stored_bytes.pop
-    human_ids = [
-        api_client_focused.post(
-            "/v2/media/digital-humans",
-            headers=headers,
-            json={"name": f"TEST_delete_reference_{index}"},
-        ).json()["digital_human_id"]
-        for index in (1, 2)
-    ]
-    human_paths = [f"/v2/media/digital-humans/{human_id}" for human_id in human_ids]
-    for path in human_paths:
-        assert (
-            api_client_focused.post(
-                f"{path}/assets", headers=headers, json={"assetId": asset_id}
-            ).status_code
-            == 200
-        )
-    assert (
-        api_client_focused.patch(
-            human_paths[1], headers=headers, json={"status": "archived"}
-        ).status_code
-        == 200
+    created = api_client_focused.post(
+        "/v2/media/packs",
+        headers=headers,
+        json={"name": "TEST_delete_reference", "creationToken": str(uuid4()), "assetIds": [asset_id]},
     )
+    assert created.status_code == 201, created.text
+    pack_id = created.json()["packId"]
 
-    for remaining in (2, 1):
-        rejected = api_client_focused.delete(asset_path, headers=headers)
-        assert rejected.status_code == 409, rejected.text
-        assert rejected.json()["detail"] == "ASSET_IN_USE"
-        assert fake_store.remove.call_count == 0
-        assert stored_bytes == {object_key: b"TEST_original_object_bytes"}
-        with db_engine.connect() as conn:
-            assert (
-                conn.scalar(
-                    text("SELECT deleted_at FROM media.media_assets WHERE id = :id"),
-                    {"id": asset_id},
-                )
-                is None
-            )
-        detail = api_client_focused.get(asset_path, headers=headers).json()
-        assert detail["usageCount"] == remaining
-        assert len(detail["used_by"]) == remaining
-        assert api_client_focused.get(human_paths[1], headers=headers).json()[
-            "asset_ids"
-        ] == [asset_id]
-        assert (
-            api_client_focused.delete(
-                f"{human_paths[2 - remaining]}/assets/{asset_id}", headers=headers
-            ).status_code
-            == 204
-        )
+    rejected = api_client_focused.delete(asset_path, headers=headers)
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["detail"] == "ASSET_IN_USE"
+    assert fake_store.remove.call_count == 0
+    assert stored_bytes == {object_key: b"TEST_original_object_bytes"}
+    with db_engine.connect() as conn:
+        assert conn.scalar(
+            text("SELECT deleted_at FROM media.media_assets WHERE id = :id"),
+            {"id": asset_id},
+        ) is None
+    detail = api_client_focused.get(asset_path, headers=headers).json()
+    assert detail["usedByPacks"] == [
+        {"packId": pack_id, "name": "TEST_delete_reference", "position": 1}
+    ]
 
-    assert api_client_focused.get(asset_path, headers=headers).json()["usageCount"] == 0
+    removed = api_client_focused.delete(
+        f"/v2/media/packs/{pack_id}/videos/{asset_id}", headers=headers
+    )
+    assert removed.status_code == 204
+    assert api_client_focused.get(asset_path, headers=headers).json()["usedByPacks"] == []
     assert api_client_focused.delete(asset_path, headers=headers).status_code == 204
     assert stored_bytes == {}
     assert fake_store.remove.call_count == 1
-
-
-def test_asset_link_and_delete_lock_each_other_in_both_directions(
-    api_client_focused, readwrite_key, db_engine
-):
-    """Real repository operations must contend on the same asset row."""
-    from tts_erp_v2.media import repository
-
-    headers = {"Authorization": f"Bearer {readwrite_key}"}
-    asset_id = _upload_one(api_client_focused, readwrite_key)
-    assert (
-        api_client_focused.post(
-            f"/v2/media/assets/{asset_id}/confirm", headers=headers
-        ).status_code
-        == 200
-    )
-    human_id = api_client_focused.post(
-        "/v2/media/digital-humans",
-        headers=headers,
-        json={"name": "TEST_link_delete_locks"},
-    ).json()["digital_human_id"]
-
-    # Holding commit leaves the actual operation's lock open. A bounded DB
-    # timeout proves contention, without timing-dependent thread sleeps.
-    for holder_operation, waiting_operation, expected_after_commit in (
-        (
-            lambda session: repository.link_asset_to_digital_human(
-                session, human_id, asset_id
-            ),
-            lambda session: repository.soft_delete_asset(session, asset_id),
-            repository.DeleteAssetError.ASSET_IN_USE,
-        ),
-        (
-            lambda session: repository.soft_delete_asset(session, asset_id),
-            lambda session: repository.link_asset_to_digital_human(
-                session, human_id, asset_id
-            ),
-            repository.LinkAssetError.ASSET_NOT_FOUND,
-        ),
-    ):
-        with Session(db_engine) as holder, Session(db_engine) as waiter:
-            with patch.object(holder, "commit"):
-                result = holder_operation(holder)
-            assert result is not None
-            assert not isinstance(
-                result, (repository.LinkAssetError, repository.DeleteAssetError)
-            )
-            waiter.execute(text("SET LOCAL lock_timeout = '250ms'"))
-            with pytest.raises(OperationalError) as blocked:
-                waiting_operation(waiter)
-            assert getattr(blocked.value.orig, "sqlstate", None) == "55P03"
-            waiter.rollback()
-            holder.commit()
-
-        # A fresh transaction after the winning commit must observe its result,
-        # rather than deleting a newly referenced asset or linking a deleted one.
-        with Session(db_engine) as resumed:
-            assert waiting_operation(resumed) is expected_after_commit
-        with db_engine.connect() as conn:
-            deleted_at = conn.scalar(
-                text("SELECT deleted_at FROM media.media_assets WHERE id = :id"),
-                {"id": asset_id},
-            )
-            links = conn.scalar(
-                text(
-                    "SELECT count(*) FROM media.digital_human_assets WHERE asset_id = :id"
-                ),
-                {"id": asset_id},
-            )
-        if expected_after_commit is repository.DeleteAssetError.ASSET_IN_USE:
-            assert deleted_at is None
-            assert links == 1
-            # Clear the first winner's reference before exercising delete-first.
-            with Session(db_engine) as cleanup:
-                assert repository.unlink_asset_from_digital_human(
-                    cleanup, human_id, asset_id
-                )
-        else:
-            assert deleted_at is not None
-            assert links == 0
-
-
-def test_deleted_persona_legacy_reference_is_not_counted_or_a_delete_blocker(
-    api_client_focused, readwrite_key, db_engine
-):
-    headers = {"Authorization": f"Bearer {readwrite_key}"}
-    asset_id = _upload_one(api_client_focused, readwrite_key)
-    asset_path = f"/v2/media/assets/{asset_id}"
-    assert (
-        api_client_focused.post(f"{asset_path}/confirm", headers=headers).status_code
-        == 200
-    )
-    human_id = api_client_focused.post(
-        "/v2/media/digital-humans",
-        headers=headers,
-        json={"name": "TEST_deleted_persona_link"},
-    ).json()["digital_human_id"]
-    assert (
-        api_client_focused.post(
-            f"/v2/media/digital-humans/{human_id}/assets",
-            headers=headers,
-            json={"assetId": asset_id},
-        ).status_code
-        == 200
-    )
-    with db_engine.begin() as conn:
-        conn.execute(
-            text("UPDATE media.digital_humans SET deleted_at = now() WHERE id = :id"),
-            {"id": human_id},
-        )
-    detail = api_client_focused.get(asset_path, headers=headers).json()
-    assert detail["used_by"] == []
-    assert detail["usageCount"] == 0
-    listing = api_client_focused.get("/v2/media/assets", headers=headers).json()
-    assert (
-        next(row for row in listing["items"] if row["asset_id"] == asset_id)[
-            "usageCount"
-        ]
-        == 0
-    )
-    assert api_client_focused.delete(asset_path, headers=headers).status_code == 204

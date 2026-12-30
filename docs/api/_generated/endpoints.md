@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 290 |
-| 操作（method × path） | 319 |
-| 模型（components.schemas） | 187 |
+| 路径 | 248 |
+| 操作（method × path） | 270 |
+| 模型（components.schemas） | 159 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 135 / readwrite 156 / admin 21
+角色分布：公开 7 / readonly 115 / readwrite 127 / admin 21
 
 ## 端点
 
@@ -3812,8 +3812,6 @@ Return the business guide and a table directory for the current caller.
 | status | query | 否 | `AssetStatus` | — |
 | keyword | query | 否 | string nullable | maxLength=120 |
 | tag | query | 否 | string nullable | — |
-| digitalHumanId | query | 否 | integer nullable | min=1 |
-| excludeDigitalHumanId | query | 否 | integer nullable | min=1 |
 | packId | query | 否 | integer nullable | min=1 |
 | excludePackId | query | 否 | integer nullable | min=1 |
 | limit | query | 否 | integer | default=50, min=1, max=200 |
@@ -3891,7 +3889,7 @@ Issue a presigned PUT URL so the browser can upload straight to MinIO.
 说明：
 
 ```text
-Return one asset with a read URL and its live persona references.
+Return one asset with a read URL and its shared pack references.
 ```
 
 ### `PATCH /v2/media/assets/{asset_id}` — Update Asset
@@ -4008,249 +4006,6 @@ Reject referenced assets, otherwise delete their metadata and object.
 HEAD the object; a size match flips the asset to ``ready``.
 ```
 
-### `GET /v2/media/digital-humans` — List Digital Humans
-
-- 角色：`readonly`
-- 标签：media
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| keyword | query | 否 | string nullable | maxLength=120 |
-| status | query | 否 | `DigitalHumanStatus` | — |
-| limit | query | 否 | integer | default=50, min=1, max=200 |
-| offset | query | 否 | integer | default=0, min=0 |
-| cursor | query | 否 | string nullable | maxLength=256 |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → array<`DigitalHumanOut`> \| `DigitalHumanPageOut` |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-说明：
-
-```text
-List live personas with their linked asset ids.
-```
-
-### `POST /v2/media/digital-humans` — Create Digital Human
-
-- 角色：`readwrite`
-- 标签：media
-
-请求体（必填）：`application/json` → `DigitalHumanIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 201 | Successful Response | `application/json` → `DigitalHumanOut` |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-说明：
-
-```text
-Create one persona record.
-```
-
-### `GET /v2/media/digital-humans/{digital_human_id}` — Get Digital Human
-
-- 角色：`readonly`
-- 标签：media
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| digital_human_id | path | 是 | integer | — |
-| includeAssets | query | 否 | boolean | default=True |
-| includePackVideos | query | 否 | boolean | default=False |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → `DigitalHumanDetailOut` |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-说明：
-
-```text
-Return one persona with the full asset records it references.
-```
-
-### `PATCH /v2/media/digital-humans/{digital_human_id}` — Update Digital Human
-
-- 角色：`readwrite`
-- 标签：media
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| digital_human_id | path | 是 | integer | — |
-
-请求体（必填）：`application/json` → `DigitalHumanUpdateIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → `DigitalHumanOut` |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-说明：
-
-```text
-Edit one persona.
-```
-
-### `DELETE /v2/media/digital-humans/{digital_human_id}` — Delete Digital Human
-
-- 角色：`readwrite`
-- 标签：media
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| digital_human_id | path | 是 | integer | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 204 | Successful Response | — |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-说明：
-
-```text
-Soft-delete one persona and drop its asset links.
-
-The assets themselves stay in the global pool — deleting a persona never
-destroys media.
-```
-
-### `POST /v2/media/digital-humans/{digital_human_id}/assets` — Link Asset
-
-- 角色：`readwrite`
-- 标签：media
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| digital_human_id | path | 是 | integer | — |
-
-请求体（必填）：`application/json` → `LinkAssetIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → `DigitalHumanOut` |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-说明：
-
-```text
-Attach one asset to one persona. Idempotent.
-```
-
-### `POST /v2/media/digital-humans/{digital_human_id}/assets/batch-remove` — Unlink Assets
-
-- 角色：`readwrite`
-- 标签：media
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| digital_human_id | path | 是 | integer | — |
-
-请求体（必填）：`application/json` → `UnlinkAssetsIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 204 | Successful Response | — |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-说明：
-
-```text
-Remove multiple links in one transaction. Repeating the request is safe.
-```
-
-### `DELETE /v2/media/digital-humans/{digital_human_id}/assets/{asset_id}` — Unlink Asset
-
-- 角色：`readwrite`
-- 标签：media
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| digital_human_id | path | 是 | integer | — |
-| asset_id | path | 是 | integer | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 204 | Successful Response | — |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-说明：
-
-```text
-Detach one asset from one persona. Idempotent.
-```
-
-### `POST /v2/media/digital-humans/{digital_human_id}/packs` — Attach Pack
-
-- 角色：`readwrite`
-- 标签：media
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| digital_human_id | path | 是 | integer | — |
-
-请求体（必填）：`application/json` → `PackLinkIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → `PackOut` |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `DELETE /v2/media/digital-humans/{digital_human_id}/packs/{pack_id}` — Detach Pack
-
-- 角色：`readwrite`
-- 标签：media
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| digital_human_id | path | 是 | integer | — |
-| pack_id | path | 是 | integer | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 204 | Successful Response | — |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
 ### `GET /v2/media/packs` — List Packs
 
 - 角色：`readonly`
@@ -4260,8 +4015,6 @@ Detach one asset from one persona. Idempotent.
 
 | 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
 | --- | --- | --- | --- | --- |
-| digitalHumanId | query | 否 | integer nullable | min=1 |
-| excludeDigitalHumanId | query | 否 | integer nullable | min=1 |
 | category | query | 否 | string nullable | maxLength=80 |
 | keyword | query | 否 | string nullable | maxLength=120 |
 | cursor | query | 否 | string | default='', maxLength=2048 |
@@ -4646,23 +4399,6 @@ tiktok.after_sales 同步任务每 15 分钟更新）。
 但更轻量 — 卡片式布局，适合快速扫描和点击。
 ```
 
-### `GET /v2/pages/digital-humans` — Digital Humans Page
-
-- 角色：`readonly`
-- 标签：pages
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `text/html` → string |
-
-说明：
-
-```text
-Digital human (persona) console: manage personas and their assets.
-```
-
 ### `GET /v2/pages/finance` — Finance Page
 
 - 角色：`readonly`
@@ -4796,23 +4532,6 @@ Manual cost workbench; existing APIs own identities, currency and persistence.
 Global media asset library: upload, browse, preview and delete media.
 ```
 
-### `GET /v2/pages/runninghub` — Runninghub Page
-
-- 角色：`readonly`
-- 标签：pages
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `text/html` → string |
-
-说明：
-
-```text
-Outfit generation uses the shared authorized application shell.
-```
-
 ### `GET /v2/pages/runtime-configs` — Runtime Configs Page
 
 - 角色：`readwrite`
@@ -4910,17 +4629,6 @@ Shared React profitability page; all business values remain API-owned.
 入口受 ``page:users`` 权限点控制（access 层按路由判定）；页面行为在
 frontend/src/pages/users/，数据 API 为 /v2/users* 与 /v2/roles*。
 ```
-
-### `GET /v2/pages/video-generation` — Video Generation Page
-
-- 角色：`readonly`
-- 标签：pages
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `text/html` → string |
 
 ### `GET /v2/pages/video-qc` — Video Qc Page
 
@@ -5326,401 +5034,6 @@ already a deliberate cross-site call.
 | 200 | Successful Response | `application/json` → any |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
-### `POST /v2/runninghub/account` — Account
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-
-### `GET /v2/runninghub/batches` — Batches
-
-- 角色：`readonly`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| limit | query | 否 | integer | default=30, min=1, max=100 |
-| offset | query | 否 | integer | default=0, min=0 |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/runninghub/batches` — Add Batch
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-请求体（必填）：`application/json` → `BatchIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 201 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/runninghub/batches/{batch_id}` — Batch Detail
-
-- 角色：`readonly`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| batch_id | path | 是 | string | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/runninghub/batches/{batch_id}/continue` — Continue Batch
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| batch_id | path | 是 | string | — |
-
-请求体（必填）：`application/json` → `StartIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/runninghub/batches/{batch_id}/export` — Export
-
-- 角色：`readonly`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| batch_id | path | 是 | string | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → any |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/runninghub/batches/{batch_id}/jobs` — Jobs
-
-- 角色：`readonly`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| batch_id | path | 是 | string | — |
-| limit | query | 否 | integer | default=100, min=1, max=500 |
-| offset | query | 否 | integer | default=0, min=0 |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/runninghub/batches/{batch_id}/terminate` — Terminate Batch
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| batch_id | path | 是 | string | — |
-
-请求体（必填）：`application/json` → `TerminateIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/runninghub/batches/{batch_id}/{action}` — Batch Action
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| batch_id | path | 是 | string | — |
-| action | path | 是 | string enum[start, pause, resume] | — |
-
-请求体（必填）：`application/json` → `StartIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/runninghub/config` — Config
-
-- 角色：`readonly`
-- 标签：runninghub
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-
-### `PUT /v2/runninghub/config` — Set Config
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-请求体（必填）：`application/json` → `ProfileIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/runninghub/dispatch/resume` — Resume Dispatch
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-请求体（必填）：`application/json` → `StartIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/runninghub/jobs/{job_id}` — Job Detail
-
-- 角色：`readonly`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| job_id | path | 是 | string | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/runninghub/jobs/{job_id}/artifacts` — Artifacts
-
-- 角色：`readonly`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| job_id | path | 是 | string | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/runninghub/jobs/{job_id}/artifacts/{artifact_id}/caption/confirm` — Confirm Artifact Caption
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| job_id | path | 是 | string | — |
-| artifact_id | path | 是 | string | — |
-
-请求体（必填）：`application/json` → `CaptionUploadIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/runninghub/jobs/{job_id}/artifacts/{artifact_id}/caption/upload-url` — Create Artifact Caption Upload Url
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| job_id | path | 是 | string | — |
-| artifact_id | path | 是 | string | — |
-
-请求体（必填）：`application/json` → `CaptionUploadIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 201 | Successful Response | `application/json` → `ArtifactCaptionUploadOut` |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/runninghub/jobs/{job_id}/recover` — Recover
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| job_id | path | 是 | string | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/runninghub/jobs/{job_id}/resolve` — Resolve
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| job_id | path | 是 | string | — |
-
-请求体（必填）：`application/json` → `ResolutionIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/runninghub/jobs/{job_id}/retry` — Retry
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| job_id | path | 是 | string | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/runninghub/plan` — Preview Plan
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-请求体（必填）：`application/json` → `PlanIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/runninghub/templates` — Templates
-
-- 角色：`readonly`
-- 标签：runninghub
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| limit | query | 否 | integer | default=100, min=1, max=500 |
-| offset | query | 否 | integer | default=0, min=0 |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/runninghub/templates` — Add Template
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-请求体（必填）：`application/json` → `TemplateIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 201 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/runninghub/workflow/check` — Check Workflow
-
-- 角色：`readwrite`
-- 标签：runninghub
-
-请求体（必填）：`application/json` → `CheckIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
 ### `GET /v2/spu-images` — List Images
 
 - 角色：`readonly`
@@ -6072,235 +5385,6 @@ Live read-through to TikTok Shop Partner API's
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → any |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/video-generation/batches` — List Batches
-
-- 角色：`readonly`
-- 标签：video-generation
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| limit | query | 否 | integer | default=30, min=1, max=100 |
-| offset | query | 否 | integer | default=0, min=0 |
-| status | query | 否 | string nullable | maxLength=32 |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/video-generation/batches` — Create Batch
-
-- 角色：`readwrite`
-- 标签：video-generation
-
-请求体（必填）：`application/json` → `VideoGenerationBatchIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 201 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/video-generation/batches/{batch_id}` — Get Batch
-
-- 角色：`readonly`
-- 标签：video-generation
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| batch_id | path | 是 | string | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/video-generation/batches/{batch_id}/cancel` — Cancel Batch
-
-- 角色：`readwrite`
-- 标签：video-generation
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| batch_id | path | 是 | string | — |
-
-请求体（可选）：`application/json` → `VideoGenerationCancelIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/video-generation/batches/{batch_id}/estimate` — Estimate Batch
-
-- 角色：`readwrite`
-- 标签：video-generation
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| batch_id | path | 是 | string | — |
-
-请求体（必填）：`application/json` → `VideoGenerationEstimateIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/video-generation/batches/{batch_id}/start` — Start Batch
-
-- 角色：`readwrite`
-- 标签：video-generation
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| batch_id | path | 是 | string | — |
-
-请求体（必填）：`application/json` → `VideoGenerationStartIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/video-generation/jobs/{job_id}` — Get Job
-
-- 角色：`readonly`
-- 标签：video-generation
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| job_id | path | 是 | string | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/video-generation/jobs/{job_id}/artifacts` — Get Job Artifacts
-
-- 角色：`readonly`
-- 标签：video-generation
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| job_id | path | 是 | string | — |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/video-generation/providers` — List Providers
-
-- 角色：`readonly`
-- 标签：video-generation
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-
-### `PUT /v2/video-generation/providers/{provider_id}` — Put Provider
-
-- 角色：`readwrite`
-- 标签：video-generation
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| provider_id | path | 是 | string | — |
-
-请求体（必填）：`application/json` → `VideoGenerationProviderProfileIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/video-generation/providers/{provider_id}/skus` — List Provider Skus
-
-- 角色：`readonly`
-- 标签：video-generation
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| provider_id | path | 是 | string | — |
-| areaName | query | 是 | string | minLength=1, maxLength=100 |
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `POST /v2/video-generation/providers/{provider_id}/workflow-bindings` — Add Workflow Binding
-
-- 角色：`readwrite`
-- 标签：video-generation
-
-参数：
-
-| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
-| --- | --- | --- | --- | --- |
-| provider_id | path | 是 | string | — |
-
-请求体（必填）：`application/json` → `VideoGenerationWorkflowBindingIn`
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
-| 422 | Validation Error | `application/json` → `HTTPValidationError` |
-
-### `GET /v2/video-generation/workflows` — List Workflows
-
-- 角色：`readonly`
-- 标签：video-generation
-
-响应：
-
-| 状态码 | 描述 | 响应体 |
-| --- | --- | --- |
-| 200 | Successful Response | `application/json` → object |
 
 ### `POST /v2/video-qc/claim` — Claim
 
@@ -6670,16 +5754,6 @@ Live read-through to TikTok Shop Partner API's
 | expectedBindingVersion | integer | 是 | min=0.0 |
 | reason | string | 是 | pattern='^[A-Z][A-Z0-9_]{0,63}$' |
 
-### `ArtifactCaptionUploadOut`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| artifactId | string | 是 | — |
-| object_key | string | 是 | — |
-| upload_url | string | 是 | — |
-| upload_expires_at | string(date-time) | 是 | — |
-| required_headers | object | 是 | — |
-
 ### `AssetDetailOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -6700,9 +5774,7 @@ Live read-through to TikTok Shop Partner API's
 | url_expires_at | string(date-time) nullable | 否 | — |
 | captionUrl | string nullable | 否 | — |
 | captionLanguage | string nullable | 否 | — |
-| usageCount | integer nullable | 否 | — |
 | usedByPacks | array<`PackReferenceOut`> | 是 | — |
-| used_by | array<`DigitalHumanReferenceOut`> | 是 | — |
 
 ### `AssetListOut`
 
@@ -6734,18 +5806,12 @@ Live read-through to TikTok Shop Partner API's
 | url_expires_at | string(date-time) nullable | 否 | — |
 | captionUrl | string nullable | 否 | — |
 | captionLanguage | string nullable | 否 | — |
-| usageCount | integer nullable | 否 | — |
 | usedByPacks | array<`PackReferenceOut`> nullable | 否 | — |
 
 ### `AssetStatus`
 
 ```text
 Lifecycle of one asset row.
-
-``AWAITING_UPLOAD`` → the ticket was issued but the browser has not yet
-confirmed the object. ``READY`` → the object exists in the bucket and its
-size matched the declared size. ``FAILED`` → the object is missing or its
-size mismatched; the row is kept for operator inspection.
 ```
 
 类型：string enum[awaiting_upload, ready, failed]
@@ -6780,17 +5846,6 @@ size mismatched; the row is kept for operator inspection.
 | rows_failed | integer | 是 | — |
 | reason | string nullable | 是 | — |
 | forecast_run_ids | object nullable | 否 | — |
-
-### `BatchIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| images | array<`ImageIn`> | 是 | minItems=1, maxItems=200 |
-| templateIds | array<string> | 是 | minItems=1, maxItems=100 |
-| single | boolean | 否 | default=False |
-| requestId | string | 是 | pattern='^[A-Za-z0-9_-]{1,100}$' |
-| mode | string enum[dry-run, live] | 否 | default='dry-run' |
-| instructions | object | 否 | — |
 
 ### `Bind`
 
@@ -6937,12 +5992,6 @@ Lightweight SPU option for searchable multi-select controls.
 | created_at | string(date-time) nullable | 否 | — |
 | updated_at | string(date-time) nullable | 否 | — |
 
-### `CheckIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| graph | object nullable | 否 | — |
-
 ### `Component`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -7010,72 +6059,6 @@ Historical derived-table versions are not part of this live read model.
 | reviews | array<`ReviewSummary`> | 是 | — |
 | recovery_action | string enum[review, resolve, replay] nullable | 是 | — |
 | targets | array<`Target`> | 是 | — |
-
-### `DigitalHumanDetailOut`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| digital_human_id | integer | 是 | — |
-| name | string | 是 | — |
-| description | string nullable | 否 | — |
-| status | string | 是 | — |
-| created_at | string(date-time) | 是 | — |
-| asset_ids | array<integer> | 否 | — |
-| portraitUrl | string nullable | 否 | — |
-| assets | array<`AssetOut`> | 否 | — |
-
-### `DigitalHumanIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| name | string | 是 | minLength=1, maxLength=120 |
-| description | string nullable | 否 | maxLength=2000 |
-| portraitAssetId | integer nullable | 否 | min=1.0 |
-
-### `DigitalHumanOut`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| digital_human_id | integer | 是 | — |
-| name | string | 是 | — |
-| description | string nullable | 否 | — |
-| status | string | 是 | — |
-| created_at | string(date-time) | 是 | — |
-| asset_ids | array<integer> | 否 | — |
-| portraitUrl | string nullable | 否 | — |
-
-### `DigitalHumanPageOut`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| items | array<`DigitalHumanOut`> | 是 | — |
-| total | integer | 是 | — |
-| nextCursor | string nullable | 是 | — |
-
-### `DigitalHumanReferenceOut`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| digital_human_id | integer | 是 | — |
-| name | string | 是 | — |
-| status | `DigitalHumanStatus` | 是 | — |
-
-### `DigitalHumanStatus`
-
-```text
-Lifecycle of one digital-human (persona) record.
-```
-
-类型：string enum[active, archived]
-
-### `DigitalHumanUpdateIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| name | string nullable | 否 | minLength=1, maxLength=120 |
-| description | string nullable | 否 | maxLength=2000 |
-| status | `DigitalHumanStatus` | 否 | — |
-| portraitAssetId | integer nullable | 否 | min=1.0 |
 
 ### `DriveLinkRequest`
 
@@ -7277,16 +6260,6 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | total | integer | 是 | — |
 | nextCursor | string nullable | 是 | — |
 
-### `ImageIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| source | string const='media' | 否 | default='media' |
-| assetId | string | 是 | pattern='^[1-9][0-9]*$' |
-| skuId | string | 是 | minLength=1, maxLength=120 |
-| style | string | 是 | minLength=1, maxLength=120 |
-| skuLabel | string nullable | 否 | maxLength=120 |
-
 ### `ImageOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -7431,12 +6404,6 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | scope | `ScopeIn` | 是 | — |
 | action | string enum[acquire, renew, release, discovery] | 是 | — |
 
-### `LinkAssetIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| assetId | integer | 是 | min=1.0 |
-
 ### `Local`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -7547,13 +6514,6 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | assetIds | array<integer> | 是 | minItems=1, maxItems=200 |
 | name | string | 是 | minLength=1, maxLength=80 |
 | creationToken | string(uuid) | 是 | — |
-| digitalHumanId | integer nullable | 否 | min=1.0 |
-
-### `PackLinkIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| packId | integer | 是 | min=1.0 |
 
 ### `PackOut`
 
@@ -7666,23 +6626,6 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | items | array<`Payout`> | 是 | — |
 | total | integer | 是 | — |
 | nextCursor | string nullable | 是 | — |
-
-### `PlanIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| images | array<`ImageIn`> | 是 | minItems=1, maxItems=200 |
-| templateIds | array<string> | 是 | minItems=1, maxItems=100 |
-| single | boolean | 否 | default=False |
-
-### `ProfileIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| credentialRef | string | 否 | default='env:RUNNINGHUB_API_KEY', maxLength=150 |
-| workflowId | string | 否 | default='2111762608670990337' |
-| instanceType | string enum[default, plus, ultra] | 否 | default='plus' |
-| concurrency | integer | 否 | default=5, min=1.0, max=5.0 |
 
 ### `PurchasePriceIn`
 
@@ -7822,14 +6765,6 @@ admin that triggered a particular change.
 | audit_evidence | string | 是 | minLength=1, maxLength=600 |
 | business_evidence | string | 是 | minLength=1, maxLength=600 |
 | external_evidence | string | 是 | minLength=1, maxLength=600 |
-
-### `ResolutionIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| taskId | string nullable | 否 | pattern='^[A-Za-z0-9_-]{1,100}$' |
-| confirmedNotCreated | boolean | 否 | default=False |
-| note | string | 是 | minLength=1, maxLength=500 |
 
 ### `Resolve`
 
@@ -8135,12 +7070,6 @@ POST body for ``/v2/admin/shops/register``.
 | --- | --- | --- | --- |
 | shop | `ShopOut` | 是 | — |
 
-### `StartIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| confirmPaid | boolean | 否 | default=False |
-
 ### `Statement`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -8351,20 +7280,6 @@ TikTok shop that can be selected for a per-shop manual run.
 | target | string | 是 | — |
 | attempts | array<`Attempt`> | 否 | — |
 
-### `TemplateIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| humanId | string | 是 | pattern='^[1-9][0-9]{0,18}$' |
-| name | string | 是 | minLength=1, maxLength=80 |
-| assetIds | array<string> | 是 | minItems=1 |
-
-### `TerminateIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| confirmTerminate | boolean const=True | 是 | — |
-
 ### `TodayRunCompleteIn`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -8466,12 +7381,6 @@ TikTok shop that can be selected for a per-shop manual run.
 | day | string | 是 | — |
 | totals | `Metrics` | 是 | — |
 
-### `UnlinkAssetsIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| assetIds | array<integer> | 是 | minItems=1 |
-
 ### `UserCreate`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -8499,75 +7408,6 @@ TikTok shop that can be selected for a per-shop manual run.
 | input | any | 否 | — |
 | ctx | object | 否 | — |
 
-### `VideoGenerationBatchIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| requestId | string | 是 | pattern='^[A-Za-z0-9_-]{1,100}$' |
-| workflowId | string | 是 | minLength=1, maxLength=120 |
-| workflowVersion | integer | 是 | min=1.0 |
-| mode | string enum[dry-run, live] | 否 | default='dry-run' |
-| items | array<`VideoGenerationBatchItemIn`> | 是 | minItems=1, maxItems=2000 |
-
-### `VideoGenerationBatchItemIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| productImage | `VideoGenerationMediaRefIn` | 是 | — |
-| referenceVideo | `VideoGenerationMediaRefIn` | 是 | — |
-| seed | integer nullable | 否 | min=0.0, max=9007199254640991.0 |
-
-### `VideoGenerationCancelIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| reason | string nullable | 否 | maxLength=500 |
-
-### `VideoGenerationEstimateIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| providerProfileId | string | 是 | minLength=1, maxLength=100 |
-| skuName | string | 是 | minLength=1, maxLength=150 |
-| gpuCount | integer | 是 | min=1.0, max=8.0 |
-
-### `VideoGenerationMediaRefIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| assetId | string | 是 | minLength=1, maxLength=32 |
-
-### `VideoGenerationProviderProfileIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| provider | string nullable | 否 | pattern='^[a-z][a-z0-9_-]{0,31}$' |
-| credentialRef | string nullable | 否 | maxLength=150 |
-| config | object | 否 | — |
-| concurrency | integer | 否 | default=1, min=1.0, max=8.0 |
-| priority | integer | 否 | default=100, min=0.0, max=100000.0 |
-| enabled | boolean | 否 | default=False |
-
-### `VideoGenerationStartIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| providerProfileId | string | 是 | minLength=1, maxLength=100 |
-| skuName | string | 是 | minLength=1, maxLength=150 |
-| gpuCount | integer | 是 | min=1.0, max=8.0 |
-| confirmPaid | boolean | 否 | default=False |
-
-### `VideoGenerationWorkflowBindingIn`
-
-| 字段 | 类型 | 必填 | 约束 / 默认 |
-| --- | --- | --- | --- |
-| workflowId | string | 是 | minLength=1, maxLength=120 |
-| workflowVersion | integer | 是 | min=1.0 |
-| graph | object nullable | 否 | — |
-| validation | object | 否 | — |
-| workflowVersionId | string nullable | 否 | maxLength=100 |
-| default | boolean | 否 | default=False |
-
 ### `tts_erp_v2__api__v2__media___schemas__ConfirmOut`
 
 | 字段 | 类型 | 必填 | 约束 / 默认 |
@@ -8588,7 +7428,6 @@ TikTok shop that can be selected for a per-shop manual run.
 | contentType | string | 是 | minLength=1, maxLength=127 |
 | sizeBytes | integer | 是 | min=1.0 |
 | tags | array<string> | 否 | — |
-| isPortrait | boolean | 否 | default=False |
 
 ### `tts_erp_v2__api__v2__media___schemas__UploadUrlOut`
 

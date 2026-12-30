@@ -74,7 +74,7 @@ _CHANNEL_ACCOUNT_MANAGEMENT_PAGES = _codes("shops", "daily-video-devices")
 _REPORTING_READ_PAGES = _codes("dashboard", "bi-cockpit", "ad-daily", "manual-costs")
 _SYNC_STATUS_PAGES = _codes("dashboard", "bi-cockpit", "spu-roi", "focused-spus")
 _SPU_ROI_PAGES = _codes("spu-roi", "focused-spus")
-_MEDIA_PAGES = _codes("media-assets", "digital-humans", "runninghub")
+_MEDIA_PAGES = _codes("media-assets")
 _INTERCEPT_CONFIG_PAGES = _codes("runtime-configs", "intercept-configs")
 _INTERCEPT_REQUEST_PAGES = _codes("intercept-stats", "intercept-requests")
 _DAILY_VIDEO_DEVICE_PAGES = _codes("daily-video", "daily-video-devices")
@@ -395,27 +395,13 @@ RULES: tuple[RoutePageRule, ...] = (
         _INTERCEPT_REQUEST_PAGES,
         "拦截记录详情",
     ),
-    # ── /v2/media + /v2/runninghub ────────────────────────────────────
+    # ── /v2/media ─────────────────────────────────────────────────────
     RoutePageRule(
         ALL_METHODS,
         "/v2/media/",
         (),
         _MEDIA_PAGES,
-        "资产 / 素材包 / 数字人：media-assets、digital-humans、runninghub 三页共用",
-    ),
-    RoutePageRule(
-        ALL_METHODS,
-        "/v2/runninghub/",
-        (),
-        _codes("runninghub"),
-        "换装视频全族（复刻 P1 前页面门）",
-    ),
-    RoutePageRule(
-        ALL_METHODS,
-        "/v2/video-generation/",
-        (),
-        _codes("video-generation"),
-        "多供应商视频生成确认页及其任务接口",
+        "资产与公共素材包：media-assets 页面使用",
     ),
     # ── /v2/after-sales ────────────────────────────────────────────────
     RoutePageRule(

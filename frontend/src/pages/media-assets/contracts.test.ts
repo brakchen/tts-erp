@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   decodeAsset,
   decodeAssetList,
-  decodeDigitalHuman,
-  decodeDigitalHumanDetail,
   decodeUploadTicket,
   decodeTags,
   decodePackVideos,
@@ -43,11 +41,7 @@ describe('media asset wire contracts', () => {
     expect(row.url).toContain('sig=1');
   });
 
-  it('keeps server usage counts and accepts older embedded responses with unknown counts', () => {
-    expect(decodeAsset(asset({ usageCount: 7 })).usageCount).toBe(7);
-    expect(decodeAsset(asset({ usageCount: null })).usageCount).toBeNull();
-    expect(decodeAsset(asset()).usageCount).toBeNull();
-    expect(() => decodeAsset(asset({ usageCount: -1 }))).toThrow();
+  it('decodes tag arrays and rejects other payload shapes', () => {
     expect(decodeTags(['TEST_有,标点', 'all'])).toEqual(['TEST_有,标点', 'all']);
     expect(() => decodeTags({ items: [] })).toThrow();
   });
@@ -124,33 +118,6 @@ describe('media asset wire contracts', () => {
         required_headers: {},
       }),
     ).toThrow('媒体资产响应格式错误');
-  });
-
-  it('decodes a digital human and its asset ids', () => {
-    const human = decodeDigitalHuman({
-      digital_human_id: 3,
-      name: '数字人 A',
-      description: null,
-      status: 'active',
-      created_at: '2026-11-03T09:00:00Z',
-      asset_ids: [1, 2],
-    });
-    expect(human.digitalHumanId).toBe('3');
-    expect(human.assetIds).toEqual(['1', '2']);
-  });
-
-  it('decodes a digital human detail with its assets', () => {
-    const detail = decodeDigitalHumanDetail({
-      digital_human_id: 3,
-      name: '数字人 A',
-      description: '说明',
-      status: 'active',
-      created_at: '2026-11-03T09:00:00Z',
-      asset_ids: [12],
-      assets: [asset()],
-    });
-    expect(detail.assets).toHaveLength(1);
-    expect(detail.assets[0].assetId).toBe('12');
   });
 });
 

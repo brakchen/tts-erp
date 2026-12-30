@@ -10,7 +10,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE_PREFIX = "frontend/src/pages/"
-PAGE_TEST_FILTERS = {"digital-humans": "src/pages/media-assets/workflows.test.tsx"}
 COMPONENTS = "tests/frontend/test_components.py"
 PACKAGER = "tests/frontend/test_build_package.py"
 SOURCE_CONTRACTS = "tests/frontend/test_source_contracts.py"
@@ -155,7 +154,7 @@ API_CONTRACTS = {
         ("intercept-configs", "intercept-requests", "intercept-stats"),
         ("tests/api/test_intercept_configs.py", "tests/api/test_intercept_sync.py"),
     ),
-    "media": (("digital-humans", "media-assets"), ("tests/api/test_media_api.py",)),
+    "media": (("media-assets",), ("tests/api/test_media_api.py",)),
     "sync_status": (
         ("dashboard", "sync-jobs", "spu-profitability"),
         (
@@ -242,7 +241,7 @@ def _frontend_filters(selection: Selection, *patterns: str) -> None:
 
 
 def _page(selection: Selection, page: str) -> None:
-    _frontend_filters(selection, PAGE_TEST_FILTERS.get(page, f"src/pages/{page}/"))
+    _frontend_filters(selection, f"src/pages/{page}/")
 
 
 def _frontend_all(selection: Selection) -> None:

@@ -439,10 +439,6 @@ table.erp-table { width: 100%; border-collapse: separate; border-spacing: 0; fon
     repeating-linear-gradient(135deg, var(--paper-deep) 0 12px, var(--table-hover) 12px 24px);
   display: grid; place-items: center; color: var(--muted); font-size: 12px;
 }
-.person-photo {
-  width: 72px; height: 72px; border-radius: 50%;
-  background: var(--paper-deep); display: grid; place-items: center; color: var(--muted); font-size: 12px;
-}
 
 /* 登录 / 辅助页（对照 frontend/src/pages/login/login.css） */
 .login-page { min-height: 100dvh; padding: 24px; color: var(--ink); background: var(--paper); font-family: var(--sans); }
@@ -682,7 +678,6 @@ table.erp-table { width: 100%; border-collapse: separate; border-spacing: 0; fon
 .sidebar-help { color: var(--muted); font-size: 12px; line-height: 1.8; }
 .compare-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: currentColor; }
-.media-people-grid .person-photo { width: 84px; height: 84px; }
 .thumb-lg {
   height: 180px; border-radius: 12px;
   background: repeating-linear-gradient(135deg, var(--paper-deep) 0 12px, var(--table-hover) 12px 24px);
@@ -697,7 +692,7 @@ table.erp-table { width: 100%; border-collapse: separate; border-spacing: 0; fon
   .login-access { gap: 32px; }
 }
 
-/* digital-human editor form: keep fields stacked, no overlap */
+/* Media editor form: keep fields stacked, no overlap */
 .dialog .media-form {
   display: grid;
   gap: 12px;
@@ -720,21 +715,4 @@ table.erp-table { width: 100%; border-collapse: separate; border-spacing: 0; fon
   min-height: 80px;
   position: static;
   box-sizing: border-box;
-}
-.media-portrait-editor {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 12px;
-  min-width: 0;
-}
-.media-portrait-editor .media-stack {
-  display: grid;
-  gap: 10px;
-  flex: 1 1 145px;
-  justify-items: start;
-  min-width: 0;
-}
-.media-portrait-editor .person-photo {
-  flex: none;
 }

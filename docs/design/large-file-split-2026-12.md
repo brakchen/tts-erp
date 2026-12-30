@@ -88,7 +88,7 @@
 1. `spu_profitability` 四个私有模块
 2. `analytics` 核心（cockpit / bi_preagg / spu_roi / forecast_audit）
 3. `api/v2` analytics + sync_status + config
-4. `api/v2` media + runninghub + intercept
+4. `api/v2` media + intercept
 5. `jobs`（tiktok finance + miaoshou packages/purchase_price_clean）
 6. `plugin/orders`（repository + parser）
 7. `db/models/plugin` + `storage/raw_archive`
