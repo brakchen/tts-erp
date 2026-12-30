@@ -76,10 +76,12 @@ def test_card_cursors_follow_edit_order(api_client_focused, readwrite_key):
 
 
 def test_media_router_exposes_only_assets_and_packs(api_client_focused):
+    from tts_erp_v2.app import _walk_v2_routes
+
     paths = {
-        getattr(route, "path", "")
-        for route in api_client_focused.app.routes
-        if getattr(route, "path", "").startswith("/v2/media")
+        item["path"]
+        for item in _walk_v2_routes(api_client_focused.app.routes)
+        if item["path"].startswith("/v2/media")
     }
     assert paths
     assert all(
