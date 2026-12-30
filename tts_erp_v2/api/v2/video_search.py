@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 import psycopg
 from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from tts_erp_v2.video_search.drive_client import (
@@ -43,6 +43,55 @@ _MEDIA_KINDS = {
 }
 
 
+class _ResponseModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+
+class SearchItemResponse(_ResponseModel):
+    rank: int
+    aweme_id: str = Field(alias="awemeId")
+    video_pk: int = Field(alias="videoPk")
+    similarity: float
+    confirmed_allowed: bool = Field(alias="confirmedAllowed")
+    replaced_by_feedback: bool = Field(alias="replacedByFeedback")
+
+
+class UploadSearchItemResponse(SearchItemResponse):
+    author: str
+
+
+class SearchResponse(_ResponseModel):
+    dataset_id: str = Field(alias="datasetId")
+    author: str
+    through_pk: int = Field(alias="throughPk")
+    total_works: int = Field(alias="totalWorks")
+    distinct_files: int = Field(alias="distinctFiles")
+    candidate_count: int = Field(alias="candidateCount")
+    near_threshold: float | None = Field(alias="nearThreshold")
+    ranker_version: str = Field(alias="rankerVersion")
+    ranking: Literal["frozen", "base-small-pool"]
+    confirmed_count: int = Field(alias="confirmedCount")
+    drive_index_url: str = Field(alias="driveIndexUrl")
+    items: list[SearchItemResponse]
+
+
+class UploadSearchResponse(_ResponseModel):
+    dataset_id: str = Field(alias="datasetId")
+    media_kind: Literal["video", "image"] = Field(alias="mediaKind")
+    through_pk: int = Field(alias="throughPk")
+    total_works: int = Field(alias="totalWorks")
+    distinct_files: int = Field(alias="distinctFiles")
+    candidate_count: int = Field(alias="candidateCount")
+    drive_index_url: str = Field(alias="driveIndexUrl")
+    items: list[UploadSearchItemResponse]
+
+
+class DriveLinkResponse(_ResponseModel):
+    aweme_id: str = Field(alias="awemeId")
+    drive_url: str = Field(alias="driveUrl")
+    permission_created: bool = Field(alias="permissionCreated")
+
+
 class RankRequest(BaseModel):
     datasetId: str = Field(default="sq_v1", pattern="^[A-Za-z0-9_-]{1,64}$")
     awemeId: str = Field(pattern="^[0-9]+$", min_length=1, max_length=32)
@@ -56,7 +105,9 @@ class DriveLinkRequest(BaseModel):
     awemeId: str = Field(pattern="^[0-9]+$", min_length=1, max_length=32)
 
 
-def _response(dataset_id: str, aweme_id: str, through_pk: int | None, near: bool, confirmed: list[str]):
+def _response(
+    dataset_id: str, aweme_id: str, through_pk: int | None, near: bool, confirmed: list[str]
+) -> SearchResponse:
     result = rank_candidates(
         _database_url(),
         dataset_id=dataset_id,
@@ -65,30 +116,7 @@ def _response(dataset_id: str, aweme_id: str, through_pk: int | None, near: bool
         near=near,
         confirmed=confirmed,
     )
-    return {
-        "datasetId": result.dataset_id,
-        "author": result.author,
-        "throughPk": result.through_pk,
-        "totalWorks": result.total_works,
-        "distinctFiles": result.distinct_files,
-        "candidateCount": result.candidate_count,
-        "nearThreshold": result.near_threshold,
-        "rankerVersion": result.ranker_version,
-        "ranking": result.ranking,
-        "confirmedCount": result.confirmed_count,
-        "driveIndexUrl": DRIVE_INDEX_URL,
-        "items": [
-            {
-                "rank": item.rank,
-                "awemeId": item.aweme_id,
-                "videoPk": item.video_pk,
-                "similarity": item.similarity,
-                "confirmedAllowed": item.confirmed_allowed,
-                "replacedByFeedback": item.replaced_by_feedback,
-            }
-            for item in result.items
-        ],
-    }
+    return SearchResponse.model_validate({**vars(result), "drive_index_url": DRIVE_INDEX_URL})
 
 
 def _database_url() -> str:
@@ -100,7 +128,9 @@ def _database_url() -> str:
     return value
 
 
-def _call(dataset_id: str, aweme_id: str, through_pk: int | None, near: bool, confirmed: list[str]):
+def _call(
+    dataset_id: str, aweme_id: str, through_pk: int | None, near: bool, confirmed: list[str]
+) -> SearchResponse:
     try:
         return _response(dataset_id, aweme_id, through_pk, near, confirmed)
     except SeedNotFoundError as exc:
@@ -118,7 +148,7 @@ def _call(dataset_id: str, aweme_id: str, through_pk: int | None, near: bool, co
         raise HTTPException(status_code=503, detail="视频检索暂时不可用，请稍后重试") from exc
 
 
-@router.get("/seed")
+@router.get("/seed", response_model=SearchResponse)
 async def search_seed(
     awemeId: Annotated[str, Query(pattern="^[0-9]+$", min_length=1, max_length=32)],
     near: bool = False,
@@ -127,14 +157,14 @@ async def search_seed(
     return await run_in_threadpool(_call, datasetId, awemeId, None, near, [])
 
 
-@router.post("/rank")
+@router.post("/rank", response_model=SearchResponse)
 async def rank_seed(body: RankRequest):
     return await run_in_threadpool(
         _call, body.datasetId, body.awemeId, body.throughPk, body.near, body.confirmed
     )
 
 
-def _upload_call(dataset_id: str, data: bytes, media_kind: str):
+def _upload_call(dataset_id: str, data: bytes, media_kind: str) -> UploadSearchResponse:
     try:
         result = vector_candidates(
             _database_url(),
@@ -153,30 +183,28 @@ def _upload_call(dataset_id: str, data: bytes, media_kind: str):
         raise HTTPException(status_code=404, detail="未找到所属数据集") from exc
     except psycopg.Error as exc:
         raise HTTPException(status_code=503, detail="视频检索暂时不可用，请稍后重试") from exc
-    return {
-        "datasetId": dataset_id,
-        "mediaKind": media_kind,
-        "throughPk": result.through_pk,
-        "totalWorks": result.total_works,
-        "distinctFiles": result.distinct_files,
-        "candidateCount": result.distinct_files,
-        "driveIndexUrl": DRIVE_INDEX_URL,
+    return UploadSearchResponse.model_validate({
+        **vars(result),
+        "dataset_id": dataset_id,
+        "media_kind": media_kind,
+        "candidate_count": result.distinct_files,
+        "drive_index_url": DRIVE_INDEX_URL,
         "items": [
-            {
-                "rank": position,
-                "awemeId": item.aweme_id,
-                "videoPk": item.video_pk,
-                "author": item.author_name,
-                "similarity": item.similarity,
-                "confirmedAllowed": False,
-                "replacedByFeedback": False,
-            }
+            UploadSearchItemResponse(
+                rank=position,
+                aweme_id=item.aweme_id,
+                video_pk=item.video_pk,
+                author=item.author_name,
+                similarity=item.similarity,
+                confirmed_allowed=False,
+                replaced_by_feedback=False,
+            )
             for position, item in enumerate(result.items, 1)
         ],
-    }
+    })
 
 
-@router.post("/upload")
+@router.post("/upload", response_model=UploadSearchResponse)
 async def search_upload(
     file: Annotated[UploadFile, File()],
     datasetId: Annotated[str, Query(pattern="^[A-Za-z0-9_-]{1,64}$")] = "sq_v1",
@@ -234,10 +262,10 @@ async def get_thumbnail(
     return await run_in_threadpool(_thumbnail_call, datasetId, awemeId)
 
 
-def _drive_call(dataset_id: str, aweme_id: str):
+def _drive_call(dataset_id: str, aweme_id: str) -> DriveLinkResponse:
     try:
         _author, file_id = video_drive_reference(_database_url(), dataset_id=dataset_id, aweme_id=aweme_id)
-        return DriveClient().create_share_link(aweme_id, file_id)
+        return DriveLinkResponse.model_validate(DriveClient().create_share_link(aweme_id, file_id))
     except SeedNotFoundError as exc:
         raise HTTPException(status_code=404, detail="未找到该作品或所属数据集") from exc
     except DriveNotFoundError as exc:
@@ -252,6 +280,6 @@ def _drive_call(dataset_id: str, aweme_id: str):
         raise HTTPException(status_code=503, detail="视频检索暂时不可用，请稍后重试") from exc
 
 
-@router.post("/drive-link")
+@router.post("/drive-link", response_model=DriveLinkResponse)
 async def create_drive_link(body: DriveLinkRequest):
     return await run_in_threadpool(_drive_call, body.datasetId, body.awemeId)
