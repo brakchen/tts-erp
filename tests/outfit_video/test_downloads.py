@@ -52,6 +52,9 @@ class FakeWriter:
     def seekable(self) -> bool:
         return False
 
+    def flush(self) -> None:
+        pass
+
     def write(self, data: bytes) -> int:
         self.data.extend(data)
         self.sha256.update(data)
