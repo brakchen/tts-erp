@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -14,6 +15,7 @@ from tts_erp_v2.accounts.route_pages import required_pages
 from tts_erp_v2.api.v2 import video_qc as api
 from tts_erp_v2.db.models.media import MediaAsset
 from tts_erp_v2.db.models.video_qc import QCJob, QCNode
+from tts_erp_v2.media.object_store import MinioMediaStore
 from tts_erp_v2.video_qc import contracts as c
 from tts_erp_v2.video_qc import queue as q
 
@@ -155,3 +157,25 @@ def test_local_job_never_leased_to_other_node(db_session: Session) -> None:
     db_session.flush()
     with pytest.raises(HTTPException):
         q.access_node(db_session, request(), n.id)
+
+
+@pytest.mark.parametrize("kind", ["video", "image"])
+def test_source_url_uses_media_bucket(
+    monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    client = Mock(bucket="TEST_dev")
+    client.presign_get.return_value = ("TEST_download", q.now())
+    store = MinioMediaStore(client)
+    monkeypatch.setattr(q, "_required_store", lambda: store)
+    session = Mock(spec=Session)
+    asset = MediaAsset(
+        kind=kind, bucket="TEST_dev", status="ready", object_key="TEST_asset"
+    )
+    session.get.return_value = asset
+    assert q.source_url(session, 1, kind) == "TEST_download"
+    client.presign_get.assert_called_once_with(asset.object_key)
+    asset.bucket = "TEST_other"
+    with pytest.raises(HTTPException) as rejected:
+        q.source_url(session, 1, kind)
+    assert rejected.value.status_code == 409
+    client.presign_get.assert_called_once()
