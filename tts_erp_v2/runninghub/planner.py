@@ -102,6 +102,10 @@ def build_plan(
             raise PlanError("STYLE_AND_SKU_REQUIRED")
         for template_id in template_ids:
             template, human, version = templates[template_id]
+            try:
+                archive_template_name = f"{component(template.name)}-v{version}"
+            except MediaError as error:
+                raise PlanError(str(error)) from None
             for index, clip in enumerate(template.clips, 1):
                 inputs = {
                     "image": source,
@@ -119,7 +123,7 @@ def build_plan(
                     "templateVersion": version,
                     # The archive path is always versioned (`A-v1`) so the same
                     # template name never collides across versions.
-                    "archiveTemplateName": f"{component(template.name)}-v{version}",
+                    "archiveTemplateName": archive_template_name,
                     "clip": index,
                 }
                 identity = digest(

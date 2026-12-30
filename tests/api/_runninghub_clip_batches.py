@@ -487,9 +487,18 @@ def test_template_accepts_custom_name_and_rejects_blank_or_long_names(
     })
     assert exported == "成果/STYLE/模板短袖模板 _ 模板1-v1/人物/SKU/STYLE_SKU_人物_短袖模板 _ 模板1-v101.mp4"
     assert ".." not in exported
-    for invalid in (" ", "x" * 81):
+    for invalid in (" ", "x" * 81, ".", "..."):
         rejected = runninghub_api.post(
             "/v2/runninghub/templates",
             json={"humanId": setup["human"], "name": invalid, "assetIds": asset_ids},
         )
         assert rejected.status_code == 422, rejected.text
+    with setup["sessions"]() as session:
+        session.get(VideoTemplate, created["id"]).name = "."
+        session.commit()
+    invalid_plan = runninghub_api.post(
+        "/v2/runninghub/plan",
+        json={"images": [setup["image"]], "templateIds": [created["id"]]},
+    )
+    assert invalid_plan.status_code == 422, invalid_plan.text
+    assert invalid_plan.json()["detail"] == "INVALID_EXPORT_NAME"

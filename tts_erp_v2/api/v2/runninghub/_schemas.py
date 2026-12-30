@@ -8,6 +8,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from tts_erp_v2.runninghub.media import MediaError, component
+
 
 class ArtifactCaptionUploadOut(BaseModel):
     artifact_id: str = Field(serialization_alias="artifactId")
@@ -45,6 +47,10 @@ class TemplateIn(Input):
         value = value.strip()
         if not value:
             raise ValueError("TEMPLATE_NAME_REQUIRED")
+        try:
+            component(value)
+        except MediaError:
+            raise ValueError("INVALID_EXPORT_NAME") from None
         return value
 
 
