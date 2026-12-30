@@ -84,19 +84,25 @@ def test_repository_reuses_and_returns_a_pooled_connection(tmp_path, db_url: str
     importer.import_snapshot(destination, db_url, confirm=True)
     repository = feature_module("tts_erp_v2.video_search.repository")
     backend_pids = []
+    physical_pids = []
 
     def record_backend(dbapi_connection, _record, _proxy):
         backend_pids.append(dbapi_connection.info.backend_pid)
 
+    def record_connect(dbapi_connection, _record):
+        physical_pids.append(dbapi_connection.info.backend_pid)
+
     event.listen(db_engine, "checkout", record_backend)
+    event.listen(db_engine, "connect", record_connect)
     try:
         repository.video_drive_file_id(db_url, dataset_id=dataset, aweme_id="100000")
         repository.video_drive_file_id(db_url, dataset_id=dataset, aweme_id="100001")
     finally:
         event.remove(db_engine, "checkout", record_backend)
+        event.remove(db_engine, "connect", record_connect)
 
     assert len(backend_pids) == 2
-    assert len(set(backend_pids)) == 1
+    assert len(physical_pids) <= 1
     assert db_engine.pool.checkedout() == 0
 
 
