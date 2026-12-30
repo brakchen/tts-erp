@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -36,11 +36,14 @@ function mediaAsset(id: string, filename: string, kind: 'image' | 'video') {
 const assets = names.map((filename, index) => mediaAsset(String(index + 1), filename, 'image'));
 const videos = [1, 2, 3].map((index) => mediaAsset(String(100 + index), `参考视频 ${index}`, 'video'));
 const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200 });
+const nativeShowModal = HTMLDialogElement.prototype.showModal as (() => void) | undefined;
+const nativeDialogClose = HTMLDialogElement.prototype.close as (() => void) | undefined;
 
 interface MockOptions {
   batches?: Record<string, unknown>[];
   batchDetail?: Record<string, unknown>;
   qcDashboard?: Record<string, unknown>;
+  liveDispatch?: boolean;
 }
 
 function mockFetch(options: MockOptions = {}) {
@@ -48,6 +51,18 @@ function mockFetch(options: MockOptions = {}) {
     if (url.includes('/v2/media/assets')) {
       const isVideo = url.includes('kind=video');
       return json({ items: isVideo ? videos : assets, total: isVideo ? 3 : 12, limit: 24, offset: 0, nextCursor: null });
+    }
+    if (url.endsWith('/v2/video-generation/batches') && init?.method === 'POST') {
+      return json({ id: 'batch-new', workflowId: 'motion-sol16', workflowVersion: 1, mode: 'live', status: 'PLANNED', total: 4, counts: { PLANNED: 4 } });
+    }
+    if (url.includes('/estimate') && init?.method === 'POST') {
+      return json({ jobCount: 4, gpuCount: 1, benchmarkSeconds: 240, estimatedSeconds: 480, estimatedCompletedAt: '2026-12-30T01:00:00Z', assumptions: ['TEST 不含开机时间'] });
+    }
+    if (url.includes('/start') && init?.method === 'POST') {
+      return json({ id: 'batch-new', workflowId: 'motion-sol16', workflowVersion: 1, mode: 'live', status: 'ACTIVE', total: 4, counts: { PLANNED: 4 } });
+    }
+    if (url.includes('/skus')) {
+      return json({ items: [{ skuName: 'TEST_GPU', maxGpuCount: 1, vmSize: 'TEST 32GB', price: null }], note: 'TEST 不代表实时库存' });
     }
     if (url.includes('/v2/video-generation/downloads/export') && init?.method === 'POST') {
       return json({
@@ -79,7 +94,9 @@ function mockFetch(options: MockOptions = {}) {
     if (url.includes('/v2/video-qc/dashboard')) {
       return json(options.qcDashboard ?? { jobs: [], nodes: [], counts: {}, states: {}, quality: {}, total: 0 });
     }
-    if (url.includes('/v2/video-generation/providers')) return json({ items: [] });
+    if (url.includes('/v2/video-generation/providers')) {
+      return json({ items: options.liveDispatch ? [{ id: 'aigate-test', provider: 'aigate', enabled: true, concurrency: 1, defaultWorkflows: ['motion-sol16@1'], config: { areaName: '华东一区' } }] : [] });
+    }
     if (url.includes('/v2/video-generation/workflows')) return json({ items: [] });
     return json({ items: [] });
   });
@@ -111,8 +128,13 @@ function mockRects() {
 }
 
 afterEach(() => {
+  cleanup();
   toastQueue.clear();
   history.replaceState(null, '', '/');
+  for (const [name, value] of [['showModal', nativeShowModal], ['close', nativeDialogClose]] as const) {
+    if (value) Object.defineProperty(HTMLDialogElement.prototype, name, { configurable: true, writable: true, value });
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, name);
+  }
 });
 
 it('supports additive mouse drag selection without a phantom click', async () => {
@@ -201,4 +223,39 @@ it('exports selected eligible deliveries as a Drive ZIP', async () => {
   const exportCall = fetchMock.mock.calls.find(([url]) => url.includes('/downloads/export'));
   expect(exportCall?.[1]?.method).toBe('POST');
   expect(JSON.parse(String(exportCall?.[1]?.body))).toMatchObject({ deliveryIds: ['delivery-1'] });
+});
+
+
+it('saves a batch, estimates GPU time and starts with explicit paid confirmation', async () => {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+    configurable: true, writable: true,
+    value: function (this: HTMLDialogElement) { this.setAttribute('open', ''); },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', {
+    configurable: true, writable: true,
+    value: function (this: HTMLDialogElement) { this.removeAttribute('open'); },
+  });
+  const user = userEvent.setup({ delay: null });
+  const fetchMock = mockFetch({ liveDispatch: true });
+  renderPage();
+  await screen.findByLabelText('选择 黑色西装');
+
+  await user.click(screen.getByRole('button', { name: /保存生成计划/ }));
+  expect(await screen.findByRole('dialog', { name: '确认批次派发' })).toBeVisible();
+  const createCall = fetchMock.mock.calls.find(([url, init]) => url.endsWith('/v2/video-generation/batches') && init?.method === 'POST');
+  expect(JSON.parse(String(createCall?.[1]?.body)).items).toHaveLength(4);
+
+  expect(await screen.findByRole('option', { name: '智算云扉 · aigate-test' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '查询 SKU' }));
+  expect(await screen.findByRole('option', { name: 'TEST_GPU' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '计算预计时间' }));
+  expect(await screen.findByText('480 秒')).toBeVisible();
+  await user.click(screen.getByRole('checkbox', { name: /我了解本次启动/ }));
+  await user.click(screen.getByRole('button', { name: '确认启动' }));
+
+  await waitFor(() => expect(window.location.hash).toBe('#generation'));
+  const startCall = fetchMock.mock.calls.find(([url, init]) => url.includes('/start') && init?.method === 'POST');
+  expect(JSON.parse(String(startCall?.[1]?.body))).toMatchObject({
+    providerProfileId: 'aigate-test', skuName: 'TEST_GPU', gpuCount: 1, confirmPaid: true,
+  });
 });
