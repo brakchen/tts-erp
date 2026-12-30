@@ -267,8 +267,10 @@ def get_asset_detail(
             f"asset not found: {asset_id}",
         )
     humans = repository.digital_humans_for_asset(sess, asset_id)
+    details = _asset_with_preview(asset, usage_count=len(humans)).model_dump()
+    details.pop("used_by_packs", None)
     return AssetDetailOut(
-        **_asset_with_preview(asset, usage_count=len(humans)).model_dump(),
+        **details,
         used_by=[
             DigitalHumanReferenceOut(
                 digital_human_id=human.id,
