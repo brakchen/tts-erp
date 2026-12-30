@@ -1,4 +1,4 @@
-"""把媒体包路由挂载到 /v2/media 主路由（保持挂载顺序在资源与数字人路由之后）。"""
+"""把公共素材包路由挂载到 /v2/media 主路由。"""
 
 
 from __future__ import annotations

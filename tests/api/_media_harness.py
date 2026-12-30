@@ -36,18 +36,6 @@ def _wipe_media_test_rows(db_engine):
         with db_engine.begin() as conn:
             conn.execute(text("DELETE FROM media.media_packs WHERE name LIKE 'TEST_%'"))
             conn.execute(
-                text(
-                    "DELETE FROM media.digital_human_assets "
-                    "WHERE asset_id IN (SELECT id FROM media.media_assets "
-                    "WHERE filename LIKE 'TEST_%') "
-                    "OR digital_human_id IN (SELECT id FROM media.digital_humans "
-                    "WHERE name LIKE 'TEST_%')"
-                )
-            )
-            conn.execute(
-                text("DELETE FROM media.digital_humans WHERE name LIKE 'TEST_%'")
-            )
-            conn.execute(
                 text("DELETE FROM media.media_assets WHERE filename LIKE 'TEST_%'")
             )
 

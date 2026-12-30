@@ -145,7 +145,6 @@ _RESERVED_BUCKETS: tuple[tuple[str, str | None], ...] = (
     ("MINIO_BUCKET", None),
     ("MEDIA_MINIO_BUCKET", "tts-erp-media"),
     ("TIKTOK_PUBLISH_MINIO_BUCKET", "tiktok-video"),
-    ("RUNNINGHUB_MINIO_BUCKET", "tts-erp-runninghub"),
 )
 
 

@@ -7,7 +7,7 @@ const video: Asset = {
   assetId: '1', kind: 'video', filename: 'TEST_video.mp4', contentType: 'video/mp4', sizeBytes: 16,
   description: null, tags: [], status: 'ready', failureReason: null, uploadedAt: null,
   uploadedByPrefix: null, createdAt: '2026-01-01T00:00:00Z', url: 'https://media.test/TEST_video.mp4',
-  urlExpiresAt: null, usedBy: null, usageCount: null, captionUrl: null, captionLanguage: null,
+  urlExpiresAt: null, captionUrl: null, captionLanguage: null,
 };
 
 it('defers compact video downloads and keeps the detail preview eager', () => {

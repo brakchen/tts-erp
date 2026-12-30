@@ -3,51 +3,26 @@ import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
-import DigitalHumans from '../digital-humans';
-import AssetPicker, { emptyPickerDraft } from '../digital-humans/AssetPicker';
-import PickAssets from '../digital-humans/PickAssets';
-import { decodeDigitalHuman, decodeDigitalHumanDetail } from './contracts';
 import MediaAssets from './index';
 
 const bootstrap: PageProps['bootstrap'] = {
   rootPath: '/tts', pageId: 'media-assets', releaseId: 'TEST',
-  navigation: [
-    { id: 'media-assets', href: '/tts/v2/pages/media-assets', group: 'TEST', label: '资产管理' },
-    { id: 'digital-humans', href: '/tts/v2/pages/digital-humans', group: 'TEST', label: '数字人' },
-  ],
+  navigation: [{ id: 'media-assets', href: '/tts/v2/pages/media-assets', group: 'TEST', label: '资产管理' }],
   roleCapabilities: { readwrite: true, admin: true },
 };
 const createdAt = '2026-11-04T00:00:00Z';
-const human = {
-  digital_human_id: 1, name: 'TEST_数字人', description: 'TEST_现有说明',
-  status: 'active', created_at: createdAt, asset_ids: [] as number[],
-};
 const asset = {
   asset_id: 2, kind: 'image', filename: 'TEST_图片.png', content_type: 'image/png',
   size_bytes: 3, tags: [] as string[], status: 'ready', created_at: createdAt, url: 'https://minio.test/image.png',
 };
 const page = (items = [asset]) => ({ items, total: items.length, limit: 12, offset: 0, nextCursor: null });
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
-function apiFetch(handler: (url: string, init: RequestInit) => Promise<Response>) {
-  return vi.fn(async (url: string, init: RequestInit) => {
-    if (url.endsWith('/assets/tags')) return json([]);
-    if (new URL(url, window.location.origin).pathname.endsWith('/packs')) return json({ items: [], total: 0, nextCursor: null });
-    const response = await handler(url.replace(/\?includeAssets=false$/, ''), init);
-    const parsed = new URL(url, window.location.origin);
-    if (parsed.pathname.endsWith('/digital-humans') && parsed.searchParams.has('cursor') && response.ok) {
-      const rows = await response.json();
-      return json({ items: rows, total: rows.length, nextCursor: null });
-    }
-    return response;
-  });
-}
 const ticket = {
   asset_id: 2, object_key: 'TEST_a', upload_url: 'https://minio.test/TEST_a',
   upload_expires_at: '2099-01-01T00:00:00Z', required_headers: { 'Content-Type': 'image/png', 'X-Test': 'TEST_signed' },
 };
 const confirmed = { asset_id: 2, status: 'ready', object_key: 'TEST_a', size_bytes: 3, content_type: 'image/png' };
 const assetPath = '/assets/2';
-const humanPath = '/digital-humans/1';
 
 class Upload {
   static last: Upload | undefined;
@@ -77,19 +52,6 @@ afterEach(() => {
 
 const button = (name: string) => screen.getByRole('button', { name });
 const findButton = (name: string) => screen.findByRole('button', { name });
-const references = () => within(screen.getByRole('list', { name: '关联素材' }));
-const findConfirmation = async () => within(await screen.findByRole('alertdialog'));
-
-function renderLegacyPicker() {
-  const onClose = vi.fn();
-  render(<><PickAssets bootstrap={bootstrap} target={decodeDigitalHuman(human)} onClose={onClose} onChanged={() => undefined} /><Toast.Provider /></>);
-  return onClose;
-}
-
-async function chooseStatus(user: ReturnType<typeof userEvent.setup>, label: string) {
-  await user.click(screen.getByRole('button', { name: /状态/ }));
-  await user.click(await screen.findByRole('option', { name: label }));
-}
 
 function chooseFile() {
   fireEvent.change(screen.getByLabelText('素材文件'), {
@@ -110,7 +72,7 @@ it('normalizes and reuses existing tags on Enter without submitting the editor',
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
     expect(init.method).toBe('GET');
     if (url.endsWith('/assets/tags')) return json(['TEST_有,标点', 'TEST_复用', 'TEST_a b']);
-    if (url.endsWith(assetPath)) return json({ ...asset, used_by: [] });
+    if (url.endsWith(assetPath)) return json(asset);
     return json(page());
   });
   vi.stubGlobal('fetch', fetcher);
@@ -142,7 +104,7 @@ it('adds whole comma-containing tags and button-added tags without duplicates or
   const fetcher = vi.fn(async (url: string, init: RequestInit) => {
     expect(init.method).toBe('GET');
     if (url.endsWith('/assets/tags')) return json(['TEST_有,标点']);
-    if (url.endsWith(assetPath)) return json({ ...asset, used_by: [] });
+    if (url.endsWith(assetPath)) return json(asset);
     return json(page());
   });
   vi.stubGlobal('fetch', fetcher);
@@ -177,7 +139,7 @@ it('uses tag arrays and retains a pending tag after failed save until an explici
       expect(JSON.parse(String(init.body))).toEqual({ tags: savedTags });
       return patchCount === 1 ? json({}, 422) : json({ ...asset, tags: savedTags });
     }
-    if (url.endsWith(assetPath)) return json({ ...asset, used_by: [] });
+    if (url.endsWith(assetPath)) return json(asset);
     return json(page());
   });
   vi.stubGlobal('fetch', fetcher);
@@ -265,7 +227,7 @@ it('preserves a typed space after an existing tag prefix until the complete tag 
       expect(JSON.parse(String(init.body))).toEqual({ tags: [complete] });
       return json({ ...asset, tags: [complete] });
     }
-    if (url.endsWith(assetPath)) return json({ ...asset, used_by: [] });
+    if (url.endsWith(assetPath)) return json(asset);
     return json(page());
   });
   vi.stubGlobal('fetch', fetcher);
@@ -301,7 +263,7 @@ it('reuses a pending existing tag at save without rewriting its raw input', asyn
       expect(JSON.parse(String(init.body))).toEqual({ tags: [canonical] });
       return json({ ...asset, tags: [canonical] });
     }
-    if (url.endsWith(assetPath)) return json({ ...asset, tags: writes ? [canonical] : [], used_by: [] });
+    if (url.endsWith(assetPath)) return json({ ...asset, tags: writes ? [canonical] : [] });
     return json(page());
   });
   vi.stubGlobal('fetch', fetcher);
@@ -332,7 +294,7 @@ it('waits for delayed tag candidates before saving a pending tag', async () => {
       expect(JSON.parse(String(init.body))).toEqual({ tags: [canonical] });
       return json({ ...asset, tags: [canonical] });
     }
-    if (url.endsWith(assetPath)) return json({ ...asset, tags: writes ? [canonical] : [], used_by: [] });
+    if (url.endsWith(assetPath)) return json({ ...asset, tags: writes ? [canonical] : [] });
     return json(page());
   });
   vi.stubGlobal('fetch', fetcher);

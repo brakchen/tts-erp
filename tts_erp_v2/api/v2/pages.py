@@ -227,20 +227,3 @@ def video_search_page(request: Request) -> HTMLResponse:
     return frontend_pages.render_frontend_page(request, "video-search")
 
 
-@router.get("/runninghub", response_class=HTMLResponse)
-def runninghub_page(request: Request) -> HTMLResponse:
-  """Outfit generation uses the shared authorized application shell."""
-  return frontend_pages.render_frontend_page(request, "runninghub")
-
-
-@router.get("/video-generation", response_class=HTMLResponse)
-def video_generation_page(request: Request) -> HTMLResponse:
-  return frontend_pages.render_frontend_page(request, "video-generation")
-
-
-@router.get("/digital-humans", response_class=HTMLResponse)
-def digital_humans_page(request: Request) -> HTMLResponse:
-  """Digital human (persona) console: manage personas and their assets."""
-  return frontend_pages.render_frontend_page(request, "digital-humans")
-
-

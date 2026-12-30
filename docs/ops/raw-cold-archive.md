@@ -55,7 +55,7 @@
 - 默认私有桶名：`tts-erp-raw-archive`
 - 可用环境变量 `RAW_ARCHIVE_MINIO_BUCKET` 覆盖
 - 复用现有 `MINIO_*` 端点与凭据，经 `MinioClient.from_env().with_bucket(...)` 绑定新桶
-- **不要**写入 `MINIO_BUCKET` / `MEDIA_MINIO_BUCKET` / `TIKTOK_PUBLISH_MINIO_BUCKET` / `RUNNINGHUB_MINIO_BUCKET`
+- **不要**写入 `MINIO_BUCKET` / `MEDIA_MINIO_BUCKET` / `TIKTOK_PUBLISH_MINIO_BUCKET`
 - **不要**给 raw 对象签发长期公开 URL 或 presign
 - 建桶脚本（默认 dry-run，需 `--execute` 才会真正建桶）：
 

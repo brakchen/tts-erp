@@ -162,19 +162,13 @@ advertiser/campaign 返回字段，仅收录已标记空成功且 campaign 非�
 
 `bi_shop_daily`：经营驾驶舱的店铺日级预聚合指标，主键 `(shop_pk, report_day)`，另有 `report_day` 索引。作业对窗口内每一天都写一行（没有业务数据的日期写零值），`has_activity` 记录当天是否真的有订单/广告/净利，读侧据此推导有效起止日；`calculation_version` 是口径版本，读侧任一行版本不符即整窗回退利润引擎。0102 追加五个按天 ROI 的分子分母分量列（`roi_nc_prime_cny` / `roi_spend_cny` / `roi_cogs_kept_cny` / `roi_ad_gmv_cny` / `roi_ad_max_spend_cny`）：比值不能跨店相加，读侧先跨店求和再相除。写入方是 `tts_erp_v2.analytics.bi_preagg`（独立 systemd timer，不进 sync_worker 调度器），`shop_pk` 不加外键。契约见 [`docs/design/bi-cockpit.md`](../design/bi-cockpit.md)。
 
-### media —— 媒体资产库、素材包与数字人（6 表）
-`media_assets` 保存图片和视频元数据与对象存储绑定。`is_portrait` 标记形象照，普通素材查询排除这些记录；
-`digital_humans` 保存数字人（人设档案）记录，`portrait_asset_id` 指向可选的形象照。素材和档案的卡片列表按 `updated_at` 与 `id` 降序续载；
-`digital_human_assets` 是数字人 ↔ 资产多对多链接（资产可无归属，也可同时挂多个数字人）。
-`media_packs` 保存包名与创建幂等令牌，`media_pack_videos` 以从 1 开始且包内唯一的 `position` 关联有序视频，`digital_human_packs` 关联数字人与包。
+### media —— 媒体资产库与公共素材包（3 个现行表）
+`media_assets` 保存图片和视频元数据与对象存储绑定，卡片列表按 `updated_at` 与 `id` 降序续载。
+`media_packs` 保存包名与创建幂等令牌，`media_pack_videos` 以从 1 开始且包内唯一的 `position` 关联有序视频。
 对象字节流不进数据库，浏览器凭预签名 URL 直传对象存储。契约见
 [`docs/design/media-asset-library.md`](../design/media-asset-library.md)。
 
-### runninghub —— 换装生成与恢复（9 表）
-`workflow_versions` 保存不可变完整工作流、结构检查与 hash；`profiles` 是服务端凭据引用和默认实例/并发配置；
-`templates` 固化数字人 A/B/C 六段视频快照；`batches / jobs / attempts` 分别记录计划、稳定 SKU/图片/人物/模板/片段身份与种子、每次提交的云端 ID/脱敏回执/费用和恢复状态；
-`quotas` 以凭据指纹共享预留和配置错误派发闸；`asset_uploads` 是凭据范围内的 SHA256 上传缓存；
-`artifacts` 保存 raw/final 规格、hash 和对象存储绑定。契约见 [RunningHub 接入](../api/runninghub.md)。
+`media.digital_humans`、`media.digital_human_assets`、`media.digital_human_packs` 和 `runninghub` schema 仅保留历史物理表及数据，不再有现行 ORM、API 或 Worker 消费者。
 
 ### video_search —— 外部视频向量检索（2 表）
 

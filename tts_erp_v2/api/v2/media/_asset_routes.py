@@ -15,7 +15,6 @@ from tts_erp_v2.media import packs, repository
 from tts_erp_v2.media.domain import (
     AssetKind,
     AssetStatus,
-    DigitalHumanStatus,
     allowed_content_types,
     kind_for_content_type,
     max_bytes_for,
@@ -42,7 +41,6 @@ from ._schemas import (
     CaptionUploadIn,
     CaptionUploadOut,
     ConfirmOut,
-    DigitalHumanReferenceOut,
     PackReferenceOut,
     UploadUrlIn,
     UploadUrlOut,
@@ -75,8 +73,6 @@ def create_upload_url(
             f"content_type {body.content_type!r} not allowed; expected one of "
             f"{list(allowed_content_types())}",
         )
-    if body.is_portrait and kind != AssetKind.IMAGE:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "PORTRAIT_MUST_BE_IMAGE")
     cap = max_bytes_for(kind)
     if body.size_bytes > cap:
         raise HTTPException(
@@ -97,8 +93,7 @@ def create_upload_url(
         bucket=store.bucket(),
         uploaded_by_key_id=key_id,
         uploaded_by_prefix=key_prefix,
-        tags=[] if body.is_portrait else body.tags,
-        is_portrait=body.is_portrait,
+        tags=body.tags,
     )
     upload_url = store.presign_put(asset.object_key, body.content_type)
     expires_at = datetime.now(UTC) + store.default_expiry
@@ -126,7 +121,7 @@ def confirm_upload(
     require_role_at_least(request, "readwrite")
     _csrf(request)
 
-    asset = repository.get_asset(sess, asset_id, include_portrait=True)
+    asset = repository.get_asset(sess, asset_id)
     if asset is None:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND,
@@ -177,10 +172,6 @@ def list_assets(
     asset_status: Annotated[AssetStatus | None, Query(alias="status")] = None,
     keyword: str | None = Query(default=None, max_length=120),
     tag: str | None = Query(default=None),
-    digital_human_id: int | None = Query(default=None, ge=1, alias="digitalHumanId"),
-    exclude_digital_human_id: int | None = Query(
-        default=None, ge=1, alias="excludeDigitalHumanId"
-    ),
     pack_id: int | None = Query(default=None, ge=1, alias="packId"),
     exclude_pack_id: int | None = Query(default=None, ge=1, alias="excludePackId"),
     limit: int = Query(default=50, ge=1, le=200),
@@ -206,8 +197,6 @@ def list_assets(
             kind=parsed_kind,
             keyword=keyword,
             tag=tag,
-            digital_human_id=digital_human_id,
-            exclude_digital_human_id=exclude_digital_human_id,
             pack_id=pack_id,
             exclude_pack_id=exclude_pack_id,
             status=asset_status,
@@ -218,16 +207,9 @@ def list_assets(
         ),
     )
     rows = page.items[:limit]
-    usage_counts = repository.usage_counts_for_assets(
-        sess, [asset.id for asset in rows]
-    )
     contexts = packs.pack_contexts_for_assets(sess, [asset.id for asset in rows])
     items = [
-        _asset_with_preview(
-            asset,
-            usage_count=usage_counts[asset.id],
-            pack_contexts=contexts.get(asset.id, []),
-        )
+        _asset_with_preview(asset, pack_contexts=contexts.get(asset.id, []))
         for asset in rows
     ]
     return AssetListOut(
@@ -258,7 +240,7 @@ def get_asset_detail(
     request: Request,
     sess: Annotated[Session, Depends(get_session)],
 ) -> AssetDetailOut:
-    """Return one asset with a read URL and its live persona references."""
+    """Return one asset with a read URL and its shared pack references."""
     require_role_at_least(request, "readonly")
     asset = repository.get_asset(sess, asset_id)
     if asset is None:
@@ -266,19 +248,10 @@ def get_asset_detail(
             status.HTTP_404_NOT_FOUND,
             f"asset not found: {asset_id}",
         )
-    humans = repository.digital_humans_for_asset(sess, asset_id)
-    details = _asset_with_preview(asset, usage_count=len(humans)).model_dump()
+    details = _asset_with_preview(asset).model_dump()
     details.pop("used_by_packs", None)
     return AssetDetailOut(
         **details,
-        used_by=[
-            DigitalHumanReferenceOut(
-                digital_human_id=human.id,
-                name=human.name,
-                status=DigitalHumanStatus(human.status),
-            )
-            for human in humans
-        ],
         used_by_packs=[
             PackReferenceOut(pack_id=pack_id, name=name, position=position)
             for pack_id, name, position in packs.packs_for_video(sess, asset_id)

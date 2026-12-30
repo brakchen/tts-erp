@@ -67,7 +67,6 @@ PAGES_TARGETS = [
     "video-publish",
     "users",
     "media-assets",
-    "digital-humans",
 ]
 
 

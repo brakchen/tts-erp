@@ -32,11 +32,7 @@
     { id: "intercept-stats", label: "拦截统计", group: "数据工具", href: "intercept-stats.html",
       desc: "查看请求趋势与分布，识别错误和异常变化。" },
     { id: "media-assets", label: "资产管理", group: "内容资产", href: "media-assets.html",
-      desc: "上传并整理图片与视频，维护公共素材包与标签。" },
-    { id: "digital-humans", label: "数字人", group: "内容资产", href: "digital-humans.html",
-      desc: "维护数字人档案、形象照片，并关联素材包或单条素材。" },
-    { id: "runninghub", label: "换装视频", group: "内容资产", href: "runninghub.html",
-      desc: "选好服装与人物模板，按批次生成并查看每段成片。" }
+      desc: "上传并整理图片与视频，维护公共素材包与标签。" }
   ];
 
   const ROLES = {

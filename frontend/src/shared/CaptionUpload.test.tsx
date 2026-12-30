@@ -24,14 +24,14 @@ it('uploads one WebVTT file and returns the confirmed caption', async () => {
   });
   vi.stubGlobal('fetch', fetcher);
   transfer.mockResolvedValue(undefined);
-  render(<><CaptionUpload root="/tts" path="/v2/runninghub/jobs/j/artifacts/a/caption" idField="artifact_id" onComplete={completed} /><Toast.Provider /></>);
+  render(<><CaptionUpload root="/tts" path="/v2/media/assets/a/caption" idField="artifact_id" onComplete={completed} /><Toast.Provider /></>);
   const file = new File(['WEBVTT\n\n00:00.000 --> 00:01.000\nTEST'], 'TEST.vtt', { type: 'text/vtt' });
   fireEvent.change(screen.getByLabelText('字幕文件'), { target: { files: [file] } });
   await user.click(screen.getByRole('button', { name: '上传字幕' }));
   await waitFor(() => expect(completed).toHaveBeenCalledWith({ url: 'https://media.test/k.vtt', language: 'zh-CN' }));
   expect(transfer).toHaveBeenCalledOnce();
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
-    '/tts/v2/runninghub/jobs/j/artifacts/a/caption/upload-url',
-    '/tts/v2/runninghub/jobs/j/artifacts/a/caption/confirm',
+    '/tts/v2/media/assets/a/caption/upload-url',
+    '/tts/v2/media/assets/a/caption/confirm',
   ]);
 });

@@ -164,7 +164,6 @@ def test_default_bucket_is_private_raw_archive_not_media(monkeypatch: pytest.Mon
     monkeypatch.delenv("RAW_ARCHIVE_MINIO_BUCKET", raising=False)
     monkeypatch.delenv("MEDIA_MINIO_BUCKET", raising=False)
     monkeypatch.delenv("TIKTOK_PUBLISH_MINIO_BUCKET", raising=False)
-    monkeypatch.delenv("RUNNINGHUB_MINIO_BUCKET", raising=False)
     monkeypatch.setenv("MINIO_BUCKET", "tts-erp-spu-images")
     assert archive_bucket_name() == "tts-erp-raw-archive"
     monkeypatch.setenv("RAW_ARCHIVE_MINIO_BUCKET", "tts-erp-spu-images")
@@ -177,10 +176,8 @@ def test_default_bucket_is_private_raw_archive_not_media(monkeypatch: pytest.Mon
     [
         ("MEDIA_MINIO_BUCKET", "tts-erp-media", False),
         ("TIKTOK_PUBLISH_MINIO_BUCKET", "tiktok-video", False),
-        ("RUNNINGHUB_MINIO_BUCKET", "tts-erp-runninghub", False),
         ("MEDIA_MINIO_BUCKET", "custom-media-bucket", True),
         ("TIKTOK_PUBLISH_MINIO_BUCKET", "custom-video-bucket", True),
-        ("RUNNINGHUB_MINIO_BUCKET", "custom-runninghub-bucket", True),
     ],
 )
 def test_archive_bucket_rejects_reserved_buckets(
@@ -194,7 +191,6 @@ def test_archive_bucket_rejects_reserved_buckets(
         "MINIO_BUCKET",
         "MEDIA_MINIO_BUCKET",
         "TIKTOK_PUBLISH_MINIO_BUCKET",
-        "RUNNINGHUB_MINIO_BUCKET",
     ):
         monkeypatch.delenv(name, raising=False)
     if set_env:

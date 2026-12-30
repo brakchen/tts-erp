@@ -1,228 +1,95 @@
-# 媒体资产库与数字人 — 技术方案
-
-> 范围包括 2026-11-03 的首版以及后续的操作流程调整。
-> 范围：在 tts-erp 内新增一个**全局**媒体资产库（图片 / 视频）与**数字人**（人设档案容器）。
-> 上游依赖：MinIO 对象存储（生产运行在云主机 `tts-erp-minio` 容器，浏览器经生产机 `/minio/` 代理；本地开发使用本机实例）。
+# 媒体资产库与公共素材包 — 技术方案
 
 ## 1. 目标与边界
 
-### 1.1 已确认需求（2026-11-03 用户拍板）
+在 tts-erp 内提供全局图片 / 视频资产库、标签和公共素材包。资产不按店铺切分，可独立存在，也可被多个素材包引用。浏览器通过预签名 URL 直传 MinIO，API 只保存元数据和关联。
 
-1. **数字人 = 人设档案容器**：名称 + 说明 + 状态 + 一组引用资产。不含 AI 生成能力。
-2. **资产与数字人是多对多**：资产可以无归属（全局公共池），也可以同时挂到多个数字人。
-3. **全局池**：资产不按店铺切分。
-4. **上传通道**：浏览器预签名直传 MinIO（复用既有 `tts_erp_v2/storage/minio_client.py`）。
-5. **预览**：图片直出、视频用浏览器 `<video>` 播放预签名 GET URL；服务端不生成缩略图（本机无 ffmpeg）。
-6. **白名单与上限**：图片 jpeg/png/webp/gif ≤ 20 MiB；视频 mp4/webm/quicktime ≤ 200 MiB。
-7. **存储桶**：新建独立 bucket `tts-erp-media`（`MEDIA_MINIO_BUCKET` 可覆盖）。
-8. **页面形态**：两个独立页面「资产管理」「数字人」，权限点 `page:media-assets` / `page:digital-humans`，授权 admin + operator。
+- 图片：JPEG / PNG / WebP / GIF，单文件不超过 20 MiB。
+- 视频：MP4 / WebM / QuickTime，单文件不超过 200 MiB。
+- 存储桶：默认 `tts-erp-media`，可用 `MEDIA_MINIO_BUCKET` 覆盖。
+- 页面：`/v2/pages/media-assets`，权限点 `page:media-assets`；读取需 readonly，写入需 readwrite。
+- 每个视频最多一份 WebVTT 字幕；不生成缩略图、转码或店铺级副本。
 
-### 1.2 v1 非目标
+## 2. 数据模型
 
-- AI 生成（RunningHub / 换装视频）与本库的对接。
-- 与 TikTok 视频发布流水线的联动（该流水线已于 2026-12-08 下线；`publishing.video_publish_tasks` 表仅由 alembic 迁移保留，无对应 ORM 模型与 API）。
-- 服务端缩略图 / 转码（无 ffmpeg）。
-- 资产去重、版本管理、CDN、配额。
-
-## 2. 架构
-
-```text
-浏览器
-  │
-  ├─ POST /v2/media/assets/upload-url ──> ttsERP ──> MinIO 预签名 PUT
-  ├─ PUT  文件 ──────────────────────────────────────> MinIO (tts-erp-media)
-  ├─ POST /v2/media/assets/{id}/confirm ──> ttsERP ──> HEAD 校验 size ──> ready
-  │
-  ├─ GET  /v2/media/assets[?kind=&status=&keyword=&tag=&digitalHumanId=&excludeDigitalHumanId=]
-  ├─ GET/PATCH/DELETE /v2/media/assets/{id}
-  │
-  └─ /v2/media/digital-humans[/{id}[/assets[/{assetId}]]]
-```
-
-对象字节流**从不经过 API 服务器**：浏览器直传 MinIO，服务端只保存元数据。
-
-## 3. 数据模型（`media` schema，截至 migration 0144）
+现行 ORM 在 `tts_erp_v2/db/models/media.py`：
 
 | 表 | 含义 |
 | --- | --- |
-| `media.media_assets` | 一个上传的图片或视频。`kind`、`filename`、`content_type`、`size_bytes`、`bucket`、`object_key`、`status`、`tags[]`、软删 `deleted_at`；视频可选 `caption_object_key`、`caption_language` |
-| `media.digital_humans` | 一个人设档案。`name`、`description`、`status`（active/archived）、`deleted_at` |
-| `media.digital_human_assets` | 数字人 ↔ 资产多对多链接。`UNIQUE(digital_human_id, asset_id)` |
-| `media.media_packs` | 具名素材包，以唯一 `creation_token` 保证创建幂等。 |
-| `media.media_pack_videos` | 素材包 ↔ 有序视频资产，联合主键为 `(pack_id, asset_id)`；`position` 从 1 开始且在包内唯一。 |
-| `media.digital_human_packs` | 数字人 ↔ 素材包，联合主键为 `(digital_human_id, pack_id)`。 |
+| `media.media_assets` | 一个上传的图片或视频，保存对象存储绑定、状态、标签和可选字幕 |
+| `media.media_packs` | 具名公共素材包，以唯一 `creation_token` 保证创建幂等 |
+| `media.media_pack_videos` | 素材包与视频资产的关联，`position` 从 1 开始且在包内唯一 |
 
-约束与约定：
+`media_assets` 的 `kind` 为 `image` / `video`；`status` 为 `awaiting_upload` / `ready` / `failed`。软删使用 `deleted_at`。`media_pack_videos` 使用 `(pack_id, asset_id)` 联合主键，并对 `(pack_id, position)` 唯一。
 
-- `media_asset_status_check`：状态只有 `awaiting_upload` / `ready` / `failed`。
-- `media_asset_size_check`：`size_bytes > 0`。
-- `media_pack_videos.position` 必须大于 0；创建和追加按请求数组顺序写入，移出后重排为连续位置，重排必须提交现有成员的完整集合。0144 前的数据按 `created_at, asset_id` 回填初始顺序。
-- 上述表都挂 `public.fn_touch_updated_at()` BEFORE UPDATE 触发器（仓库既有约定）。
-- 删除资产时在资产行锁内检查素材包引用和未删除数字人的直接引用（含归档）。仍被引用则返回 `409 ASSET_IN_USE`，不软删也不删除存储对象。允许删除时采用**软删**（`deleted_at`）+ 对象存储 best-effort 删除。历史已删除资产仍从数字人的资产列表和计数中排除。
-- 删除数字人软删档案并解绑直接资产和素材包。视频资产和共享素材包保留；移出包内视频只移除关联。
-- 每个视频最多一份 WebVTT 字幕。字幕对象键为 `<video object_key>.captions.vtt`，替换沿用同一键；删除资产时对视频和字幕对象都做 best-effort 清理。RunningHub `artifacts` 使用同样的可空字段和对象键规则，字幕只允许挂在当前 attempt 的 `final` 成片上。
+既有历史表和对象数据是否清理由独立运维任务决定。结构事实以 Alembic 迁移为准，物理表存在不代表存在现行消费者。
 
-## 4. 对象键布局
+## 3. 上传、确认与读取
+
+对象键格式：
 
 ```text
 assets/<YYYY-MM-DD>/<asset_id>-<slug>.<ext>
 ```
 
-- 无店铺段：库是全局的。
-- 扩展名由**内容类型**决定（`CONTENT_TYPE_EXTENSIONS`），不由用户文件名决定——改名文件无法冒充别的类型。
-- 桶由 `MEDIA_MINIO_BUCKET`（默认 `tts-erp-media`）选择，与 `tts-erp-spu-images`、`tiktok-video` 生命周期隔离。
+1. `POST /v2/media/assets/upload-url` 校验类型、大小和文件名，创建 `awaiting_upload` 记录并签发 PUT URL。标签与票据在同一事务中保存，签名失败不留票据。
+2. 浏览器按 `required_headers` 直接 PUT 到 MinIO。
+3. `POST /v2/media/assets/{id}/confirm` 检查对象存在且大小一致。缺失返回 409 `UPLOAD_NOT_FOUND`，大小不符返回 409 `SIZE_MISMATCH`。成功转为 `ready`；重复确认保留首次 `uploaded_at`。
+4. `GET /v2/media/assets` 支持 `kind`、`status`、`keyword`、`tag`、`packId`、`excludePackId`、`limit`、`offset` 和游标。关键词匹配名称、说明或标签的字面子串；标签按规范化后的完整值匹配。
+5. 列表和详情只给 `ready` 资产签发预览 URL。MinIO 未配置时元数据仍可读，预览为空；申请上传和确认 pending 票据返回 503。
 
-## 5. 上传与确认
+`GET /v2/media/assets/tags` 返回就绪且未删除资产的去重排序标签。上传和编辑会去除首尾空白、折叠连续空白、移除空标签并保序去重；读取历史标签使用同一套 Unicode 规范化。
 
-1. `POST /v2/media/assets/upload-url`：
-   - 服务端先校验 `content_type` 在白名单内、`size_bytes` 不超过该类型的上限；不合规 → 400。
-   - 分配 `awaiting_upload` 记录和对象键，签发 PUT URL 后一并提交。
-2. 浏览器携带票据的 `required_headers`，PUT 文件到 MinIO。
-3. `POST /v2/media/assets/{id}/confirm`：
-   - HEAD 对象。对象不存在 → 标记 `failed`，返回 409 `UPLOAD_NOT_FOUND`。
-   - `size` 与申报值不符 → 标记 `failed`，返回 409 `SIZE_MISMATCH`（防篡改上传）。
-   - 一致 → 置 `ready`，可同时返回预签名 GET URL。已就绪的票据可以再次确认，沿用原入库时间。
+## 4. 资产编辑、详情与删除
 
-MinIO 未配置时，资产和数字人详情仍可读取元数据，预览 URL 返回空值。未就绪的资产同样没有预览 URL。申请票据和首次确认需要对象存储，未配置时返回 HTTP 503。已就绪票据可再次确认，预览链接为空。
+- `GET /v2/media/assets/{id}` 返回资产及 `usedByPacks`，每项含 `{packId, name, position}`。
+- `PATCH /v2/media/assets/{id}` 只修改调用方提供的名称、说明和标签。
+- `DELETE /v2/media/assets/{id}` 是幂等软删除，并 best-effort 删除对象和字幕对象。
+- 任一素材包仍引用资产时返回 409 `ASSET_IN_USE`，元数据和对象保持不变。解除全部素材包引用后才可删除。
+- 删除检查和素材包写入共用资产行锁，避免并发新增引用绕过检查。
 
-4. 字幕使用同一预签名模式：`POST /v2/media/assets/{id}/caption/upload-url` 与 `/caption/confirm`，请求含 `sizeBytes`（最大 1 MiB）和 BCP 47 `language`。确认时同时核对对象大小、实际字节及 `WEBVTT` 标头；成功后读取返回 `captionUrl` / `captionLanguage`。RunningHub 对应路径为 `/v2/runninghub/jobs/{jobId}/artifacts/{artifactId}/caption/upload-url` 与 `/caption/confirm`。
+## 5. 公共素材包
 
-## 6. 访问控制
+### 列表与创建
 
-| 端点 | 最低角色 |
-| --- | --- |
-| `GET /v2/media/**` | readonly |
-| `POST / PUT / PATCH / DELETE /v2/media/**` | readwrite |
+- `GET /v2/media/packs` 返回 `{items, total, nextCursor}`，支持 `category`、`keyword` 和 `limit`。条目含 `{packId, name, videoCount, category, templateNumber}`。
+- 排序为分类、数字模板序号、名称、ID。`GET /packs/categories` 返回去重分类。继续加载传上一页 `nextCursor`。
+- `POST /v2/media/packs` 接收 `{name, assetIds, creationToken}`。相同创建令牌重放返回同一素材包；初始 ID 顺序成为片段顺序。
+- 仅接受已确认的视频。重复资产 ID 只形成一个成员，每个包最多 200 段，超限返回 422 `PACK_VIDEO_LIMIT_EXCEEDED`。
 
-- 路由角色矩阵在 `tts_erp_v2/access/_policy.py`（`/v2/media/` 前缀：GET/HEAD/OPTIONS → readonly，其余 → readwrite）。
-- 页面权限点 `page:media-assets` / `page:digital-humans` 由 `accounts/pages.py` 注册，alembic 0073 为 admin + operator 种子授权。
-- Cookie 会话的所有写操作要求 `X-Requested-With: tts-erp`（CSRF 守卫）。
-- 资产与档案按 ID 单条删除属于 `readwrite` 业务操作，适用于生产库。页面要求确认，接口对会话写入校验 CSRF。素材仍被引用时返回 `409 ASSET_IN_USE`。
+### 成员与顺序
+
+- `GET /v2/media/packs/{packId}/videos` 返回 `{items, total}`，成员包含从 1 开始的 `position` 和资产预览。
+- `POST /v2/media/packs/{packId}/videos` 追加就绪视频，已有成员不重复添加，新成员按请求顺序追加。
+- `PUT /v2/media/packs/{packId}/videos/order` 接收完整当前成员列表。缺少、额外、重复或遗漏成员返回 422 `PACK_ORDER_MEMBERS_REQUIRED`，原顺序不变。
+- `DELETE /v2/media/packs/{packId}/videos/{assetId}` 移除成员并压缩后续位置，不删除全局资产。
+
+读取需 readonly；写入需 readwrite。Cookie 会话写请求必须带 `X-Requested-With: tts-erp`。
+
+## 6. 字幕
+
+- `POST /v2/media/assets/{id}/caption/upload-url` 和 `/caption/confirm` 管理单个 WebVTT 文件，最大 1 MiB。
+- 确认时同时核对声明大小、实际字节和 `WEBVTT` 标头，支持可选 BCP 47 `language`。
+- 对象键为 `<video object_key>.captions.vtt`，替换沿用同一键。读取资产返回 `captionUrl` / `captionLanguage`。
+- 字幕只允许挂在已确认的视频资产上。删除资产时同时 best-effort 清理字幕对象。
 
 ## 7. 前端
 
-两页复用应用骨架、HeroUI 和同一个上传协议。自 `0076_media_packs` 起，数字人的主入口是素材包，早期卡片交互记录见下文。
+`frontend/src/pages/media-assets/` 提供三个视图：
 
-- 资产管理提供「素材包」「视频」「全部素材」。可勾选库内视频新建包或加入已有包，也可从包内选择或上传多段视频。
-- 数字人档案列表显示形象照、名称、状态和操作。进入档案即可管理已关联的公共包，「人设说明」可展开查看完整内容。可选现有包，或上传和选择视频建包，随后在同一事务内关联当前档案。已有直接关联单独显示在「管理原有素材」。
-- 素材包由名称与有序视频 ID 组成。列表和选择器按分类、模板数字、名称、ID 排序，支持分类与关键词过滤及完整分类下拉。视频选择行同时展示文件名、全部来源包和包内位置，重名素材不再只能靠文件名辨认。详情按 `position` 展示并支持上移、下移和移出；移出视频保留原素材，解除档案关联保留包，归档保留关联。
-- 「导入模板文件夹」只识别相对路径最后三段为「分类 / 模板N / 文件名」的直接视频，将其组成名为「分类 / 模板N」的公共素材包。分类根目录的原视频、MKV、其他散落文件和模板内更深层文件均忽略；分镜缺号、同号版本及无分镜文件不视为异常，默认按首个分镜数字、自然文件名排序，导入前可人工调整。
-- 模板导入与现有组包共用 MP4、WebM、MOV 白名单、单视频 200 MiB 上限和每包最多 200 段限制。超限文件在预检阶段忽略并列出文件名；失败后可移除问题文件或整个未完成模板再继续。用户点击开始后才申请票据；逐文件完成直传和 ready 确认，再按显示顺序建包。组件保留已确认资产 ID 和每个包的创建令牌，失败后的显式重试跳过已完成文件和素材包，不保存本机绝对路径。
-- 确认入库成功的视频立即属于公共库。部分失败时重试跳过已入库文件，确认失败时重试同一票据。建包请求使用同一创建令牌重试。
-- 资产详情列出所属的包和去重后的数字人引用。任何素材包引用或未删除档案的直接引用都会阻止全局删除。
-- RunningHub 新建人物模板时可直接复用当前数字人已关联的素材包，按包内 `position` 自动带入片段，也可手动增删、调整顺序和填写自定义模板名称。已生成的模板继续使用自己的素材快照；每日发布仍使用 Windows 本地目录和冻结清单，不直接从媒体素材包取文件。
-- 卡片视频通过 `preload="metadata"` 和浏览器 Canvas 2D 提取首帧，CORS 或编解码失败时保留原占位，不影响正式播放；不再重复展示“未提供字幕”。正式详情在存在 `captionUrl` 时输出原生 `<track kind="captions">`，readwrite 用户可上传或替换 WebVTT。列表媒体使用 lazy loading，当前详情和上传前本地预览保持即时加载。
+- **素材包**：分类与关键词筛选、建包、模板文件夹导入、包内添加 / 移出视频和上下移动排序。
+- **视频**：多选后加入已有包或新建包。
+- **全部素材**：按名称、说明、标签和类型搜索，上传、预览、编辑、删除。
 
-### 早期卡片交互
+上传使用显式开始、传输、确认入库三个阶段。传输完成 100% 不代表入库成功；确认失败可重试原票据，准备结果不明时先核对资产库。图片和视频预览使用浏览器原生能力，列表媒体延迟加载，当前详情保持即时读取。
 
-- **资产管理**正文直接提供搜索、类型筛选和上传。卡片名称与图片或视频类型同排，类型和标签分别着色。查看、编辑和删除通过卡片打开弹窗，卡片省略引用计数。删除时重新查询关联并由后端事务校验。归档档案的关联也会阻止删除。
-- **数字人**档案卡片支持弹窗新建、编辑、添加素材、归档和删除。新建成功后留在档案列表。从归档筛选创建时切回启用中。创建可选一张形象照，点击档案头像可更换。浏览器通过预签名 PUT 直传，确认入库后才把照片关联到档案。取消换图保留当前照片。
-- **关联素材**在独立管理视图以卡片显示，支持查看、移除单项、全选和批量移除。返回和面包屑可回到保留状态筛选的档案列表。批量移除只解除目标档案的关联，在同一个事务中完成。
-- **添加素材**从档案卡片或关联素材视图打开。默认隐藏已关联项，由服务端过滤。继续加载、搜索和上传保留待添加选择。确认时若部分失败，只剩余未确认的项可重试。
-- **标签及上传**复用既有候选、显式开始、对象确认和关联重试流程。形象照只允许图片，沿用图片白名单和 20 MiB 上限。
+写操作反馈使用共享 Toast；读取失败提供重试。未保存编辑离开时要求确认。删除确认重新读取素材包引用，引用存在时禁用删除。
 
-### 7.1 卡片接口与迁移
+## 8. 运维与测试
 
-- 素材库、关联素材、选材弹窗使用 `GET /v2/media/assets?cursor=&limit=12`。数字人卡片使用 `GET /v2/media/digital-humans?cursor=&limit=12`。在首批传空游标，后续传上一批的 `nextCursor`，值为 `null` 时结束。继续请求需使用相同过滤条件。两类列表按 `updated_at DESC, id DESC` 排序。修改、上传或筛选后从头刷新；继续加载保留已有卡片。
-- 旧客户端不传 `cursor` 时仍可使用 `limit` / `offset` 和旧有创建顺序，数字人列表继续返回数组。卡片游标模式返回含 `items`、`total`、`nextCursor` 的对象。
-- `POST /v2/media/assets/upload-url` 可用 `isPortrait: true` 分配形象照上传票据。确认后在数字人 POST / PATCH 传 `portraitAssetId`，数字人读取返回 `portraitUrl`。形象照从全局素材查询和关联候选排除。旧照片保留为独立对象。
-- `GET /v2/media/digital-humans/{id}?includeAssets=false` 返回档案与关联 ID，管理视图用素材游标按需读取详情。`POST /v2/media/digital-humans/{id}/assets/batch-remove` 接收 `assetIds` 数组，重复移除返回成功并保留素材。
-- 迁移 `0075_media_card_feeds` 新增形象照标记、档案外键及游标索引。已有资产默认属于全局库，已有档案的形象照为空。
-
-### 7.2 早期版本调查与取舍
-
-只读走查使用本机 `http://127.0.0.1:9877`，前端资源来自 `build-31b5ca466a7e412be589`。从调查基线 `601e4ac5` 重新构建得到 `build-ae72960a51d0b15398a6`。现场详情仍用「删除」按钮，基线源码已改为「删除数字人」确认流程，现场和源码版本分开记录。资产库显示选文件入口和空列表。数字人详情展开后直接出现可编辑表单，添加入口要求输入资产 ID。选择文件即开始传输、确认失败后缺少可继续的票据以及草稿在刷新时可能重置，来自源码检查。
-
-| 用户任务 | 比较与决定 | 验收 |
-| --- | --- | --- |
-| 上传一项素材 | 比较选文件即传和显式开始。采用显式开始，先核对文件、名称和标签，说明可在入库后维护。 | 选择文件不开始传输。传输完成显示确认入库。确认故障重试同一票据，标签保留。 |
-| 给数字人添加素材 | 比较跳去资产库后返回和留在档案内选择。采用档案内入口，保留目标名称，避免记忆目标和丢失上下文。 | 可以搜索、预览、跨页勾选并统一提交。上传后的关联失败可单独重试，资产库只有一项新素材。 |
-| 查看、编辑和离开 | 比较列表尾部内联表单和独立对象详情。采用详情内显式编辑，详情与草稿均指向同一个对象。 | 保存失败保留草稿。放弃 A 后打开 B，不出现 A 的字段或写入。 |
-| 整理旧数字人 | 比较冻结式归档和可恢复的分类。采用后者，沿用现有维护能力与引用规则。 | 归档与恢复改变列表归属，现有引用不变。 |
-| 确认影响范围 | 用引用者的名称和状态显示共享关系，按对象区分三个操作。用户最新要求引用中资产禁止删除，覆盖旧候选的全局移除语义。 | 解绑保留其他引用，删除人设保留资产；引用中 DELETE 被拒绝且字节保留，全部解绑后才可删除。 |
-
-首次隔离浏览器走查复现了错误未及时向辅助技术播报，以及 375px 宽度下长名称撑出页头和提示。后续为错误增加播报语义，让共享页头账号名和两个模块中的操作反馈在窄屏换行。另将写入成功和详情读取失败分开反馈，打开全局删除确认时重新核对引用清单。
-
-### 7.3 早期版本验收脚本
-
-在隔离环境中使用每轮唯一的 `TEST_` 名称。浏览器检查交互，API 和数据库检查持久化及共享关系。记录构建标识、提交、环境和失败注入位置。
-
-| 场景 | 操作和可观察结果 |
-| --- | --- |
-| 独立上传 | 在资产库弹窗内选择图片或视频、开始上传，看到确认入库。成功关闭弹窗并保留筛选，点击「查看刚上传的素材」可看详情。 |
-| 整理和查找 | 编辑名称、说明、标签。保存后在列表、详情与数字人引用处读取相同资料。按新名称或标签找到资产。 |
-| 创建与添加已有素材 | 创建两份档案，分页素材足够覆盖两页。按名称/仅标签命中搜索、预览、跨页勾选并在右上角统一提交。默认隐藏已有引用，取消隐藏显示禁用勾选；总数与分页一致。 |
-| 在档案内上传 | 勾选 A/B 后在选择页上传 C，往返保留草稿与筛选。核对入库/关联及其独立重试，请求和记录不重复，A/B 不丢失。 |
-| 标签编辑 | 输入自定义、重复、空白及含逗号标签，核对回车不提交外层表单、保存失败保留、取消不污染候选，保存后各引用位置和搜索一致。 |
-| 移除、归档和删除 | 素材被普通和归档档案引用时，UI/API 均禁止全局删除，SQL/关系/字节保留且未调用存储删除；移除一条仍拒绝，全部解除才可删除。确认后新增引用由 API 拒绝。删除档案保留资产。 |
-| 故障与返回 | 延迟确认、拒绝首次保存、编辑 A 后尝试离开并打开 B。检查确认中的反馈、输入与筛选保留、对象隔离、无权限、预览失败、空状态及读取失败重试。 |
-
-### 7.4 早期候选版本验收
-
-2026-11-05，隔离测试虚拟机验证了前端包 `build-f21147e13b65a9b625f1`（产品代码 `766a1086`，桌面断言复跑 `c0051fce`）。30 项媒体 API 用例、20 项媒体组件与契约用例、3 项 Chromium 场景通过。
-
-- 桌面用例实际完成独立上传、预览、建档、两份档案复用同一素材、名称与标签保存、解绑、归档恢复、删除档案以及全局删除。验收时核对了页面与数据库中的状态。
-- 375px 的 `/tts` 用例完成确认延迟和失败、入库后关联失败、对原记录分别重试、读取和预览重试、保留及放弃草稿。请求计数确认只申请一个上传票据并传输一次。另用实际只读会话验证两个页面返回 403。
-- 独立验收 Agent 检查了 375px、1440px 和 2560px 页面截图。现场旧包走查、隔离 Chromium 验收与真实用户试用属于不同证据。浏览器验收使用受控存储。
-
-### 7.4 前一轮实现与验收（尚未达到原型一致）
-
-候选 `dbb50879dba875d911a4de2670697004befd35d6` 已同步
-`27afd83a310c34177c7924db49abb96d4c758839`，构建为
-`build-c534fa819c25fabf4625`。以下命令在独立测试克隆中执行，返回 0，
-3052 个所选案例零新增失败；其中前端组件 51 个文件、752 项全部通过。
-媒体组件包含 13 项契约和 18 项交互用例，媒体 Chromium 包含 11 个案例。
-
-```bash
-bash scripts/test_baseline.sh --scope auto \
-  --base 27afd83a310c34177c7924db49abb96d4c758839 \
-  --scenario page-assets \
-  --keep-log /tmp/codex-media-ui-candidate-dbb50879-tests.log
-```
-
-本轮实际覆盖了多选/分页/默认隐藏与服务端排除、标签新建与共享编辑、
-上传前图片/视频解码、确认及关联的独立重试、草稿与迟到读取隔离、
-归档/恢复/移除/删除，以及 375/1440/2560px 布局。API 回归包含引用中
-删除拒绝、归档引用和双事务并发终态。数字人嵌套素材卡片也显示服务端
-引用计数；真实 WebM 的本地预览、上传后预览、SQL 元数据与存储字节一致。
-
-当时 root 与独立验收者查看构建截图，未报告阻碍核心任务的视觉问题；用户后续指出与确认原型仍有明显差距，因此该结论不能作为原型一致的证据。
-这是隔离 Chromium 任务走查，文件传输使用受控存储；真实 MinIO 网络/CORS、
-部署后的运行服务和真实用户试用没有被这些证据替代。主线集成提交和其精确
-验证结果由最终交付回执记录；本次开发不自动部署或重启生产服务。
-
-### 7.5 2026-11-07 原型一致性修订
-
-用户确认的 `media-interaction-map.html` 继续作为业务内容区的页面结构、文案、信息密度和操作顺序依据。正式产品保留唯一应用骨架及真实媒体预览、文件选择和异步恢复；原型的演练导航、占位媒体及故障按钮不进入产品。引用中素材禁止删除的后续指令优先于原型旧文案。
-
-- 素材库：地面页头「全局素材库」，右侧「上传素材」；搜索名称/说明/标签和素材类型后统一搜索。每页四项紧凑预览卡片，显示名称、类型、引用数量和标签；底部左侧始终显示总数/页码，右侧前后页。
-- 素材详情：名称为主标题，独立「素材资料」和「哪些数字人在用」两块。详情中的编辑进入「编辑素材资料」，表单底部保存/取消。从数字人打开时提供「返回档案」。引用者顺序与档案列表一致（创建倒序），含归档档案。
-- 数字人列表：直接切换「启用中 / 已归档」，单个白色区域内展示紧凑档案行、状态、素材数和操作。详情以名称/说明开头，状态与编辑/归档/恢复/删除在同一操作行；「引用素材 · N 项」右侧只有「添加素材」，下面是素材行和查看/移除操作。引用按添加顺序追加；幂等重复添加不换位，移除再添加排末尾。
-- 选择素材：页头常显目标，右侧可上传新素材。搜索下方左侧「隐藏已选内容」默认开启，并显示同条件查询的已隐藏引用数量；右侧本次新增数量、取消及「确认添加（N）」。当前勾选有直接取消入口，卡片提供紧凑预览、名称勾选和「查看预览」折叠大图/视频，不让新增勾选立即消失。
-- 上传弹窗复用 HeroUI Modal。素材名称在上，文件入口及原始文件名在下，标签可选。自动名称跟随当前文件，手工填写的非空名称在换文件后保留。空文件或不支持的格式需要重新选择。预览保持比例，视频通过浏览器原生控件播放。标签选择使用 Disclosure、Checkbox 和可移除 TagGroup，展开后搜索全部已保存标签，可新建同名项不存在的标签。
-- 两个入口取消或完成都留在原页。资产库成功提示提供详情入口；数字人上传成功时自动关联当前档案并保留原有勾选。传输和确认分别反馈进度，确认与关联失败可独立重试。
-- 操作确认：移除引用、归档、删除进入独立「操作确认」内容区，显示具体对象和影响，底部取消/确认。引用中素材列出引用者并禁用删除；放弃未保存草稿仍使用小型确认弹层。
-
-本轮通过固定数据、同等业务内容宽度的逐屏截图比较验证呈现；另保留长名称、375px 窄屏和真实上传阶段的行为验收。页面结构、数据/状态正确与真实运行版本分别记录，测试通过不能替代截图复核。验证记录见实现计划末尾；最终交付须同时更新本地前端包，不能仅合并源码。
-
-## 8. 运维
-
-- **本机前端包**：服务代码新增 React 页面后需重新构建并发布本机前端包（`bash scripts/build_frontend.sh`）。如果两页同时显示「页面加载失败」，先确认当前 `release.json` 对应的 Vite manifest 同时包含 `media-assets` 和 `digital-humans`。
-
-- **新建 bucket**（一次性，加法操作）：
-
-  ```bash
-  # 在 MinIO 服务端执行（alias 和 bucket 名按实际部署替换）
-  mc mb --ignore-existing <alias>/tts-erp-media
-  ```
-
-- **nginx 上传上限**：生产机 Nginx 对 `/minio/` 的 `client_max_body_size` 需允许 200 MiB 视频（建议 `500m`，否则会被 413 拒），修改后执行 `nginx -t` + reload。
-- **生产迁移与重启由部署流水线执行**：正向部署且 `alembic/versions` 有变化时，`prod_deploy.sh` 在重启服务前自动 `alembic upgrade head`（失败即中止不重启）；回滚部署不跑迁移、不做 downgrade。agent 不得手动执行生产迁移。
-
-## 9. 测试
-
-- `tests/api/test_media_api.py` 使用真实隔离数据库与受控对象存储，覆盖角色门槛、票据签名失败回滚、确认重试及并发结果、搜索筛选、共享引用、归档恢复、解绑及删除。
-- `frontend/src/pages/media-assets/contracts.test.ts` 和 `workflows.test.tsx` 覆盖 wire 契约及界面状态。组件测试由 `tests/frontend/test_components.py` 通过隔离入口调用。
-- `tests/browser` 浏览器回归层已退役，当前通过上述 API 与组件测试验证素材工作流。真实浏览器呈现、MinIO 网络与 CORS 属于运行环境验证。
-
-窄集通过 `bash scripts/test_isolated.sh fast tests/api/test_media_api.py tests/frontend/test_components.py` 执行。快速基线使用 `bash scripts/test_baseline.sh`。
+- 前端变更通过 `bash scripts/build_frontend.sh` 执行类型检查、构建和打包。
+- Nginx `/minio/` 上传上限需允许 200 MiB 视频；生产建议 `client_max_body_size 500m`。
+- 生产 bucket、迁移和服务发布遵循部署手册，不在开发任务中直接操作生产。
+- `tests/api/test_media_api.py` 使用隔离数据库和受控对象存储，覆盖角色、上传确认、标签、游标、字幕、素材包顺序、200 段上限和引用删除。
+- `frontend/src/pages/media-assets/*.test.ts(x)` 覆盖契约、上传重试、编辑、标签、游标、预览和引用删除交互。
+- 窄集使用 `bash scripts/test_isolated.sh fast tests/api/test_media_api.py tests/frontend/test_components.py`，正式门禁以 CI 为准。

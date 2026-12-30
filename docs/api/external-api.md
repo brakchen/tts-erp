@@ -77,14 +77,10 @@ Most ERP endpoints accept the credential types below. Some routes require a site
 | 经营驾驶舱未结清利润 | `GET /v2/bi/outstanding-profit` | readonly — [日末快照、批次选择与原订单核对](#经营驾驶舱未结清利润) |
 | 重点关注旧书签 | `GET /v2/pages/focused-spus` | 已授权会话 307 转至统一 SPU 管理关注视图 |
 | SPU image list / upload / delete | `GET /v2/spu-images`, `POST /v2/spu-images/upload-url`, `POST /v2/spu-images/{id}/confirm`, `DELETE /v2/spu-images/{id}` | readonly / readwrite |
-| Media asset library | `GET /v2/media/assets[?kind=&status=&keyword=&tag=&digitalHumanId=&excludeDigitalHumanId=]`, `GET /v2/media/assets/tags`, `GET/PATCH/DELETE /v2/media/assets/{id}`, `POST /v2/media/assets/upload-url`, `POST /v2/media/assets/{id}/confirm` | readonly / readwrite |
+| Media asset library | `GET /v2/media/assets[?kind=&status=&keyword=&tag=&packId=&excludePackId=]`, `GET /v2/media/assets/tags`, `GET/PATCH/DELETE /v2/media/assets/{id}`, `POST /v2/media/assets/upload-url`, `POST /v2/media/assets/{id}/confirm` | readonly / readwrite |
 | Media video captions | `POST /v2/media/assets/{id}/caption/upload-url`, `POST /v2/media/assets/{id}/caption/confirm` | readwrite；单份 WebVTT ≤1 MiB，读取资产返回 `captionUrl` / `captionLanguage` |
-| RunningHub artifact captions | `POST /v2/runninghub/jobs/{jobId}/artifacts/{artifactId}/caption/upload-url`, `POST /v2/runninghub/jobs/{jobId}/artifacts/{artifactId}/caption/confirm` | readwrite；仅当前 attempt 的 `final` 成片，契约同 WebVTT 字幕 |
-| Digital humans (personas) | `GET/POST /v2/media/digital-humans`, `GET/PATCH/DELETE /v2/media/digital-humans/{id}`, `POST /v2/media/digital-humans/{id}/assets`, `DELETE /v2/media/digital-humans/{id}/assets/{assetId}` | readonly / readwrite |
-| Shared video packs | `GET/POST /v2/media/packs`, `GET /v2/media/packs/{id}`, ordered pack-video reads/reordering and persona-pack associations | readonly / readwrite |
-| RunningHub outfit generation | `/v2/runninghub/*`, page `/v2/pages/runninghub` | session `page:runninghub`; GET readonly, all commands (含 config/account/workflow/reconciliation) readwrite; [protocol and recovery](runninghub.md) |
-| Multi-provider video generation | `/v2/video-generation/*`, page `/v2/pages/video-generation` | session `page:video-generation`; GET readonly, commands readwrite；[workflow、GPU 预估与资源恢复](video-generation.md) |
-| Media asset / digital human pages (HTML) | `GET /v2/pages/media-assets`, `GET /v2/pages/digital-humans` | readonly (browser → 302 login)；页面权限点 `page:media-assets` / `page:digital-humans` |
+| Shared video packs | `GET/POST /v2/media/packs`, `GET /v2/media/packs/{id}`, ordered pack-video reads and reordering | readonly / readwrite |
+| Media asset page (HTML) | `GET /v2/pages/media-assets` | readonly (browser → 302 login)；页面权限点 `page:media-assets` |
 | Same-style video search | `POST /v2/video-search/upload`, `GET /v2/video-search/seed`, `POST /v2/video-search/rank`, page `GET /v2/pages/video-search` | readonly + `page:video-search`；上传 JPEG/PNG/WebP/MP4/WebM/MOV ≤64 MiB，选中后自动编码检索且不入库；[契约与冻结排序](../design/video-search-page.md) |
 | Drive result thumbnail | `GET /v2/video-search/thumbnail?awemeId=<作品号>` | readonly + `page:video-search`；读取已回填 fileId 对应的 `thumbnailLink`，代理 JPEG/PNG/WebP ≤5 MiB；无映射或预览未生成返回 404 |
 | Drive single-file share link | `POST /v2/video-search/drive-link` | readwrite + `page:video-search`；按单个作品读取已回填 fileId，点击后创建 `anyone/reader` 权限并返回 `driveUrl`、`permissionCreated` |
@@ -179,7 +175,7 @@ Two credential families share one authorization layer
    设计基准 [`user-account-authz-design.md`](../design/user-account-authz-design.md)。
    会话用户的授权档位取其角色的 `api_tier`（`readonly|readwrite|admin`），
    走**同一张路由角色矩阵**；页面路由以及页面级 API（如 `/v2/daily-video*`、
-   `/v2/runninghub*`、`/v2/video-generation*`）还要求对应的 `page:<id>` 权限点。
+   `/v2/media*`）还要求对应的 `page:<id>` 权限点。
 2. **API key（程序化访问，不变）** — `Authorization: Bearer <key>` 或
    `X-API-Key: <key>`，两 header 形态：
 
@@ -554,92 +550,21 @@ Presigned MinIO upload flow (server never proxies bytes; design:
 5. `DELETE /v2/spu-images/{image_id}` (readwrite) — soft-delete, 204,
    idempotent.
 
-### Media assets and digital humans (`/v2/media/*`)
+### Media assets and shared video packs (`/v2/media/*`)
 
-Global media asset library (images + videos) and digital humans (persona
-records). The library is **global**: assets carry no shop partition, may stay
-unattached, and may be referenced by several personas at once. Object bytes
-never pass through this server — the browser PUTs straight to object storage
-with a presigned URL. Design:
-[`media-asset-library.md`](../design/media-asset-library.md).
+The library is **global**: assets carry no shop partition and may be referenced by several packs. Object bytes never pass through this server — the browser PUTs straight to object storage with a presigned URL. Design: [`media-asset-library.md`](../design/media-asset-library.md).
 
-1. `POST /v2/media/assets/upload-url` (readwrite) — body
-   `{"filename", "contentType", "sizeBytes"}` with optional `tags: string[]`
-   (default `[]`). Tags are stored with the staged ticket in the same transaction
-   as upload URL signing; a signing failure leaves no ticket. `contentType` must be one of
-   `image/jpeg|png|webp|gif` (≤20 MiB) or `video/mp4|webm|quicktime`
-   (≤200 MiB); anything else → 400. → 201
-   `{asset_id, object_key, upload_url, upload_expires_at, required_headers}`.
-2. Browser PUTs the file to `upload_url` directly with `required_headers`.
-3. `POST /v2/media/assets/{asset_id}/confirm` (readwrite) — server HEAD-verifies
-   the object; a size mismatch → 409 `SIZE_MISMATCH`, a missing object → 409
-   `UPLOAD_NOT_FOUND`. Success → `{status: "ready", url, ...}`. Reconfirming an
-   already-ready ticket preserves the original `uploaded_at`. Preview signing
-   is independent of the durable confirmation result.
-4. `GET /v2/media/assets` (readonly) — optional `kind` (`image`/`video`),
-   `status` (`awaiting_upload`/`ready`/`failed`), `keyword`, `tag`,
-   `digitalHumanId` (linked to this persona), and
-   `excludeDigitalHumanId` (unlinked to this persona), `packId` and `excludePackId` filters; returns
-   `{items, total, limit, offset}`. `keyword` matches a literal substring in
-   the filename, description, or a tag, ignoring case. Characters such as
-   `%` and `_` match themselves. `tag` matches one complete normalized label
-   and accepts saved labels of any length. Exclusions apply before both
-   pagination and the total count. Each item includes server-calculated
-   `usageCount`, counting references from undeleted personas, including archived
-   personas. Asset metadata remains readable when MinIO
-   is unconfigured. Preview URLs are nullable and only issued for ready assets.
-   Upload URL generation and confirmation of a pending ticket return HTTP 503 when MinIO is unconfigured.
-5. `GET/PATCH/DELETE /v2/media/assets/{asset_id}` — detail / metadata edit /
-   soft-delete (204, idempotent; the stored object is removed best-effort).
-   Single-asset DELETE is available to `readwrite` on production databases.
-   DELETE returns 409 `ASSET_IN_USE` while a pack or any undeleted persona references the
-   asset, including archived personas. Metadata, references, and object bytes
-   are preserved. There is no force-delete option. Reference checking and
-   deletion hold the asset's exclusive row lock, serializing concurrent links.
-   Detail includes `used_by: [{digital_human_id, name, status}]` for current
-   persona references, including archived personas, and matching `usageCount`.
-   Persona references include pack membership and are deduplicated. They follow
-   persona-list order (newest persona first). `usedByPacks` lists `{packId, name}`
-   for all containing packs, including packs with no linked persona.
-   In PATCH responses where usage has not been calculated,
-   `usageCount` is null.
-6. `GET/POST /v2/media/digital-humans` (readonly / readwrite) — list /
-   create. List accepts optional `status=active|archived`. Returned
-   `asset_ids` exclude soft-deleted assets.
-7. `GET/PATCH/DELETE /v2/media/digital-humans/{digital_human_id}` — detail
-   (including the referenced assets, each with its server-calculated
-   `usageCount` including archived references) / edit / soft-delete. Embedded
-   assets and `asset_ids` follow association-addition order; replaying an existing
-   link keeps its position, and unlinking then reattaching appends it. Archiving via
-   `status=archived` preserves the references and allows maintenance and
-   restoration via `status=active`. Single-persona DELETE is available to
-   `readwrite` on production databases and preserves the persona's assets.
-8. `POST /v2/media/digital-humans/{id}/assets` — attach a ready asset
-   (idempotent). New links to unconfirmed assets return 409 `ASSET_NOT_READY`.
-   Existing links can be read, replayed, or detached.
-   `DELETE /v2/media/digital-humans/{id}/assets/{asset_id}` — detach
-   (idempotent).
-9. `GET /v2/media/assets/tags` (readonly) — a deduplicated, sorted `string[]`
-   of tags saved on ready, undeleted assets. Pending, failed, and soft-deleted
-   assets contribute no candidates. This read does not create tag records.
+1. `POST /v2/media/assets/upload-url` (readwrite) accepts `filename`, `contentType`, `sizeBytes` and optional `tags`. Image and video allowlists and limits are defined in the design document. A signing failure leaves no ticket. The response is 201 with `{asset_id, object_key, upload_url, upload_expires_at, required_headers}`.
+2. Browser PUTs the file directly with `required_headers`.
+3. `POST /v2/media/assets/{asset_id}/confirm` (readwrite) verifies the object. A mismatch returns 409 `SIZE_MISMATCH`; a missing object returns 409 `UPLOAD_NOT_FOUND`. Reconfirming a ready ticket preserves `uploaded_at`. Preview signing is independent of the durable confirmation.
+4. `GET /v2/media/assets` (readonly) accepts `kind`, `status`, `keyword`, `tag`, `packId`, and `excludePackId`, returning `{items, total, limit, offset, nextCursor}`. Keyword and tag behavior follows the design document. Pack filters apply before pagination and totals. Metadata remains readable when MinIO is unconfigured; previews are nullable and only issued for ready assets.
+5. `GET/PATCH/DELETE /v2/media/assets/{asset_id}` reads or edits metadata and soft-deletes an asset. DELETE returns 409 `ASSET_IN_USE` while any pack references the asset. Metadata and object bytes are preserved on rejection. Reference checking and deletion hold the asset row lock, serializing concurrent pack writes. Detail includes `usedByPacks` entries with `{packId, name, position}`.
+6. `GET /v2/media/assets/tags` returns sorted, deduplicated tags from ready, undeleted assets without creating tag records.
+7. `POST /v2/media/packs` takes `{name, assetIds, creationToken}` and returns 201. Replaying the same creation token returns the same pack. Initial ID order becomes the clip order.
+8. `GET /v2/media/packs` supports `category`, `keyword`, `limit`, and an opaque cursor. Items contain `{packId, name, videoCount, category, templateNumber}`, ordered by category, numeric template number, name, and ID. `GET /packs/categories` returns distinct categories.
+9. `GET /v2/media/packs/{packId}/videos` returns ordered members with 1-based positions and embedded assets. `POST /packs/{packId}/videos` appends confirmed library videos, deduplicates existing memberships, and enforces the 200-member limit. `PUT /packs/{packId}/videos/order` requires the complete current membership. `DELETE /packs/{packId}/videos/{assetId}` removes one membership and compacts positions without deleting the asset.
 
-### Shared video packs
-
-- `GET /v2/media/packs` returns `{items, total, nextCursor}` with `{packId, name, videoCount, category, templateNumber}` items. Results are ordered by category, numeric template number, name, and ID. Optional `digitalHumanId`, `excludeDigitalHumanId`, `category`, or `keyword` scope the results. `GET /packs/categories` returns all distinct categories ordered by category name. Pass the prior opaque `nextCursor` to continue. `GET /packs/{packId}` returns the same item shape. Embedded assets expose their source packs as `usedByPacks`, each with `{packId, name, position}`.
-- `POST /v2/media/packs` takes `{name, assetIds, creationToken, digitalHumanId?}` and returns 201. A UUID creation token identifies one logical create request. A replay returns the same pack. An optional persona is associated in the same transaction. Initial `assetIds` order becomes the pack's clip order.
-- `GET /v2/media/packs/{packId}/videos` returns `{items, total}`; each item contains a 1-based `position` and the embedded asset with its preview fields. `POST /v2/media/packs/{packId}/videos` takes `{assetIds}` and returns the updated pack summary. Writes accept up to 200 IDs per request and only confirmed library videos. Repeated video IDs resolve to one membership; new videos append in request order. A pack is limited to 200 members; exceeding that total returns 422 `PACK_VIDEO_LIMIT_EXCEEDED`.
-- `PUT /v2/media/packs/{packId}/videos/order` takes the complete current membership as `{assetIds}` and returns the same ordered list as GET. Missing, duplicate, additional, or omitted member IDs return 422 `PACK_ORDER_MEMBERS_REQUIRED` without changing the stored order.
-- `DELETE /v2/media/packs/{packId}/videos/{assetId}` returns 204, removes membership, and compacts the remaining positions. The original asset stays in the library.
-- `POST /v2/media/digital-humans/{id}/packs` takes `{packId}`. `DELETE /v2/media/digital-humans/{id}/packs/{packId}` returns 204 and detaches the pack. The shared pack and its videos stay in the library.
-- Reads require readonly. Writes require readwrite and the existing cookie CSRF header. Persona details retain direct asset references by default. `includePackVideos=true` includes ready videos from linked packs with duplicate asset IDs removed.
-
-Upload and metadata PATCH trim leading/trailing whitespace, collapse repeated
-whitespace, remove empty labels, and deduplicate tags while preserving input
-order. Reading and exact filtering apply the same normalization to historical
-metadata using the same explicit Unicode whitespace set in Python and SQL,
-independent of the database locale; labels are never truncated. Candidate tags
-come from saved assets, so unsaved custom labels remain a client's local draft
-until submission.
+Reads require readonly. Writes require readwrite and the existing cookie CSRF header. Upload and metadata writes normalize whitespace, remove empty labels, and deduplicate tags in input order. Reading and exact filtering apply the same normalization to historical metadata.
 
 ### LLM context
 

@@ -39,12 +39,6 @@ def test_dashboard_layout_selects_components_and_style_contracts():
     assert not (plan.build or plan.scenarios)
 
 
-def test_runninghub_page_selects_its_components():
-    plan = select(["frontend/src/pages/runninghub/index.tsx"])
-    assert plan.vitest == ["src/pages/runninghub/"]
-    assert not (plan.build or plan.scenarios)
-
-
 def test_formula_uses_its_backend_tests_without_node():
     plan = select(["tts_erp_v2/analytics/spu_profitability/_formula_v10.py"])
     assert plan.backend == ["tests/analytics/test_spu_profitability_formula.py"]
@@ -115,10 +109,7 @@ def test_explicit_side_stays_independent_of_git_diff():
 def test_registered_api_with_multiple_consumers_runs_all_its_pages():
     plan = select(["tts_erp_v2/api/v2/media.py"])
     assert plan.backend == ["tests/api/test_media_api.py"]
-    assert plan.vitest == [
-        "src/pages/media-assets/",
-        "src/pages/media-assets/workflows.test.tsx",
-    ]
+    assert plan.vitest == ["src/pages/media-assets/"]
     assert not plan.build
 
 
@@ -294,10 +285,7 @@ def test_media_implementation_and_ui_keep_known_consumers():
     )
     assert not plan.backend_all
     assert plan.backend == ["tests/api/test_media_api.py"]
-    assert plan.vitest == [
-        "src/pages/media-assets/",
-        "src/pages/media-assets/workflows.test.tsx",
-    ]
+    assert plan.vitest == ["src/pages/media-assets/"]
     assert not (plan.checks or plan.build)
     assert plan.docs
 

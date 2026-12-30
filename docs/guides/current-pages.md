@@ -20,10 +20,7 @@
 | GitHub 下载 | `github-download` | 管理员下载公开文件、复制 Git 拉取命令、管理自己的只读令牌。 |
 | 每日发布 | `daily-video` | 查看发布任务与历史内容。 |
 | 设备绑定 | `daily-video-devices` | 管理执行设备与发布资格。 |
-| 资产管理 | `media-assets` | 管理媒体与素材包。 |
-| 数字人 | `digital-humans` | 管理数字人素材。 |
-| 换装视频 | `runninghub` | 查看工作流批次与生成结果。 |
-| 视频生成 | `video-generation` | 确认多供应商任务、GPU 规格、卡数与预计完成时间。 |
+| 资产管理 | `media-assets` | 管理媒体与公共素材包。 |
 | 同款检索 | `video-search` | 输入已知作品，首屏确认同款后按冻结模型重排，支持近似折叠和原片索引。 |
 
 ## 找不到入口时
@@ -42,4 +39,4 @@
 4. **分清三种退款。** 店铺退货退款查[售后事件和水位](../ops/after-sales-v2.md)，账单实际扣款查财务交易与费用组件，采购退款查 `plugin.alibaba_refunds`。旧采购助手退款台账已退役。供应商接口 `/v2/buy-assistant/suppliers` 仍在用，没有独立菜单。
 5. **检查执行证据。** 周期开关只控制未来定时提交。取消只适用于排队中批次。执行中断后按[核查与恢复流程](../ops/tts-erp.md#中断批次核查与恢复)分别确认停机、业务结果与补跑资格。
 
-每日发布的设备准入和任务领取见[发布架构](../video-publish/daily/architecture.md)。换装生成由 [RunningHub Worker](../api/runninghub.md) 处理；多供应商确认和云扉实例池见[视频生成](../api/video-generation.md)。旧手工发布 Worker 已停用。
+每日发布的设备准入和任务领取见[发布架构](../video-publish/daily/architecture.md)。旧手工发布 Worker 已停用。

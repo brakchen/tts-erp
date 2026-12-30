@@ -1,70 +1,27 @@
-"""Integration tests for ``tts_erp_v2/api/v2/media.py``.
+"""Integration tests for the global media assets and shared video packs API.
 
-The router exposes the global media asset library and digital humans:
-
-- ``POST   /v2/media/assets/upload-url``              → readwrite → 201 + presigned PUT
-- ``POST   /v2/media/assets/{id}/confirm``             → readwrite → 200 + presigned GET
-- ``GET    /v2/media/assets``                          → readonly  → 200 + page
-- ``GET    /v2/media/assets/tags``                     → readonly  → 200 + labels
-- ``GET    /v2/media/assets/{id}``                     → readonly  → 200
-- ``PATCH  /v2/media/assets/{id}``                     → readwrite → 200
-- ``DELETE /v2/media/assets/{id}``                     → readwrite → 204
-- ``GET    /v2/media/digital-humans``                  → readonly  → 200
-- ``POST   /v2/media/digital-humans``                  → readwrite → 201
-- ``GET    /v2/media/digital-humans/{id}``             → readonly  → 200
-- ``PATCH  /v2/media/digital-humans/{id}``             → readwrite → 200
-- ``DELETE /v2/media/digital-humans/{id}``             → readwrite → 204
-- ``POST   /v2/media/digital-humans/{id}/assets``      → readwrite → 200
-- ``DELETE /v2/media/digital-humans/{id}/assets/{aid}`` → readwrite → 204
-
-These tests hit the real DB (rolled-back transaction per test) and a fake
-object store — no real network. Role gates, the CSRF guard, upload validation
-and the many-to-many persona link are covered.
+Tests use an isolated database and a fake object store. They cover auth,
+upload confirmation, metadata, cursors, captions, pack ordering and deletion.
 """
 
-# 门面仅按原模块名字重导出子模块绑定，自别名是刻意的重导出写法（ruff: PLC0414 不适用）。
 # ruff: noqa: PLC0414
 
 from __future__ import annotations
 
 from tests.api._media_asset_usage import (
-    test_asset_candidates_exclude_only_the_selected_personas_links as test_asset_candidates_exclude_only_the_selected_personas_links,
+    test_card_cursors_follow_edit_order as test_card_cursors_follow_edit_order,
 )
 from tests.api._media_asset_usage import (
-    test_batch_unlink_preserves_shared_assets_and_is_idempotent as test_batch_unlink_preserves_shared_assets_and_is_idempotent,
-)
-from tests.api._media_asset_usage import (
-    test_card_cursors_follow_edit_order_and_preserve_legacy_list as test_card_cursors_follow_edit_order_and_preserve_legacy_list,
-)
-from tests.api._media_asset_usage import (
-    test_deleted_asset_is_not_counted_as_a_persona_attachment as test_deleted_asset_is_not_counted_as_a_persona_attachment,
+    test_media_router_exposes_only_assets_and_packs as test_media_router_exposes_only_assets_and_packs,
 )
 from tests.api._media_asset_usage import (
     test_metadata_is_available_without_configured_object_storage as test_metadata_is_available_without_configured_object_storage,
 )
-from tests.api._media_asset_usage import (
-    test_portrait_lifecycle_is_separate_from_library_and_links as test_portrait_lifecycle_is_separate_from_library_and_links,
-)
-from tests.api._media_asset_usage import (
-    test_reference_order_appends_new_links_and_preserves_replayed_positions as test_reference_order_appends_new_links_and_preserves_replayed_positions,
-)
-from tests.api._media_asset_usage import (
-    test_shared_asset_usage_tracks_archive_restore_and_removal as test_shared_asset_usage_tracks_archive_restore_and_removal,
-)
-from tests.api._media_assets import OperationalError as OperationalError
-from tests.api._media_assets import Session as Session
-from tests.api._media_assets import patch as patch
 from tests.api._media_assets import (
     test_asset_keyword_matches_literal_substrings as test_asset_keyword_matches_literal_substrings,
 )
 from tests.api._media_assets import (
-    test_asset_link_and_delete_lock_each_other_in_both_directions as test_asset_link_and_delete_lock_each_other_in_both_directions,
-)
-from tests.api._media_assets import (
     test_delete_asset_is_soft_and_removes_object as test_delete_asset_is_soft_and_removes_object,
-)
-from tests.api._media_assets import (
-    test_deleted_persona_legacy_reference_is_not_counted_or_a_delete_blocker as test_deleted_persona_legacy_reference_is_not_counted_or_a_delete_blocker,
 )
 from tests.api._media_assets import (
     test_legacy_unicode_tag_whitespace_has_matching_candidates_and_filters as test_legacy_unicode_tag_whitespace_has_matching_candidates_and_filters,
@@ -89,30 +46,6 @@ from tests.api._media_assets import (
 )
 from tests.api._media_assets import (
     test_update_unknown_asset_is_404 as test_update_unknown_asset_is_404,
-)
-from tests.api._media_digital_humans import (
-    test_create_and_read_digital_human as test_create_and_read_digital_human,
-)
-from tests.api._media_digital_humans import (
-    test_digital_human_create_requires_readwrite as test_digital_human_create_requires_readwrite,
-)
-from tests.api._media_digital_humans import (
-    test_link_and_unlink_asset as test_link_and_unlink_asset,
-)
-from tests.api._media_digital_humans import (
-    test_link_unknown_asset_is_404 as test_link_unknown_asset_is_404,
-)
-from tests.api._media_digital_humans import (
-    test_list_digital_humans as test_list_digital_humans,
-)
-from tests.api._media_digital_humans import (
-    test_pending_legacy_link_can_be_replayed_and_removed as test_pending_legacy_link_can_be_replayed_and_removed,
-)
-from tests.api._media_digital_humans import (
-    test_ready_filter_and_association_reject_new_pending_link as test_ready_filter_and_association_reject_new_pending_link,
-)
-from tests.api._media_digital_humans import (
-    test_update_and_delete_digital_human as test_update_and_delete_digital_human,
 )
 from tests.api._media_harness import TEST_MARKER as TEST_MARKER
 from tests.api._media_harness import UTC as UTC

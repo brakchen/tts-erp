@@ -1,6 +1,6 @@
 # 信息架构、导航、权限与关键流程
 
-运营入口只有一套工作台 `/v2/pages/*`（服务端页面 + React 水合）。侧栏 18 个入口（对应 `PAGES` 的 20 个页面权限点）的文案、分组、顺序和可见性以 `tts_erp_v2/accounts/pages.py` 的 `PAGES`、`navigation_pages()` 与 `BUILTIN_ROLES` 为准。登录、授权说明和结果页是同一套前端的辅助页，无侧栏。
+运营入口只有一套工作台 `/v2/pages/*`（服务端页面 + React 水合）。侧栏 20 个入口（对应 `PAGES` 的 24 个页面权限点）的文案、分组、顺序和可见性以 `tts_erp_v2/accounts/pages.py` 的 `PAGES`、`navigation_pages()` 与 `BUILTIN_ROLES` 为准。登录、授权说明和结果页是同一套前端的辅助页，无侧栏。
 
 本方案包的默认描述范围是这套运营工作台。五款 Chrome 插件（广告、订单、拦截、监控、妙手捕获）作为已有采集或执行能力，在本文实体与流程中附件说明，不为插件自身界面单独出原型。插件在工作台已露出的部分（拦截监控与运行配置内的拦截配置段、广告日明细、店铺插件发现、运行配置承载的监控策略等）仍按工作台页面描述。
 
@@ -40,8 +40,8 @@ flowchart TB
     end
     subgraph g5 [内容资产]
       MA[资产管理]
-      DH[数字人]
-      RH[换装视频]
+      VS[同款检索]
+      VQ[视频质检]
     end
   end
   L -->|登录成功| D
@@ -51,8 +51,6 @@ flowchart TB
   CB --> M
   P -->|查证| R
   F -.->|共用盈利模块| R
-  MA --> DH
-  DH --> RH
   BC -->|定位异常| R
   DV -.->|绑定与在线状态| DB
 ```
@@ -79,11 +77,12 @@ flowchart TB
 | 基础设置 | 用户管理 | users | `/v2/pages/users` |
 | 数据工具 | 拦截监控（统计与记录） | intercept-stats | `/v2/pages/intercept-stats` |
 | 数据工具 | 1688 退款核对 | alibaba-refunds | `/v2/pages/alibaba-refunds` |
+| 数据工具 | GitHub 下载 | github-download | `/v2/pages/github-download` |
 | 数据工具 | 每日发布 | daily-video | `/v2/pages/daily-video` |
 | 数据工具 | 设备绑定 | daily-video-devices | `/v2/pages/daily-video-devices` |
 | 内容资产 | 资产管理 | media-assets | `/v2/pages/media-assets` |
-| 内容资产 | 数字人 | digital-humans | `/v2/pages/digital-humans` |
-| 内容资产 | 换装视频 | runninghub | `/v2/pages/runninghub` |
+| 内容资产 | 视频质检 | video-qc | `/v2/pages/video-qc` |
+| 内容资产 | 同款检索 | video-search | `/v2/pages/video-search` |
 
 已合并或退役的页面 id（权限点或路由仍在，侧栏不再单独出现）：
 
@@ -130,8 +129,8 @@ flowchart TB
 | 每日发布 | 是 | **否** | 否 | 绑定 `page:daily-video` | 写需 readwrite；`controls` 与 `executor-grants` 强制 readwrite |
 | 设备绑定 | 是 | 是 | 否 | 绑定 `page:daily-video-devices` | 写需 readwrite |
 | 资产管理 | 是 | 是 | 否 | — | 写入需 readwrite |
-| 数字人 | 是 | 是 | 否 | — | 写入需 readwrite |
-| 换装视频 | 是 | 是 | 否 | 绑定 page:runninghub | 生成计费；工作流 / 账户类需 admin |
+| 视频质检 | 是 | 是 | 否 | 绑定 page:video-qc | 节点管理需 admin |
+| 同款检索 | 是 | 是 | 否 | 绑定 page:video-search | Drive 分享写操作需 readwrite |
 
 浏览器会话优先级：有效 cookie &gt; Bearer API key &gt; X-API-Key。API key 没有页面权限，供插件和脚本使用。工作台没有签发、轮换或吊销密钥的页面，实际通过命令行 `api_keys.py` 管理；完整密钥只在创建或轮换时打印一次。
 
@@ -153,7 +152,7 @@ flowchart LR
 
 插件落库的 Chrome 订单域表与官方同步进入的 commerce / fulfillment / after_sales / finance 是两套来源，共同服务分析，**不**在工作台呈现为两套订单中心。
 
-内容侧：媒体资产 → 素材包 → 数字人档案 → 换装批次；每日发布批次、视频事实、人工待办与设备绑定（店铺与设备序列号）另成一条发布链路。
+内容侧：媒体资产与公共素材包维护全局内容；每日发布批次、视频事实、人工待办与设备绑定（店铺与设备序列号）另成一条发布链路。
 
 
 账号侧：用户、角色、会话；另有独立 API key 与运行配置 / 加密凭证、枚举映射、同步任务记录。
@@ -237,18 +236,16 @@ flowchart TD
 
 当前已注册 14 个同步任务（产品认知，周期以调度注册表为准）：TikTok 订单 / 详情 / 商品 / 物流 / 售后 / 财务、凭证续期、汇率快照、妙手采集箱 / 搬家列表 / 包裹、SPU 主图镜像、店铺平台费率估算、原始数据冷归档。已停调度的 today→daily、利润劣化每日评估器，以及已退役的店铺目录、成本快照和旧版利润日报不再作为现行任务。
 
-### 5.6 内容生产到发布（可选）
+### 5.6 内容资产与发布
 
 ```mermaid
 flowchart LR
-  A[资产管理：上传图/视频 组包] --> B[数字人档案：形象与素材包]
-  B --> C[换装视频：选服装与模板]
-  C --> D[确认 RunningHub 费用后出片]
-  D --> E[每日发布：批次 人工待办 设备状态]
-  E -.->|绑定与在线状态| F[设备绑定：店铺与设备序列号]
+  A[资产管理：上传图/视频 组包]
+  B[每日发布：批次 人工待办 设备状态]
+  B -.->|绑定与在线状态| C[设备绑定：店铺与设备序列号]
 ```
 
-各步受页面权限和读写档位约束：每日发布页只有 admin 预置角色可进，设备绑定页运营也可进。监控插件按规则在 Seller Center 会话关广告计划，属于另一条外部写路径，不经过本流程。
+资产维护与每日发布分别受页面权限和读写档位约束。每日发布页只有 admin 预置角色可进，设备绑定页运营也可进。监控插件按规则在 Seller Center 会话关广告计划，属于另一条外部写路径，不经过本流程。
 
 ### 5.7 权限治理
 

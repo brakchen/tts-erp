@@ -10,10 +10,9 @@ import { ActionError, DiscardDialog, ReadStatus, mediaWrite, uncertainResult, us
 type QueuedVideo = UploadQueueItem;
 const maximumVideosPerWrite = 200;
 
-export default function PackEditor({ root, target, human, initialAssetIds = [], onDone, onClose }: {
+export default function PackEditor({ root, target, initialAssetIds = [], onDone, onClose }: {
   root: string;
   target?: PackReference;
-  human?: { id: string; name: string };
   initialAssetIds?: string[];
   onDone: (pack: MediaPack) => void;
   onClose: (uploaded: boolean) => void;
@@ -84,7 +83,7 @@ export default function PackEditor({ root, target, human, initialAssetIds = [], 
       try {
         if (!target) token.current ??= crypto.randomUUID();
         const result = await mediaWrite(root, target ? '/packs/' + target.packId + '/videos' : '/packs', 'POST', decodeMediaPack,
-          target ? { assetIds } : { name: name.trim(), assetIds, creationToken: token.current, ...(human && { digitalHumanId: human.id }) });
+          target ? { assetIds } : { name: name.trim(), assetIds, creationToken: token.current });
         if (target && result.packId !== target.packId) throw new Error('素材包结果不符');
         onDone(result);
       } catch (failure) {
@@ -101,7 +100,6 @@ export default function PackEditor({ root, target, human, initialAssetIds = [], 
         <Modal.Header>
           <Modal.Heading>{target ? '添加视频' : '新建素材包'}</Modal.Heading>
           {target && <p>添加到「{target.name}」</p>}
-          {human && <p>保存后关联到「{human.name}」</p>}
         </Modal.Header>
         <Modal.Body className="media-stack">
           {!target && <TextField value={name} onChange={setName} isDisabled={locked}>

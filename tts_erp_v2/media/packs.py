@@ -1,4 +1,4 @@
-"""Persistence for shared video packs and their associations."""
+"""Persistence for shared video packs and their asset references."""
 
 from __future__ import annotations
 
@@ -10,13 +10,7 @@ from sqlalchemy import Numeric, case, delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from tts_erp_v2.db.models.media import (
-    DigitalHuman,
-    DigitalHumanPack,
-    MediaAsset,
-    MediaPack,
-    MediaPackVideo,
-)
+from tts_erp_v2.db.models.media import MediaAsset, MediaPack, MediaPackVideo
 
 
 class PackError(ValueError):
@@ -91,40 +85,12 @@ def _template_expression():
 def list_packs(
     session: Session,
     *,
-    digital_human_id: int | None,
-    exclude_digital_human_id: int | None,
     after: tuple[str, int, str, int] | None,
     limit: int,
     category: str | None = None,
     keyword: str | None = None,
 ) -> tuple[list[PackSummary], int]:
     filters = []
-    if digital_human_id is not None:
-        if (
-            session.scalar(
-                select(DigitalHuman.id).where(
-                    DigitalHuman.id == digital_human_id,
-                    DigitalHuman.deleted_at.is_(None),
-                )
-            )
-            is None
-        ):
-            raise PackError("HUMAN_NOT_FOUND")
-        filters.append(
-            MediaPack.id.in_(
-                select(DigitalHumanPack.pack_id).where(
-                    DigitalHumanPack.digital_human_id == digital_human_id
-                )
-            )
-        )
-    if exclude_digital_human_id is not None:
-        filters.append(
-            MediaPack.id.not_in(
-                select(DigitalHumanPack.pack_id).where(
-                    DigitalHumanPack.digital_human_id == exclude_digital_human_id
-                )
-            )
-        )
     if category:
         filters.append(_category_expression() == category.strip().lower())
     if keyword:
@@ -151,18 +117,6 @@ def list_pack_categories(session: Session) -> list[str]:
     return [row for row in rows if row]
 
 
-def _lock_human(session: Session, human_id: int) -> None:
-    if (
-        session.scalar(
-            select(DigitalHuman.id)
-            .where(DigitalHuman.id == human_id, DigitalHuman.deleted_at.is_(None))
-            .with_for_update()
-        )
-        is None
-    ):
-        raise PackError("HUMAN_NOT_FOUND")
-
-
 def _lock_pack(session: Session, pack_id: int) -> None:
     if (
         session.scalar(
@@ -175,7 +129,7 @@ def _lock_pack(session: Session, pack_id: int) -> None:
 
 def _add_videos(session: Session, pack_id: int, asset_ids: list[int]) -> None:
     ids = list(dict.fromkeys(asset_ids))
-    # Share the asset row lock with direct persona links and asset deletion.
+    # Share the asset row lock with asset deletion.
     ready = session.scalars(
         select(MediaAsset.id)
         .where(
@@ -183,7 +137,6 @@ def _add_videos(session: Session, pack_id: int, asset_ids: list[int]) -> None:
             MediaAsset.kind == "video",
             MediaAsset.status == "ready",
             MediaAsset.deleted_at.is_(None),
-            MediaAsset.is_portrait.is_(False),
         )
         .order_by(MediaAsset.id)
         .with_for_update(read=True)
@@ -216,19 +169,9 @@ def _add_videos(session: Session, pack_id: int, asset_ids: list[int]) -> None:
     )
 
 
-def _link_pack(session: Session, human_id: int, pack_id: int) -> None:
-    session.execute(
-        insert(DigitalHumanPack)
-        .values(digital_human_id=human_id, pack_id=pack_id)
-        .on_conflict_do_nothing(index_elements=["digital_human_id", "pack_id"])
-    )
-
-
 def create_pack(
-    session: Session, name: str, token: UUID, asset_ids: list[int], human_id: int | None
+    session: Session, name: str, token: UUID, asset_ids: list[int]
 ) -> PackSummary:
-    if human_id is not None:
-        _lock_human(session, human_id)
     pack_id = session.scalar(
         insert(MediaPack)
         .values(name=name, creation_token=token)
@@ -241,8 +184,6 @@ def create_pack(
         ).scalar_one()
         return get_pack(session, existing)
     _add_videos(session, pack_id, asset_ids)
-    if human_id is not None:
-        _link_pack(session, human_id, pack_id)
     result = get_pack(session, pack_id)
     session.commit()
     return result
@@ -303,25 +244,6 @@ def reorder_videos(session: Session, pack_id: int, asset_ids: list[int]) -> list
     _rewrite_order(session, pack_id, asset_ids)
     session.commit()
     return list_pack_videos(session, pack_id)
-
-
-def attach_pack(session: Session, human_id: int, pack_id: int) -> PackSummary:
-    _lock_human(session, human_id)
-    pack = get_pack(session, pack_id)
-    _link_pack(session, human_id, pack_id)
-    session.commit()
-    return pack
-
-
-def detach_pack(session: Session, human_id: int, pack_id: int) -> None:
-    _lock_human(session, human_id)
-    session.execute(
-        delete(DigitalHumanPack).where(
-            DigitalHumanPack.digital_human_id == human_id,
-            DigitalHumanPack.pack_id == pack_id,
-        )
-    )
-    session.commit()
 
 
 def pack_contexts_for_assets(session: Session, asset_ids: list[int]) -> dict[int, list[tuple[int, str, int]]]:

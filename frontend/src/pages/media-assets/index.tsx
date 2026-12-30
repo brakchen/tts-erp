@@ -4,7 +4,6 @@ import { ApiError } from '../../shared/api/client';
 import type { FrontendBootstrap, PageProps } from '../../shared/contracts';
 import { useOperationToast } from '../../shared/operation-toast';
 import { NoticeToast } from '../../shared/notice-toast';
-import { navigateTo } from '../../app/router';
 import AssetCard from './AssetCard';
 import AssetReferences from './AssetReferences';
 import ClipSource from './ClipSource';
@@ -18,7 +17,7 @@ import ViewAsset from './ViewAsset';
 import { assetKinds, decodeAsset, decodeAssetList, type Asset } from './contracts';
 import {
   ActionError, AssetTags, DiscardDialog, MediaSelect, ReadStatus, assetStatus, assetType,
-  mediaWrite, recordLink, useLeaveGuard, useMediaAction, useMediaRead, useRecordSelection,
+  mediaWrite, useLeaveGuard, useMediaAction, useMediaRead, useRecordSelection,
 } from './media-ui';
 
 const emptyFilters = { keyword: '', kind: '' };
@@ -31,13 +30,11 @@ function DeleteAsset({ bootstrap, asset, onDone, onClose }: {
   const root = bootstrap.rootPath;
   const action = useMediaAction();
   const read = useMediaRead(root, '/assets/' + asset.assetId, decodeAsset);
-  const references = read.data?.usedBy ?? null;
   const usedByPacks = read.data?.usedByPacks;
-  const inUse = Boolean(references?.length || usedByPacks?.length);
+  const inUse = Boolean(usedByPacks?.length);
   return <OperationConfirmation title={'删除素材「' + asset.filename + '」'}
-    description={usedByPacks?.length ? '此视频仍在素材包内。请解除全部引用后再删除。'
-      : inUse ? '该素材已添加至数字人档案。请解除关联后再删除。' : '删除后，该素材将从全局素材库移除。'}
-    pending={action.pending} error={action.error} confirmDisabled={!references || read.loading || inUse}
+    description={inUse ? '此素材仍在素材包内。请解除全部引用后再删除。' : '删除后，该素材将从全局素材库移除。'}
+    pending={action.pending} error={action.error} confirmDisabled={usedByPacks === undefined || read.loading || inUse}
     onCancel={onClose} onConfirm={async () => {
       try {
         await action.run(async () => {
@@ -49,8 +46,8 @@ function DeleteAsset({ bootstrap, asset, onDone, onClose }: {
       }
     }}>
     <ReadStatus title="素材引用" loading={read.loading}
-      error={read.error ?? (!read.loading && !references ? '无法确认当前关联。' : undefined)} onRetry={read.retry} />
-    {inUse && !read.loading && <AssetReferences bootstrap={bootstrap} references={references} packs={usedByPacks} />}
+      error={read.error ?? (!read.loading && usedByPacks === undefined ? '无法确认当前关联。' : undefined)} onRetry={read.retry} />
+    {inUse && !read.loading && <AssetReferences bootstrap={bootstrap} packs={usedByPacks} />}
   </OperationConfirmation>;
 }
 
@@ -139,10 +136,7 @@ export default function MediaAssets({ bootstrap }: PageProps) {
   const assets = feed.data?.items ?? [];
 
   function closeView() {
-    const fromHuman = new URLSearchParams(window.location.search).get('fromHuman');
-    const link = fromHuman && /^[1-9]\d*$/.test(fromHuman) && recordLink(bootstrap, 'digital-humans', 'human', fromHuman);
-    if (link) navigateTo(link);
-    else select(null);
+    select(null);
   }
   function changeTab(next: AssetTab) {
     const url = new URL(window.location.href);
