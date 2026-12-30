@@ -23,6 +23,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    Integer,
     Text,
     UniqueConstraint,
     Uuid,
@@ -193,6 +194,8 @@ class MediaPack(Base):
 class MediaPackVideo(Base):
     __tablename__ = "media_pack_videos"
     __table_args__ = (
+        CheckConstraint("position > 0", name="ck_media_pack_videos_position_positive"),
+        UniqueConstraint("pack_id", "position", name="uq_media_pack_videos_pack_position"),
         Index("ix_media_pack_videos_asset", "asset_id"),
         {"schema": "media"},
     )
@@ -207,6 +210,7 @@ class MediaPackVideo(Base):
         ForeignKey("media.media_assets.id", ondelete="CASCADE"),
         primary_key=True,
     )
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )

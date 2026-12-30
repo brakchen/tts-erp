@@ -12,6 +12,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import get_session, require_cookie_csrf, require_role_at_least
+from tts_erp_v2.api.v2.media._helpers import _asset_with_preview
+from tts_erp_v2.api.v2.media._schemas import AssetOut
 from tts_erp_v2.media import packs
 
 router = APIRouter()
@@ -31,6 +33,16 @@ class PackPageOut(BaseModel):
     next_cursor: str | None = Field(serialization_alias="nextCursor")
 
 
+class PackVideoOut(BaseModel):
+    position: int
+    asset: AssetOut
+
+
+class PackVideoListOut(BaseModel):
+    items: list[PackVideoOut]
+    total: int
+
+
 class PackVideosIn(BaseModel):
     asset_ids: list[RecordId] = Field(alias="assetIds", min_length=1, max_length=200)
 
@@ -47,6 +59,14 @@ class PackLinkIn(BaseModel):
 
 def _out(pack: packs.PackSummary) -> PackOut:
     return PackOut(pack_id=pack.id, name=pack.name, video_count=pack.video_count)
+
+
+def _videos_out(session: Session, pack_id: int, rows: list[packs.PackVideo] | None = None) -> PackVideoListOut:
+    rows = packs.list_pack_videos(session, pack_id) if rows is None else rows
+    return PackVideoListOut(
+        items=[PackVideoOut(position=row.position, asset=_asset_with_preview(row.asset)) for row in rows],
+        total=len(rows),
+    )
 
 
 def _read(request: Request) -> None:
@@ -103,6 +123,19 @@ def list_packs(
 def get_pack(pack_id: int, session: SessionDep) -> PackOut:
     with _operation(session):
         return _out(packs.get_pack(session, pack_id))
+
+
+@router.get("/packs/{pack_id}/videos", dependencies=[Depends(_read)])
+def list_pack_videos(pack_id: int, session: SessionDep) -> PackVideoListOut:
+    with _operation(session):
+        return _videos_out(session, pack_id)
+
+
+@router.put("/packs/{pack_id}/videos/order", dependencies=[Depends(_write)])
+def reorder_videos(pack_id: int, body: PackVideosIn, session: SessionDep) -> PackVideoListOut:
+    with _operation(session):
+        rows = packs.reorder_videos(session, pack_id, body.asset_ids)
+        return _videos_out(session, pack_id, rows)
 
 
 @router.post("/packs", status_code=201, dependencies=[Depends(_write)])

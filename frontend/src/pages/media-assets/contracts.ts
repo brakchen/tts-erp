@@ -39,6 +39,16 @@ export interface MediaPack extends PackReference {
   videoCount: Count;
 }
 
+export interface PackVideo {
+  position: number;
+  asset: Asset;
+}
+
+export interface PackVideoList {
+  items: PackVideo[];
+  total: Count;
+}
+
 export interface FeedPage<T> {
   items: T[];
   total: Count;
@@ -123,6 +133,19 @@ export function decodeMediaPackFeed(value: unknown): FeedPage<MediaPack> {
   const row = object(value);
   if (!Array.isArray(row.items)) return invalid();
   return { items: row.items.map(decodeMediaPack), total: count(row.total), nextCursor: nullableText(row.nextCursor) };
+}
+
+export function decodePackVideos(value: unknown): PackVideoList {
+  const row = object(value);
+  if (!Array.isArray(row.items)) return invalid();
+  return {
+    items: row.items.map((entry) => {
+      const item = object(entry);
+      if (typeof item.position !== 'number' || !Number.isSafeInteger(item.position) || item.position < 1) return invalid();
+      return { position: item.position, asset: decodeAsset(item.asset) };
+    }),
+    total: count(row.total),
+  };
 }
 
 export function decodeAsset(value: unknown): Asset {

@@ -165,6 +165,12 @@ from tests.api._media_uploads import (
     test_failed_ticket_signing_does_not_leave_an_asset as test_failed_ticket_signing_does_not_leave_an_asset,
 )
 from tests.api._media_uploads import (
+    test_pack_rejects_appending_beyond_two_hundred_videos as test_pack_rejects_appending_beyond_two_hundred_videos,
+)
+from tests.api._media_uploads import (
+    test_pack_videos_preserve_append_remove_and_reorder_positions as test_pack_videos_preserve_append_remove_and_reorder_positions,
+)
+from tests.api._media_uploads import (
     test_upload_ticket_saves_normalized_tags_before_confirmation as test_upload_ticket_saves_normalized_tags_before_confirmation,
 )
 from tests.api._media_uploads import (

@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 275 |
-| 操作（method × path） | 302 |
-| 模型（components.schemas） | 177 |
+| 路径 | 276 |
+| 操作（method × path） | 304 |
+| 模型（components.schemas） | 179 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 125 / readwrite 149 / admin 21
+角色分布：公开 7 / readonly 126 / readwrite 150 / admin 21
 
 ## 端点
 
@@ -4304,6 +4304,24 @@ Detach one asset from one persona. Idempotent.
 | 200 | Successful Response | `application/json` → `PackOut` |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
+### `GET /v2/media/packs/{pack_id}/videos` — List Pack Videos
+
+- 角色：`readonly`
+- 标签：media
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| pack_id | path | 是 | integer | — |
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `PackVideoListOut` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
 ### `POST /v2/media/packs/{pack_id}/videos` — Add Videos
 
 - 角色：`readwrite`
@@ -4322,6 +4340,26 @@ Detach one asset from one persona. Idempotent.
 | 状态码 | 描述 | 响应体 |
 | --- | --- | --- |
 | 200 | Successful Response | `application/json` → `PackOut` |
+| 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `PUT /v2/media/packs/{pack_id}/videos/order` — Reorder Videos
+
+- 角色：`readwrite`
+- 标签：media
+
+参数：
+
+| 名称 | 位置 | 必填 | 类型 | 约束 / 默认 |
+| --- | --- | --- | --- | --- |
+| pack_id | path | 是 | integer | — |
+
+请求体（必填）：`application/json` → `PackVideosIn`
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → `PackVideoListOut` |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
 
 ### `DELETE /v2/media/packs/{pack_id}/videos/{asset_id}` — Remove Video
@@ -7285,6 +7323,20 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | --- | --- | --- | --- |
 | packId | integer | 是 | — |
 | name | string | 是 | — |
+
+### `PackVideoListOut`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| items | array<`PackVideoOut`> | 是 | — |
+| total | integer | 是 | — |
+
+### `PackVideoOut`
+
+| 字段 | 类型 | 必填 | 约束 / 默认 |
+| --- | --- | --- | --- |
+| position | integer | 是 | — |
+| asset | `AssetOut` | 是 | — |
 
 ### `PackVideosIn`
 

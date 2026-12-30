@@ -446,7 +446,12 @@ def asset_ids_for_digital_human(
             MediaAsset.deleted_at.is_(None),
             MediaAsset.status == AssetStatus.READY.value,
         )
-        .order_by(MediaPackVideo.created_at, MediaPackVideo.asset_id)
+        .order_by(
+            DigitalHumanPack.created_at,
+            DigitalHumanPack.pack_id,
+            MediaPackVideo.position,
+            MediaPackVideo.asset_id,
+        )
     )
     return list(dict.fromkeys([*rows, *packed]))
 

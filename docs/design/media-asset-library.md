@@ -41,7 +41,7 @@
 
 对象字节流**从不经过 API 服务器**：浏览器直传 MinIO，服务端只保存元数据。
 
-## 3. 数据模型（`media` schema，截至 migration 0130）
+## 3. 数据模型（`media` schema，截至 migration 0144）
 
 | 表 | 含义 |
 | --- | --- |
@@ -49,13 +49,14 @@
 | `media.digital_humans` | 一个人设档案。`name`、`description`、`status`（active/archived）、`deleted_at` |
 | `media.digital_human_assets` | 数字人 ↔ 资产多对多链接。`UNIQUE(digital_human_id, asset_id)` |
 | `media.media_packs` | 具名素材包，以唯一 `creation_token` 保证创建幂等。 |
-| `media.media_pack_videos` | 素材包 ↔ 视频资产，联合主键为 `(pack_id, asset_id)`。 |
+| `media.media_pack_videos` | 素材包 ↔ 有序视频资产，联合主键为 `(pack_id, asset_id)`；`position` 从 1 开始且在包内唯一。 |
 | `media.digital_human_packs` | 数字人 ↔ 素材包，联合主键为 `(digital_human_id, pack_id)`。 |
 
 约束与约定：
 
 - `media_asset_status_check`：状态只有 `awaiting_upload` / `ready` / `failed`。
 - `media_asset_size_check`：`size_bytes > 0`。
+- `media_pack_videos.position` 必须大于 0；创建和追加按请求数组顺序写入，移出后重排为连续位置，重排必须提交现有成员的完整集合。0144 前的数据按 `created_at, asset_id` 回填初始顺序。
 - 上述表都挂 `public.fn_touch_updated_at()` BEFORE UPDATE 触发器（仓库既有约定）。
 - 删除资产时在资产行锁内检查素材包引用和未删除数字人的直接引用（含归档）。仍被引用则返回 `409 ASSET_IN_USE`，不软删也不删除存储对象。允许删除时采用**软删**（`deleted_at`）+ 对象存储 best-effort 删除。历史已删除资产仍从数字人的资产列表和计数中排除。
 - 删除数字人软删档案并解绑直接资产和素材包。视频资产和共享素材包保留；移出包内视频只移除关联。
@@ -91,7 +92,7 @@ MinIO 未配置时，资产和数字人详情仍可读取元数据，预览 URL 
 | 端点 | 最低角色 |
 | --- | --- |
 | `GET /v2/media/**` | readonly |
-| `POST / PATCH / DELETE /v2/media/**` | readwrite |
+| `POST / PUT / PATCH / DELETE /v2/media/**` | readwrite |
 
 - 路由角色矩阵在 `tts_erp_v2/access/_policy.py`（`/v2/media/` 前缀：GET/HEAD/OPTIONS → readonly，其余 → readwrite）。
 - 页面权限点 `page:media-assets` / `page:digital-humans` 由 `accounts/pages.py` 注册，alembic 0073 为 admin + operator 种子授权。
@@ -104,10 +105,12 @@ MinIO 未配置时，资产和数字人详情仍可读取元数据，预览 URL 
 
 - 资产管理提供「素材包」「视频」「全部素材」。可勾选库内视频新建包或加入已有包，也可从包内选择或上传多段视频。
 - 数字人档案列表显示形象照、名称、状态和操作。进入档案即可管理已关联的公共包，「人设说明」可展开查看完整内容。可选现有包，或上传和选择视频建包，随后在同一事务内关联当前档案。已有直接关联单独显示在「管理原有素材」。
-- 素材包由名称与视频 ID 组成。同一个包可供多个档案使用。移出视频保留原素材，解除档案关联保留包，归档保留关联。
+- 素材包由名称与有序视频 ID 组成。同一个包可供多个档案使用。详情按 `position` 展示并支持上移、下移和移出；移出视频保留原素材，解除档案关联保留包，归档保留关联。
+- 「导入模板文件夹」只识别相对路径最后三段为「分类 / 模板N / 文件名」的直接视频，将其组成名为「分类 / 模板N」的公共素材包。分类根目录的原视频、MKV、其他散落文件和模板内更深层文件均忽略；分镜缺号、同号版本及无分镜文件不视为异常，默认按首个分镜数字、自然文件名排序，导入前可人工调整。
+- 模板导入与现有组包共用 MP4、WebM、MOV 白名单、单视频 200 MiB 上限和每包最多 200 段限制。超限文件在预检阶段忽略并列出文件名；失败后可移除问题文件或整个未完成模板再继续。用户点击开始后才申请票据；逐文件完成直传和 ready 确认，再按显示顺序建包。组件保留已确认资产 ID 和每个包的创建令牌，失败后的显式重试跳过已完成文件和素材包，不保存本机绝对路径。
 - 确认入库成功的视频立即属于公共库。部分失败时重试跳过已入库文件，确认失败时重试同一票据。建包请求使用同一创建令牌重试。
 - 资产详情列出所属的包和去重后的数字人引用。任何素材包引用或未删除档案的直接引用都会阻止全局删除。
-- RunningHub 新建人物模板时读取直接关联与包内就绪视频，按资产 ID 去重。已生成的模板继续使用自己的素材快照。
+- RunningHub 新建人物模板时按包关联顺序和包内 `position` 读取直接关联与包内就绪视频，按资产 ID 去重。已生成的模板继续使用自己的素材快照；每日发布仍使用 Windows 本地目录和冻结清单，不直接从媒体素材包取文件。
 - 视频预览在存在 `captionUrl` 时输出原生 `<track kind="captions">`；未提供字幕时明确显示缺失状态，readwrite 用户可在详情中上传或替换 WebVTT。列表媒体使用 lazy loading 与 `preload="none"`，当前详情和上传前本地预览保持即时加载。
 
 ### 早期卡片交互
