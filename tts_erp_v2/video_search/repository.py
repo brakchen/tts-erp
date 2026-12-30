@@ -105,7 +105,7 @@ def _load_bank(conn, dataset_id: str, aweme_id: str, through_pk: int | None) -> 
     vectors: list[np.ndarray] = []
     seed_index = -1
     # Named portals stay valid only while their transaction remains open.
-    with conn.transaction(), conn.cursor("video_search_author_bank") as rows:
+    with conn.driver_connection.transaction(), conn.driver_connection.cursor("video_search_author_bank") as rows:
         for row in rows:
             if not _SHA256.fullmatch(row[2] or ""):
                 raise SnapshotConflictError(aweme_id)
