@@ -1,0 +1,884 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>换装视频 · 端到端交互原型</title>
+  <link rel="stylesheet" href="tokens.css">
+  <style>
+    /* Throwaway UI prototype: four linked workspaces on one offline page. */
+    :root {
+      --ov-ink: #18352d;
+      --ov-muted: #64766f;
+      --ov-line: #dce5df;
+      --ov-paper: #f3f6f2;
+      --ov-card: #ffffff;
+      --ov-accent: #167a63;
+      --ov-accent-dark: #0e5546;
+      --ov-accent-soft: #e3f2ec;
+      --ov-nav: #142e29;
+      --ov-warning: #9b5c14;
+      --ov-warning-soft: #fff3dc;
+      --ov-danger: #a34242;
+      --ov-danger-soft: #fbe9e7;
+      --ov-info: #386b8d;
+      --ov-info-soft: #e8f1f7;
+      --ov-shadow: 0 12px 36px rgb(24 53 45 / 8%);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; min-width: 320px; background: var(--ov-paper); color: var(--ov-ink); font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
+    button, input, select, textarea { font: inherit; }
+    button, a, input, select { -webkit-tap-highlight-color: transparent; }
+    button { cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: .5; }
+    a { color: inherit; }
+    img, video { max-width: 100%; }
+    [hidden] { display: none !important; }
+    :focus-visible { outline: 3px solid #55a98f; outline-offset: 3px; }
+    .ov-skip { position: fixed; z-index: 100; top: 8px; left: 8px; padding: 10px 16px; background: white; transform: translateY(-150%); }
+    .ov-skip:focus { transform: translateY(0); }
+    .ov-demo-banner { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 38px; padding: 8px 20px; background: #e7efe9; border-bottom: 1px solid var(--ov-line); color: #435c53; font-size: 12px; text-align: center; }
+    .ov-demo-banner strong { color: var(--ov-accent-dark); }
+    .ov-demo-actions { display: inline-flex; gap: 6px; margin-left: 8px; }
+    .ov-shell { display: flex; min-height: calc(100dvh - 38px); }
+    .ov-sidebar { position: sticky; top: 0; z-index: 30; display: flex; flex: 0 0 232px; flex-direction: column; height: 100dvh; padding: 26px 16px 20px; background: var(--ov-nav); color: #e8f3ed; }
+    .ov-brand { display: flex; align-items: center; gap: 10px; padding: 0 12px 30px; font-size: 23px; font-weight: 700; letter-spacing: -.8px; }
+    .ov-brand-mark { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid #86b9a5; border-radius: 9px; color: #a7e5cd; font-size: 15px; }
+    .ov-brand small { color: #91a9a0; font-size: 16px; font-weight: 400; }
+    .ov-nav-group { margin: 0 12px 8px; color: #829d92; font-size: 10px; letter-spacing: 2px; }
+    .ov-nav { display: grid; gap: 5px; }
+    .ov-nav a { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 9px 12px; border-radius: 8px; color: #d8e7df; text-decoration: none; }
+    .ov-nav a:hover { background: #ffffff0c; }
+    .ov-nav a[aria-current="page"] { background: #ffffff12; box-shadow: inset 3px 0 #89d3b6; color: #a8e8cd; font-weight: 600; }
+    .ov-nav-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: .6; }
+    .ov-sidebar-note { margin-top: auto; padding: 20px 12px 0; color: #78968a; font-size: 10px; letter-spacing: 1px; }
+    .ov-body { flex: 1; min-width: 0; }
+    .ov-topbar { display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 12px 32px; border-bottom: 1px solid var(--ov-line); background: rgb(255 255 255 / 72%); }
+    .ov-topbar-context { flex: 1; color: var(--ov-muted); font-size: 12px; }
+    .ov-user { display: flex; align-items: center; gap: 8px; color: #455e55; font-size: 13px; }
+    .ov-avatar { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 50%; background: var(--ov-accent-soft); color: var(--ov-accent-dark); font-weight: 700; }
+    .ov-btn.ov-menu-button { display: none; }
+    .ov-main { width: min(100%, 1580px); margin: 0 auto; padding: 28px 32px 56px; }
+    .ov-page-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 22px; }
+    .ov-eyebrow { margin: 0 0 6px; color: var(--ov-accent); font-size: 10px; font-weight: 700; letter-spacing: 2px; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { margin-bottom: 6px; font-size: clamp(24px, 2vw, 31px); line-height: 1.25; letter-spacing: -.7px; }
+    h2 { margin-bottom: 0; font-size: 18px; line-height: 1.4; }
+    h3 { font-size: 15px; }
+    .ov-description { max-width: 700px; margin: 0; color: var(--ov-muted); }
+    .ov-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .ov-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 8px 14px; border: 1px solid transparent; border-radius: 8px; background: var(--ov-accent); color: white; font-weight: 600; text-decoration: none; white-space: nowrap; }
+    .ov-btn:hover { background: var(--ov-accent-dark); }
+    .ov-btn-secondary { border-color: var(--ov-line); background: white; color: var(--ov-ink); font-weight: 500; }
+    .ov-btn-secondary:hover { background: #f0f5f2; }
+    .ov-btn-ghost { background: transparent; color: var(--ov-accent-dark); }
+    .ov-btn-ghost:hover { background: var(--ov-accent-soft); }
+    .ov-btn-danger { background: var(--ov-danger); }
+    .ov-btn-small { min-height: 30px; padding: 5px 10px; border-radius: 7px; font-size: 12px; }
+    .ov-flow { display: grid; grid-template-columns: repeat(4, 1fr); margin-bottom: 18px; padding: 16px 20px; border: 1px solid var(--ov-line); border-radius: 12px; background: white; }
+    .ov-flow-step { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 2px 14px; }
+    .ov-flow-step:not(:last-child)::after { position: absolute; top: 20px; right: -3px; color: #a5b6af; content: "›"; font-size: 22px; }
+    .ov-flow-number { display: grid; flex: 0 0 34px; height: 34px; place-items: center; border-radius: 50%; background: #edf3ef; color: #5f746b; font-size: 12px; font-weight: 700; }
+    .ov-flow-step.is-active .ov-flow-number { background: var(--ov-accent); color: white; }
+    .ov-flow-step.is-done .ov-flow-number { background: var(--ov-accent-soft); color: var(--ov-accent-dark); }
+    .ov-flow-copy { min-width: 0; }
+    .ov-flow-copy strong, .ov-flow-copy small { display: block; }
+    .ov-flow-copy strong { font-size: 13px; }
+    .ov-flow-copy small { overflow: hidden; color: var(--ov-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+    .ov-workspace-nav { display: flex; gap: 26px; margin-bottom: 22px; overflow-x: auto; border-bottom: 1px solid var(--ov-line); scroll-snap-type: inline proximity; }
+    .ov-workspace-nav a { position: relative; flex: none; padding: 10px 1px 12px; color: var(--ov-muted); font-weight: 600; text-decoration: none; scroll-snap-align: start; }
+    .ov-workspace-nav a[aria-current="page"] { color: var(--ov-accent-dark); }
+    .ov-workspace-nav a[aria-current="page"]::after { position: absolute; right: 0; bottom: -1px; left: 0; border-bottom: 3px solid var(--ov-accent); content: ""; }
+    .ov-count { display: inline-grid; min-width: 20px; height: 20px; margin-left: 5px; padding: 0 5px; place-items: center; border-radius: 10px; background: #e8eeea; color: #50665d; font-size: 11px; }
+    .ov-create-grid { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(280px, .8fr); gap: 20px; align-items: start; }
+    .ov-stack { display: grid; gap: 16px; }
+    .ov-card { min-width: 0; padding: 20px; border: 1px solid var(--ov-line); border-radius: 12px; background: var(--ov-card); }
+    .ov-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .ov-section-title { display: flex; align-items: center; gap: 9px; }
+    .ov-step-index { display: inline-grid; width: 25px; height: 25px; place-items: center; border-radius: 7px; background: var(--ov-accent-soft); color: var(--ov-accent-dark); font-size: 11px; font-weight: 700; }
+    .ov-muted { color: var(--ov-muted); }
+    .ov-small { font-size: 12px; }
+    .ov-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-bottom: 14px; }
+    .ov-field { display: grid; gap: 5px; min-width: 0; }
+    .ov-field > span, .ov-field > label { color: #53675f; font-size: 12px; font-weight: 600; }
+    .ov-input, .ov-select { width: 100%; min-height: 36px; padding: 7px 10px; border: 1px solid #ccd9d2; border-radius: 7px; background: white; color: var(--ov-ink); }
+    .ov-input::placeholder { color: #91a199; }
+    .ov-search { flex: 1; min-width: 180px; }
+    .ov-tag { display: inline-flex; align-items: center; min-height: 23px; padding: 2px 8px; border-radius: 6px; background: #edf2ef; color: #52685e; font-size: 11px; white-space: nowrap; }
+    .ov-tag-success { background: var(--ov-accent-soft); color: var(--ov-accent-dark); }
+    .ov-tag-warning { background: var(--ov-warning-soft); color: var(--ov-warning); }
+    .ov-tag-danger { background: var(--ov-danger-soft); color: var(--ov-danger); }
+    .ov-tag-info { background: var(--ov-info-soft); color: var(--ov-info); }
+    .ov-asset-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .ov-asset { position: relative; min-width: 0; overflow: hidden; border: 1px solid var(--ov-line); border-radius: 10px; background: white; text-align: left; }
+    button.ov-asset { width: 100%; padding: 0; color: inherit; }
+    .ov-asset:hover { border-color: #8ab7a6; box-shadow: 0 4px 16px rgb(20 70 52 / 8%); }
+    .ov-asset.is-selected { border-color: var(--ov-accent); box-shadow: 0 0 0 2px rgb(22 122 99 / 12%); }
+    .ov-asset-check { position: absolute; z-index: 2; top: 9px; right: 9px; display: grid; width: 22px; height: 22px; place-items: center; border: 1px solid #c2d2c9; border-radius: 50%; background: rgb(255 255 255 / 90%); color: transparent; font-size: 12px; }
+    .is-selected .ov-asset-check { border-color: var(--ov-accent); background: var(--ov-accent); color: white; }
+    .ov-garment { display: grid; aspect-ratio: 4 / 3; place-items: center; background: linear-gradient(145deg, #edf2ed, #dce7df); }
+    .ov-garment svg { width: 58%; height: 78%; filter: drop-shadow(0 8px 8px rgb(20 40 30 / 12%)); }
+    .ov-asset:nth-child(2) .ov-garment { background: linear-gradient(145deg, #f2eee8, #e9e2d9); }
+    .ov-asset:nth-child(3) .ov-garment { background: linear-gradient(145deg, #e9edef, #dbe3e8); }
+    .ov-asset:nth-child(4) .ov-garment { background: linear-gradient(145deg, #f3e9e7, #eadbd8); }
+    .ov-asset-meta { padding: 10px; }
+    .ov-asset-name { display: block; overflow: hidden; margin-bottom: 4px; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+    .ov-asset-sub { display: flex; align-items: center; justify-content: space-between; gap: 5px; color: var(--ov-muted); font-size: 10px; }
+    .ov-pack-row { display: grid; grid-template-columns: minmax(160px, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid #edf1ee; }
+    .ov-pack-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .ov-pack-icon { display: grid; flex: 0 0 36px; height: 36px; place-items: center; border-radius: 9px; background: var(--ov-info-soft); color: var(--ov-info); font-weight: 700; }
+    .ov-pack-name strong, .ov-pack-name small { display: block; }
+    .ov-pack-name small { color: var(--ov-muted); }
+    .ov-sequence { display: grid; gap: 8px; margin-top: 14px; }
+    .ov-sequence-item { display: grid; grid-template-columns: 30px 46px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid #e0e8e3; border-radius: 9px; background: #fbfcfb; }
+    .ov-sequence-number { color: var(--ov-accent-dark); font: 700 12px ui-monospace, monospace; }
+    .ov-video-thumb { position: relative; display: grid; width: 46px; aspect-ratio: 16 / 10; place-items: center; overflow: hidden; border-radius: 5px; background: linear-gradient(135deg, #72958a, #bed0c4); color: white; font-size: 12px; }
+    .ov-sequence-title { min-width: 0; }
+    .ov-sequence-title strong, .ov-sequence-title small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ov-sequence-title strong { font-size: 12px; }
+    .ov-sequence-title small { color: var(--ov-muted); font-size: 10px; }
+    .ov-icon-actions { display: flex; gap: 2px; }
+    .ov-icon-btn { min-width: 27px; min-height: 27px; padding: 3px 6px; border: 0; border-radius: 5px; background: transparent; color: #5e746a; }
+    .ov-icon-btn:hover { background: #e7efe9; }
+    .ov-summary { position: sticky; top: 18px; }
+    .ov-summary-total { display: flex; align-items: baseline; gap: 8px; margin: 8px 0 4px; }
+    .ov-summary-total strong { color: var(--ov-accent-dark); font-size: 40px; line-height: 1.1; letter-spacing: -1px; }
+    .ov-summary-total span { color: var(--ov-muted); }
+    .ov-summary-list { display: grid; gap: 0; margin: 16px 0; }
+    .ov-summary-list > div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #edf1ee; }
+    .ov-summary-list dt { color: var(--ov-muted); }
+    .ov-summary-list dd { margin: 0; text-align: right; font-weight: 600; }
+    .ov-specs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 16px; }
+    .ov-policy { display: grid; gap: 9px; margin: 14px 0; padding: 12px; border-radius: 8px; background: #f4f7f4; }
+    .ov-check { display: flex; align-items: flex-start; gap: 8px; color: #445d53; font-size: 12px; }
+    .ov-check input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--ov-accent); }
+    .ov-full { width: 100%; }
+    .ov-summary-note { margin: 10px 0 0; color: var(--ov-muted); font-size: 11px; text-align: center; }
+    .ov-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .ov-metric { padding: 15px 17px; border: 1px solid var(--ov-line); border-radius: 10px; background: white; }
+    .ov-metric span, .ov-metric strong { display: block; }
+    .ov-metric span { margin-bottom: 5px; color: var(--ov-muted); font-size: 11px; }
+    .ov-metric strong { font-size: 22px; }
+    .ov-metric small { color: var(--ov-muted); font-size: 11px; }
+    .ov-resource-strip { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; padding: 14px 18px; border: 1px solid #cfe1d7; border-radius: 10px; background: var(--ov-accent-soft); }
+    .ov-pulse { width: 9px; height: 9px; border-radius: 50%; background: #2e9b73; box-shadow: 0 0 0 5px rgb(46 155 115 / 12%); }
+    .ov-resource-strip > div { flex: 1; }
+    .ov-resource-strip p { margin: 2px 0 0; color: #507064; font-size: 12px; }
+    .ov-filters { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
+    .ov-filter { min-height: 31px; padding: 5px 11px; border: 1px solid var(--ov-line); border-radius: 16px; background: white; color: #536a60; font-size: 12px; }
+    .ov-filter[aria-pressed="true"] { border-color: var(--ov-accent); background: var(--ov-accent-soft); color: var(--ov-accent-dark); font-weight: 600; }
+    .ov-table-wrap { max-width: 100%; max-height: 70dvh; overflow: auto; border: 1px solid var(--ov-line); border-radius: 10px; background: white; container-type: inline-size; }
+    .ov-table { width: 100%; min-width: 860px; border-collapse: separate; border-spacing: 0; }
+    .ov-table th { position: sticky; z-index: 1; top: 0; padding: 11px 14px; border-bottom: 1px solid var(--ov-line); background: #f7f9f7; color: #5c7067; font-size: 11px; font-weight: 600; text-align: left; white-space: nowrap; }
+    .ov-table td { padding: 13px 14px; border-bottom: 1px solid #edf1ee; vertical-align: middle; }
+    .ov-table tbody tr:last-child td { border-bottom: 0; }
+    .ov-table tbody tr:hover { background: #fafcfa; }
+    .ov-primary-cell { max-width: 250px; }
+    .ov-primary-cell strong, .ov-primary-cell small { display: block; }
+    .ov-primary-cell strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ov-primary-cell small { margin-top: 3px; color: var(--ov-muted); font: 10px ui-monospace, monospace; }
+    .ov-progress { min-width: 120px; }
+    .ov-progress-line { height: 5px; margin: 6px 0 3px; overflow: hidden; border-radius: 3px; background: #e8eeea; }
+    .ov-progress-line span { display: block; height: 100%; border-radius: inherit; background: var(--ov-accent); }
+    .ov-progress small { color: var(--ov-muted); }
+    .ov-pagination { display: flex; align-items: center; justify-content: space-between; margin-top: 12px; color: var(--ov-muted); font-size: 12px; }
+    .ov-qc-layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; }
+    .ov-node-panel { display: grid; gap: 10px; }
+    .ov-node { padding: 14px; border: 1px solid var(--ov-line); border-radius: 10px; background: white; }
+    .ov-node-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .ov-node-dot { width: 7px; height: 7px; border-radius: 50%; background: #2e9b73; }
+    .ov-node-dot.offline { background: #a4aea9; }
+    .ov-node h3 { margin: 0; font-size: 13px; }
+    .ov-node p { margin: 4px 0 0; color: var(--ov-muted); font-size: 11px; }
+    .ov-verdict { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+    .ov-verdict::before { width: 6px; height: 6px; border-radius: 50%; background: currentColor; content: ""; }
+    .ov-verdict.pass { color: var(--ov-accent); }
+    .ov-verdict.fail { color: var(--ov-danger); }
+    .ov-verdict.repair { color: var(--ov-warning); }
+    .ov-download-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+    .ov-download-head p { margin: 4px 0 0; color: var(--ov-muted); }
+    .ov-selection-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding: 10px 14px; border-radius: 9px; background: var(--ov-accent-soft); }
+    .ov-selection-bar > span { flex: 1; color: var(--ov-accent-dark); }
+    .ov-file-name { display: flex; align-items: center; gap: 10px; }
+    .ov-file-icon { display: grid; flex: 0 0 34px; height: 40px; place-items: center; border-radius: 6px; background: #e8efeb; color: var(--ov-accent-dark); font: 700 9px ui-monospace, monospace; }
+    .ov-empty { padding: 36px; border: 1px dashed #c8d6ce; border-radius: 10px; color: var(--ov-muted); text-align: center; }
+    dialog { width: min(680px, calc(100% - 32px)); max-height: 88dvh; padding: 0; overflow: auto; border: 1px solid var(--ov-line); border-radius: 14px; background: white; color: var(--ov-ink); box-shadow: 0 24px 80px rgb(10 35 27 / 25%); overscroll-behavior: contain; }
+    dialog.ov-wide { width: min(920px, calc(100% - 32px)); }
+    dialog::backdrop { overflow: hidden; background: rgb(10 30 24 / 48%); backdrop-filter: blur(3px); overscroll-behavior: contain; }
+    .ov-dialog-head { position: sticky; z-index: 3; top: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 22px; border-bottom: 1px solid var(--ov-line); background: white; }
+    .ov-dialog-head h2 { font-size: 18px; }
+    .ov-dialog-body { padding: 22px; }
+    .ov-dialog-footer { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 9px; padding: 14px 22px; border-top: 1px solid var(--ov-line); background: white; }
+    .ov-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 0 16px; }
+    .ov-detail-grid > div { padding: 10px 12px; border-radius: 8px; background: #f5f7f5; }
+    .ov-detail-grid dt { color: var(--ov-muted); font-size: 11px; }
+    .ov-detail-grid dd { margin: 3px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+    .ov-estimate { margin-top: 16px; padding: 14px; border: 1px solid #cde2d6; border-radius: 9px; background: var(--ov-accent-soft); }
+    .ov-estimate strong { color: var(--ov-accent-dark); font-size: 22px; }
+    .ov-estimate p { margin: 4px 0 0; color: #4c695e; font-size: 12px; }
+    .ov-paid { margin-top: 16px; padding: 12px; border-radius: 8px; background: var(--ov-warning-soft); }
+    .ov-timeline { display: grid; gap: 0; margin: 14px 0; }
+    .ov-timeline-item { position: relative; display: grid; grid-template-columns: 24px 1fr auto; gap: 10px; padding: 0 0 18px; }
+    .ov-timeline-item:not(:last-child)::before { position: absolute; top: 19px; bottom: -2px; left: 8px; border-left: 1px solid #cddbd3; content: ""; }
+    .ov-timeline-dot { z-index: 1; display: grid; width: 17px; height: 17px; place-items: center; border-radius: 50%; background: var(--ov-accent-soft); color: var(--ov-accent); font-size: 10px; }
+    .ov-timeline-item.current .ov-timeline-dot { background: var(--ov-info-soft); color: var(--ov-info); }
+    .ov-timeline-item small { color: var(--ov-muted); }
+    .ov-video-preview { position: relative; display: grid; aspect-ratio: 16 / 8; place-items: center; overflow: hidden; border-radius: 10px; background: linear-gradient(135deg, #294a42, #7c9b89); color: white; }
+    .ov-video-preview::after { position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgb(9 25 20 / 65%)); content: ""; }
+    .ov-video-person { width: 90px; height: 180px; opacity: .75; }
+    .ov-play { z-index: 1; display: grid; width: 48px; height: 48px; place-items: center; border: 1px solid rgb(255 255 255 / 60%); border-radius: 50%; background: rgb(255 255 255 / 16%); color: white; font-size: 18px; }
+    .ov-video-caption { position: absolute; z-index: 1; right: 16px; bottom: 12px; left: 16px; display: flex; justify-content: space-between; font-size: 11px; }
+    .ov-proof-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-top: 12px; }
+    .ov-proof-frame { display: grid; aspect-ratio: 16 / 10; place-items: end start; padding: 6px; border-radius: 5px; background: linear-gradient(135deg, #b7cabe, #627e73); color: white; font-size: 9px; }
+    .ov-proof-frame.issue { outline: 2px solid #d77c62; outline-offset: -2px; }
+    .ov-incidents { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+    .ov-real-video { width: 100%; aspect-ratio: 16 / 9; border-radius: 9px; background: #17352d; }
+    .ov-toast { position: fixed; z-index: 100; right: 24px; bottom: 24px; max-width: min(420px, calc(100% - 32px)); padding: 12px 16px; border: 1px solid #bcd7c9; border-radius: 10px; background: #173e32; color: white; box-shadow: var(--ov-shadow); }
+    .ov-toast strong, .ov-toast span { display: block; }
+    .ov-toast span { margin-top: 2px; color: #d8e9e0; font-size: 12px; }
+    @media (max-width: 1180px) {
+      .ov-asset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ov-qc-layout { grid-template-columns: 1fr; }
+      .ov-node-panel { grid-template-columns: repeat(2, 1fr); }
+      .ov-flow-copy small { display: none; }
+    }
+    @media (max-width: 900px) {
+      .ov-sidebar { position: fixed; left: 0; transform: translateX(-105%); transition: transform .2s; }
+      .ov-sidebar.is-open { transform: translateX(0); box-shadow: 20px 0 50px rgb(0 0 0 / 22%); }
+      .ov-btn.ov-menu-button { display: inline-flex; }
+      .ov-topbar { padding: 10px 18px; }
+      .ov-main { padding: 22px 18px 44px; }
+      .ov-create-grid { grid-template-columns: 1fr; }
+      .ov-summary { position: static; }
+      .ov-flow { padding: 12px 8px; }
+      .ov-flow-step { gap: 7px; padding: 2px 7px; }
+      .ov-flow-copy strong { font-size: 11px; }
+      .ov-flow-step::after { display: none; }
+    }
+    @media (max-width: 620px) {
+      .ov-demo-banner { align-items: flex-start; flex-direction: column; gap: 4px; padding: 8px 14px; text-align: left; }
+      .ov-demo-actions { margin-left: 0; }
+      .ov-page-heading, .ov-download-head { align-items: stretch; flex-direction: column; }
+      .ov-heading-actions { width: 100%; }
+      .ov-heading-actions .ov-btn { flex: 1; }
+      .ov-flow { grid-template-columns: repeat(2, 1fr); gap: 12px 4px; }
+      .ov-flow-copy small { display: block; }
+      .ov-card { padding: 15px; }
+      .ov-asset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .ov-asset-sub { align-items: flex-start; flex-direction: column; }
+      .ov-pack-row { grid-template-columns: 1fr auto; }
+      .ov-pack-row > .ov-tag { display: none; }
+      .ov-sequence-item { grid-template-columns: 24px 38px minmax(0, 1fr); }
+      .ov-sequence-item .ov-icon-actions { grid-column: 2 / -1; justify-content: flex-end; }
+      .ov-metrics { grid-template-columns: repeat(2, 1fr); }
+      .ov-resource-strip { align-items: flex-start; flex-wrap: wrap; }
+      .ov-node-panel { grid-template-columns: 1fr; }
+      .ov-detail-grid { grid-template-columns: 1fr; }
+      .ov-proof-grid { grid-template-columns: repeat(2, 1fr); }
+      .ov-dialog-body { padding: 16px; }
+      .ov-dialog-footer { flex-wrap: wrap; }
+      .ov-dialog-footer .ov-btn { flex: 1; }
+      .ov-toast { right: 16px; bottom: 16px; left: 16px; }
+      .ov-topbar-context { display: none; }
+      .ov-user { margin-left: auto; }
+      .ov-selection-bar { align-items: flex-start; flex-wrap: wrap; }
+    }
+    @media (pointer: coarse) {
+      .ov-btn, .ov-filter, .ov-icon-btn { min-height: 44px; }
+      .ov-icon-btn { min-width: 40px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <a class="ov-skip" href="#main">跳到主要内容</a>
+  <div class="ov-demo-banner">
+    <span><strong>交互原型 · 示例数据</strong>　完整演示选材、云扉生成、边缘自动质检与下载，不连接真实服务。</span>
+    <span class="ov-demo-actions">
+      <button class="ov-btn ov-btn-small ov-btn-secondary" id="demo-advance" type="button" disabled>推进新批次到可下载</button>
+      <button class="ov-btn ov-btn-small ov-btn-ghost" id="demo-reset" type="button">重置演示</button>
+    </span>
+  </div>
+  <div class="ov-shell">
+    <aside class="ov-sidebar" id="sidebar" aria-label="全局导航">
+      <div class="ov-brand"><span class="ov-brand-mark">T</span><span>tts<small> ERP</small></span></div>
+      <p class="ov-nav-group">工作台</p>
+      <nav class="ov-nav">
+        <a href="#overview"><span class="ov-nav-dot"></span>控制台</a>
+      </nav>
+      <p class="ov-nav-group" style="margin-top:22px">内容资产</p>
+      <nav class="ov-nav">
+        <a href="#assets"><span class="ov-nav-dot"></span>资产管理</a>
+        <a href="#create" aria-current="page"><span class="ov-nav-dot"></span>换装视频</a>
+        <a href="#search"><span class="ov-nav-dot"></span>同款检索</a>
+      </nav>
+      <p class="ov-sidebar-note">OUTFIT WORKFLOW / 2026</p>
+    </aside>
+    <div class="ov-body">
+      <header class="ov-topbar">
+        <button class="ov-btn ov-btn-small ov-btn-secondary ov-menu-button" id="menu-button" type="button" aria-label="打开导航" aria-expanded="false">菜单</button>
+        <div class="ov-topbar-context">内容生产 / 换装视频 / <span id="breadcrumb">创建生成</span></div>
+        <div class="ov-user"><span class="ov-avatar">运</span><span>运营账号 · 原型</span></div>
+      </header>
+      <main class="ov-main" id="main">
+        <div class="ov-page-heading">
+          <div>
+            <p class="ov-eyebrow">OUTFIT VIDEO STUDIO</p>
+            <h1>换装视频</h1>
+            <p class="ov-description">从公共素材创建生成计划，由智算云扉生成、边缘节点自动质检，合格内容统一下载。</p>
+          </div>
+          <div class="ov-heading-actions">
+            <button class="ov-btn ov-btn-secondary" id="open-qc-policy" type="button">质检策略</button>
+            <button class="ov-btn ov-btn-secondary" id="open-provider" type="button">供应商配置</button>
+          </div>
+        </div>
+
+        <section class="ov-flow" aria-label="业务流程">
+          <div class="ov-flow-step is-active" data-flow="create"><span class="ov-flow-number">01</span><div class="ov-flow-copy"><strong>选择素材</strong><small>图片 · 视频 · 素材包</small></div></div>
+          <div class="ov-flow-step" data-flow="generation"><span class="ov-flow-number">02</span><div class="ov-flow-copy"><strong>云端生成</strong><small>智算云扉 GPU 实例池</small></div></div>
+          <div class="ov-flow-step" data-flow="quality"><span class="ov-flow-number">03</span><div class="ov-flow-copy"><strong>自动质检</strong><small>边缘节点检测与复检</small></div></div>
+          <div class="ov-flow-step" data-flow="downloads"><span class="ov-flow-number">04</span><div class="ov-flow-copy"><strong>内容下载</strong><small>仅机器最终通过</small></div></div>
+        </section>
+
+        <nav class="ov-workspace-nav" aria-label="换装视频工作区">
+          <a href="#create" data-route="create" aria-current="page">创建生成</a>
+          <a href="#generation" data-route="generation">生成管理 <span class="ov-count" id="nav-generation-count">3</span></a>
+          <a href="#quality" data-route="quality">质检管理 <span class="ov-count" id="nav-quality-count">6</span></a>
+          <a href="#downloads" data-route="downloads">内容下载 <span class="ov-count" id="nav-download-count">3</span></a>
+        </nav>
+
+        <section id="view-create" data-view="create" aria-labelledby="create-title">
+          <h2 id="create-title" hidden>创建生成</h2>
+          <div class="ov-create-grid">
+            <div class="ov-stack">
+              <section class="ov-card" aria-labelledby="images-title">
+                <div class="ov-card-header">
+                  <div class="ov-section-title"><span class="ov-step-index">01</span><h2 id="images-title">选择服装图片</h2></div>
+                  <span class="ov-tag" id="selected-images-label">已选 2 张</span>
+                </div>
+                <div class="ov-toolbar">
+                  <label class="ov-field ov-search"><span>搜索公共素材</span><input class="ov-input" id="image-search" type="search" placeholder="名称、说明或标签"></label>
+                  <label class="ov-field"><span>默认款式</span><input class="ov-input" id="default-style" value="STYLE-2026" style="width:150px"></label>
+                </div>
+                <div class="ov-asset-grid" id="image-grid">
+                  <button class="ov-asset is-selected" type="button" data-image="mint" data-name="薄荷绿衬衫" aria-pressed="true">
+                    <span class="ov-asset-check">✓</span><span class="ov-garment"><svg viewBox="0 0 120 120" aria-hidden="true"><path d="M40 20 20 36 8 62l20 10 8-15v49h48V57l8 15 20-10-12-26-20-16-12 9H52Z" fill="#76b9a3"/><path d="M52 29c2 12 14 12 16 0" fill="none" stroke="#d9eee5" stroke-width="3"/></svg></span>
+                    <span class="ov-asset-meta"><span class="ov-asset-name">薄荷绿衬衫 · 主图</span><span class="ov-asset-sub"><span>服装 / 衬衫</span><span class="ov-tag-success ov-tag">就绪</span></span></span>
+                  </button>
+                  <button class="ov-asset is-selected" type="button" data-image="dress" data-name="白色连衣裙" aria-pressed="true">
+                    <span class="ov-asset-check">✓</span><span class="ov-garment"><svg viewBox="0 0 120 120" aria-hidden="true"><path d="M46 15h28l4 23 24 66H18l24-66Z" fill="#f8f6ef"/><path d="M44 39h32M53 15c0 10 14 10 14 0" fill="none" stroke="#cfc8ba" stroke-width="3"/></svg></span>
+                    <span class="ov-asset-meta"><span class="ov-asset-name">白色连衣裙 · 平铺图</span><span class="ov-asset-sub"><span>服装 / 连衣裙</span><span class="ov-tag-success ov-tag">就绪</span></span></span>
+                  </button>
+                  <button class="ov-asset" type="button" data-image="suit" data-name="黑色西装" aria-pressed="false">
+                    <span class="ov-asset-check">✓</span><span class="ov-garment"><svg viewBox="0 0 120 120" aria-hidden="true"><path d="M40 17 20 32 10 70l20 5 6-22v54h48V53l6 22 20-5-10-38-20-15-20 15Z" fill="#34444a"/><path d="m47 20 13 18 13-18-6 47H53Z" fill="#e5e8e6"/></svg></span>
+                    <span class="ov-asset-meta"><span class="ov-asset-name">黑色西装 · 细节图</span><span class="ov-asset-sub"><span>服装 / 西装</span><span class="ov-tag-success ov-tag">就绪</span></span></span>
+                  </button>
+                  <button class="ov-asset" type="button" data-image="tee" data-name="印花T恤" aria-pressed="false">
+                    <span class="ov-asset-check">✓</span><span class="ov-garment"><svg viewBox="0 0 120 120" aria-hidden="true"><path d="M40 20 18 35 8 61l22 9 7-15v51h46V55l7 15 22-9-10-26-22-15-14 8H54Z" fill="#d89582"/><circle cx="60" cy="60" r="14" fill="#f4d9c9"/><path d="m52 60 6 6 12-14" fill="none" stroke="#a76e5f" stroke-width="3"/></svg></span>
+                    <span class="ov-asset-meta"><span class="ov-asset-name">印花 T 恤 · 正面</span><span class="ov-asset-sub"><span>服装 / T 恤</span><span class="ov-tag-success ov-tag">就绪</span></span></span>
+                  </button>
+                </div>
+                <p class="ov-muted ov-small" id="image-empty" hidden style="margin:16px 0 0">当前搜索没有匹配的就绪图片。</p>
+                <div class="ov-pagination"><span>公共图片 128 张 · 第 1 / 32 页</span><button class="ov-btn ov-btn-small ov-btn-ghost" type="button" id="image-next">下一页 ›</button></div>
+              </section>
+
+              <section class="ov-card" aria-labelledby="videos-title">
+                <div class="ov-card-header">
+                  <div class="ov-section-title"><span class="ov-step-index">02</span><h2 id="videos-title">选择参考视频</h2></div>
+                  <button class="ov-btn ov-btn-small ov-btn-secondary" type="button" id="direct-video">直接搜索视频</button>
+                </div>
+                <div class="ov-pack-row">
+                  <div class="ov-pack-name"><span class="ov-pack-icon">包</span><div><strong>夏季新品 · 室内展示</strong><small>3 段视频 · 最近更新 12-28</small></div></div>
+                  <span class="ov-tag">共享素材包</span><button class="ov-btn ov-btn-small ov-btn-secondary" type="button" data-add-pack="summer">整包加入</button>
+                </div>
+                <div class="ov-pack-row">
+                  <div class="ov-pack-name"><span class="ov-pack-icon">包</span><div><strong>街拍动作 · 竖屏 15 秒</strong><small>4 段视频 · 最近更新 12-26</small></div></div>
+                  <span class="ov-tag">共享素材包</span><button class="ov-btn ov-btn-small ov-btn-secondary" type="button" data-add-pack="street">整包加入</button>
+                </div>
+                <div class="ov-card-header" style="margin:18px 0 8px"><h3>本批视频序列</h3><span class="ov-small ov-muted">顺序仅保存到当前批次</span></div>
+                <div class="ov-sequence" id="video-sequence"></div>
+              </section>
+            </div>
+
+            <aside class="ov-card ov-summary" aria-labelledby="plan-title">
+              <div class="ov-section-title"><span class="ov-step-index">03</span><h2 id="plan-title">生成与质检计划</h2></div>
+              <div class="ov-summary-total"><strong id="plan-total">—</strong><span>任务数由服务端返回</span></div>
+              <p class="ov-small ov-muted" id="selection-summary">2 张服装图 · 2 段参考视频</p>
+              <dl class="ov-summary-list">
+                <div><dt>供应商</dt><dd>智算云扉</dd></div>
+                <div><dt>工作流</dt><dd>motion-sol16@1</dd></div>
+                <div><dt>质检策略</dt><dd>qc-outfit-v3</dd></div>
+                <div><dt>计划状态</dt><dd id="plan-status">尚未保存</dd></div>
+              </dl>
+              <div class="ov-specs"><span class="ov-tag">720 × 1280</span><span class="ov-tag">24 fps</span><span class="ov-tag">15 秒</span><span class="ov-tag">静音 H.264</span></div>
+              <div class="ov-policy">
+                <label class="ov-check"><input type="checkbox" checked>必须有服装参考图</label>
+                <label class="ov-check"><input type="checkbox" checked>允许自动修复并复检</label>
+                <label class="ov-check"><input type="checkbox">首段试片（1 图 + 1 视频）</label>
+                <label class="ov-check"><input type="checkbox" id="auto-retry">不通过后自动重生成（最多 2 次 Attempt）</label>
+              </div>
+              <button class="ov-btn ov-full" id="save-plan" type="button">保存生成计划 <span aria-hidden="true">→</span></button>
+              <p class="ov-summary-note">保存只冻结素材与计划，不启动计费。</p>
+            </aside>
+          </div>
+        </section>
+
+        <section id="view-generation" data-view="generation" aria-labelledby="generation-title" hidden>
+          <div class="ov-download-head"><div><h2 id="generation-title">生成管理</h2><p>分开查看生成进度、QC 进度和云扉实例，不用生成成功代替质检通过。</p></div><a class="ov-btn" href="#create">创建新批次</a></div>
+          <div class="ov-metrics">
+            <div class="ov-metric"><span>进行中批次</span><strong id="metric-active">1</strong><small>服务端批次状态</small></div>
+            <div class="ov-metric"><span>生成任务</span><strong id="metric-jobs">12</strong><small>当前筛选范围</small></div>
+            <div class="ov-metric"><span>等待 / 执行 QC</span><strong id="metric-qc">5</strong><small>边缘队列</small></div>
+            <div class="ov-metric"><span>可下载</span><strong id="metric-download">7</strong><small>机器最终通过</small></div>
+          </div>
+          <div class="ov-resource-strip"><span class="ov-pulse"></span><div><strong>智算云扉 · aigate-east1</strong><p>2 个 RTX 5090 32GB 实例服务中 · 单卡串行 · 批内复用 · 生成结束后释放</p></div><span class="ov-tag-success ov-tag">Profile 已启用</span></div>
+          <div class="ov-filters" aria-label="批次筛选"><button class="ov-filter" type="button" aria-pressed="true">全部 3</button><button class="ov-filter" type="button" aria-pressed="false">待确认 0</button><button class="ov-filter" type="button" aria-pressed="false">进行中 1</button><button class="ov-filter" type="button" aria-pressed="false">部分通过 1</button><button class="ov-filter" type="button" aria-pressed="false">全部通过 1</button></div>
+          <div class="ov-table-wrap" tabindex="0" role="region" aria-label="生成批次表格">
+            <table class="ov-table"><thead><tr><th>批次 / 工作流</th><th>生成进度</th><th>QC 进度</th><th>云扉资源</th><th>状态</th><th>操作</th></tr></thead><tbody id="batch-rows"></tbody></table>
+          </div>
+          <div class="ov-pagination"><span id="batch-total">共 3 个批次</span><span>第 1 / 1 页</span></div>
+        </section>
+
+        <section id="view-quality" data-view="quality" aria-labelledby="quality-title" hidden>
+          <div class="ov-download-head"><div><h2 id="quality-title">质检管理</h2><p>边缘节点自动检测、修复和复检；最终结论与证据由服务端保存。</p></div><span class="ov-tag-success ov-tag">2 个边缘节点在线</span></div>
+          <div class="ov-metrics">
+            <div class="ov-metric"><span>排队中</span><strong id="qc-queued">1</strong><small>等待合格节点</small></div>
+            <div class="ov-metric"><span>检测中</span><strong id="qc-running">1</strong><small>租约有效</small></div>
+            <div class="ov-metric"><span>最终通过</span><strong id="qc-pass">2</strong><small>含修复复检通过</small></div>
+            <div class="ov-metric"><span>异常 / 未通过</span><strong id="qc-fail">2</strong><small>分开处理</small></div>
+          </div>
+          <div class="ov-qc-layout">
+            <div>
+              <div class="ov-filters" id="qc-filters" aria-label="质检任务筛选">
+                <button class="ov-filter" type="button" data-qc-filter="all" aria-pressed="true">全部</button>
+                <button class="ov-filter" type="button" data-qc-filter="active" aria-pressed="false">排队 / 检测</button>
+                <button class="ov-filter" type="button" data-qc-filter="通过" aria-pressed="false">通过</button>
+                <button class="ov-filter" type="button" data-qc-filter="可修复" aria-pressed="false">可修复</button>
+                <button class="ov-filter" type="button" data-qc-filter="不通过" aria-pressed="false">不通过</button>
+                <button class="ov-filter" type="button" data-qc-filter="error" aria-pressed="false">处理失败</button>
+              </div>
+              <div class="ov-table-wrap" tabindex="0" role="region" aria-label="自动质检任务表格">
+                <table class="ov-table"><thead><tr><th>视频 / 批次</th><th>执行节点</th><th>进度</th><th>初判 → 最终</th><th>保留 / 耗时</th><th>操作</th></tr></thead><tbody id="qc-rows"></tbody></table>
+              </div>
+              <div class="ov-pagination"><span id="qc-total">共 6 条</span><span>40 条 / 页</span></div>
+            </div>
+            <aside class="ov-node-panel" aria-label="边缘节点状态">
+              <article class="ov-node"><div class="ov-node-head"><span class="ov-node-dot"></span><h3>EDGE-SH-01 · 在线</h3></div><span class="ov-tag-success ov-tag">已启用</span><p>RTX 4090 · 可用 18,240 MiB</p><p>本地排队 1 · SenseNova 4B</p><p>最近心跳：刚刚（示例）</p></article>
+              <article class="ov-node"><div class="ov-node-head"><span class="ov-node-dot"></span><h3>EDGE-SH-02 · 在线</h3></div><span class="ov-tag-success ov-tag">已启用</span><p>RTX 5090 · 可用 25,610 MiB</p><p>本地排队 0 · SenseNova 4B</p><p>ComfyUI 在途时自动让行</p></article>
+              <article class="ov-node"><div class="ov-node-head"><span class="ov-node-dot offline"></span><h3>EDGE-BACKUP · 离线</h3></div><span class="ov-tag">未启用</span><p>90 秒无心跳后显示离线</p><p>停用只影响新任务领取</p></article>
+            </aside>
+          </div>
+        </section>
+
+        <section id="view-downloads" data-view="downloads" aria-labelledby="downloads-title" hidden>
+          <div class="ov-download-head"><div><h2 id="downloads-title">内容下载</h2><p>只列出机器最终「通过」且交付对象完整的视频，支持部分合格先下载。</p></div><button class="ov-btn" id="download-selected" type="button" disabled>下载选中 ZIP</button></div>
+          <div class="ov-toolbar">
+            <label class="ov-field ov-search"><span>搜索内容</span><input class="ov-input" id="download-search" type="search" placeholder="文件名、批次、款式或 SKU"></label>
+            <label class="ov-field"><span>交付版本</span><select class="ov-select" id="delivery-filter" style="min-width:150px"><option value="all">全部版本</option><option value="original">原始生成</option><option value="repaired">修复复检</option></select></label>
+          </div>
+          <div class="ov-selection-bar"><span id="download-selection-text">未选择内容</span><button class="ov-btn ov-btn-small ov-btn-ghost" id="select-all-downloads" type="button">选择当前页全部</button></div>
+          <div class="ov-table-wrap" tabindex="0" role="region" aria-label="合格内容下载表格">
+            <table class="ov-table"><thead><tr><th>选择</th><th>文件 / 批次</th><th>机器结论</th><th>交付版本</th><th>保留时长</th><th>文件大小</th><th>操作</th></tr></thead><tbody id="download-rows"></tbody></table>
+          </div>
+          <div class="ov-pagination"><span id="download-total">共 3 个合格视频</span><span>下载前由服务端重新核验资格</span></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="plan-dialog" aria-labelledby="plan-dialog-title">
+    <div class="ov-dialog-head"><h2 id="plan-dialog-title">保存计划并确认派发</h2><button class="ov-icon-btn" type="button" data-close="plan-dialog" aria-label="关闭">✕</button></div>
+    <div class="ov-dialog-body">
+      <p class="ov-muted">批次已保存为 PLANNED（原型模拟）。素材和种子已冻结，启动前核对云扉配置。</p>
+      <dl class="ov-detail-grid"><div><dt>批次</dt><dd id="dialog-batch-id">BATCH-DEMO</dd></div><div><dt>服务端任务数</dt><dd id="dialog-job-count">4</dd></div><div><dt>工作流</dt><dd>motion-sol16@1</dd></div><div><dt>质检策略</dt><dd>qc-outfit-v3</dd></div></dl>
+      <div class="ov-toolbar">
+        <label class="ov-field"><span>供应商 Profile</span><select class="ov-select" style="min-width:190px"><option>智算云扉 · aigate-east1</option></select></label>
+        <label class="ov-field"><span>区域</span><select class="ov-select" style="min-width:130px"><option>华东一区</option></select></label>
+        <label class="ov-field"><span>SKU</span><select class="ov-select" id="sku-select" style="min-width:180px"><option value="5090">RTX 5090 · 32GB</option><option value="4090">RTX 4090 · 24GB</option></select></label>
+        <label class="ov-field"><span>卡数</span><select class="ov-select" id="gpu-count"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+      </div>
+      <p class="ov-small ov-muted">SKU 查询结果不代表实时库存；价格与库存以供应商实际回执为准。</p>
+      <button class="ov-btn ov-btn-secondary" id="estimate-button" type="button">计算预计时间</button>
+      <section class="ov-estimate" id="estimate-result" hidden aria-live="polite"><strong id="estimate-seconds">467.06 秒</strong><p id="estimate-detail">4 个任务 · 2 卡 · 单任务基准 233.53 秒</p><p>预计不含实例开机、模型/素材下载、云端排队和边缘 QC 时间。</p></section>
+      <div class="ov-paid"><label class="ov-check"><input type="checkbox" id="paid-check">我了解本次启动会产生智算云扉费用，确认付费派发。</label></div>
+    </div>
+    <div class="ov-dialog-footer"><button class="ov-btn ov-btn-secondary" type="button" data-close="plan-dialog">稍后派发</button><button class="ov-btn" id="start-batch" type="button" disabled>确认启动</button></div>
+  </dialog>
+
+  <dialog class="ov-wide" id="batch-dialog" aria-labelledby="batch-dialog-title">
+    <div class="ov-dialog-head"><h2 id="batch-dialog-title">批次详情</h2><button class="ov-icon-btn" type="button" data-close="batch-dialog" aria-label="关闭">✕</button></div>
+    <div class="ov-dialog-body" id="batch-detail"></div>
+    <div class="ov-dialog-footer"><button class="ov-btn ov-btn-secondary" type="button" data-close="batch-dialog">关闭</button><a class="ov-btn" href="#quality" data-close-link="batch-dialog">查看质检任务</a></div>
+  </dialog>
+
+  <dialog class="ov-wide" id="qc-dialog" aria-labelledby="qc-dialog-title">
+    <div class="ov-dialog-head"><h2 id="qc-dialog-title">自动质检详情</h2><button class="ov-icon-btn" type="button" data-close="qc-dialog" aria-label="关闭">✕</button></div>
+    <div class="ov-dialog-body" id="qc-detail"></div>
+    <div class="ov-dialog-footer" id="qc-detail-actions"><button class="ov-btn ov-btn-secondary" type="button" data-close="qc-dialog">关闭</button></div>
+  </dialog>
+
+  <dialog id="provider-dialog" aria-labelledby="provider-dialog-title">
+    <div class="ov-dialog-head"><h2 id="provider-dialog-title">供应商配置</h2><button class="ov-icon-btn" type="button" data-close="provider-dialog" aria-label="关闭">✕</button></div>
+    <div class="ov-dialog-body"><dl class="ov-detail-grid"><div><dt>供应商</dt><dd>智算云扉（AIGate）</dd></div><div><dt>Profile</dt><dd>aigate-east1</dd></div><div><dt>凭据</dt><dd>服务端已配置（示例）</dd></div><div><dt>全局并发</dt><dd>4 个 Attempt</dd></div><div><dt>私有镜像</dt><dd>outfit-runner:v1</dd></div><div><dt>SSH 校验</dt><dd>已固定 host key</dd></div></dl><p class="ov-small ov-muted">密钥只使用服务端 env / integration 引用，不经过浏览器。本期 RunningHub 不在新工作区发起任务。</p></div>
+    <div class="ov-dialog-footer"><button class="ov-btn ov-btn-secondary" type="button" data-close="provider-dialog">关闭</button></div>
+  </dialog>
+
+  <dialog id="policy-dialog" aria-labelledby="policy-dialog-title">
+    <div class="ov-dialog-head"><h2 id="policy-dialog-title">自动质检策略</h2><button class="ov-icon-btn" type="button" data-close="policy-dialog" aria-label="关闭">✕</button></div>
+    <div class="ov-dialog-body"><dl class="ov-detail-grid"><div><dt>策略版本</dt><dd>qc-outfit-v3</dd></div><div><dt>模型</dt><dd>SenseNova Decision 4B</dd></div><div><dt>最短保留</dt><dd>8 秒</dd></div><div><dt>拼接上限</dt><dd>1 次</dd></div><div><dt>参考图</dt><dd>必需</dd></div><div><dt>自动修复</dt><dd>开启，修复后必须复检</dd></div></dl><p class="ov-small ov-muted">检测上衣款式、主要图案及颜色、肢体、重影、闪黑、冻结等。模型输出、阈值和最终结论均带版本保存；原型不展示未校准的置信分数。</p></div>
+    <div class="ov-dialog-footer"><button class="ov-btn ov-btn-secondary" type="button" data-close="policy-dialog">关闭</button></div>
+  </dialog>
+
+  <dialog id="retry-dialog" aria-labelledby="retry-dialog-title">
+    <div class="ov-dialog-head"><h2 id="retry-dialog-title">重新生成未通过视频</h2><button class="ov-icon-btn" type="button" data-close="retry-dialog" aria-label="关闭">✕</button></div>
+    <div class="ov-dialog-body"><p id="retry-copy">将保留当前 Attempt 和质检证据，使用相同冻结素材与新生成种子创建新 Attempt。</p><div class="ov-paid"><label class="ov-check"><input type="checkbox" id="retry-paid">我了解重新生成会产生新的智算云扉费用。</label></div></div>
+    <div class="ov-dialog-footer"><button class="ov-btn ov-btn-secondary" type="button" data-close="retry-dialog">取消</button><button class="ov-btn" id="confirm-retry" type="button" disabled>确认重新生成</button></div>
+  </dialog>
+
+  <div class="ov-toast" id="toast" role="status" aria-live="polite" hidden><strong id="toast-title"></strong><span id="toast-copy"></span></div>
+
+  <script>
+    const $ = (selector, root = document) => root.querySelector(selector);
+    const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+    const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, (char) => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[char]));
+    const routeNames = { create: '创建生成', generation: '生成管理', quality: '质检管理', downloads: '内容下载' };
+    const videos = {
+      'video-1': { id: 'video-1', name: '室内正面展示 01', pack: '夏季新品 · 室内展示', duration: '15.0 秒' },
+      'video-2': { id: 'video-2', name: '室内转身展示 02', pack: '夏季新品 · 室内展示', duration: '15.0 秒' },
+      'video-3': { id: 'video-3', name: '室内细节展示 03', pack: '夏季新品 · 室内展示', duration: '14.8 秒' },
+      'video-4': { id: 'video-4', name: '街拍行走展示 01', pack: '街拍动作 · 竖屏 15 秒', duration: '15.0 秒' }
+    };
+    const initialBatches = [
+      { id: 'BATCH-20261230-01', workflow: 'motion-sol16@1', jobs: 4, generated: 2, qc: 1, passed: 1, resources: '2 × RTX 5090', status: '进行中', tone: 'info' },
+      { id: 'BATCH-20261229-02', workflow: 'motion-sol16@1', jobs: 6, generated: 6, qc: 6, passed: 4, resources: '已释放', status: '部分通过', tone: 'warning' },
+      { id: 'BATCH-20261228-03', workflow: 'motion-sol@1', jobs: 2, generated: 2, qc: 2, passed: 2, resources: '已释放', status: '全部通过', tone: 'success' }
+    ];
+    const initialQc = [
+      { id: 'qc-101', name: '薄荷绿衬衫_01.mp4', batch: 'BATCH-20261230-01', node: 'EDGE-SH-01', state: 'done', initial: '通过', final: '通过', retained: 15, seconds: 48.6, rechecked: false, delivery: 'original', version: 'sense-4b / qc-outfit-v3', incidents: [], reason: '全部强制检查通过。' },
+      { id: 'qc-102', name: '白色连衣裙_02.mp4', batch: 'BATCH-20261229-02', node: 'EDGE-SH-02', state: 'done', initial: '可修复', final: '通过', retained: 13.8, seconds: 72.4, rechecked: true, delivery: 'repaired', version: 'sense-4b / qc-outfit-v3', incidents: [{start: 2, end: 2.4, reason: '局部重影'}], reason: '裁剪问题时段后，修复副本复检通过。' },
+      { id: 'qc-103', name: '黑色西装_01.mp4', batch: 'BATCH-20261229-02', node: 'EDGE-SH-01', state: 'done', initial: '不通过', final: '不通过', retained: 15, seconds: 51.2, rechecked: false, delivery: null, version: 'sense-4b / qc-outfit-v3', incidents: [{start: 5.2, end: 7.1, reason: '主要图案不一致'}], reason: '服装主要图案与参考图不一致。' },
+      { id: 'qc-104', name: '印花T恤_01.mp4', batch: 'BATCH-20261230-01', node: 'EDGE-SH-02', state: 'running', initial: null, final: null, retained: null, seconds: null, rechecked: false, delivery: null, version: 'sense-4b / qc-outfit-v3', incidents: [], reason: '节点正在检测。' },
+      { id: 'qc-105', name: '薄荷绿衬衫_02.mp4', batch: 'BATCH-20261229-02', node: 'EDGE-SH-01', state: 'error', initial: null, final: null, retained: null, seconds: null, rechecked: false, delivery: null, version: 'sense-4b / qc-outfit-v3', incidents: [], reason: '证据文件不完整，可重新检测原 QC 任务。' },
+      { id: 'qc-106', name: '白色连衣裙_03.mp4', batch: 'BATCH-20261230-01', node: '待分配', state: 'queued', initial: null, final: null, retained: null, seconds: null, rechecked: false, delivery: null, version: 'sense-4b / qc-outfit-v3', incidents: [], reason: '等待具备对应模型和空闲槽位的节点。' }
+    ];
+    const initialDownloads = [
+      { id: 'download-101', qcId: 'qc-101', name: 'STYLE-2026_SKU-8801_01.mp4', batch: 'BATCH-20261230-01', style: 'STYLE-2026', sku: 'SKU-8801', delivery: 'original', retained: 15, size: '18.4 MB' },
+      { id: 'download-102', qcId: 'qc-102', name: 'STYLE-2026_SKU-8802_02.mp4', batch: 'BATCH-20261229-02', style: 'STYLE-2026', sku: 'SKU-8802', delivery: 'repaired', retained: 13.8, size: '16.9 MB' },
+      { id: 'download-103', qcId: null, name: 'STYLE-2025_SKU-7710_01.mp4', batch: 'BATCH-20261228-03', style: 'STYLE-2025', sku: 'SKU-7710', delivery: 'original', retained: 15, size: '17.8 MB' },
+      { id: 'download-104', qcId: null, name: 'STYLE-2026_SKU-8802_03.mp4', batch: 'BATCH-20261229-02', style: 'STYLE-2026', sku: 'SKU-8802', delivery: 'original', retained: 15, size: '18.0 MB' },
+      { id: 'download-105', qcId: null, name: 'STYLE-2026_SKU-8802_04.mp4', batch: 'BATCH-20261229-02', style: 'STYLE-2026', sku: 'SKU-8802', delivery: 'original', retained: 15, size: '17.6 MB' },
+      { id: 'download-106', qcId: null, name: 'STYLE-2026_SKU-8802_05.mp4', batch: 'BATCH-20261229-02', style: 'STYLE-2026', sku: 'SKU-8802', delivery: 'repaired', retained: 14.2, size: '16.5 MB' },
+      { id: 'download-107', qcId: null, name: 'STYLE-2025_SKU-7710_02.mp4', batch: 'BATCH-20261228-03', style: 'STYLE-2025', sku: 'SKU-7710', delivery: 'original', retained: 15, size: '18.2 MB' }
+    ];
+    let state;
+    let toastTimer;
+    let retryQcId = null;
+
+    function freshState() {
+      return {
+        route: 'create', selectedImages: new Set(['mint', 'dress']), selectedVideos: ['video-1', 'video-2'],
+        plan: null, batches: structuredClone(initialBatches), qcJobs: structuredClone(initialQc), downloads: structuredClone(initialDownloads),
+        selectedDownloads: new Set(), qcFilter: 'all', downloadFilter: 'all', newBatchId: null
+      };
+    }
+
+    function notify(title, copy = '') {
+      clearTimeout(toastTimer);
+      $('#toast-title').textContent = title;
+      $('#toast-copy').textContent = copy;
+      $('#toast').hidden = false;
+      toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 4200);
+    }
+
+    function openDialog(id) { $('#' + id).showModal(); }
+    function closeDialog(id) { $('#' + id).close(); }
+
+    function navigate() {
+      const requested = location.hash.slice(1);
+      state.route = routeNames[requested] ? requested : 'create';
+      $$('[data-view]').forEach((view) => { view.hidden = view.dataset.view !== state.route; });
+      $$('[data-route]').forEach((link) => {
+        if (link.dataset.route === state.route) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+      });
+      $('#breadcrumb').textContent = routeNames[state.route];
+      $$('[data-flow]').forEach((step) => {
+        const active = step.dataset.flow === state.route;
+        step.classList.toggle('is-active', active);
+        step.classList.toggle('is-done', !active && ['generation', 'quality', 'downloads'].indexOf(state.route) > ['generation', 'quality', 'downloads'].indexOf(step.dataset.flow));
+      });
+      const current = $(`[data-route="${state.route}"]`);
+      current.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+      $('#sidebar').classList.remove('is-open');
+      $('#menu-button').setAttribute('aria-expanded', 'false');
+      if (state.route === 'generation') renderBatches();
+      if (state.route === 'quality') renderQc();
+      if (state.route === 'downloads') renderDownloads();
+    }
+
+    function renderSelection() {
+      $$('[data-image]').forEach((card) => {
+        const selected = state.selectedImages.has(card.dataset.image);
+        card.classList.toggle('is-selected', selected);
+        card.setAttribute('aria-pressed', String(selected));
+      });
+      $('#selected-images-label').textContent = `已选 ${state.selectedImages.size} 张`;
+      $('#selection-summary').textContent = `${state.selectedImages.size} 张服装图 · ${state.selectedVideos.length} 段参考视频`;
+      $('#save-plan').disabled = !state.selectedImages.size || !state.selectedVideos.length;
+      const list = $('#video-sequence');
+      list.innerHTML = state.selectedVideos.map((id, index) => {
+        const video = videos[id];
+        return `<div class="ov-sequence-item" data-video-row="${id}"><span class="ov-sequence-number">${String(index + 1).padStart(2, '0')}</span><span class="ov-video-thumb">▶</span><div class="ov-sequence-title"><strong>${escapeHtml(video.name)}</strong><small>${escapeHtml(video.pack)} · ${video.duration}</small></div><div class="ov-icon-actions"><button class="ov-icon-btn" type="button" data-move="up" data-video="${id}" aria-label="上移 ${escapeHtml(video.name)}" ${index === 0 ? 'disabled' : ''}>↑</button><button class="ov-icon-btn" type="button" data-move="down" data-video="${id}" aria-label="下移 ${escapeHtml(video.name)}" ${index === state.selectedVideos.length - 1 ? 'disabled' : ''}>↓</button><button class="ov-icon-btn" type="button" data-remove-video="${id}" aria-label="移除 ${escapeHtml(video.name)}">✕</button></div></div>`;
+      }).join('');
+    }
+
+    function savePlan() {
+      if (!state.selectedImages.size || !state.selectedVideos.length) return;
+      const id = 'BATCH-20261230-NEW';
+      // Demo-only server response. Production counts and estimates come from the API.
+      const total = state.selectedImages.size * state.selectedVideos.length;
+      state.plan = { id, total };
+      $('#dialog-batch-id').textContent = id;
+      $('#dialog-job-count').textContent = `${total} 个任务`;
+      $('#estimate-result').hidden = true;
+      $('#paid-check').checked = false;
+      $('#start-batch').disabled = true;
+      $('#plan-status').textContent = 'PLANNED · 待派发';
+      $('#plan-total').textContent = total;
+      openDialog('plan-dialog');
+    }
+
+    function estimate() {
+      const count = state.plan?.total ?? 0;
+      const gpuCount = Number($('#gpu-count').value);
+      const seconds = (Math.ceil(count / gpuCount) * 233.53).toFixed(2);
+      $('#estimate-seconds').textContent = `${seconds} 秒`;
+      $('#estimate-detail').textContent = `${count} 个任务 · ${gpuCount} 卡 · 单任务基准 233.53 秒`;
+      $('#estimate-result').hidden = false;
+    }
+
+    function startBatch() {
+      if (!state.plan || !$('#paid-check').checked || $('#estimate-result').hidden) return;
+      const id = state.plan.id;
+      if (!state.batches.some((batch) => batch.id === id)) {
+        state.batches.unshift({ id, workflow: 'motion-sol16@1', jobs: state.plan.total, generated: 0, qc: 0, passed: 0, resources: `${$('#gpu-count').value} × RTX 5090`, status: '进行中', tone: 'info', isNew: true });
+      }
+      state.newBatchId = id;
+      $('#demo-advance').disabled = false;
+      closeDialog('plan-dialog');
+      notify('批次已启动（示例）', '已创建云扉实例，生成归档后将自动进入边缘 QC。');
+      location.hash = 'generation';
+    }
+
+    function renderBatches() {
+      $('#batch-rows').innerHTML = state.batches.map((batch) => {
+        const generatedPct = batch.jobs ? Math.round(batch.generated / batch.jobs * 100) : 0;
+        const qcPct = batch.jobs ? Math.round(batch.qc / batch.jobs * 100) : 0;
+        return `<tr><td class="ov-primary-cell"><strong>${batch.id}</strong><small>${batch.workflow} · ${batch.jobs} 个任务</small></td><td><div class="ov-progress">${batch.generated} / ${batch.jobs}<div class="ov-progress-line"><span style="width:${generatedPct}%"></span></div><small>已归档 ${generatedPct}%</small></div></td><td><div class="ov-progress">${batch.qc} / ${batch.jobs}<div class="ov-progress-line"><span style="width:${qcPct}%"></span></div><small>可下载 ${batch.passed}</small></div></td><td>${batch.resources}</td><td><span class="ov-tag-${batch.tone} ov-tag">${batch.status}</span></td><td><button class="ov-btn ov-btn-small ov-btn-secondary" type="button" data-batch="${batch.id}">查看详情</button></td></tr>`;
+      }).join('');
+      $('#batch-total').textContent = `共 ${state.batches.length} 个批次`;
+      $('#nav-generation-count').textContent = state.batches.length;
+      $('#metric-active').textContent = state.batches.filter((batch) => batch.status === '进行中').length;
+      $('#metric-jobs').textContent = state.batches.reduce((sum, batch) => sum + batch.jobs, 0);
+      $('#metric-qc').textContent = state.batches.reduce((sum, batch) => sum + batch.generated - batch.qc, 0);
+      $('#metric-download').textContent = state.batches.reduce((sum, batch) => sum + batch.passed, 0);
+    }
+
+    function showBatch(id) {
+      const batch = state.batches.find((item) => item.id === id);
+      if (!batch) return;
+      $('#batch-dialog-title').textContent = batch.id;
+      $('#batch-detail').innerHTML = `<dl class="ov-detail-grid"><div><dt>工作流</dt><dd>${batch.workflow}</dd></div><div><dt>业务状态</dt><dd>${batch.status}</dd></div><div><dt>生成 / QC</dt><dd>${batch.generated}/${batch.jobs} · ${batch.qc}/${batch.jobs}</dd></div><div><dt>云扉资源</dt><dd>${batch.resources}</dd></div></dl><h3>任务阶段</h3><div class="ov-timeline"><div class="ov-timeline-item"><span class="ov-timeline-dot">✓</span><div><strong>素材快照与计划</strong><small>图片、参考视频、种子和 workflow binding 已冻结</small></div><span class="ov-tag-success ov-tag">完成</span></div><div class="ov-timeline-item current"><span class="ov-timeline-dot">●</span><div><strong>云扉实例与视频生成</strong><small>单卡串行执行，批内复用，完成后释放实例</small></div><span class="ov-tag-info ov-tag">${batch.generated}/${batch.jobs}</span></div><div class="ov-timeline-item"><span class="ov-timeline-dot">03</span><div><strong>边缘自动质检</strong><small>原 Artifact、冻结参考图与策略版本共同作为输入</small></div><span class="ov-tag">${batch.qc}/${batch.jobs}</span></div><div class="ov-timeline-item"><span class="ov-timeline-dot">04</span><div><strong>合格内容下载</strong><small>原片或修复复检通过的交付对象</small></div><span class="ov-tag-success ov-tag">${batch.passed}</span></div></div><p class="ov-small ov-muted">生成状态与 QC 状态分轴保存；QC 排队与检测不占用云扉 GPU。</p>`;
+      openDialog('batch-dialog');
+    }
+
+    function renderQc() {
+      const jobs = state.qcJobs.filter((job) => {
+        if (state.qcFilter === 'all') return true;
+        if (state.qcFilter === 'active') return ['queued', 'running'].includes(job.state);
+        if (state.qcFilter === 'error') return job.state === 'error';
+        return job.final === state.qcFilter;
+      });
+      const progress = { queued: '排队中', running: '检测中', done: '完成', error: '处理失败' };
+      $('#qc-rows').innerHTML = jobs.length ? jobs.map((job) => {
+        const verdict = job.final ? `<span class="ov-verdict ${job.final === '通过' ? 'pass' : job.final === '不通过' ? 'fail' : 'repair'}">${job.initial} → ${job.final}</span>` : '—';
+        return `<tr><td class="ov-primary-cell"><strong>${job.name}</strong><small>${job.batch} · ${job.id}</small></td><td>${job.node}</td><td><span class="ov-tag-${job.state === 'error' ? 'danger' : job.state === 'done' ? 'success' : job.state === 'running' ? 'info' : ''} ov-tag">${progress[job.state]}</span></td><td>${verdict}${job.rechecked ? '<small class="ov-muted" style="display:block">修复副本已复检</small>' : ''}</td><td>${job.retained === null ? '—' : `${job.retained.toFixed(1)} 秒 / ${job.seconds.toFixed(1)} 秒`}</td><td><button class="ov-btn ov-btn-small ov-btn-secondary" type="button" data-qc="${job.id}">查看结果</button></td></tr>`;
+      }).join('') : '<tr><td colspan="6" style="text-align:center;padding:30px">当前筛选没有任务</td></tr>';
+      $('#qc-total').textContent = `共 ${jobs.length} 条`;
+      $('#nav-quality-count').textContent = state.qcJobs.length;
+      $('#qc-queued').textContent = state.qcJobs.filter((job) => job.state === 'queued').length;
+      $('#qc-running').textContent = state.qcJobs.filter((job) => job.state === 'running').length;
+      $('#qc-pass').textContent = state.qcJobs.filter((job) => job.final === '通过').length;
+      $('#qc-fail').textContent = state.qcJobs.filter((job) => job.state === 'error' || job.final === '不通过').length;
+    }
+
+    function showQc(id) {
+      const job = state.qcJobs.find((item) => item.id === id);
+      if (!job) return;
+      $('#qc-dialog-title').textContent = job.name;
+      const result = job.final ? `<dl class="ov-detail-grid"><div><dt>初判 / 最终</dt><dd>${job.initial} → ${job.final}</dd></div><div><dt>交付版本</dt><dd>${job.delivery === 'repaired' ? '修复副本 · 复检通过' : job.delivery === 'original' ? '原始生成版本' : '无下载资格'}</dd></div><div><dt>原时长 / 保留</dt><dd>15.0 / ${job.retained?.toFixed(1) ?? '—'} 秒</dd></div><div><dt>模型 / 策略</dt><dd>${job.version}</dd></div><div><dt>执行节点</dt><dd>${job.node}</dd></div><div><dt>输入哈希</dt><dd class="ov-small">a8d3…9f21（示例）</dd></div></dl>` : '';
+      const video = job.state === 'done' ? `<video class="ov-real-video" controls preload="none" aria-label="质检视频预览" src="../../tests/fixtures/media/TEST_preview.webm"></video>` : `<div class="ov-video-preview"><svg class="ov-video-person" viewBox="0 0 100 200" aria-hidden="true"><circle cx="50" cy="32" r="22" fill="#d9e6de"/><path d="M25 65h50l18 110H7Z" fill="#d9e6de"/></svg><span class="ov-play">▶</span><div class="ov-video-caption"><span>${job.state === 'running' ? '检测进行中' : '等待节点认领'}</span><span>示例画面</span></div></div>`;
+      $('#qc-detail').innerHTML = `${video}${result}<p style="margin:14px 0 0">${escapeHtml(job.reason)}</p>${job.incidents.length ? `<h3 style="margin:18px 0 8px">问题时段与证据</h3><div class="ov-proof-grid"><div class="ov-proof-frame">00:00</div><div class="ov-proof-frame issue">00:02 · 重影</div><div class="ov-proof-frame issue">00:05 · 图案</div><div class="ov-proof-frame">00:12</div></div><div class="ov-incidents">${job.incidents.map((item) => `<button class="ov-btn ov-btn-small ov-btn-secondary" type="button" data-seek="${item.start}">${item.start.toFixed(1)}–${item.end.toFixed(1)} 秒 · ${escapeHtml(item.reason)}</button>`).join('')}</div>` : ''}<p class="ov-small ov-muted" style="margin-top:16px">该页面没有人工改写结论入口；原片抽样评价只用于模型效果统计，不参与下载放行。</p>`;
+      const actions = $('#qc-detail-actions');
+      actions.innerHTML = '<button class="ov-btn ov-btn-secondary" type="button" data-close="qc-dialog">关闭</button>';
+      if (job.state === 'error') actions.insertAdjacentHTML('beforeend', `<button class="ov-btn" type="button" data-reinspect="${job.id}">重新检测原任务</button>`);
+      if (job.final === '不通过') actions.insertAdjacentHTML('beforeend', `<button class="ov-btn" type="button" data-regenerate="${job.id}">重新生成</button>`);
+      if (job.final === '通过') actions.insertAdjacentHTML('beforeend', '<a class="ov-btn" href="#downloads" data-close-link="qc-dialog">前往内容下载</a>');
+      openDialog('qc-dialog');
+    }
+
+    function renderDownloads() {
+      const query = $('#download-search').value.trim().toLowerCase();
+      const rows = state.downloads.filter((item) => {
+        const matchesDelivery = state.downloadFilter === 'all' || item.delivery === state.downloadFilter;
+        const matchesQuery = !query || `${item.name} ${item.batch} ${item.style} ${item.sku}`.toLowerCase().includes(query);
+        return matchesDelivery && matchesQuery;
+      });
+      $('#download-rows').innerHTML = rows.length ? rows.map((item) => `<tr><td><input type="checkbox" data-download-check="${item.id}" aria-label="选择 ${item.name}" ${state.selectedDownloads.has(item.id) ? 'checked' : ''}></td><td><div class="ov-file-name"><span class="ov-file-icon">MP4</span><div class="ov-primary-cell"><strong>${item.name}</strong><small>${item.batch} · ${item.sku}</small></div></div></td><td><span class="ov-verdict pass">通过</span></td><td><span class="ov-tag-${item.delivery === 'repaired' ? 'warning' : 'info'} ov-tag">${item.delivery === 'repaired' ? '修复复检' : '原始生成'}</span></td><td>${item.retained.toFixed(1)} 秒</td><td>${item.size}</td><td><button class="ov-btn ov-btn-small ov-btn-secondary" type="button" data-download="${item.id}">下载</button></td></tr>`).join('') : '<tr><td colspan="7" style="text-align:center;padding:30px">当前筛选没有合格内容</td></tr>';
+      $('#download-total').textContent = `共 ${rows.length} 个合格视频`;
+      $('#nav-download-count').textContent = state.downloads.length;
+      updateDownloadSelection();
+    }
+
+    function updateDownloadSelection() {
+      const count = state.selectedDownloads.size;
+      $('#download-selection-text').textContent = count ? `已选择 ${count} 个视频 · ZIP 只包含复核时仍合格的对象` : '未选择内容';
+      $('#download-selected').disabled = !count;
+      $('#download-selected').textContent = count ? `下载选中 ZIP（${count}）` : '下载选中 ZIP';
+    }
+
+    function advanceDemo() {
+      const batch = state.batches.find((item) => item.id === state.newBatchId);
+      if (!batch) return;
+      batch.generated = batch.jobs;
+      batch.qc = batch.jobs;
+      batch.passed = batch.jobs;
+      batch.resources = '已释放';
+      batch.status = '全部通过';
+      batch.tone = 'success';
+      for (let index = 1; index <= batch.jobs; index += 1) {
+        const id = `qc-new-${index}`;
+        if (state.qcJobs.some((job) => job.id === id)) continue;
+        const suffix = String(index).padStart(2, '0');
+        state.qcJobs.unshift({ id, name: `新批次_${suffix}.mp4`, batch: batch.id, node: 'EDGE-SH-02', state: 'done', initial: '通过', final: '通过', retained: 15, seconds: 46.8, rechecked: false, delivery: 'original', version: 'sense-4b / qc-outfit-v3', incidents: [], reason: '全部强制检查通过。' });
+        state.downloads.unshift({ id: `download-new-${index}`, qcId: id, name: `STYLE-2026_NEW_${suffix}.mp4`, batch: batch.id, style: 'STYLE-2026', sku: 'SKU-NEW', delivery: 'original', retained: 15, size: '18.1 MB' });
+      }
+      $('#demo-advance').disabled = true;
+      notify('新批次已可下载（示例）', '生成归档、云扉实例释放和边缘自动质检均已完成。');
+      if (state.route === 'generation') renderBatches();
+    }
+
+    document.addEventListener('click', (event) => {
+      const target = event.target.closest('button, a');
+      if (!target) return;
+      if (target.dataset.close) closeDialog(target.dataset.close);
+      if (target.dataset.closeLink) closeDialog(target.dataset.closeLink);
+      if (target.dataset.image) {
+        const id = target.dataset.image;
+        if (state.selectedImages.has(id)) state.selectedImages.delete(id); else state.selectedImages.add(id);
+        state.plan = null; $('#plan-total').textContent = '—'; $('#plan-status').textContent = '尚未保存';
+        renderSelection();
+      }
+      if (target.dataset.addPack) {
+        const ids = target.dataset.addPack === 'summer' ? ['video-1', 'video-2', 'video-3'] : ['video-4'];
+        state.selectedVideos.push(...ids.filter((id) => !state.selectedVideos.includes(id)));
+        state.plan = null; $('#plan-total').textContent = '—'; $('#plan-status').textContent = '尚未保存';
+        renderSelection(); notify('已加入素材包', '重复资产已按 ID 去重，可继续调整本批顺序。');
+      }
+      if (target.dataset.removeVideo) {
+        state.selectedVideos = state.selectedVideos.filter((id) => id !== target.dataset.removeVideo);
+        state.plan = null; $('#plan-total').textContent = '—'; $('#plan-status').textContent = '尚未保存'; renderSelection();
+      }
+      if (target.dataset.move) {
+        const index = state.selectedVideos.indexOf(target.dataset.video);
+        const next = target.dataset.move === 'up' ? index - 1 : index + 1;
+        if (index >= 0 && next >= 0 && next < state.selectedVideos.length) {
+          [state.selectedVideos[index], state.selectedVideos[next]] = [state.selectedVideos[next], state.selectedVideos[index]];
+          state.plan = null; $('#plan-total').textContent = '—'; $('#plan-status').textContent = '尚未保存'; renderSelection();
+        }
+      }
+      if (target.dataset.batch) showBatch(target.dataset.batch);
+      if (target.dataset.qc) showQc(target.dataset.qc);
+      if (target.dataset.qcFilter) {
+        state.qcFilter = target.dataset.qcFilter;
+        $$('#qc-filters .ov-filter').forEach((button) => button.setAttribute('aria-pressed', String(button === target)));
+        renderQc();
+      }
+      if (target.dataset.reinspect) {
+        const job = state.qcJobs.find((item) => item.id === target.dataset.reinspect);
+        if (job) { job.state = 'queued'; job.node = '待分配'; job.reason = '已重新排队，等待合格节点。'; }
+        closeDialog('qc-dialog'); renderQc(); notify('已重新派发原 QC 任务', '技术异常重试不会创建新的 GPU 生成任务。');
+      }
+      if (target.dataset.regenerate) {
+        retryQcId = target.dataset.regenerate; $('#retry-paid').checked = false; $('#confirm-retry').disabled = true;
+        closeDialog('qc-dialog'); openDialog('retry-dialog');
+      }
+      if (target.dataset.downloadCheck) { /* checkbox change handles state */ }
+      if (target.dataset.download) notify('单文件下载已准备（示例）', `${target.dataset.download} · 原型不传输真实文件。`);
+      if (target.dataset.seek) {
+        const video = $('#qc-detail video');
+        if (video) { video.currentTime = Number(target.dataset.seek); video.play().catch(() => {}); }
+      }
+    });
+
+    document.addEventListener('change', (event) => {
+      if (event.target.dataset.downloadCheck) {
+        const id = event.target.dataset.downloadCheck;
+        if (event.target.checked) state.selectedDownloads.add(id); else state.selectedDownloads.delete(id);
+        updateDownloadSelection();
+      }
+    });
+
+    $('#save-plan').addEventListener('click', savePlan);
+    $('#estimate-button').addEventListener('click', estimate);
+    $('#paid-check').addEventListener('change', () => { $('#start-batch').disabled = !$('#paid-check').checked || $('#estimate-result').hidden; });
+    $('#estimate-button').addEventListener('click', () => { $('#start-batch').disabled = !$('#paid-check').checked; });
+    $('#start-batch').addEventListener('click', startBatch);
+    $('#demo-advance').addEventListener('click', advanceDemo);
+    $('#demo-reset').addEventListener('click', () => { state = freshState(); location.hash = 'create'; renderSelection(); renderBatches(); renderQc(); renderDownloads(); $('#plan-total').textContent = '—'; $('#plan-status').textContent = '尚未保存'; $('#demo-advance').disabled = true; notify('演示已重置'); });
+    $('#open-provider').addEventListener('click', () => openDialog('provider-dialog'));
+    $('#open-qc-policy').addEventListener('click', () => openDialog('policy-dialog'));
+    $('#retry-paid').addEventListener('change', () => { $('#confirm-retry').disabled = !$('#retry-paid').checked; });
+    $('#confirm-retry').addEventListener('click', () => {
+      closeDialog('retry-dialog');
+      const job = state.qcJobs.find((item) => item.id === retryQcId);
+      if (job) state.batches.unshift({ id: 'BATCH-20261230-RETRY', workflow: 'motion-sol16@1', jobs: 1, generated: 0, qc: 0, passed: 0, resources: '1 × RTX 5090', status: '进行中', tone: 'info' });
+      notify('已安排新 Attempt（示例）', '旧视频、原 QC 结果与证据保留；新成片仍需自动质检。');
+      location.hash = 'generation';
+    });
+    $('#image-search').addEventListener('input', (event) => {
+      const query = event.target.value.trim().toLowerCase();
+      let visible = 0;
+      $$('[data-image]').forEach((card) => {
+        const matches = !query || `${card.dataset.name} ${card.textContent}`.toLowerCase().includes(query);
+        card.hidden = !matches; if (matches) visible += 1;
+      });
+      $('#image-empty').hidden = visible > 0;
+    });
+    $('#image-next').addEventListener('click', () => notify('分页交互示例', '跨页勾选会在真实页面中保留。'));
+    $('#direct-video').addEventListener('click', () => notify('视频搜索入口', '原型已提供素材包整包加入；正式实现复用公共视频搜索。'));
+    $('#download-search').addEventListener('input', renderDownloads);
+    $('#delivery-filter').addEventListener('change', (event) => { state.downloadFilter = event.target.value; renderDownloads(); });
+    $('#select-all-downloads').addEventListener('click', () => {
+      $$('[data-download-check]').forEach((input) => { input.checked = true; state.selectedDownloads.add(input.dataset.downloadCheck); });
+      updateDownloadSelection();
+    });
+    $('#download-selected').addEventListener('click', () => notify('ZIP 打包请求已提交（示例）', `服务端将重新核验 ${state.selectedDownloads.size} 个对象并生成 manifest。`));
+    $('#menu-button').addEventListener('click', () => {
+      const open = $('#sidebar').classList.toggle('is-open');
+      $('#menu-button').setAttribute('aria-expanded', String(open));
+    });
+    window.addEventListener('hashchange', navigate);
+
+    state = freshState();
+    renderSelection();
+    renderBatches();
+    renderQc();
+    renderDownloads();
+    navigate();
+  </script>
+</body>
+</html>
