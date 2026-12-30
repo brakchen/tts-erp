@@ -91,10 +91,10 @@
     .ov-workspace-nav a[aria-current="page"] { color: var(--ov-accent-dark); }
     .ov-workspace-nav a[aria-current="page"]::after { position: absolute; right: 0; bottom: -1px; left: 0; border-bottom: 3px solid var(--ov-accent); content: ""; }
     .ov-count { display: inline-grid; min-width: 20px; height: 20px; margin-left: 5px; padding: 0 5px; place-items: center; border-radius: 10px; background: #e8eeea; color: #50665d; font-size: 11px; }
-    .ov-create-grid { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(280px, .8fr); gap: 20px; align-items: start; }
+    .ov-create-grid { display: grid; grid-template-columns: minmax(0, 2.5fr) minmax(260px, .7fr); gap: 20px; align-items: start; }
     .ov-stack { display: grid; gap: 16px; }
     .ov-card { min-width: 0; padding: 20px; border: 1px solid var(--ov-line); border-radius: 12px; background: var(--ov-card); }
-    .ov-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .ov-card-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
     .ov-section-title { display: flex; align-items: center; gap: 9px; }
     .ov-step-index { display: inline-grid; width: 25px; height: 25px; place-items: center; border-radius: 7px; background: var(--ov-accent-soft); color: var(--ov-accent-dark); font-size: 11px; font-weight: 700; }
     .ov-muted { color: var(--ov-muted); }
@@ -110,21 +110,24 @@
     .ov-tag-warning { background: var(--ov-warning-soft); color: var(--ov-warning); }
     .ov-tag-danger { background: var(--ov-danger-soft); color: var(--ov-danger); }
     .ov-tag-info { background: var(--ov-info-soft); color: var(--ov-info); }
-    .ov-asset-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-    .ov-asset { position: relative; min-width: 0; overflow: hidden; border: 1px solid var(--ov-line); border-radius: 10px; background: white; text-align: left; }
-    button.ov-asset { width: 100%; padding: 0; color: inherit; }
+    .ov-selection-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+    .ov-drag-hint { margin: -5px 0 12px; color: var(--ov-muted); font-size: 12px; }
+    .ov-asset-grid { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; max-height: 430px; padding: 3px; overflow-y: auto; overscroll-behavior: contain; user-select: none; }
+    .ov-asset { position: relative; display: block; min-width: 0; overflow: hidden; border: 1px solid var(--ov-line); border-radius: 9px; background: white; text-align: left; cursor: pointer; }
+    .ov-native-check { position: absolute; top: 9px; right: 9px; z-index: 3; width: 22px; height: 22px; margin: 0; opacity: 0; pointer-events: none; }
+    .ov-asset:focus-within { outline: 3px solid #55a98f; outline-offset: 2px; }
     .ov-asset:hover { border-color: #8ab7a6; box-shadow: 0 4px 16px rgb(20 70 52 / 8%); }
     .ov-asset.is-selected { border-color: var(--ov-accent); box-shadow: 0 0 0 2px rgb(22 122 99 / 12%); }
-    .ov-asset-check { position: absolute; z-index: 2; top: 9px; right: 9px; display: grid; width: 22px; height: 22px; place-items: center; border: 1px solid #c2d2c9; border-radius: 50%; background: rgb(255 255 255 / 90%); color: transparent; font-size: 12px; }
+    .ov-asset-check { position: absolute; z-index: 2; top: 7px; right: 7px; display: grid; width: 20px; height: 20px; place-items: center; border: 1px solid #c2d2c9; border-radius: 50%; background: rgb(255 255 255 / 90%); color: transparent; font-size: 11px; }
     .is-selected .ov-asset-check { border-color: var(--ov-accent); background: var(--ov-accent); color: white; }
-    .ov-garment { display: grid; aspect-ratio: 4 / 3; place-items: center; background: linear-gradient(145deg, #edf2ed, #dce7df); }
-    .ov-garment svg { width: 58%; height: 78%; filter: drop-shadow(0 8px 8px rgb(20 40 30 / 12%)); }
-    .ov-asset:nth-child(2) .ov-garment { background: linear-gradient(145deg, #f2eee8, #e9e2d9); }
-    .ov-asset:nth-child(3) .ov-garment { background: linear-gradient(145deg, #e9edef, #dbe3e8); }
-    .ov-asset:nth-child(4) .ov-garment { background: linear-gradient(145deg, #f3e9e7, #eadbd8); }
-    .ov-asset-meta { padding: 10px; }
-    .ov-asset-name { display: block; overflow: hidden; margin-bottom: 4px; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-    .ov-asset-sub { display: flex; align-items: center; justify-content: space-between; gap: 5px; color: var(--ov-muted); font-size: 10px; }
+    .ov-garment { display: grid; aspect-ratio: 1 / 1; place-items: center; background: linear-gradient(145deg, #edf2ed, #dce7df); pointer-events: none; }
+    .ov-garment svg { width: 58%; height: 74%; filter: drop-shadow(0 6px 6px rgb(20 40 30 / 12%)); }
+    .ov-asset-meta { display: block; padding: 7px 8px; pointer-events: none; }
+    .ov-asset-name { display: block; overflow: hidden; margin-bottom: 3px; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+    .ov-asset-sub { display: flex; align-items: center; justify-content: space-between; gap: 4px; color: var(--ov-muted); font-size: 9px; }
+    .ov-asset-sub .ov-tag { min-height: 19px; padding: 1px 6px; font-size: 9px; }
+    .ov-drag-rectangle { position: absolute; z-index: 8; border: 1px solid var(--ov-accent); background: rgb(22 122 99 / 12%); pointer-events: none; }
+    .ov-asset-grid.is-dragging { cursor: crosshair; }
     .ov-pack-row { display: grid; grid-template-columns: minmax(160px, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid #edf1ee; }
     .ov-pack-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
     .ov-pack-icon { display: grid; flex: 0 0 36px; height: 36px; place-items: center; border-radius: 9px; background: var(--ov-info-soft); color: var(--ov-info); font-weight: 700; }
@@ -238,7 +241,7 @@
     .ov-toast strong, .ov-toast span { display: block; }
     .ov-toast span { margin-top: 2px; color: #d8e9e0; font-size: 12px; }
     @media (max-width: 1180px) {
-      .ov-asset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ov-asset-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
       .ov-qc-layout { grid-template-columns: 1fr; }
       .ov-node-panel { grid-template-columns: repeat(2, 1fr); }
       .ov-flow-copy small { display: none; }
@@ -357,32 +360,16 @@
               <section class="ov-card" aria-labelledby="images-title">
                 <div class="ov-card-header">
                   <div class="ov-section-title"><span class="ov-step-index">01</span><h2 id="images-title">选择服装图片</h2></div>
-                  <span class="ov-tag" id="selected-images-label">已选 2 张</span>
+                  <div class="ov-selection-tools"><button class="ov-btn ov-btn-small ov-btn-secondary" id="select-all-images" type="button">全选当前</button><button class="ov-btn ov-btn-small ov-btn-ghost" id="clear-images" type="button">清空</button><span class="ov-tag" id="selected-images-label">已选 2 张</span></div>
                 </div>
+                <p class="ov-drag-hint">点击单张切换；按住鼠标左键拖过图片，可连续追加选中。</p>
                 <div class="ov-toolbar">
                   <label class="ov-field ov-search"><span>搜索公共素材</span><input class="ov-input" id="image-search" type="search" placeholder="名称、说明或标签"></label>
                   <label class="ov-field"><span>默认款式</span><input class="ov-input" id="default-style" value="STYLE-2026" style="width:150px"></label>
                 </div>
-                <div class="ov-asset-grid" id="image-grid">
-                  <button class="ov-asset is-selected" type="button" data-image="mint" data-name="薄荷绿衬衫" aria-pressed="true">
-                    <span class="ov-asset-check">✓</span><span class="ov-garment"><svg viewBox="0 0 120 120" aria-hidden="true"><path d="M40 20 20 36 8 62l20 10 8-15v49h48V57l8 15 20-10-12-26-20-16-12 9H52Z" fill="#76b9a3"/><path d="M52 29c2 12 14 12 16 0" fill="none" stroke="#d9eee5" stroke-width="3"/></svg></span>
-                    <span class="ov-asset-meta"><span class="ov-asset-name">薄荷绿衬衫 · 主图</span><span class="ov-asset-sub"><span>服装 / 衬衫</span><span class="ov-tag-success ov-tag">就绪</span></span></span>
-                  </button>
-                  <button class="ov-asset is-selected" type="button" data-image="dress" data-name="白色连衣裙" aria-pressed="true">
-                    <span class="ov-asset-check">✓</span><span class="ov-garment"><svg viewBox="0 0 120 120" aria-hidden="true"><path d="M46 15h28l4 23 24 66H18l24-66Z" fill="#f8f6ef"/><path d="M44 39h32M53 15c0 10 14 10 14 0" fill="none" stroke="#cfc8ba" stroke-width="3"/></svg></span>
-                    <span class="ov-asset-meta"><span class="ov-asset-name">白色连衣裙 · 平铺图</span><span class="ov-asset-sub"><span>服装 / 连衣裙</span><span class="ov-tag-success ov-tag">就绪</span></span></span>
-                  </button>
-                  <button class="ov-asset" type="button" data-image="suit" data-name="黑色西装" aria-pressed="false">
-                    <span class="ov-asset-check">✓</span><span class="ov-garment"><svg viewBox="0 0 120 120" aria-hidden="true"><path d="M40 17 20 32 10 70l20 5 6-22v54h48V53l6 22 20-5-10-38-20-15-20 15Z" fill="#34444a"/><path d="m47 20 13 18 13-18-6 47H53Z" fill="#e5e8e6"/></svg></span>
-                    <span class="ov-asset-meta"><span class="ov-asset-name">黑色西装 · 细节图</span><span class="ov-asset-sub"><span>服装 / 西装</span><span class="ov-tag-success ov-tag">就绪</span></span></span>
-                  </button>
-                  <button class="ov-asset" type="button" data-image="tee" data-name="印花T恤" aria-pressed="false">
-                    <span class="ov-asset-check">✓</span><span class="ov-garment"><svg viewBox="0 0 120 120" aria-hidden="true"><path d="M40 20 18 35 8 61l22 9 7-15v51h46V55l7 15 22-9-10-26-22-15-14 8H54Z" fill="#d89582"/><circle cx="60" cy="60" r="14" fill="#f4d9c9"/><path d="m52 60 6 6 12-14" fill="none" stroke="#a76e5f" stroke-width="3"/></svg></span>
-                    <span class="ov-asset-meta"><span class="ov-asset-name">印花 T 恤 · 正面</span><span class="ov-asset-sub"><span>服装 / T 恤</span><span class="ov-tag-success ov-tag">就绪</span></span></span>
-                  </button>
-                </div>
+                <div class="ov-asset-grid" id="image-grid" aria-label="服装图片多选区域"></div>
                 <p class="ov-muted ov-small" id="image-empty" hidden style="margin:16px 0 0">当前搜索没有匹配的就绪图片。</p>
-                <div class="ov-pagination"><span>公共图片 128 张 · 第 1 / 32 页</span><button class="ov-btn ov-btn-small ov-btn-ghost" type="button" id="image-next">下一页 ›</button></div>
+                <div class="ov-pagination"><span>当前展示 12 张 · 公共图片共 128 张</span><button class="ov-btn ov-btn-small ov-btn-ghost" type="button" id="image-next">下一页 ›</button></div>
               </section>
 
               <section class="ov-card" aria-labelledby="videos-title">
@@ -551,6 +538,31 @@
       'video-3': { id: 'video-3', name: '室内细节展示 03', pack: '夏季新品 · 室内展示', duration: '14.8 秒' },
       'video-4': { id: 'video-4', name: '街拍行走展示 01', pack: '街拍动作 · 竖屏 15 秒', duration: '15.0 秒' }
     };
+    const imageCatalog = [
+      { id: 'mint', name: '薄荷绿衬衫 · 主图', type: '服装 / 衬衫', shape: 'shirt', color: '#76b9a3', bg: '#e1eee7' },
+      { id: 'dress', name: '白色连衣裙 · 平铺图', type: '服装 / 连衣裙', shape: 'dress', color: '#f8f6ef', bg: '#eee8df' },
+      { id: 'suit', name: '黑色西装 · 细节图', type: '服装 / 西装', shape: 'suit', color: '#34444a', bg: '#e2e8eb' },
+      { id: 'tee', name: '印花 T 恤 · 正面', type: '服装 / T 恤', shape: 'shirt', color: '#d89582', bg: '#f0e0dc' },
+      { id: 'cardigan', name: '米色针织开衫', type: '服装 / 针织', shape: 'suit', color: '#c5a77c', bg: '#eee8dc' },
+      { id: 'denim', name: '浅蓝牛仔外套', type: '服装 / 外套', shape: 'suit', color: '#6e91ad', bg: '#e1eaf0' },
+      { id: 'skirt', name: '印花半裙 · 侧拍', type: '服装 / 半裙', shape: 'dress', color: '#a9859b', bg: '#eee4eb' },
+      { id: 'trench', name: '卡其风衣 · 长款', type: '服装 / 风衣', shape: 'suit', color: '#9c8869', bg: '#eae5db' },
+      { id: 'hoodie', name: '灰色连帽卫衣', type: '服装 / 卫衣', shape: 'shirt', color: '#87928e', bg: '#e5e9e6' },
+      { id: 'silk', name: '真丝衬衫 · 香槟色', type: '服装 / 衬衫', shape: 'shirt', color: '#d4b99a', bg: '#f0e9df' },
+      { id: 'sport', name: '运动套装 · 深绿', type: '服装 / 套装', shape: 'suit', color: '#456b5a', bg: '#e0e9e3' },
+      { id: 'knit-dress', name: '针织连衣裙 · 咖色', type: '服装 / 连衣裙', shape: 'dress', color: '#9c7564', bg: '#ece2dd' }
+    ];
+    function garmentArt(item) {
+      const paths = {
+        shirt: 'M40 20 20 36 8 62l20 10 8-15v49h48V57l8 15 20-10-12-26-20-16-12 9H52Z',
+        dress: 'M46 15h28l4 23 24 66H18l24-66Z',
+        suit: 'M40 17 20 32 10 70l20 5 6-22v54h48V53l6 22 20-5-10-38-20-15-20 15Z'
+      };
+      return `<svg viewBox="0 0 120 120" aria-hidden="true"><path d="${paths[item.shape]}" fill="${item.color}"/><path d="M48 28c4 11 20 11 24 0M45 47h30" fill="none" stroke="#ffffff99" stroke-width="3"/></svg>`;
+    }
+    function renderImageGrid() {
+      $('#image-grid').innerHTML = imageCatalog.map((item) => `<label class="ov-asset" data-image="${item.id}" data-name="${escapeHtml(item.name)}"><input class="ov-native-check" type="checkbox" data-image-check="${item.id}" aria-label="选择 ${escapeHtml(item.name)}"><span class="ov-asset-check" aria-hidden="true">✓</span><span class="ov-garment" style="background:${item.bg}">${garmentArt(item)}</span><span class="ov-asset-meta"><span class="ov-asset-name">${escapeHtml(item.name)}</span><span class="ov-asset-sub"><span>${escapeHtml(item.type)}</span><span class="ov-tag-success ov-tag">就绪</span></span></span></label>`).join('');
+    }
     const initialBatches = [
       { id: 'BATCH-20261230-01', workflow: 'motion-sol16@1', jobs: 4, generated: 2, qc: 1, passed: 1, resources: '2 × RTX 5090', status: '进行中', tone: 'info' },
       { id: 'BATCH-20261229-02', workflow: 'motion-sol16@1', jobs: 6, generated: 6, qc: 6, passed: 4, resources: '已释放', status: '部分通过', tone: 'warning' },
@@ -623,7 +635,7 @@
       $$('[data-image]').forEach((card) => {
         const selected = state.selectedImages.has(card.dataset.image);
         card.classList.toggle('is-selected', selected);
-        card.setAttribute('aria-pressed', String(selected));
+        $('[data-image-check]', card).checked = selected;
       });
       $('#selected-images-label').textContent = `已选 ${state.selectedImages.size} 张`;
       $('#selection-summary').textContent = `${state.selectedImages.size} 张服装图 · ${state.selectedVideos.length} 段参考视频`;
@@ -776,12 +788,6 @@
       if (!target) return;
       if (target.dataset.close) closeDialog(target.dataset.close);
       if (target.dataset.closeLink) closeDialog(target.dataset.closeLink);
-      if (target.dataset.image) {
-        const id = target.dataset.image;
-        if (state.selectedImages.has(id)) state.selectedImages.delete(id); else state.selectedImages.add(id);
-        state.plan = null; $('#plan-total').textContent = '—'; $('#plan-status').textContent = '尚未保存';
-        renderSelection();
-      }
       if (target.dataset.addPack) {
         const ids = target.dataset.addPack === 'summer' ? ['video-1', 'video-2', 'video-3'] : ['video-4'];
         state.selectedVideos.push(...ids.filter((id) => !state.selectedVideos.includes(id)));
@@ -825,11 +831,99 @@
     });
 
     document.addEventListener('change', (event) => {
+      if (event.target.dataset.imageCheck) {
+        const id = event.target.dataset.imageCheck;
+        if (event.target.checked) state.selectedImages.add(id); else state.selectedImages.delete(id);
+        state.plan = null; $('#plan-total').textContent = '—'; $('#plan-status').textContent = '尚未保存';
+        renderSelection();
+      }
       if (event.target.dataset.downloadCheck) {
         const id = event.target.dataset.downloadCheck;
         if (event.target.checked) state.selectedDownloads.add(id); else state.selectedDownloads.delete(id);
         updateDownloadSelection();
       }
+    });
+
+    const imageGrid = $('#image-grid');
+    let imageDrag = null;
+    let suppressImageClick = false;
+
+    imageGrid.addEventListener('dragstart', (event) => event.preventDefault());
+    imageGrid.addEventListener('pointerdown', (event) => {
+      if (event.pointerType !== 'mouse' || event.button !== 0) return;
+      imageDrag = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        base: new Set(state.selectedImages),
+        active: false,
+        rectangle: null
+      };
+    });
+    imageGrid.addEventListener('pointermove', (event) => {
+      if (!imageDrag || imageDrag.pointerId !== event.pointerId) return;
+      if (!imageDrag.active && Math.hypot(event.clientX - imageDrag.startX, event.clientY - imageDrag.startY) < 6) return;
+      if (!imageDrag.active) {
+        imageDrag.active = true;
+        imageGrid.classList.add('is-dragging');
+        imageGrid.setPointerCapture(event.pointerId);
+        imageDrag.rectangle = document.createElement('div');
+        imageDrag.rectangle.className = 'ov-drag-rectangle';
+        imageGrid.append(imageDrag.rectangle);
+        state.plan = null; $('#plan-total').textContent = '—'; $('#plan-status').textContent = '尚未保存';
+      }
+      event.preventDefault();
+      const bounds = imageGrid.getBoundingClientRect();
+      const left = Math.min(imageDrag.startX, event.clientX);
+      const top = Math.min(imageDrag.startY, event.clientY);
+      const right = Math.max(imageDrag.startX, event.clientX);
+      const bottom = Math.max(imageDrag.startY, event.clientY);
+      Object.assign(imageDrag.rectangle.style, {
+        left: `${left - bounds.left + imageGrid.scrollLeft}px`,
+        top: `${top - bounds.top + imageGrid.scrollTop}px`,
+        width: `${right - left}px`,
+        height: `${bottom - top}px`
+      });
+      const selected = new Set(imageDrag.base);
+      $$('[data-image]', imageGrid).forEach((card) => {
+        if (card.hidden) return;
+        const rect = card.getBoundingClientRect();
+        const intersects = rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top;
+        if (intersects) selected.add(card.dataset.image);
+      });
+      state.selectedImages = selected;
+      renderSelection();
+    });
+    function finishImageDrag(event) {
+      if (!imageDrag || imageDrag.pointerId !== event.pointerId) return;
+      if (imageDrag.active) {
+        event.preventDefault();
+        suppressImageClick = true;
+        imageDrag.rectangle?.remove();
+        imageGrid.classList.remove('is-dragging');
+        if (imageGrid.hasPointerCapture(event.pointerId)) imageGrid.releasePointerCapture(event.pointerId);
+        notify('拖选完成', `当前共选中 ${state.selectedImages.size} 张图片。`);
+        setTimeout(() => { suppressImageClick = false; }, 0);
+      }
+      imageDrag = null;
+    }
+    imageGrid.addEventListener('pointerup', finishImageDrag);
+    imageGrid.addEventListener('pointercancel', finishImageDrag);
+    imageGrid.addEventListener('click', (event) => {
+      if (!suppressImageClick) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+
+    $('#select-all-images').addEventListener('click', () => {
+      $$('[data-image]', imageGrid).forEach((card) => { if (!card.hidden) state.selectedImages.add(card.dataset.image); });
+      state.plan = null; $('#plan-total').textContent = '—'; $('#plan-status').textContent = '尚未保存';
+      renderSelection();
+    });
+    $('#clear-images').addEventListener('click', () => {
+      state.selectedImages.clear();
+      state.plan = null; $('#plan-total').textContent = '—'; $('#plan-status').textContent = '尚未保存';
+      renderSelection();
     });
 
     $('#save-plan').addEventListener('click', savePlan);
@@ -874,6 +968,7 @@
     window.addEventListener('hashchange', navigate);
 
     state = freshState();
+    renderImageGrid();
     renderSelection();
     renderBatches();
     renderQc();
