@@ -65,7 +65,7 @@ ORDER BY t.order_time DESC NULLS LAST,t.order_id
 def _platform_of(purchase_id: str, platform_name: str | None) -> str:
     normalized = (platform_name or "").strip().casefold()
     if normalized:
-        return "1688" if normalized == "1688" else "OTHER"
+        return "1688" if normalized in {"1688", "1688妙手"} else "OTHER"
     return "1688" if re.fullmatch(r"[0-9]+", purchase_id) else "UNKNOWN"
 
 
