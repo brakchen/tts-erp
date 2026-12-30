@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import AssetPreview from './AssetPreview';
 import type { Asset } from './contracts';
@@ -28,16 +28,30 @@ it('defers compact video downloads and keeps the detail preview eager', () => {
   expect(detail).toHaveAttribute('height', '720');
 });
 
-it('captures a compact first-frame poster with a safe fallback', () => {
+it('captures a compact poster only after a decoded frame is presented', () => {
   const context = { drawImage: vi.fn(), fillRect: vi.fn() };
   const getContext = vi.fn(() => context);
   const toDataURL = vi.fn(() => 'data:image/jpeg;base64,TEST_poster');
+  const callbacks: FrameRequestCallback[] = [];
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    callbacks.push(callback);
+    return callbacks.length;
+  });
   Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { configurable: true, value: getContext });
   Object.defineProperty(HTMLCanvasElement.prototype, 'toDataURL', { configurable: true, value: toDataURL });
   Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { configurable: true, value: 1280 });
   Object.defineProperty(HTMLVideoElement.prototype, 'videoHeight', { configurable: true, value: 720 });
+  Object.defineProperty(HTMLVideoElement.prototype, 'duration', { configurable: true, value: 6 });
+  Object.defineProperty(HTMLVideoElement.prototype, 'currentTime', { configurable: true, writable: true, value: 0 });
   render(<AssetPreview asset={video} root="" compact />);
-  fireEvent.loadedData(screen.getByLabelText('视频预览 TEST_video.mp4'));
+  const preview = screen.getByLabelText('视频预览 TEST_video.mp4');
+  fireEvent.loadedData(preview);
+
+  expect(preview).toHaveProperty('currentTime', 0.05);
+  expect(context.drawImage).not.toHaveBeenCalled();
+  fireEvent.seeked(preview);
+  expect(context.drawImage).not.toHaveBeenCalled();
+  act(() => callbacks.forEach((callback) => callback(0)));
 
   expect(context.drawImage).toHaveBeenCalled();
   expect(screen.getByRole('img', { name: '视频封面 TEST_video.mp4' })).toHaveAttribute('src', 'data:image/jpeg;base64,TEST_poster');
