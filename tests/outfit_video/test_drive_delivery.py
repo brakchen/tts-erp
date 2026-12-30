@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from tts_erp_v2.outfit_video.delivery import delivery_is_ready, upload_delivery
+
+
+def make_delivery() -> SimpleNamespace:
+    return SimpleNamespace(
+        id="TEST_delivery_1",
+        source_bucket="TEST_generated",
+        source_object_key="generated-final.mp4",
+        source_sha256="a" * 64,
+        content_type="video/mp4",
+        size_bytes=None,
+        drive_file_id=None,
+        upload_state="pending",
+        web_view_link=None,
+        error=None,
+    )
+
+
+class FakeStore:
+    def fetch(self, source: dict, destination) -> str:
+        destination.write_bytes(b"TEST_video")
+        return "a" * 64
+
+
+class FakeDrive:
+    def __init__(self) -> None:
+        self.generated_ids = []
+        self.uploads = []
+        self.metadata = None
+
+    def generate_id(self) -> str:
+        self.generated_ids.append("TEST_drive_file")
+        return "TEST_drive_file"
+
+    def upload_resumable(self, path, *, file_id: str, name: str, content_type: str) -> dict:
+        self.uploads.append({"path": path, "file_id": file_id, "name": name, "content_type": content_type})
+        self.metadata = {
+            "id": file_id,
+            "size": "10",
+            "sha256Checksum": "a" * 64,
+            "trashed": False,
+            "capabilities": {"canDownload": True},
+            "webViewLink": f"https://drive.google.com/file/d/{file_id}/view",
+        }
+        return self.metadata
+
+
+def test_upload_uses_preassigned_id_and_marks_delivery_ready() -> None:
+    delivery = make_delivery()
+    drive = FakeDrive()
+
+    result = upload_delivery(delivery, store=FakeStore(), drive=drive)
+
+    assert drive.generated_ids == ["TEST_drive_file"]
+    assert drive.uploads[0]["file_id"] == "TEST_drive_file"
+    assert result.upload_state == "ready"
+    assert result.web_view_link.endswith("/view")
+    assert result.size_bytes == 10
+
+
+def test_delivery_is_not_ready_when_drive_hash_differs() -> None:
+    delivery = make_delivery()
+    drive = FakeDrive()
+
+    result = upload_delivery(delivery, store=FakeStore(), drive=drive)
+    result.upload_state = "pending"
+    metadata = {**drive.metadata, "sha256Checksum": "0" * 64}
+
+    assert delivery_is_ready(result, metadata) is False
+
+
+def test_delivery_requires_download_capability_and_live_object() -> None:
+    delivery = make_delivery()
+    delivery.upload_state = "ready"
+    delivery.drive_file_id = "TEST_drive_file"
+    delivery.size_bytes = 10
+    metadata = {
+        "id": "TEST_drive_file",
+        "size": "10",
+        "sha256Checksum": "a" * 64,
+        "trashed": True,
+        "capabilities": {"canDownload": False},
+    }
+
+    assert delivery_is_ready(delivery, metadata) is False
