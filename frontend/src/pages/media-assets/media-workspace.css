@@ -131,3 +131,30 @@
   min-width: 0;
   white-space: normal;
 }
+
+.clip-source {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  white-space: normal;
+}
+
+.clip-source-name,
+.clip-source-packs {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.clip-source-packs {
+  color: var(--media-muted);
+  font-size: 12px;
+}
+
+.media-workspace button[data-disabled="true"],
+.media-dialog button[data-disabled="true"],
+.rh-modal button[data-disabled="true"] {
+  opacity: .45;
+  cursor: not-allowed;
+  filter: saturate(.35);
+  box-shadow: none;
+}

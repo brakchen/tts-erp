@@ -145,7 +145,7 @@ export default function TemplateImport({ root, onClose }: {
   return <>
     <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={action.pending || discard}
       onOpenChange={(open) => { if (!open) close(); }}>
-      <Modal.Container size="lg" scroll="inside"><Modal.Dialog>
+      <Modal.Container size="lg" scroll="inside"><Modal.Dialog className="media-dialog">
         <Modal.Header>
           <Modal.Heading>导入模板文件夹</Modal.Heading>
           <p>只识别“分类 / 模板N”内的直接视频，分类根目录的散落素材会被忽略。</p>

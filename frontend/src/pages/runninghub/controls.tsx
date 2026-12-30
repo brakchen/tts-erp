@@ -51,7 +51,7 @@ export function WorkModal({ title, busy, close, children, footer, dialogClassNam
   return <Modal.Backdrop isOpen isDismissable={!busy} isKeyboardDismissDisabled={busy}
     onOpenChange={(open) => { if (!open && !busy) close(); }}>
     <Modal.Container size="lg" scroll="inside">
-      <Modal.Dialog className={dialogClassName}>
+      <Modal.Dialog className={`rh-modal ${dialogClassName ?? ''}`}>
         {!busy && <Modal.CloseTrigger aria-label="关闭弹窗" />}
         <Modal.Header><Modal.Heading>{title}</Modal.Heading></Modal.Header>
         <Modal.Body className="space-y-3">{children}</Modal.Body>

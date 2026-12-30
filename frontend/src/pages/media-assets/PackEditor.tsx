@@ -1,6 +1,7 @@
 import { useProgressToast } from '../../shared/read-toast';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Checkbox, Input, Label, Modal, TextField } from '@heroui/react';
+import ClipSource from './ClipSource';
 import { CursorTail, useCursorFeed } from './CursorFeed';
 import { decodeAssetList, decodeMediaPack, type MediaPack, type PackReference } from './contracts';
 import { uploadVideo, videoTypes, type UploadQueueItem } from './media-upload';
@@ -96,7 +97,7 @@ export default function PackEditor({ root, target, human, initialAssetIds = [], 
   return <>
     <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={action.pending || discard}
       onOpenChange={(open) => { if (!open) close(); }}>
-      <Modal.Container size="lg" scroll="inside"><Modal.Dialog>
+      <Modal.Container size="lg" scroll="inside"><Modal.Dialog className="media-dialog">
         <Modal.Header>
           <Modal.Heading>{target ? '添加视频' : '新建素材包'}</Modal.Heading>
           {target && <p>添加到「{target.name}」</p>}
@@ -121,7 +122,7 @@ export default function PackEditor({ root, target, human, initialAssetIds = [], 
             {feed.data?.items.map((asset) => <li key={asset.assetId}>
               <Checkbox isDisabled={locked} isSelected={picked.includes(asset.assetId)} onChange={(selected) =>
                 setPicked((previous) => selected ? [...previous, asset.assetId] : previous.filter((id) => id !== asset.assetId))}>
-                <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control><Label>{asset.filename}</Label></Checkbox.Content>
+                <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control><Label><ClipSource asset={asset} /></Label></Checkbox.Content>
               </Checkbox>
             </li>)}
             <li><CursorTail {...feed} paused={locked} /></li>

@@ -9,7 +9,7 @@ from fastapi import Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import get_session, require_role_at_least
-from tts_erp_v2.media import repository
+from tts_erp_v2.media import packs, repository
 from tts_erp_v2.media.domain import (
     DigitalHumanStatus,
 )
@@ -127,12 +127,17 @@ def get_digital_human(
     usage_counts = repository.usage_counts_for_assets(sess, asset_ids)
     # One query for every referenced asset instead of one per asset id.
     assets_by_id = repository.get_assets(sess, asset_ids)
+    contexts = packs.pack_contexts_for_assets(sess, asset_ids)
     assets: list[AssetOut] = []
     for asset_id in asset_ids:
         asset = assets_by_id.get(asset_id)
         if asset is None:
             continue
-        assets.append(_asset_with_preview(asset, usage_count=usage_counts[asset.id]))
+        assets.append(_asset_with_preview(
+            asset,
+            usage_count=usage_counts[asset.id],
+            pack_contexts=contexts.get(asset.id, []),
+        ))
     return DigitalHumanDetailOut(
         **_human_out(sess, human, [asset.asset_id for asset in assets]).model_dump(),
         assets=assets,

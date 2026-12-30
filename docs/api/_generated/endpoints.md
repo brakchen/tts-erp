@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 276 |
-| 操作（method × path） | 304 |
+| 路径 | 277 |
+| 操作（method × path） | 305 |
 | 模型（components.schemas） | 179 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 126 / readwrite 150 / admin 21
+角色分布：公开 7 / readonly 127 / readwrite 150 / admin 21
 
 ## 端点
 
@@ -4262,7 +4262,9 @@ Detach one asset from one persona. Idempotent.
 | --- | --- | --- | --- | --- |
 | digitalHumanId | query | 否 | integer nullable | min=1 |
 | excludeDigitalHumanId | query | 否 | integer nullable | min=1 |
-| cursor | query | 否 | string | default='', maxLength=19 |
+| category | query | 否 | string nullable | maxLength=80 |
+| keyword | query | 否 | string nullable | maxLength=120 |
+| cursor | query | 否 | string | default='', maxLength=2048 |
 | limit | query | 否 | integer | default=12, min=1, max=200 |
 
 响应：
@@ -4285,6 +4287,17 @@ Detach one asset from one persona. Idempotent.
 | --- | --- | --- |
 | 201 | Successful Response | `application/json` → `PackOut` |
 | 422 | Validation Error | `application/json` → `HTTPValidationError` |
+
+### `GET /v2/media/packs/categories` — List Pack Categories
+
+- 角色：`readonly`
+- 标签：media
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `application/json` → array<string> |
 
 ### `GET /v2/media/packs/{pack_id}` — Get Pack
 
@@ -6448,8 +6461,8 @@ Live read-through to TikTok Shop Partner API's
 | captionUrl | string nullable | 否 | — |
 | captionLanguage | string nullable | 否 | — |
 | usageCount | integer nullable | 否 | — |
-| used_by | array<`DigitalHumanReferenceOut`> | 是 | — |
 | usedByPacks | array<`PackReferenceOut`> | 是 | — |
+| used_by | array<`DigitalHumanReferenceOut`> | 是 | — |
 
 ### `AssetListOut`
 
@@ -6482,6 +6495,7 @@ Live read-through to TikTok Shop Partner API's
 | captionUrl | string nullable | 否 | — |
 | captionLanguage | string nullable | 否 | — |
 | usageCount | integer nullable | 否 | — |
+| usedByPacks | array<`PackReferenceOut`> nullable | 否 | — |
 
 ### `AssetStatus`
 
@@ -7308,6 +7322,8 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | packId | integer | 是 | — |
 | name | string | 是 | — |
 | videoCount | integer | 是 | — |
+| category | string | 是 | — |
+| templateNumber | integer | 是 | — |
 
 ### `PackPageOut`
 
@@ -7323,6 +7339,7 @@ Latest cached snapshot for a base code (rates as Decimal → JSON strings).
 | --- | --- | --- | --- |
 | packId | integer | 是 | — |
 | name | string | 是 | — |
+| position | integer nullable | 否 | — |
 
 ### `PackVideoListOut`
 
@@ -8099,7 +8116,7 @@ TikTok shop that can be selected for a per-shop manual run.
 | 字段 | 类型 | 必填 | 约束 / 默认 |
 | --- | --- | --- | --- |
 | humanId | string | 是 | pattern='^[1-9][0-9]{0,18}$' |
-| name | string enum[A, B, C] | 是 | — |
+| name | string | 是 | minLength=1, maxLength=80 |
 | assetIds | array<string> | 是 | minItems=1 |
 
 ### `TerminateIn`

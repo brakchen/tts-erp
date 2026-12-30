@@ -24,7 +24,7 @@ from tts_erp_v2.media.object_store import (
 )
 from tts_erp_v2.storage.minio_client import MinioConfigError
 
-from ._schemas import AssetOut, DigitalHumanOut
+from ._schemas import AssetOut, DigitalHumanOut, PackReferenceOut
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +77,7 @@ def _asset_out(
     expires_at: datetime | None,
     *,
     usage_count: int | None = None,
+    pack_contexts: list[tuple[int, str, int]] | None = None,
 ) -> AssetOut:
     return AssetOut(
         asset_id=asset.id,
@@ -95,6 +96,10 @@ def _asset_out(
         url_expires_at=expires_at,
         caption_language=asset.caption_language,
         usage_count=usage_count,
+        used_by_packs=(
+            [PackReferenceOut(pack_id=pack_id, name=name, position=position) for pack_id, name, position in pack_contexts]
+            if pack_contexts is not None else None
+        ),
     )
 
 
@@ -130,9 +135,12 @@ def _asset_preview(asset: MediaAsset) -> tuple[str | None, datetime | None]:
 
 
 def _asset_with_preview(
-    asset: MediaAsset, *, usage_count: int | None = None
+    asset: MediaAsset,
+    *,
+    usage_count: int | None = None,
+    pack_contexts: list[tuple[int, str, int]] | None = None,
 ) -> AssetOut:
-    output = _asset_out(asset, *_asset_preview(asset), usage_count=usage_count)
+    output = _asset_out(asset, *_asset_preview(asset), usage_count=usage_count, pack_contexts=pack_contexts)
     if asset.caption_object_key:
         try:
             output.caption_url, _ = _presigned_get(get_store(), asset.caption_object_key)

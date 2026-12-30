@@ -165,6 +165,12 @@ from tests.api._media_uploads import (
     test_failed_ticket_signing_does_not_leave_an_asset as test_failed_ticket_signing_does_not_leave_an_asset,
 )
 from tests.api._media_uploads import (
+    test_pack_catalog_sorts_filters_and_exposes_clip_sources as test_pack_catalog_sorts_filters_and_exposes_clip_sources,
+)
+from tests.api._media_uploads import (
+    test_pack_cursor_handles_long_names_and_template_number_edges as test_pack_cursor_handles_long_names_and_template_number_edges,
+)
+from tests.api._media_uploads import (
     test_pack_rejects_appending_beyond_two_hundred_videos as test_pack_rejects_appending_beyond_two_hundred_videos,
 )
 from tests.api._media_uploads import (

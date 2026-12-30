@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button, Checkbox, Chip, Input, Label, Modal, TextField } from '@heroui/react';
 import AssetCard from '../media-assets/AssetCard';
 import AssetPreview from '../media-assets/AssetPreview';
+import ClipSource from '../media-assets/ClipSource';
 import { assetKinds, decodeAssetList, type Asset, type DigitalHuman } from '../media-assets/contracts';
 import { CursorTail, useCursorFeed } from '../media-assets/CursorFeed';
 import {
@@ -100,7 +101,7 @@ export default function AssetPicker({ root, human, pending, error, onAdd, onClos
               isDisabled={alreadyAdded || disabled || read.loading || asset.status !== 'ready'}
               aria-describedby={alreadyAdded ? statusId : undefined} onChange={(checked) => toggle(asset, checked)}>
               <Checkbox.Content><Checkbox.Control className="media-checkbox-control"><Checkbox.Indicator /></Checkbox.Control>
-                <Label className="min-w-0 [overflow-wrap:anywhere]">{asset.filename}</Label></Checkbox.Content>
+                <Label className="min-w-0 [overflow-wrap:anywhere]"><ClipSource asset={asset} /></Label></Checkbox.Content>
             </Checkbox>
             <Chip size="sm" className="media-kind"><Chip.Label>{assetType(asset)}</Chip.Label></Chip>
             {alreadyAdded && <Chip id={statusId} size="sm" className="media-chip max-w-full"><Chip.Label className="whitespace-normal [overflow-wrap:anywhere]">已添加至「{human.name}」</Chip.Label></Chip>}

@@ -213,7 +213,7 @@ def test_video_packs_share_assets_and_preserve_originals(
         assert client.delete(f"{human}/packs/{pack_id}", headers=write).status_code == 204
     assert client.get(path, headers=read).json()["videoCount"] == 2
     references = client.get(f"{root}/assets/{pending}", headers=read).json()
-    assert references["usedByPacks"] == [{"packId": pack_id, "name": body["name"]}]
+    assert references["usedByPacks"] == [{"packId": pack_id, "name": body["name"], "position": 1}]
     assert not references["used_by"]
     assert client.delete(f"{root}/assets/{pending}", headers=write).status_code == 409
     fake_store.remove.assert_not_called()
@@ -308,6 +308,105 @@ def test_pack_rejects_appending_beyond_two_hundred_videos(
     assert rejected.status_code == 422, rejected.text
     assert rejected.json()["detail"] == "PACK_VIDEO_LIMIT_EXCEEDED"
     assert client.get(f"/v2/media/packs/{pack_id}", headers=write).json()["videoCount"] == 200
+
+
+def test_pack_catalog_sorts_filters_and_exposes_clip_sources(
+    api_client_focused, readwrite_key, readonly_key
+):
+    client = api_client_focused
+    root = "/v2/media"
+    write = {"Authorization": f"Bearer {readwrite_key}"}
+    read = {"Authorization": f"Bearer {readonly_key}"}
+    clips = [_ready_video(client, readwrite_key) for _ in range(4)]
+    names = [
+        "TEST_短袖模板 / 模板10",
+        "TEST_短袖模板 / 模板2",
+        "TEST_厚毛衣视频模板 / 模板1",
+        "TEST_舞蹈动作视频模板 / 模板1",
+    ]
+    pack_ids = []
+    for name, clip in zip(names, clips, strict=True):
+        created = client.post(
+            f"{root}/packs",
+            headers=write,
+            json={"name": name, "creationToken": str(uuid4()), "assetIds": [clip]},
+        )
+        assert created.status_code == 201, created.text
+        pack_ids.append(created.json()["packId"])
+
+    first = client.get(f"{root}/packs", headers=read, params={"limit": 2})
+    assert first.status_code == 200, first.text
+    assert [row["name"] for row in first.json()["items"]] == [
+        "TEST_厚毛衣视频模板 / 模板1", "TEST_短袖模板 / 模板2"
+    ]
+    cursor = first.json()["nextCursor"]
+    assert cursor
+    second = client.get(f"{root}/packs", headers=read, params={"limit": 2, "cursor": cursor})
+    assert [row["name"] for row in second.json()["items"]] == [
+        "TEST_短袖模板 / 模板10", "TEST_舞蹈动作视频模板 / 模板1"
+    ]
+    filtered = client.get(f"{root}/packs", headers=read, params={"category": "TEST_短袖模板"})
+    assert [row["name"] for row in filtered.json()["items"]] == [
+        "TEST_短袖模板 / 模板2", "TEST_短袖模板 / 模板10"
+    ]
+    keyword = client.get(f"{root}/packs", headers=read, params={"keyword": "厚毛衣"})
+    assert [row["name"] for row in keyword.json()["items"]] == ["TEST_厚毛衣视频模板 / 模板1"]
+
+    categories = client.get(f"{root}/packs/categories", headers=read)
+    assert categories.status_code == 200, categories.text
+    assert categories.json() == ["TEST_厚毛衣视频模板", "TEST_短袖模板", "TEST_舞蹈动作视频模板"]
+
+    detail = client.get(f"{root}/assets/{clips[0]}", headers=read)
+    sources = detail.json()["usedByPacks"]
+    assert {(row["packId"], row["name"], row["position"]) for row in sources} == {
+        (pack_ids[0], names[0], 1)
+    }
+    ordered = client.get(f"{root}/packs/{pack_ids[0]}/videos", headers=read)
+    assert ordered.json()["items"][0]["asset"]["usedByPacks"] == [
+        {"packId": pack_ids[0], "name": names[0], "position": 1}
+    ]
+
+
+def test_pack_cursor_handles_long_names_and_template_number_edges(
+    api_client_focused, readwrite_key, readonly_key
+):
+    client = api_client_focused
+    root = "/v2/media"
+    write = {"Authorization": f"Bearer {readwrite_key}"}
+    read = {"Authorization": f"Bearer {readonly_key}"}
+    clip = _ready_video(client, readwrite_key)
+    names = [
+        "TEST_长游标_分类" + "长" * 50 + "A / 模板10",
+        "TEST_长游标_分类" + "长" * 50 + "B / 模板2",
+        "TEST_A / 模板2 / 模板10",
+        "TEST_模板99999999999",
+    ]
+    for name in names:
+        created = client.post(
+            f"{root}/packs",
+            headers=write,
+            json={"name": name, "creationToken": str(uuid4()), "assetIds": [clip]},
+        )
+        assert created.status_code == 201, created.text
+
+    first = client.get(f"{root}/packs", headers=read, params={"keyword": "长游标", "limit": 1})
+    assert first.status_code == 200, first.text
+    assert len(first.json()["nextCursor"]) > 256
+    assert first.json()["items"][0]["name"].endswith("B / 模板2")
+    first_id = first.json()["items"][0]["packId"]
+    second = client.get(
+        f"{root}/packs", headers=read,
+        params={"keyword": "长游标", "limit": 1, "cursor": first.json()["nextCursor"]},
+    )
+    assert second.status_code == 200, second.text
+    assert len(second.json()["items"]) == 1
+    assert second.json()["items"][0]["packId"] != first_id
+    assert second.json()["items"][0]["name"].endswith("A / 模板10")
+    grouped = client.get(f"{root}/packs", headers=read, params={"keyword": "A /"})
+    assert grouped.json()["items"][0]["templateNumber"] == 2
+    large = client.get(f"{root}/packs", headers=read, params={"keyword": "99999999999"})
+    assert large.status_code == 200, large.text
+    assert large.json()["items"][0]["templateNumber"] == 99999999999
 
 
 def test_failed_ticket_signing_does_not_leave_an_asset(

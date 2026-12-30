@@ -23,6 +23,9 @@ from tests.api._runninghub_clip_batches import (
     test_running_or_queued_code_without_task_id_is_not_retryable as test_running_or_queued_code_without_task_id_is_not_retryable,
 )
 from tests.api._runninghub_clip_batches import (
+    test_template_accepts_custom_name_and_rejects_blank_or_long_names as test_template_accepts_custom_name_and_rejects_blank_or_long_names,
+)
+from tests.api._runninghub_clip_batches import (
     test_termination_during_create_tracks_original_id_and_preserves_usage as test_termination_during_create_tracks_original_id_and_preserves_usage,
 )
 from tests.api._runninghub_clip_batches import (

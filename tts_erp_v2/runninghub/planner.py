@@ -19,7 +19,7 @@ from tts_erp_v2.db.models.runninghub import (
     VideoTemplate,
     WorkflowVersion,
 )
-from tts_erp_v2.runninghub.media import MediaError, archive_path
+from tts_erp_v2.runninghub.media import MediaError, archive_path, component
 from tts_erp_v2.runninghub.workflow import MAX_SEED, SPEC, digest
 
 
@@ -119,7 +119,7 @@ def build_plan(
                     "templateVersion": version,
                     # The archive path is always versioned (`A-v1`) so the same
                     # template name never collides across versions.
-                    "archiveTemplateName": f"{template.name}-v{version}",
+                    "archiveTemplateName": f"{component(template.name)}-v{version}",
                     "clip": index,
                 }
                 identity = digest(

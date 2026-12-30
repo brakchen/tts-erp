@@ -7,6 +7,7 @@ import {
   decodeUploadTicket,
   decodeTags,
   decodePackVideos,
+  decodeMediaPack,
   displayBytes,
 } from './contracts';
 
@@ -60,6 +61,24 @@ describe('media asset wire contracts', () => {
     expect(result.items[0].asset.assetId).toBe('9007199254740993');
     expect(result.total).toBe(1);
     expect(() => decodePackVideos({ items: [{ position: 0, asset: asset() }], total: 1 })).toThrow();
+  });
+
+  it('decodes pack categories and clip source positions with legacy fallbacks', () => {
+    const pack = decodeMediaPack({
+      packId: 9,
+      name: '短袖模板 / 模板10',
+      videoCount: 2,
+      category: '短袖模板',
+      templateNumber: 10,
+    });
+    expect(pack).toMatchObject({ category: '短袖模板', templateNumber: 10 });
+    expect(decodeMediaPack({ packId: 8, name: '舞蹈动作视频模板 / 模板2', videoCount: 1 }))
+      .toMatchObject({ category: '舞蹈动作视频模板', templateNumber: 2 });
+    const row = decodeAsset(asset({
+      usedByPacks: [{ packId: 9, name: '短袖模板 / 模板10', position: 3 }],
+    }));
+    expect(row.usedByPacks?.[0]).toMatchObject({ packId: '9', position: 3 });
+    expect(decodeAsset(asset({ usedByPacks: null })).usedByPacks).toBeNull();
   });
 
   it('rejects a non-object payload', () => {

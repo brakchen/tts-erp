@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PageProps } from '../../shared/contracts';
-import { PackDetail } from './PackViews';
+import { PackCatalog, PackDetail } from './PackViews';
 
 const bootstrap: PageProps['bootstrap'] = {
   rootPath: '/tts', pageId: 'media-assets', releaseId: 'TEST', navigation: [],
@@ -74,4 +74,33 @@ it('keeps the current order and explains a rejected reorder', async () => {
   await user.click(await screen.findByRole('button', { name: '上移 TEST_clip2.mp4' }));
   expect(await screen.findByText('包内成员已变化，请刷新后重试。')).toBeVisible();
   expect(screen.getByRole('button', { name: '上移 TEST_clip2.mp4' })).toBeVisible();
+});
+
+it('applies pack keyword and category filters together', async () => {
+  const user = userEvent.setup();
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    requests.push(url);
+    if (url.endsWith('/packs/categories')) return json(['短袖模板', '舞蹈动作视频模板']);
+    if (url.includes('/packs?')) {
+      const params = new URL(url, location.origin).searchParams;
+      const filtered = params.get('category') === '短袖模板';
+      return json({
+        items: filtered ? [{ packId: 10, name: '短袖模板 / 模板10', videoCount: 2, category: '短袖模板', templateNumber: 10 }] : [],
+        total: filtered ? 1 : 0,
+        nextCursor: null,
+      });
+    }
+    throw new Error('Unexpected request: ' + url);
+  }));
+  render(<><PackCatalog bootstrap={bootstrap} canWrite={false} revision={0} onOpen={vi.fn()} /><Toast.Provider /></>);
+
+  await user.type(await screen.findByLabelText('搜索素材包'), '模板10');
+  await user.click(screen.getByRole('button', { name: /分类/ }));
+  await user.click(await screen.findByRole('option', { name: '短袖模板' }));
+  await user.click(screen.getByRole('button', { name: '筛选' }));
+  expect(await screen.findByRole('heading', { name: '短袖模板 / 模板10' })).toBeVisible();
+  const latest = new URL(requests.filter((url) => url.includes('/packs?')).at(-1)!, location.origin);
+  expect(latest.searchParams.get('keyword')).toBe('模板10');
+  expect(latest.searchParams.get('category')).toBe('短袖模板');
 });

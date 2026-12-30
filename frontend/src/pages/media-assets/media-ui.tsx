@@ -147,7 +147,7 @@ export function DiscardDialog({ open, description, onKeep, onDiscard }: {
   open: boolean; description: string; onKeep: () => void; onDiscard: () => void;
 }) {
   return <AlertDialog.Backdrop isOpen={open} onOpenChange={(next) => { if (!next) onKeep(); }}>
-    <AlertDialog.Container><AlertDialog.Dialog>
+    <AlertDialog.Container><AlertDialog.Dialog className="media-dialog">
       <AlertDialog.Header><AlertDialog.Heading>放弃本次操作？</AlertDialog.Heading></AlertDialog.Header>
       <AlertDialog.Body><p>{description}</p></AlertDialog.Body>
       <AlertDialog.Footer>
