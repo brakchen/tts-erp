@@ -46,6 +46,8 @@ PAGES: tuple[PageDef, ...] = (
     PageDef("daily-video", "日", "每日发布", "数据工具"),
     PageDef("daily-video-devices", "机", "设备绑定", "数据工具"),
     PageDef("media-assets", "资", "资产管理", "内容资产"),
+    PageDef("runninghub", "换", "换装视频", "内容资产"),
+    PageDef("video-generation", "视", "视频生成兼容接口", "内容资产"),
     PageDef("video-qc", "质", "视频质检", "内容资产"),
     PageDef("video-search", "检", "同款检索", "内容资产"),
 )
@@ -67,7 +69,7 @@ _COMBINED_PAGES: dict[str, tuple[str, ...]] = {
 def navigation_pages(allowed: frozenset[str] | None) -> list[PageDef]:
     pages = []
     for page in PAGES:
-        if page.page_id in {"focused-spus", "intercept-configs", "intercept-requests", "buy-assistant-suppliers"}:
+        if page.page_id in {"focused-spus", "intercept-configs", "intercept-requests", "buy-assistant-suppliers", "video-generation"}:
             continue
         members = _COMBINED_PAGES.get(page.page_id, (page.page_id,))
         if allowed is not None and not any(
@@ -153,6 +155,8 @@ PAGE_MIN_WRITE_TIER: dict[str, str] = {
     "daily-video": "readwrite",
     "daily-video-devices": "readwrite",
     "media-assets": "readwrite",
+    "runninghub": "readwrite",
+    "video-generation": "readwrite",
 }
 
 
