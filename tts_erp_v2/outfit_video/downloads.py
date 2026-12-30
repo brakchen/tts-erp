@@ -87,6 +87,7 @@ def export_zip(
                     "path": row.source_object_key,
                 }
             )
+    zip_writer.close()
     zip_metadata = zip_writer.metadata
     if zip_metadata is None:
         raise ValueError("DRIVE_ZIP_UPLOAD_INCOMPLETE")
