@@ -73,7 +73,7 @@ Content messages ─┘       ├─ DailyAnalyticsSync（规划、已有纯算�
                           └─ RuntimeLogRepository（独立、本地、尽力写入）
 ```
 
-`AdsSyncApplication` 是完整同步生命周期的唯一 owner：命令验证、轮次合并、作用域 fencing、调度、恢复、Outbox 交付与前置条件重评。background 只同步注册监听器并组合依赖，不再拥有另一套流程。
+`AdsSyncApplication` 是完整同步生命周期的唯一负责方：命令验证、轮次合并、作用域 fencing、调度、恢复、Outbox 交付与前置条件重评。background 只同步注册监听器并组合依赖，不再维护另一套流程。
 
 建议目录（实现时按职责落地，不以文件数量为目标）：
 
@@ -131,7 +131,7 @@ Operational（含 Outbox）使用一个 IndexedDB 数据库；Runtime Log 使用
 
 数据库建议名 `ads-sync-operational`：
 
-| object store | 内容 | 唯一 owner / 生命周期 |
+| object store | 内容 | 唯一负责方 / 生命周期 |
 | --- | --- | --- |
 | `settings` | 目标URL、令牌、发现窗口、启用集合等必要用户配置 | OperationalRepository；不含手动暂停、watchedDomains |
 | `checkpoint` | 单一作用域描述、已绑定/候选tab提示、剩余工作、固定retryAt、必要发现期限 | 同上；完整轮次结束清除剩余工作，不保存永久成功账本 |
@@ -196,7 +196,7 @@ Outbox 的 `wireBody` 是最终 v4 JSON 字符串，是唯一持久 payload 副�
 → 原子删除该seq + 释放字节 + 更新必要空结果checkpoint（事务）
 ```
 
-当前内存对象只是加速路径，不是owner；重启或重试从IDB读队头。FIFO指**持久化入队seq顺序**，不是开始请求顺序；并行采集完成顺序不同不影响数据正确性。相同unitKey第二次入队不覆盖现有payload，返回已有seq，禁止为同一单元制造第二版本。
+当前内存对象只是加速路径，不持有持久化状态；重启或重试从IDB读队头。FIFO指**持久化入队seq顺序**，不是开始请求顺序；并行采集完成顺序不同不影响数据正确性。相同unitKey第二次入队不覆盖现有payload，返回已有seq，禁止为同一单元制造第二版本。
 
 队头一次只能有一个ERP HTTP请求。`ack(seq)` 必须校验它仍为当前队头且提交成功，不能只凭内存 shift。收到2xx后若删除事务失败，记录仍在，下一轮可以重复上传，接受raw log重复。
 
@@ -303,14 +303,14 @@ React更新对应字段，不 `window.location.reload()`、不卸载整个表单
 
 | 切片 | 交付与删除 | 必须通过的检查 |
 | --- | --- | --- |
-| B1 应用门面 | 包住现有daily模块，迁移轮次仲裁/generation，background只接线；迁走即删旧owner | 现有日期/作用域/健康8槽/500ms/分页行为测试 |
+| B1 应用门面 | 包住现有daily模块，迁移轮次仲裁/generation，background只接线；迁走即删旧实现 | 现有日期/作用域/健康8槽/500ms/分页行为测试 |
 | B2 事务仓储 | idb Operational + Log独立lane；定义计量、reserve/enqueue/ack、存储故障边界 | 真浏览器IDB事务abort/重启/并发边界；不只用mock验证 |
 | B3 Outbox交付 | 采集先落盘，固定v4正文FIFO上传；删除旧8上传worker、内部三次重试、成功批量落盘确认路径 | 中断矩阵、2xx-before-ack、2MiB、300MiB、八个预留、延迟响应 |
 | B4 单一检查点 | 替换混合DataSyncState；删除confirmed/history/today/monthly/needsHuman旧结构；空结果保留 | 重启/跨日/coverage失败/范围变化/空结果测试 |
 | B5 自愈与UI | 固定重试、自动候选tab、徽标、query+notification；删pause、日志ERP上传、popupSyncState | 429/登录/重复tab/表单焦点/日志失败不阻断 |
 | B6 收口 | 删除旧消息、helper、Storage写口及仅保留旧语义的测试；不恢复已退休域名抓包 | 全量测试、类型/构建、coverage、生产调用接线检查与Chrome演练 |
 
-顺序是原子可验证改动，不是线上两套owner并行。新增仓储在未接入阶段只能独立测试；接管的切片一次替换旧读写，不双写。每个切片更新现有架构文档/ADR对应条目，README区分已发布与待发布。
+顺序是原子可验证改动，不是线上两套实现并行。新增仓储在未接入阶段只能独立测试；接管的切片一次替换旧读写，不双写。每个切片更新现有架构文档/ADR对应条目，README区分已发布与待发布。
 
 Phase C1：故障注入、长时间Worker挂起、磁盘压力、真实恢复联调；诊断可靠性优先。
 Phase C2：依据测量减少IDB/UI/coverage开销；不擅改已确认8槽/500ms，不用重新启用并行ERP上传破坏FIFO。参数变更必须另行批准。

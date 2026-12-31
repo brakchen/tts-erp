@@ -1229,7 +1229,7 @@ The full key is shown ONCE on creation. Store it securely.
 - **Documented exception:** `/v2/analytics/spu-roi` received an explicit operator-approved in-place currency migration on 2026-09-29: existing money fields changed from USD to CNY and now declare `meta.currency.display="CNY"`. This is the only current exception; new breaking changes still require a new version prefix.
 - `/v2/analytics/sync/*` keeps its own envelope for the deployed Chrome
   extension（success `{code, requestId, data}` / error
-  `{code, message, requestId, retryable}`，与 `/v2` 其余端点的裸 JSON 不同）——
+  `{code, message, requestId, retryable}`，与 `/v2` 其余端点的裸 JSON 不同）。
   payload `protocolVersion` ∈ {1, 2} 均接受（dump 单 object 形状），契约 frozen。
   2026-09-02 前该 API 挂在 `/v1/analytics/sync/*`，已硬切下线（404）。
   2026-09-02 dump architecture 将 `/batches` 换为 `/dumps`（404 无别名）。

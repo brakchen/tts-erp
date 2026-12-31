@@ -7,7 +7,7 @@
 ## 相关文档
 
 本目录涉及的所有 int / text 枚举值在 [`docs/reference/enums/`](enums/) 有独立维护文件。
-**遇到 int / text 码不知含义时（如 `main_order_status` / `reverse_type` / `action_code` / `cancel_reason` 等），先查 [`enums/README.md`](enums/README.md) 的"未固化值汇总"表**——`/docs(enum): 逐行加 ✅/🟡/🔴 等级标注` 后的状态都登记了。
+**遇到 int / text 码不知含义时（如 `main_order_status` / `reverse_type` / `action_code` / `cancel_reason` 等），先查 [`enums/README.md`](enums/README.md) 的"未固化值汇总"表**，`/docs(enum): 逐行加 ✅/🟡/🔴 等级标注` 后的状态都登记了。
 
 **最新状态**（09-15）见 [§7.8](#sec-7-8) 三列对比表。下面是按本目录章节快速跳转表。
 
@@ -745,7 +745,7 @@ image_url = image_obj.get("url_list", [None])[0]  # 从 url_list 取第一张
 | seller_id | `7494763368967603447`（与 09-09 catalog 一致） |
 | 区域 | shop_region=VN / x-tt-oec-region=VN / IDC=Singapore-Central |
 | 入口页面 | TikTok Seller Center → 订单管理 |
-| 间隔 9 分钟后 | 11:41 起 10 分钟窗口 0 写入——**扩展后续上传链路疑似中断**（见 §7.7） |
+| 间隔 9 分钟后 | 11:41 起 10 分钟窗口 0 写入，**扩展后续上传链路疑似中断**（见 §7.7） |
 
 ### 7.2 新发现的 endpoint（相对 09-09 catalog）
 
@@ -864,7 +864,7 @@ image_url = image_obj.get("url_list", [None])[0]  # 从 url_list 取第一张
 
 ### 7.3.1 seller_id fallback 修复（lane feat/settlement-data-usability，13:21 burst 揭示）
 
-13:21 burst 抓到的 URL query string 里**全都带 `oec_seller_id` 和 `seller_id` 作为客户端身份**——这是 TikTok OEC SDK (aid=6556 / app_name=i18n_ecom_shop) 的标准做法，client 身份不进 cookie 而是走 URL 参数。
+13:21 burst 抓到的 URL query string 里**全都带 `oec_seller_id` 和 `seller_id` 作为客户端身份**。这是 TikTok OEC SDK (aid=6556 / app_name=i18n_ecom_shop) 的标准做法，client 身份不进 cookie 而是走 URL 参数。
 
 **实测**（500 条抽样）：
 | URL key | 出现次数 | 说明 |
@@ -1028,7 +1028,7 @@ def _extract_seller_id_from_url(url: str) -> str | None:
 
 ##### 7.4.4.1 完整样本：`585900098675508729` 海外取消案例（system cancel vs buyer cancel 区别）
 
-> 这是 §7.8 表里 `reverse_type=1` / `reverse_status=100` 的**唯一已观测样本**——证明 1 类是**系统取消**（不是买家主动取消）。
+> 这是 §7.8 表里 `reverse_type=1` / `reverse_status=100` 的**唯一已观测样本**，证明 1 类是**系统取消**（不是买家主动取消）。
 
 ```jsonc
 // 原始 cancelled 时间: 2026-09-14 07:01:46 (UTC+0)
@@ -1116,8 +1116,8 @@ grand_total = sum(sku_total_price) + shipping_fee
 
 **未解问题**（需新 lane 抓已结后 `statement/transaction/detail` 验证）：
 
-- 17000 / 30000 VND 是定档，比例 2.27%–5.41% 不固定——**是运费（按订单金额阶梯）还是平台佣金（按比例）？**需要查看对应单在 `fee_list[]` 中 `subtotal_after_discount` 与 `subtotal_before_discount` 的差额。
-- `delivery_module[0].shipping_fee = {}`（空对象）与 `trade_order_module.shipping_fee = 0/17000/30000` 的语义差异是**订单级 vs 包裹级**——需多包裹单验证。
+- 17000 / 30000 VND 是定档，比例 2.27%–5.41% 不固定，**是运费（按订单金额阶梯）还是平台佣金（按比例）？**需要查看对应单在 `fee_list[]` 中 `subtotal_after_discount` 与 `subtotal_before_discount` 的差额。
+- `delivery_module[0].shipping_fee = {}`（空对象）与 `trade_order_module.shipping_fee = 0/17000/30000` 的语义差异是**订单级 vs 包裹级**，需多包裹单验证。
 - 8 单全为 1 个 SKU、越南跨境+COD 样本；未覆盖多 SKU/非 COD/多包裹场景。
 
 **summary**：
@@ -1178,7 +1178,7 @@ grand_total = sum(sku_total_price) + shipping_fee
 | `1736931118053491959` | Màu tím, L 57.5KG-65KG | `1736931118766392567` | 1 | 510,578 | 510,578 |
 | **sum** |  |  | 2 |  | **1,184,712** ✓ |
 
-**核心结论**：多 SKU 订单的 `grand_total` 计算与单 SKU **完全相同**——仍是 `sum(sku_total_price) + shipping_fee`。`sku_module` 是数组，按位置遍历求和即可。
+**核心结论**：多 SKU 订单的 `grand_total` 计算与单 SKU **完全相同**，仍是 `sum(sku_total_price) + shipping_fee`。`sku_module` 是数组，按位置遍历求和即可。
 
 ##### 7.4.6.3 TODO：多包裹订单（`delivery_module.length > 1`）
 
@@ -1226,7 +1226,7 @@ grand_total = sum(sku_total_price) + shipping_fee
 | 中文 string 含"结算" | 1 条（订单搜索筛选器文案："赔付结算中"） |
 | 中文 string 含"提现" | 3 条（消息中心消息分类名） |
 
-**结论**：卖家今天只打开了订单管理页，**未访问 Finance / Earnings 页**——结算数据在独立域或独立 tab，本次 burst 没覆盖。
+**结论**：卖家今天只打开了订单管理页，**未访问 Finance / Earnings 页**，结算数据在独立域或独立 tab，本次 burst 没覆盖。
 
 **可能位置**（待验证）：
 - `seller.tiktokshopglobalselling.com`（config #287 标 blacklist，但实际可能是 Finance 域）
