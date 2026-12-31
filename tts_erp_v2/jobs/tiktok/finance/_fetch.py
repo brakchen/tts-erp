@@ -70,3 +70,90 @@ def _walk_pages(
         return Page(data.get(items_key) or [], data.get("next_page_token") or None)
 
     yield from walk_pages(fetch, UpstreamJobError, endpoint)
+
+
+def _walk_window_pages(
+    proxy_call,
+    *,
+    endpoint: str,
+    base_body: dict,
+    items_key: str,
+    time_key: str,
+    since_seconds: int | None,
+):
+    """Walk a finance endpoint one ``<time_key>`` window at a time.
+
+    ``/finance/202309/payments`` ignores ``update_time_ge`` and freezes its
+    ``next_page_token`` once a shop holds a full page of payments: every
+    request answers with the newest page again and the same 244-char token
+    (measured read-only 2026-12-31 on a shop with 100 payments — page 2
+    repeated page 1), so the shared token walk can only raise. The endpoint
+    does honour ``<time_key>_ge`` / ``<time_key>_lt`` and returns rows ordered
+    by ``<time_key>`` descending, so this walk steps the window backwards:
+    each page lowers the exclusive upper bound to the oldest row it handed
+    back. Rows sharing that second stay inside the next window (``+1``) and
+    are yielded only once.
+
+    Raises :class:`UpstreamJobError` on a non-zero ``code``, a page token
+    without a usable time stamp, or a window that cannot be narrowed — a
+    second holding more rows than one page stays a loud failure, never a
+    silent gap.
+    """
+    body = dict(base_body)
+    if "sort_field" not in body:
+        if "statement_transactions" in endpoint:
+            body["sort_field"] = _TXN_SORT_FIELD
+        elif endpoint in _SORT_FIELDS:
+            body["sort_field"] = _SORT_FIELDS[endpoint]
+    upper: int | None = None
+    seen: set[str] = set()
+    while True:
+        page_body = dict(body)
+        if since_seconds is not None:
+            page_body[f"{time_key}_ge"] = since_seconds
+        if upper is not None:
+            page_body[f"{time_key}_lt"] = upper
+        response = proxy_call("GET", endpoint, body=page_body)
+        code = response.get("code", -1)
+        if code != 0:
+            raise UpstreamJobError(
+                f"{endpoint} non-zero code={code} message={response.get('message')!r}"
+            )
+        data = response.get("data") or {}
+        if not isinstance(data, dict):
+            raise UpstreamJobError("invalid finance response")
+        items = data.get(items_key) or []
+        if not isinstance(items, list):
+            raise UpstreamJobError("invalid finance page")
+        stamps: list[int] = []
+        fresh: list[dict] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            try:
+                stamp = int(item.get(time_key) or 0)
+            except (TypeError, ValueError):
+                stamp = 0
+            if stamp:
+                stamps.append(stamp)
+            row_id = str(item.get("payment_id") or item.get("id") or "")
+            if row_id and row_id in seen:
+                continue
+            if row_id:
+                seen.add(row_id)
+            fresh.append(item)
+        yield from fresh
+        if not data.get("next_page_token"):
+            return
+        if not stamps:
+            raise UpstreamJobError(
+                f"{endpoint} page token without a usable {time_key} bound"
+            )
+        oldest = min(stamps)
+        next_upper = oldest + 1
+        if upper is not None and next_upper >= upper:
+            raise UpstreamJobError(
+                f"{endpoint} cannot lower {time_key} below {oldest}: "
+                "more rows share that second than one page holds"
+            )
+        upper = next_upper
