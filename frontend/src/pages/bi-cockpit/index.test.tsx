@@ -96,7 +96,7 @@ describe('business cockpit page', () => {
     expect(screen.queryByText(/历史数据更新于/)).toBeNull();
     expect(screen.queryByText(/点击图例可隐藏/)).toBeNull();
     expect(screen.queryByText(/滚轮或拖动滑块/)).toBeNull();
-    expect(screen.queryByText(/2026-11-01 — 2026-11-30 · 越南时间/)).toBeNull();
+    expect(screen.queryByText(/2026-11-01 ~ 2026-11-30 · 越南时间/)).toBeNull();
     expect(screen.queryByText('店铺对比')).toBeNull();
     expect(screen.queryByText('净利前 10 SPU')).toBeNull();
     expect(screen.queryByRole('link', { name: '测试商品' })).toBeNull();

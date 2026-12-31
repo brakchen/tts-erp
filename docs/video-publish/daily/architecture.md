@@ -69,7 +69,7 @@ Webhook 是通知渠道，不是远程解锁命令。页面链接的 GET 请求�
 
 ## 批次作废（软删除）
 
-`POST /batches/{id}/void`（readwrite，`expectedVersion` 乐观锁 + 幂等 `requestId`）把 `deleted_at` 写到批次上：行与事件保留审计，但批次退出列表、领取、范围控制和 operations 探针，当日的 `(workflowKey, businessDate)` 根批次唯一性也随之释放（部分唯一索引 `WHERE deleted_at IS NULL`），同日可以重新建批。作废旧动作时先把过期租约按 `_expire` 语义转 orphaned，再取消全部 queued 动作；存在已提交视频（`submitted_at` 非空，`BATCH_HAS_SUBMISSIONS`）或未过期在途动作（`BATCH_HAS_ACTIVE_ACTIONS`）的批次拒绝作废——有提交证据的台账不能离开活跃视图。
+`POST /batches/{id}/void`（readwrite，`expectedVersion` 乐观锁 + 幂等 `requestId`）把 `deleted_at` 写到批次上：行与事件保留审计，但批次退出列表、领取、范围控制和 operations 探针，当日的 `(workflowKey, businessDate)` 根批次唯一性也随之释放（部分唯一索引 `WHERE deleted_at IS NULL`），同日可以重新建批。作废旧动作时先把过期租约按 `_expire` 语义转 orphaned，再取消全部 queued 动作；存在已提交视频（`submitted_at` 非空，`BATCH_HAS_SUBMISSIONS`）或未过期在途动作（`BATCH_HAS_ACTIVE_ACTIONS`）的批次拒绝作废。有提交证据的台账不能离开活跃视图。
 
 ## 设备绑定
 

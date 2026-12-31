@@ -3,10 +3,10 @@
 背景（2026-09-06 根因）：``commerce.sales_order_lines.spu_pk`` 只在
 2026-08-31 一次性 backfill 过；orders / order_detail job 写行时把
 ``spu_pk`` 留 NULL（orders.py 里 "later join" 注释），而**没有任何
-job 执行那次 join** —— 8-31 之后同步的每一行都停留在 NULL，整单从
+job 执行那次 join**，8-31 之后同步的每一行都停留在 NULL，整单从
 SPU 级报表（ROI 看板单量 / GMV / 有效销售）消失。
 
-本模块提供两条收敛路径（都幂等、同店限定——产品外部 id 不做全局唯一
+本模块提供两条收敛路径（都幂等、同店限定；产品外部 id 不做全局唯一
 假设，行只关联到自己店铺目录里的产品）：
 
 * ``spu_map_for_shop`` + ``link_line_spu_pk``：orders / order_detail

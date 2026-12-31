@@ -100,7 +100,7 @@ export default function GithubDownload({ bootstrap }: PageProps) {
     } finally { close(); setBusy(false); }
   }
   return <div className="erp-page">
-    <PageIntro eyebrow="GITHUB" title="下载文件或拉取代码" description="支持公开仓库、Release 附件、源码包和 Raw 文件。" />
+    <PageIntro eyebrow="数据工具" title="下载文件或拉取代码" description="支持公开仓库、Release 附件、源码包和 Raw 文件。" />
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(320px,1fr)]">
       <div className="grid min-w-0 gap-5">
         <Card className="p-5">

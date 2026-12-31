@@ -55,6 +55,7 @@ class VideoGenerationCancelIn(VideoGenerationInput):
 class VideoGenerationProviderProfileIn(VideoGenerationInput):
     provider: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,31}$")
     credentialRef: str | None = Field(default=None, max_length=150)
+    apiKey: str | None = Field(default=None, min_length=1, max_length=16384)
     config: dict[str, Any] = Field(default_factory=dict)
     concurrency: int = Field(default=1, ge=1, le=8)
     priority: int = Field(default=100, ge=0, le=100000)

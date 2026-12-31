@@ -141,7 +141,7 @@ ERP 已退役 Monitor 健康告警。历史 `plugin.monitor_health.v1` 配置已
 
 ## 飞书通知渠道 `notification.feishu.v1`
 
-迁移 `0110_feishu_notify_channels` 播种该键（默认空草稿，未发布）。飞书自定义机器人 webhook 按通知类型维护的 KV：键是通知类型（如 `afterSalesReasonAlert`），值是 `{"url": "https://open.feishu.cn/open-apis/bot/v2/hook/…", "signKey": "…"}`，`signKey` 仅在机器人开启「签名校验」时填。url/signKey 以明文保存在已发布配置中——运行配置的读写均要求 readwrite 角色，直接维护省去逐类型建 secret 的步骤；接入凭证类配置仍使用 secret:// 引用。读取侧校验类型键格式、字段白名单与 webhook 地址（https + `open.feishu.cn` + 自定义机器人路径，与发送侧 `validate_destination` 同一口径），配置或渠道未发布时消费者记 skipped，不算失败。
+迁移 `0110_feishu_notify_channels` 播种该键（默认空草稿，未发布）。飞书自定义机器人 webhook 按通知类型维护的 KV：键是通知类型（如 `afterSalesReasonAlert`），值是 `{"url": "https://open.feishu.cn/open-apis/bot/v2/hook/…", "signKey": "…"}`，`signKey` 仅在机器人开启「签名校验」时填。url/signKey 以明文保存在已发布配置中，运行配置的读写均要求 readwrite 角色，直接维护省去逐类型建 secret 的步骤；接入凭证类配置仍使用 secret:// 引用。读取侧校验类型键格式、字段白名单与 webhook 地址（https + `open.feishu.cn` + 自定义机器人路径，与发送侧 `validate_destination` 同一口径），配置或渠道未发布时消费者记 skipped，不算失败。
 
 ## 售后通知版本选择
 

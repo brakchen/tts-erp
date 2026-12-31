@@ -89,7 +89,7 @@ export default function AdDaily({ bootstrap }: PageProps) {
     setQuery(next); setDraft((draft) => ({ ...draft, sort: next.sort, order: next.order }));
   }
   return <div className="erp-page">
-    <PageIntro eyebrow="ADVERTISING INSIGHTS" title="看清每一份广告投入" description="按账户、日期与商品筛选，结合服务端汇总评估广告表现。" />
+    <PageIntro eyebrow="经营分析" title="广告日明细" description="按账户、日期与商品筛选，结合服务端汇总评估广告表现。" />
     <p>检查插件采集的原始广告事实。金额保持 TikTok 广告源币种 USD，不套用盈利看板汇率。</p>
     <Filters draft={draft} setDraft={(next) => { setDraft(next); setValidation(''); }} options={options} disabled={disabled} validation={validation} onApply={apply} onReset={() => { if (!disabled) { setValidation(''); setQuery({ ...readQuery(''), sort: query.sort, order: query.order }); } }} onRefresh={() => { if (!disabled) setRefresh((value) => value + 1); }} />
     <ReadToast title="读取失败" error={optionsError} />

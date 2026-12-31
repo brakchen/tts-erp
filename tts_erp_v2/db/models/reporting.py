@@ -50,7 +50,7 @@ class ShopFeeRateEstimate(Base):
     即 FEE 已覆盖运费类，**不可再加运费分项**（会重复扣）。
 
     ``kept_share`` = ``kept_line_gmv / window_line_gmv``，余量 = 退款订单 +
-    缺 FEE 分项的订单；**仅供观测**（前端费率卡会显示），不作门槛 ——
+    缺 FEE 分项的订单；**仅供观测**（前端费率卡会显示），不作门槛。
     用户拍板：窗口内只要有一单已结算就算。当前口径版本是 ``fee-v2``；
     ``fee-v1``/``fee-v1-legacy`` 均不可被读取侧用于盈利计算。
     """

@@ -73,7 +73,7 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
     if(data && offset && offset>=data.total) change({});
   },[data,offset]);
   return <div className="erp-page ar-page">
-    <PageIntro eyebrow="数据工具 / 采购" title="1688 退款核对" description="仅展示平台最后采集状态。今日未采到不代表退款结束。时间均为北京时间。">
+    <PageIntro eyebrow="数据工具" title="1688 退款核对" description="仅展示平台最后采集状态。今日未采到不代表退款结束。时间均为北京时间。">
       <Button variant="secondary" onPress={()=>{setLogAccount(accountId);setLogInput(accountId);show(true);}}>采集日志</Button>
       <Button onPress={list.retry} isDisabled={list.loading||list.blocked}>刷新</Button>
     </PageIntro>
@@ -139,7 +139,7 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
             <p>{status(d.record.titleType)} · 最后采集 {captured(d.record.capturedAt,d.asOf??data?.asOf??'')}</p>
             <p>预约取件 {pickup(d.record)}</p>
             <p>{d.order ? '采购单 '+(d.order.statusLabel??'—')+' · 下单 '+time(d.order.orderedAt)+(d.order.hasDetail?' · 已采集详情':' · 暂无详情'):'未匹配采购单'}</p>
-            {d.record.detailUrl && <a href={d.record.detailUrl} target="_blank" rel="noopener noreferrer">在 1688 查看争议详情 ↗</a>}
+            {d.record.detailUrl && <a href={d.record.detailUrl} target="_blank" rel="noopener noreferrer">在 1688 查看争议详情</a>}
             <h3>同单其他退款</h3>
             {!d.related.length && '暂无关联记录'}
             {d.related.map(r=><Button key={r.refundId} variant="secondary" onPress={()=>select({accountId:d.record.accountId,refundId:r.refundId})}>

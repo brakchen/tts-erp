@@ -41,7 +41,7 @@ _SQL_SHOP_FEE_RATES = text(
 
 # 表存在性探测。用 ``to_regclass``（不存在返回 NULL，永不报错）而不是 try/except：
 # ``consistent_read_snapshot`` 开的是真事务（非 savepoint），语句报错会毒化整个
-# 事务（后续查询全部 "current transaction is aborted"）—— 那样「回退基线」
+# 事务（后续查询全部 "current transaction is aborted"），那样「回退基线」
 # 反而会把整页打挂。
 _SQL_SHOP_FEE_TABLE_EXISTS = text(
     f"SELECT to_regclass('{RATE_TABLE}') IS NOT NULL"

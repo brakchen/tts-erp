@@ -34,6 +34,7 @@ MIGRATED_PAGE_IDS: frozenset[str] = frozenset({
     "spu-roi", "focused-spus", "bi-cockpit", "finance",
     "media-assets", "daily-video", "daily-video-devices", "alibaba-refunds",
     "after-sales", "github-download", "video-search", "video-qc", "runninghub",
+    "video-providers",
 })
 _FRONTEND_DIR = Path(__file__).resolve().parents[2] / "static" / "frontend"
 _ENTRY = "src/main.tsx"

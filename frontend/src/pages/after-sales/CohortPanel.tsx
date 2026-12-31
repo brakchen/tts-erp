@@ -42,8 +42,8 @@ export function CohortPanel({
         </p>
       ))}
       <p>
-        签收 {b.window.signedFrom} – {b.window.signedTo}　前 28 天{" "}
-        {b.window.baselineFrom} – {b.window.baselineTo}　每单观察 336 小时
+        签收 {b.window.signedFrom} ~ {b.window.signedTo}　前 28 天{" "}
+        {b.window.baselineFrom} ~ {b.window.baselineTo}　每单观察 336 小时
       </p>
       <div className="band">
         <div>

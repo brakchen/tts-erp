@@ -222,6 +222,11 @@ def runninghub_page(request: Request) -> HTMLResponse:
     return frontend_pages.render_frontend_page(request, "runninghub")
 
 
+@router.get("/video-providers", response_class=HTMLResponse)
+def video_providers_page(request: Request) -> HTMLResponse:
+    return frontend_pages.render_frontend_page(request, "video-providers")
+
+
 @router.get("/video-qc", response_class=HTMLResponse)
 def video_qc_page(request: Request) -> HTMLResponse:
     return frontend_pages.render_frontend_page(request, "video-qc")

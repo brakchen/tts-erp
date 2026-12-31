@@ -150,7 +150,7 @@ export default function Users({ bootstrap }: PageProps) {
   const blockActions = command.pending || unresolved || command.cooldown;
   const formKind = dialog && ['createUser', 'displayName', 'roles', 'password', 'createRole', 'editRole'].includes(dialog.kind);
   return <div className="erp-page">
-    <PageIntro eyebrow="ACCESS MANAGEMENT" title="为团队配置合适的访问权限" description="管理账号、角色与会话，按实际工作职责分配能力。" />
+    <PageIntro eyebrow="基础设置" title="用户与角色管理" description="管理账号、角色与会话，按实际工作职责分配能力。" />
     <p>用户与角色权限管理。显示名、角色和启停分别提交；所有授权及自身 / 最后管理员保护由服务端判定。</p>
     {!canManage && <p>当前仅浏览；维护需要 readwrite 权限，以服务端判定为准。</p>}
     {command.cooldown && <ReadCooldown message="服务端冷却中，请等待指定时间后手动重试，不会自动请求。" />}

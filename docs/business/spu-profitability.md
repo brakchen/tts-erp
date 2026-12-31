@@ -4,7 +4,7 @@
 > <https://kcn8bg11alpa.feishu.cn/wiki/SNeXwerJHiiNURkCmZwceF7XnSd>
 > 本文最近一次对齐飞书文档 revision `246`（2026-10-05）。
 >
-> **本文职责**：把飞书定义的概念、口径和高层公式展开成可直接指导开发、测试和审查的详细契约，包括时间边界、状态判定、数据库字段、去重、币种、精度、空值、接口范围与兼容要求。本文不重新拥有或改写业务概念；与飞书冲突时以飞书为准，并应先修正文档差异，再改代码。
+> **本文职责**：把飞书定义的概念、口径和高层公式展开成可直接指导开发、测试和审查的详细契约，包括时间边界、状态判定、数据库字段、去重、币种、精度、空值、接口范围与兼容要求。本文不重新定义或改写业务概念；与飞书冲突时以飞书为准，并应先修正文档差异，再改代码。
 >
 > **目标状态**：当前指标与预测指标分离。下文区分经营窗口、历史风险样本和 V15 估值。§11 单列严格全损判定。
 
@@ -501,5 +501,5 @@ ad_system_breakeven_roi
 | 纯公式 seam | `tts_erp_v2/analytics/spu_profitability/_formula_v10.py` |
 | 一致性快照 | `tts_erp_v2/analytics/spu_profitability/_snapshot.py` |
 | HTTP adapter | `tts_erp_v2/analytics/spu_roi.py` |
-| 页面展示 | `frontend/src/pages/spu-profitability/`（React；金融计算仍由后端拥有） |
+| 页面展示 | `frontend/src/pages/spu-profitability/`（React；金融计算仍由后端负责） |
 | 历史资料 | `docs/archive/`（非现行计算依据） |

@@ -5,9 +5,9 @@ export default function BrandPanel() {
   return <section className="login-brand" aria-label="TTS ERP 店铺运营工作台">
     <AppBrand className="login-wordmark" />
     <div className="login-brand-story">
-      <p className="login-eyebrow">YOUR BUSINESS, IN FOCUS</p>
-      <h2 className="login-brand-title">把经营，<br />看得更清楚<span>。</span></h2>
-      <p className="login-brand-description">从每一笔订单，到每一次增长。<br />让数据成为日常经营的底气。</p>
+      <p className="login-eyebrow">TTS ERP</p>
+      <h2 className="login-brand-title">TikTok Shop<br />运营分析工作台<span>。</span></h2>
+      <p className="login-brand-description">同步 TikTok Shop 的订单与广告数据，提供经营分析、财务核对和售后跟进。</p>
       <div className="login-illustration" aria-hidden="true">
         <svg viewBox="0 0 480 170" fill="none">
           <path d="M0 30h480M0 85h480M0 140h480M45 0v170M145 0v170M245 0v170M345 0v170M445 0v170" stroke="currentColor" strokeOpacity=".13" />

@@ -178,7 +178,7 @@ T+0 最小请求体示例：
 body 顶层支持 `filters:[{field,filter_type,in_field_values}]`：
 
 - 正确的“开启中”过滤字段是 `opt_status`（`filter_type=0`）：`in_field_values=["1"]` 返回 347 行，`["0"]` 返回 2 行。
-- **坑**：显示列名 `campaign_opt_status` 不是合法过滤字段——用它过滤会被服务端**静默忽略**，任何值都返回全量 349 行，且不报错。排查时曾误用该字段，浪费了一轮验证。
+- **坑**：显示列名 `campaign_opt_status` 不是合法过滤字段，用它过滤会被服务端**静默忽略**，任何值都返回全量 349 行，且不报错。排查时曾误用该字段，浪费了一轮验证。
 - `campaign_status`（投放状态枚举：`campaign_delivery_ok` / `campaign_disable` / `roi2_mutex_exclusive_product` / `tts_product_unavailable` / `campaign_delete`）也可过滤，且呈时间窗感知：历史窗口的过滤结果与窗口内实际投放一致。
 
 #### `opt_status` 过滤的完整性代价
@@ -187,7 +187,7 @@ body 顶层支持 `filters:[{field,filter_type,in_field_values}]`：
 
 也就是说，“当天开着产生消耗、之后被关停”的广告，会在其关停后的下一次轮询中从过滤视图里消失。只要 T-1 不沿用同样的过滤，历史窗口数据就不缺失：被关停计划在「关停时刻 → 下一次轮询」之间的尾部消耗当天 T+0 漏采，由次日 T-1 全量校准兜底。
 
-官方前端的做法佐证该过滤字段可行：Dashboard bundle 只把 `campaign_opt_status` 当显示列拉回前端自行筛选，服务端过滤仅用 `campaign_status: no_delete`——已删除广告不再产生消耗，官方才敢在服务端筛掉。
+官方前端的做法佐证该过滤字段可行：Dashboard bundle 只把 `campaign_opt_status` 当显示列拉回前端自行筛选，服务端过滤仅用 `campaign_status: no_delete`，已删除广告不再产生消耗，官方才敢在服务端筛掉。
 
 #### 最终决策（2026-12-14 二次决策）
 

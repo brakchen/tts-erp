@@ -1,5 +1,5 @@
 // Browser-side XLSX extraction for the purchase-cost import. ExcelJS 4.4.0 (MIT),
-// https://github.com/exceljs/exceljs — actively maintained and on the npm registry,
+// https://github.com/exceljs/exceljs. Actively maintained and on the npm registry,
 // so restricted networks can install it (SheetJS's fixed releases are only on
 // cdn.sheetjs.com, which deployment hosts cannot reach; npm's xlsx@0.18.5 is
 // unmaintained with known advisories). ExcelJS's transitive uuid advisory
@@ -87,7 +87,7 @@ export async function buildImportPayload(buffer: ArrayBuffer): Promise<ImportPay
     rows.push({
       row: rowNumber,
       // Merged slave cells expose the master value in ExcelJS, while the
-      // server's openpyxl path sees them as empty — keep the two paths aligned.
+      // server's openpyxl path sees them as empty. Keep the two paths aligned.
       shopName: !shopCell || isBlank(shopCell) ? '' : normalize(textOf(shopCell)),
       spuId: isBlank(productCell) ? '' : normalize(textOf(productCell)),
       spuIdKind: kindOf(productCell),

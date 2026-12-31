@@ -34,7 +34,7 @@
 ### Why 2: 谁触发的？
 PG log session 1537 的语句序列**完美对应** `tests/api/test_admin_purge.py::test_purge_plugin_data_clears_ad_tables`：
 1. 8 条 `_wipe_test_rows`（TEST_ 清理，session-end cleanup）
-2. 5 秒后 `BEGIN` 第二个事务，11 个 `SELECT COUNT(*)` + 2 个 `DELETE` —— 与 `purge_plugin_data` 端点的实现逐行匹配
+2. 5 秒后 `BEGIN` 第二个事务，11 个 `SELECT COUNT(*)` + 2 个 `DELETE`，与 `purge_plugin_data` 端点的实现逐行匹配
 3. INSERT 测试数据（seller_id='8800000000000000002'）
 
 ### Why 3: 为什么测试在 prod 库运行？
@@ -44,10 +44,10 @@ worktree `.env` 是软链到主仓的 prod `.env`（`TTS_ERP_DB_URL=...tts_erp`�
 2026-09-07 加测试库隔离时（commit 31b1a3c 系列），`tests/conftest.py` 选择**软警告**而非硬 fail：
 > "We do NOT hard-fail when TTS_ERP_DB_URL_TEST is unset: that keeps direct pytest invocations (e.g. pytest tests/db/ for a one-off introspection) working."
 
-理由是允许开发者在没有 `.env.test` 时做"one-off introspection"——但**这等于在 prod 库上跑测试无任何额外保护**。
+理由是允许开发者在没有 `.env.test` 时做"one-off introspection"，但**这等于在 prod 库上跑测试无任何额外保护**。
 
 ### Why 5: 为什么这次不是 one-off introspection 而是完整 purge？
-`test_admin_purge.py::test_purge_plugin_data_clears_ad_tables` 的测试函数体调用 `api_client.post("/v2/admin/purge-plugin-data", headers={"Authorization": f"Bearer {admin_key}"})` —— 它在 prod 库**完整执行**了端点逻辑，包括 DELETE。
+`test_admin_purge.py::test_purge_plugin_data_clears_ad_tables` 的测试函数体调用 `api_client.post("/v2/admin/purge-plugin-data", headers={"Authorization": f"Bearer {admin_key}"})`，它在 prod 库**完整执行**了端点逻辑，包括 DELETE。
 
 更深一层：**`bfb6b71` 把 purge 权限从 admin 降到 readwrite**，又**没有 dry-run 守卫、没有 confirm 二次确认**，让 readwrite key 拿到端点直接清库成为可能。
 
@@ -116,7 +116,7 @@ SELECT setval('plugin.ad_daily_id_seq', (SELECT max(id) FROM plugin.ad_daily), t
 | days | 65 | 64 | **65** ✓ |
 | 总成本 (¥) | — | — | 6,389.59 |
 
-**比删除前还多 1,131 行**——保留了 9-13 早上 chrome plugin backfill 写入的 20 个新 campaigns × 65 天的数据。
+**比删除前还多 1,131 行**，保留了 9-13 早上 chrome plugin backfill 写入的 20 个新 campaigns × 65 天的数据。
 
 ## 反思（教训）
 

@@ -1,4 +1,4 @@
-# TikTok Open API 202309 —— page_size 与分页游标实测
+# TikTok Open API 202309：page_size 与分页游标实测
 
 > 实测日期：2026-11-10。方式：**只读**探测（GET / POST 搜索类接口），
 > 走作业自己的 `tts_erp_v2/jobs/tiktok/*._walk_pages` + `build_proxy_call`
@@ -18,7 +18,7 @@
 | `/return_refund/202309/cancellations/search` | **`10..50`** | 否，正常翻页 | 50（不变，**不能改 100**） | §4 |
 | `/fulfillment/202309/orders/{id}/tracking` | 不分页 | — | 不适用 | §5 |
 
-合法区间不是我方推测——是上游自己在报错里写出来的：
+合法区间不是我方推测，是上游自己在报错里写出来的：
 
 * finance：`PageSize is invalid, check validation rule is: $this>=1 && $this<=100.`
 * orders：`PageSize is invalid, check validation rule is: $this > 0 && $this <= 100.`
@@ -26,7 +26,7 @@
 * after_sales：`98001004 Value Out Of Range. The parameter 'page_size' exceeds the
   allowed range (10 to 50), got '100'. Please adjust and retry.`
 
-## §1 `/finance/202309/payments` —— page_size < 100 时游标被冻住
+## §1 `/finance/202309/payments`：page_size < 100 时游标被冻住
 
 A 店、B 店表现一致（page_size=50）：
 
@@ -36,7 +36,7 @@ page 2: items=50  next_page_token len=244  sha=87171104ac79   ← 与 page 1 完
         items_total=100  items_unique=50  items_duplicate=50  cross_page_overlap=50
 ```
 
-第 2 页带上一页的游标请求，拿回的是**同一个游标**和**同一批 50 条**——游标永远
+第 2 页带上一页的游标请求，拿回的是**同一个游标**和**同一批 50 条**，游标永远
 不前进，走页不可能结束。游标解码后指向同一条记录：
 
 ```json
@@ -61,13 +61,13 @@ B 店: items=50  unique=50  duplicate=0   → 一页取完，无游标
 
 ⇒ `tiktok.finance` 的 `page_size` 默认值从 50 改为 100。
 
-## §2 `/finance/202309/statements` —— 正常翻页
+## §2 `/finance/202309/statements`：正常翻页
 
 page_size=50 走 3 页 / 112 条（唯一 112，重复 0），游标逐页变化；
 page_size=100 走 2 页 / 同样 112 条。与 payouts 共用同一个 `page_size` 参数，
 改成 100 对 statements 无副作用。
 
-## §3 orders / products —— 正常翻页
+## §3 orders / products：正常翻页
 
 * orders：page_size=50 连续走 8 页 400 条，游标逐页变化、唯一 400、跨页重复 0；
   page_size=100 同样正常。
@@ -75,7 +75,7 @@ page_size=100 走 2 页 / 同样 112 条。与 payouts 共用同一个 `page_siz
 
 ⇒ 两个端点都没有固定游标缺陷，`page_size` 保持原值。
 
-## §4 after_sales —— 100 会被上游直接拒收
+## §4 after_sales：100 会被上游直接拒收
 
 ```
 code=98001004  message=Value Out Of Range. The parameter `page_size` exceeds
@@ -94,7 +94,7 @@ returns/search 与 cancellations/search 都是 10..50。page_size=50 时翻页�
 > 顺带记录（不是本次改动范围）：after_sales 的上游数据本身有少量重复 id
 > （A 店 85 条里 3 条、B 店 131 条里 7 条，重复出现在同一页内），与游标无关。
 
-## §5 logistics —— 它的 page_size 不是上游 page_size
+## §5 logistics：它的 page_size 不是上游 page_size
 
 `tiktok.logistics` 不翻上游页：它的上游调用只有
 `GET /fulfillment/202309/orders/{order_id}/tracking`（单个订单，无游标），
@@ -102,7 +102,7 @@ returns/search 与 cancellations/search 都是 10..50。page_size=50 时翻页�
 是**本 tick 处理订单数的本地上限**（`limit = page_size if page_size > 0 else
 TARGET_LIMIT`），与上游分页无关，不受本次上游缺陷影响。
 
-## §6 page_size=100 是「绕过」，不是「修复」——它有硬上限
+## §6 page_size=100 是「绕过」，不是「修复」，它有硬上限
 
 **必须先说清楚这一条：`page_size=100` 没有修好上游，它只是让「当前数据量」一页
 取完。**
@@ -126,7 +126,7 @@ TARGET_LIMIT`），与上游分页无关，不受本次上游缺陷影响。
 | 内存 | 走页是生成器，一页一页释放 ⇒ 不会像 2026-11-06 之前那样撑到 2 GB 被 OOM 杀 |
 | 后果 | 该店铺的财务数据**卡在这个窗口**，直到窗口数据量降下来，或改走 §7 的替代取数 |
 
-也就是说：这是「看得见的失败」，不是「数据悄悄丢了」——但财务数据确实会停住，
+也就是说：这是「看得见的失败」，不是「数据悄悄丢了」，但财务数据确实会停住，
 所以窗口变大之前必须有处置预案（§7）。
 
 ## §7 看到 `pagination did not advance` 时的处置路径
@@ -138,7 +138,7 @@ UpstreamJobError: /finance/202309/payments pagination did not advance:
 next_page_token repeated (upstream loop); aborting the walk instead of running forever
 ```
 
-**不要盲目重试。** 同一窗口重试必然再次命中同一个冻结游标——只会不断刷出
+**不要盲目重试。** 同一窗口重试必然再次命中同一个冻结游标，只会不断刷出
 `failed` 行，不会有任何前进（watermark 不动 ⇒ 重试也不会跳过数据）。
 
 处置顺序：
@@ -154,7 +154,7 @@ next_page_token repeated (upstream loop); aborting the walk instead of running f
      再回填 payments），把卡住的窗口跳过去。
 3. **记录 issue**：把「窗口起止、店铺、payments 条数、判断依据、采取的处置」
    写进 `integration.sync_issues`（`job_name='tiktok.finance'`）。不要只留一行
-   `sync_jobs` 失败日志——下次窗口变大时，还得重新推一遍同样的判断。
+   `sync_jobs` 失败日志，下次窗口变大时，还得重新推一遍同样的判断。
 
 ## §8 待办（本轮不实现）
 

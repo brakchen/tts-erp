@@ -10,7 +10,7 @@ describe('page module mapping (not activation or authorization)', () => {
     const module = await pageLoader('shops')();
     expect(typeof module.default).toBe('function');
   });
-  it.each(['ad-daily', 'sync-jobs', 'users', 'runtime-configs', 'manual-costs', 'login', 'bi-cockpit', 'finance', 'github-download'])('loads the reviewed %s content through the existing loader', async (id) => {
+  it.each(['ad-daily', 'sync-jobs', 'users', 'runtime-configs', 'manual-costs', 'login', 'bi-cockpit', 'finance', 'github-download', 'video-providers'])('loads the reviewed %s content through the existing loader', async (id) => {
     const module = await pageLoader(id)();
     expect(typeof module.default).toBe('function');
   }, 30_000);

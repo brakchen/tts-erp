@@ -16,12 +16,12 @@ commerce / finance / after_sales / fulfillment 四套 API 侧 schema，
 
 1. **两个页面**：现有 `pages/spu-roi`（API 数据源）保留不动，新增插件数据源页面
    （`pages/spu-roi-plugin`）。哪个店看哪个页面是运营选择，系统不做来源判断。
-2. **广告永远来自插件**：`plugin.ad_daily`，两个页面共用。**ad_today 已废弃**——
+2. **广告永远来自插件**：`plugin.ad_daily`，两个页面共用。**ad_today 已废弃**。
    `jobs/ad_merge_today2daily.py` 固化 job 2026-09-13 起禁用，新代码只读 ad_daily
    （现有 `_SQL_ROI_AD` 仍 UNION ad_today 是旧逻辑，不在本次改动范围）。
 3. **非广告数据（订单/结算/物流/售后）两个页面各自独立**：API 页面读
    commerce / finance / after_sales / fulfillment；插件页面读 `plugin.*`。
-   不做合并、不做去重、不做跨源回退——页面即数据源声明。
+   不做合并、不做去重、不做跨源回退，页面即数据源声明。
 4. **插件是基线**：API 权限申请不下来的店用插件页面看数；不存在"先 API 后插件"
    的自动切换逻辑。
 5. **售后也将由插件采集**（规划）：服务端预留 `plugin.after_sales_cases /
@@ -107,7 +107,7 @@ v9 口径用文本白名单 `PAID_SALES_ORDER_STATUSES`。需建 int → 文本�
       → 待与 Seller Center 页面显示核对后固化映射
 - [x] **状态码交叉验证（2026-09-14，raw_log 原始响应逐码取样）**：
       raw 里只有 int 码（`main_order_status` / `sku_display_status` / `main_sub_order_status`），
-      无文本枚举；伴随字段交叉推断——104: 86/86 全部带 `reverse_module`（reverse_type=4
+      无文本枚举；伴随字段交叉推断：104: 86/86 全部带 `reverse_module`（reverse_type=4
       买家取消）→ CANCELLED 高置信；103: 7/7 带 reverse_module（reverse_type=3 "商品与描述不符"）
       → 售后/退货中；102: 329 单有 tracking_no、18 单带 reverse → 已发货/运输中；
       101: 71 单有面单无 reverse → 待发货；100: 1 单无面单 → 待付款。
@@ -115,12 +115,12 @@ v9 口径用文本白名单 `PAID_SALES_ORDER_STATUSES`。需建 int → 文本�
 - [x] **意外收获：order/list 响应内嵌 `reverse_module`**（reverse_order_id / reverse_type /
       reverse_reason / 时间戳齐全）→ 售后数据可从现有 dump 部分挖掘，不一定需要独立售后接口；
       `reverse_type` 枚举（3=退货? 4=取消?）待核实
-- [ ] **`plugin.orders.order_time` 494 行全 NULL、update_time 仅 8 行非空**——
+- [ ] **`plugin.orders.order_time` 494 行全 NULL、update_time 仅 8 行非空**。
       parser 时间字段路径有 bug，不修则窗口切日不可用（P0 前置）
-- [ ] **`plugin.settlements / settlement_details` 0 行**——raw_log 无 statement 端点记录，
+- [ ] **`plugin.settlements / settlement_details` 0 行**，raw_log 无 statement 端点记录，
       插件尚未抓结算（P0 前置；此前已结算净额只能全走 0.692 估算）
 - [x] **`plugin.shipments / tracking_events` 0 行根因已查明（2026-09-14）**：
-      353 条 logistic dump 全部 `response.body=null`——插件端 logistic_detail GET 抓取
+      353 条 logistic dump 全部 `response.body=null`，插件端 logistic_detail GET 抓取
       100% 返回非 JSON/空 body（`payload=null`），background 仍上传空 dump，
       服务端正确落 `parse_error="response.body is None"`，插件按 RETRYABLE 无限重试。
       **修复在插件仓**（chrome-plugins）：payload==null 时不上传、记抓取失败并带
