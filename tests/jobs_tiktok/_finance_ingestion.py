@@ -12,6 +12,7 @@ from tests.jobs_tiktok._finance_fixtures import (
     _cursor_value,
     _make_account,
     _payout_payload,
+    _payout_payload_202309,
     _statement_payload,
     _test_account_statements,
     _test_account_transactions,
@@ -186,9 +187,11 @@ def test_finance_statements_have_own_cursor(db_session) -> None:
     )
     assert payouts_cursor is not None and payouts_cursor > 0
     assert stmts_cursor is not None and stmts_cursor > 0
-    # Both cursors must use the same (statement_time / update_time) source
-    # so a 2nd run with no new data is a no-op for both.
-    assert payouts_cursor == stmts_cursor
+    # payouts advances on ``create_time`` (the window it walks); statements
+    # advances on ``statement_time``. The fixture payout carries
+    # update_time=1_700_001_000, create_time=1_700_000_000.
+    assert payouts_cursor == 1_700_000_000_000
+    assert stmts_cursor == 1_700_001_000_000
 
 
 def test_finance_statement_attaches_only_to_own_payout(db_session) -> None:
@@ -461,7 +464,10 @@ def test_finance_late_statement_advances_independently(db_session) -> None:
         job_name="tiktok.finance.statements",
         scope=account.shop_id,
     )
-    assert payouts_cursor_after_tick1 == stmts_cursor_after_tick1 == 1_700_001_000_000
+    # payouts cuts on the payload create_time (update_time - 1000 in the
+    # fixture); statements cuts on statement_time.
+    assert payouts_cursor_after_tick1 == 1_700_000_000_000
+    assert stmts_cursor_after_tick1 == 1_700_001_000_000
 
     # Tick 2: payouts EMPTY (no updates), but a NEW statement arrives
     # for the same payout (statement_time=1_700_005_000 — late).
@@ -602,3 +608,64 @@ def test_finance_old_legacy_cursor_name_not_written(db_session) -> None:
         .all()
     )
     assert legacy == []
+
+
+def test_finance_payouts_walk_create_time_windows_past_frozen_token(db_session) -> None:
+    """A frozen ``next_page_token`` on /payments must not sink the tick.
+
+    Live 2026-12-31: a shop holding a full page of payments (100) got the
+    same page back with the same next_page_token on every request, so the
+    token walk raised ``next_page_token repeated (upstream loop)`` and that
+    shop stopped syncing finance entirely (which in turn froze the intraday
+    forecast batches). The walk now steps a ``create_time`` window backwards
+    instead of following the token: page 2 is requested with
+    ``create_time_lt`` and every row lands once.
+    """
+    account = _make_account(db_session)
+    proxy = FakeProxy(
+        payouts_pages=[
+            {
+                "code": 0,
+                "data": {
+                    "payments": [
+                        {**_payout_payload_202309("PAY_W1"), "create_time": 1_700_002_000},
+                        {**_payout_payload_202309("PAY_W2"), "create_time": 1_700_001_000},
+                    ],
+                    "next_page_token": "frozen",
+                },
+            },
+            {"code": 0, "data": {"payments": []}},
+        ],
+        statements_pages=[],  # no statements — isolate the payouts walk
+        transactions_pages=[],
+    )
+    invoke_seeded_job(
+        run_with_sync_job,
+        db_session,
+        job_name="tiktok.finance",
+        credential_id=account.credential_id,
+        inner=finance_job.run,
+        inner_kwargs={"proxy_call": proxy, "shop_id": account.shop_id},
+    )
+    payouts_seen = {
+        row.external_payout_id
+        for row in db_session.execute(
+            select(Payout).where(Payout.shop_pk == account.id)
+        ).scalars()
+    }
+    assert payouts_seen == {"PAY_W1", "PAY_W2"}
+    assert (
+        _cursor_value(
+            db_session, job_name="tiktok.finance.payouts", scope=account.shop_id
+        )
+        == 1_700_002_000_000
+    )
+    payout_calls = [
+        body or {}
+        for _, path, body in proxy.calls
+        if path == finance_job.PAYOUTS_ENDPOINT
+    ]
+    assert len(payout_calls) == 2
+    assert payout_calls[0].get("create_time_ge") is None
+    assert payout_calls[1].get("create_time_lt") == 1_700_001_001
+    assert all("update_time_ge" not in body for body in payout_calls)

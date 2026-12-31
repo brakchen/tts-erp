@@ -214,3 +214,125 @@ def test_returns_empty_intermediate_page_can_advance() -> None:
     )
     assert [row["id"] for row in rows] == ["1"]
     assert len(proxy.calls) == 2
+
+
+# ─── finance payouts: a frozen token walks a create_time window ─────
+#
+# Live read-only 2026-12-31 (shop 7494864868604150914, 100 payments):
+# /finance/202309/payments ignores update_time_ge, answers every request with
+# the newest page again and repeats the same 244-char next_page_token — page 2
+# is page 1. create_time_ge / create_time_lt are honoured and rows arrive
+# ordered by create_time descending, so the payouts walk steps a create_time
+# window backwards instead of following the token.
+
+
+class _WindowProxy:
+    """Serves scripted finance pages and records every request body."""
+
+    def __init__(self, pages):
+        self.pages = list(pages)
+        self.bodies: list[dict] = []
+
+    def __call__(self, method, path, body=None):
+        self.bodies.append(dict(body or {}))
+        return self.pages.pop(0) if self.pages else {"code": 0, "data": {}}
+
+
+def _payment(pid: str, create_time: int) -> dict:
+    return {"id": pid, "create_time": create_time, "status": "PAID"}
+
+
+def _payments_page(items: list[dict], token: str | None = None) -> dict:
+    data: dict = {"payments": items}
+    if token:
+        data["next_page_token"] = token
+    return {"code": 0, "data": data}
+
+
+def _walk_payouts(proxy, *, since_seconds):
+    return finance_job._walk_window_pages(
+        proxy,
+        endpoint=finance_job.PAYOUTS_ENDPOINT,
+        base_body={"page_size": 2},
+        items_key="payments",
+        time_key="create_time",
+        since_seconds=since_seconds,
+    )
+
+
+def test_payouts_window_walk_steps_back_through_a_frozen_token() -> None:
+    """位置+数量：重复 token 时按 create_time 回退上界，边界行只出一次。"""
+    proxy = _WindowProxy(
+        [
+            _payments_page([_payment("A", 300), _payment("B", 200)], "frozen"),
+            _payments_page([_payment("B", 200), _payment("C", 100)], "frozen"),
+            _payments_page([_payment("D", 50)]),
+        ]
+    )
+    items = list(_walk_payouts(proxy, since_seconds=1000))
+    assert [item["id"] for item in items] == ["A", "B", "C", "D"]
+    assert proxy.bodies == [
+        {"page_size": 2, "sort_field": "create_time", "create_time_ge": 1000},
+        {
+            "page_size": 2,
+            "sort_field": "create_time",
+            "create_time_ge": 1000,
+            "create_time_lt": 201,
+        },
+        {
+            "page_size": 2,
+            "sort_field": "create_time",
+            "create_time_ge": 1000,
+            "create_time_lt": 101,
+        },
+    ]
+
+
+def test_payouts_window_walk_single_page_cuts_on_create_time() -> None:
+    """分支覆盖：无 token 时只调一次，窗口切在 create_time 而非 update_time。"""
+    proxy = _WindowProxy([_payments_page([_payment("A", 300)])])
+    items = list(_walk_payouts(proxy, since_seconds=299))
+    assert [item["id"] for item in items] == ["A"]
+    assert proxy.bodies == [
+        {"page_size": 2, "sort_field": "create_time", "create_time_ge": 299}
+    ]
+
+
+def test_payouts_window_walk_without_watermark_sends_no_lower_bound() -> None:
+    """首次同步：没有游标时不带 create_time_ge，仍按上界逐窗回退。"""
+    proxy = _WindowProxy(
+        [
+            _payments_page([_payment("A", 300)], "frozen"),
+            _payments_page([_payment("B", 50)]),
+        ]
+    )
+    items = list(_walk_payouts(proxy, since_seconds=None))
+    assert [item["id"] for item in items] == ["A", "B"]
+    assert proxy.bodies == [
+        {"page_size": 2, "sort_field": "create_time"},
+        {"page_size": 2, "sort_field": "create_time", "create_time_lt": 301},
+    ]
+
+
+def test_payouts_window_walk_cannot_advance_fails_the_tick() -> None:
+    """分支覆盖：整页都在同一秒 ⇒ 窗口收不窄，照样抛错，不静默漏数。"""
+    page = _payments_page([_payment("A", 100), _payment("B", 100)], "frozen")
+    proxy = _WindowProxy([page, page])
+    with pytest.raises(
+        finance_job.UpstreamJobError, match="cannot lower create_time"
+    ):
+        list(_walk_payouts(proxy, since_seconds=1000))
+
+
+def test_payouts_window_walk_non_zero_code_fails_the_tick() -> None:
+    """分支覆盖：上游非零 code 仍然抛 UpstreamJobError。"""
+    proxy = _WindowProxy([{"code": 500, "message": "boom"}])
+    with pytest.raises(finance_job.UpstreamJobError):
+        list(_walk_payouts(proxy, since_seconds=None))
+
+
+def test_payouts_window_walk_token_without_stamps_fails_the_tick() -> None:
+    """分支覆盖：带 token 但页内没有 create_time 可用 ⇒ 抛错。"""
+    proxy = _WindowProxy([_payments_page([{"id": "A"}], "frozen")])
+    with pytest.raises(finance_job.UpstreamJobError, match="without a usable"):
+        list(_walk_payouts(proxy, since_seconds=None))
