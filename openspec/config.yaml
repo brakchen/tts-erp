@@ -6,20 +6,19 @@ context: |
   All artifacts must be written in 简体中文.
   Keep OpenSpec structural headings and SHALL/MUST keywords in English.
 
-  tts-erp 是面向 TikTok Shop 运营团队的 ERP。
-  后端 Python 3.13 + FastAPI + PostgreSQL，前端 React 19 + Vite（frontend/）。
-  业务口径以 docs/business/ 为准，接口契约在 docs/api/external-api.md，已实现模块设计在 docs/design/，未实施方案在 docs/plans/，产品需求在 prd/。
-  测试只走 scripts/test_isolated.sh（每轮起临时库），不连生产库；验证以 GitHub Actions 的 PR CI 为准。
-  生产默认只读：不做破坏性操作，不手跑生产迁移；数据库结构变更只写 alembic migration。
+  openspec/specs/ 只写需求与场景；公式、参数和细节引用 docs/business/、docs/design/、docs/api/ 原文，不复制。
+  业务口径以 docs/business/ 为准，接口契约在 docs/api/external-api.md；与实现或旧文档冲突时以实际权限、路由和运行状态（代码）为准，并在交付中标出差异。
+  测试只走 scripts/test_isolated.sh，不连生产库；验证以 GitHub Actions 的 PR CI 为准。
+  生产默认只读：不做破坏性操作，不手跑生产迁移；数据库结构变更只走 alembic migration。
   从最新 origin/master 建独立 worktree 分支，向 master 开 PR，只暂存自己的明确路径。
 
 rules:
   proposal:
     - 写明意图、范围（包含不做什么）、影响面与回滚方式
-    - 涉及页面或接口时，写明权限点与数据来源
   specs:
     - 每个 Requirement 至少一个 Scenario，用 WHEN/THEN 写可验证的行为
-    - 涉及金额、时间、ROI 时写明口径依据（docs/business/ 或 docs/design/ 的对应文档）
+    - 涉及金额、时间、ROI 时标明出处文件（docs/business/ 或 docs/design/）
+    - 只写可核查的行为，不把 docs/plans/、prd/ 或 docs/archive/ 的内容当成现状
   design:
     - 数据库结构变更只写 alembic migration，不手改 schema 快照
     - 说明对现有页面、权限门与 API 契约的影响
