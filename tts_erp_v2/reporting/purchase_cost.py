@@ -5,6 +5,11 @@
 no effective purchase price. Callers fall back to
 ``DEFAULT_PURCHASE_UNIT_COST_CNY``. Retained ``miaoshou.purchase_prices`` rows
 are history only and never read for pricing.
+
+Two named reads are kept on purpose, and they disagree: ``open_row_prices_query``
+takes the open entry whatever its currency or amount, ``cny_positive_prices_query``
+takes it only when it is positive CNY. ``purchase_price_on`` renders the same two
+filters as a join predicate for callers that join the cost row themselves.
 """
 
 from __future__ import annotations
@@ -28,6 +33,19 @@ PURCHASE_PRICE_AMOUNT = "m.unit_cost"
 PURCHASE_PRICE_CURRENCY = "m.currency"
 
 
+def purchase_price_on(spu_pk_expr: str, *, cny_positive: bool) -> str:
+    """The predicate that matches ``m`` to one SPU's effective purchase price.
+
+    ``cny_positive=True`` renders the ``cny_positive_prices_query`` filter, otherwise
+    the ``open_row_prices_query`` one. Callers put it in a LEFT JOIN's ``ON`` clause,
+    where an unmatched cost row drops out without dropping the joined fact row.
+    """
+    predicate = f"m.spu_pk = {spu_pk_expr} AND m.valid_to IS NULL"
+    if cny_positive:
+        predicate += " AND m.currency = 'CNY' AND m.unit_cost > 0"
+    return predicate
+
+
 @dataclass(frozen=True)
 class PurchasePrice:
     unit_cost: Decimal
@@ -35,28 +53,32 @@ class PurchasePrice:
     record_id: int | None
 
 
-_SQL_EFFECTIVE_PURCHASE_PRICES = text(
+_SQL_OPEN_ROW_PRICES = text(
     "SELECT m.spu_pk, m.id AS record_id, m.unit_cost, m.currency "
     "FROM procurement.manual_product_costs m "
     "WHERE m.valid_to IS NULL AND m.spu_pk = ANY(CAST(:spu_pks AS bigint[]))"
 )
 
+_SQL_CNY_POSITIVE_PRICES = text(
+    "SELECT spu_pk, unit_cost, currency, id AS record_id "
+    "FROM procurement.manual_product_costs WHERE valid_to IS NULL "
+    "AND currency = 'CNY' AND unit_cost > 0 AND spu_pk = ANY(CAST(:spu_pks AS bigint[]))"
+)
 
-def effective_purchase_prices_query(
-    spu_pks: list[int], *, manual_only: bool = False,
-) -> tuple[TextClause, dict[str, Any]]:
-    """Expose the source-owned query for same-snapshot batched reads.
 
-    ``manual_only`` keeps the CNY/positive filter for callers that request CNY
-    manual costs only. Both branches read the same manual-cost rows.
-    """
-    if manual_only:
-        return text(
-            "SELECT spu_pk, unit_cost, currency, id AS record_id "
-            "FROM procurement.manual_product_costs WHERE valid_to IS NULL "
-            "AND currency = 'CNY' AND unit_cost > 0 AND spu_pk = ANY(CAST(:spu_pks AS bigint[]))"
-        ), {"spu_pks": spu_pks}
-    return _SQL_EFFECTIVE_PURCHASE_PRICES, {"spu_pks": spu_pks}
+def open_row_prices_query(spu_pks: list[int]) -> tuple[TextClause, dict[str, Any]]:
+    """The open manual-cost row of each SPU, whatever its currency or amount."""
+    return _SQL_OPEN_ROW_PRICES, {"spu_pks": spu_pks}
+
+
+def cny_positive_prices_query(spu_pks: list[int]) -> tuple[TextClause, dict[str, Any]]:
+    """The open manual-cost row of each SPU, keeping positive CNY rows only."""
+    return _SQL_CNY_POSITIVE_PRICES, {"spu_pks": spu_pks}
+
+
+def effective_purchase_prices_query(spu_pks: list[int]) -> tuple[TextClause, dict[str, Any]]:
+    """Legacy name of ``open_row_prices_query``, kept for existing callers."""
+    return open_row_prices_query(spu_pks)
 
 
 def purchase_prices_from_rows(
@@ -80,7 +102,7 @@ def load_effective_purchase_prices(
     """One price owner for catalogue, editing and import previews."""
     if not spu_pks:
         return {}
-    statement, params = effective_purchase_prices_query(spu_pks)
+    statement, params = open_row_prices_query(spu_pks)
     return purchase_prices_from_rows(session.execute(statement, params).mappings())
 
 
@@ -90,7 +112,10 @@ __all__ = [
     "PURCHASE_PRICE_CURRENCY",
     "PURCHASE_PRICE_JOINS",
     "PurchasePrice",
+    "cny_positive_prices_query",
     "effective_purchase_prices_query",
     "load_effective_purchase_prices",
+    "open_row_prices_query",
+    "purchase_price_on",
     "purchase_prices_from_rows",
 ]

@@ -12,12 +12,19 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics._shop_sales_lines import SHOP_PRODUCT_JOINS, SHOP_PRODUCT_PK
 from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
-from tts_erp_v2.reporting.purchase_cost import DEFAULT_PURCHASE_UNIT_COST_CNY
+from tts_erp_v2.reporting.purchase_cost import (
+    DEFAULT_PURCHASE_UNIT_COST_CNY,
+    purchase_price_on,
+)
 
 from .operating import contributions
 from .quality import Valuation
 
 DAY = timedelta(days=1)
+
+# Same CNY/positive rule as cny_positive_prices_query, applied in the LEFT JOIN's
+# ON clause so a cost row without one never removes the order line itself.
+_PURCHASE_PRICE_ON = purchase_price_on(SHOP_PRODUCT_PK, cny_positive=True)
 
 # Use order-line snapshots when the product sync arrived later than the order.
 # Prefer the parent product's maintained price, with a per-unit default.
@@ -39,8 +46,7 @@ SELECT o.id, o.day, o.status, {{line_fields}}
        count(l.id) FILTER (WHERE {SHOP_PRODUCT_PK} IS NULL) AS unlinked_lines
 FROM cohort o LEFT JOIN commerce.sales_order_lines l ON l.order_pk = o.id
 {SHOP_PRODUCT_JOINS}
-LEFT JOIN procurement.manual_product_costs m ON m.spu_pk = {SHOP_PRODUCT_PK}
-    AND m.valid_to IS NULL AND m.currency = 'CNY' AND m.unit_cost > 0
+LEFT JOIN procurement.manual_product_costs m ON {_PURCHASE_PRICE_ON}
 GROUP BY o.id, o.day, o.status
 """
 _ORDER_DAYS = text(_ORDER_QUERY.format(line_fields=""))
