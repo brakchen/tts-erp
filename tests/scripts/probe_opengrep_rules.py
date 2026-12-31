@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import json
 import pathlib
 import shutil
@@ -30,19 +31,31 @@ import textwrap
 from dataclasses import dataclass
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
-
-from check_repo_rules import (  # noqa: E402
-    iter_python_files,
-    rule1_findings,
-    rule2_findings,
-    rule6_findings,
-    rule7_findings,
-)
-
 RULES_CONFIG = REPO_ROOT / ".opengrep" / "repo_rules.yml"
 SCOPE_CONFIG = REPO_ROOT / ".opengrep" / "scope_probe.yml"
 MIGRATED_RULES = (1, 2, 6, 7)
+
+
+def _load_custom_rules():
+    """按路径加载 scripts/check_repo_rules.py(它不在包路径上,不能直接 import)。
+
+    用 importlib 而不是 sys.path + import:后者让 import 语句出现在语句之后触发 E402,
+    加 noqa 又会在 E402 未启用的规则集下变成 RUF100,两条规则会互相打架。
+    """
+    spec = importlib.util.spec_from_file_location(
+        "check_repo_rules", REPO_ROOT / "scripts" / "check_repo_rules.py"
+    )
+    if spec is None or spec.loader is None:  # pragma: no cover - 只有路径写错才会发生
+        raise RuntimeError(f"无法加载 {REPO_ROOT / 'scripts' / 'check_repo_rules.py'}")
+    module = importlib.util.module_from_spec(spec)
+    # check_repo_rules 用了 dataclass + from __future__ import annotations,
+    # dataclasses 会回查 sys.modules[cls.__module__];不先登记会在 exec_module 时炸。
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_CUSTOM = _load_custom_rules()
 
 
 def _src(body: str) -> str:
@@ -309,7 +322,9 @@ _HELP_CACHE: dict[str, str] = {}
 
 def _scan_help(opengrep: str) -> str:
     if opengrep not in _HELP_CACHE:
-        proc = subprocess.run([opengrep, "scan", "--help"], capture_output=True, text=True)
+        proc = subprocess.run(
+            [opengrep, "scan", "--help"], capture_output=True, text=True, check=False
+        )
         _HELP_CACHE[opengrep] = proc.stdout + proc.stderr
     return _HELP_CACHE[opengrep]
 
@@ -362,7 +377,9 @@ def _run_scan(
         str(out),
         *targets,
     ]
-    proc = subprocess.run(command, cwd=root, capture_output=True, text=True)
+    proc = subprocess.run(
+        command, cwd=root, capture_output=True, text=True, check=False
+    )
     problem = ""
     payload: dict = {}
     if not out.is_file():
@@ -466,14 +483,14 @@ def _hits(payload: dict, root: pathlib.Path, meta: dict[str, tuple[int, str]]) -
 def _custom_hits(root: pathlib.Path) -> set[tuple[int, str, int]]:
     """自制脚本规则 1/2/6/7 的全部命中(不吃 allowlist)。"""
     hits: set[tuple[int, str, int]] = set()
-    for path, rel in iter_python_files(root):
+    for path, rel in _CUSTOM.iter_python_files(root):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         nodes = list(ast.walk(tree))
         findings = (
-            *rule1_findings(rel, tree),
-            *rule2_findings(rel, nodes),
-            *rule6_findings(rel, tree, nodes),
-            *rule7_findings(rel, nodes),
+            *_CUSTOM.rule1_findings(rel, tree),
+            *_CUSTOM.rule2_findings(rel, nodes),
+            *_CUSTOM.rule6_findings(rel, tree, nodes),
+            *_CUSTOM.rule7_findings(rel, nodes),
         )
         for finding in findings:
             hits.add((finding.rule, rel, int(finding.target.rsplit(":", 1)[1])))
@@ -719,7 +736,7 @@ def _mode_repo(
     """真实树:范围与 errors 阻断,发现只报告。"""
     problems = list(config_problems)
     notes: list[str] = []
-    scope = {rel for _, rel in iter_python_files(root)}
+    scope = {rel for _, rel in _CUSTOM.iter_python_files(root)}
     custom = _custom_hits(root)
     targets = sorted(scope)
     with tempfile.TemporaryDirectory(prefix="opengrep-repo-") as tmp:
@@ -782,7 +799,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[opengrep] 找不到可执行文件:{args.opengrep}", file=sys.stderr)
             return 2
         version = subprocess.run(
-            [opengrep, "--version"], capture_output=True, text=True
+            [opengrep, "--version"], capture_output=True, text=True, check=False
         ).stdout.strip()
         print(f"[opengrep] {version}")
         print(f"[opengrep] 可选标志:{' '.join(_optional_flags(opengrep)) or '(无)'}")
