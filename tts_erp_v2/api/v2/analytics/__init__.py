@@ -15,7 +15,7 @@ v4 protocol（docs/design/daily-sync-with-coverage.md）：
 Handler 结构说明：
 - ``post_dumps`` 需要在 Pydantic 解析**之前**拿原始 body（413 尺寸闸 +
   MALFORMED_JSON 与 SCHEMA_INVALID 的区分），原始 body 只能异步读,
-  因此用 async 依赖 ``_raw_body`` 喂给同步 handler —— handler 本体保持
+  因此用 async 依赖 ``_raw_body`` 喂给同步 handler，handler 本体保持
   同步 + ``Depends(get_session)``,不引入 async session。
 """
 

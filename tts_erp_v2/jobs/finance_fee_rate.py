@@ -17,7 +17,7 @@ spu-roi 估算未结算订单净额用费率 r̂
     kept_share = Σ line_gmv(未退款且带 FEE) / Σ line_gmv(窗口内全部已结算订单)
 
 * ``line_gmv`` = ``sales_order_lines.quantity × unit_price`` = **客户实付
-  （折扣后）**。**分母不能用 ``GROSS_SALES``** —— 那是折扣前挂牌价，
+  （折扣后）**。**分母不能用 ``GROSS_SALES``**，那是折扣前挂牌价，
   实测是 line_gmv 的 169%（= AFTER_SELLER_DISCOUNTS_SUBTOTAL +
   SELLER_DISCOUNT），用错会得出 12.5% 而不是正确的 21.2%。
   生产库实测：Σ line_gmv 与结算单 ``CUSTOMER_PAYMENT`` 只差 0.24%。
@@ -43,7 +43,7 @@ audit 注记）。这类交易若被当作 ``fee = 0`` 计入分母，会把费�
 ----------
 * 窗口：近 ``LOOKBACK_DAYS`` 天（默认 180），按
   ``coalesce(transaction_time, synced_at)`` 裁剪。
-* **用户拍板 2026-09-29：只要有一单已结算就要算** —— 不设样本量门槛，
+* **用户拍板 2026-09-29：只要有一单已结算就要算**，不设样本量门槛，
   ``MIN_ELIGIBLE_ORDER_COUNT = 1``。
 * **不设覆盖率门槛**：``kept_share`` 照常记录并对外暴露（前端费率卡
   会显示），供人工判断数据完整度，但**不阻断**产出。
@@ -78,7 +78,7 @@ CALCULATION_VERSION = SHOP_FEE_RATE_CALCULATION_VERSION
 #: 统计窗口：近 N 天已结算订单。
 LOOKBACK_DAYS = 180
 
-#: 最小有效订单数。**用户拍板 2026-09-29：只要有一单已结算就要算** —— 不再
+#: 最小有效订单数。**用户拍板 2026-09-29：只要有一单已结算就要算**，不再
 #: 设样本量门槛。窗口内只要有 1 单带 FEE 的已结算订单就产出费率。
 MIN_ELIGIBLE_ORDER_COUNT = 1
 

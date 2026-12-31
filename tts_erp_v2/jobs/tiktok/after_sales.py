@@ -68,7 +68,7 @@ def _safe_int(value: Any, default: int = 0) -> int:
 # V3 §14.2（2026-09-28 修复）：永久失败的 sync_issue 自动 resolve。
 # 后置理由：§14.1 改为只推成功 case 的 watermark 后，永久失败的
 # case（订单永远不存在 / TikTok 永久缺字段）会卡在窗口内被无限
-# 重试——API 调用白耗 + sync_issues 单条 dedup 表里挂着不增长但
+# 重试，API 调用白耗 + sync_issues 单条 dedup 表里挂着不增长但
 # 永远 unresolved。上限：after_sales 每 15min 跑一次 → 14 天 = ~1344
 # 次重试足够了（订单/退货同步通常 < 10min）；超过则标 permanent，
 # 让 case 退出窗口，下次推进 watermark 时跳过。
@@ -559,7 +559,7 @@ def run(
     # → 重试成功）。永久失败的 case 走 §14.2 的 auto-resolve 兜底。
     #
     # 每个 case_type 各自算出自己那批成功项的最新 update_time（见
-    # _process_one_type），这里取两者的较大值 —— 不再回头遍历已消费的
+    # _process_one_type），这里取两者的较大值，不再回头遍历已消费的
     # 分页生成器。
     max_update_ms: int | None = None
     for candidate_ms in (r_max_ms, c_max_ms):
@@ -605,7 +605,7 @@ def _auto_resolve_stale_issues(session: Session, job_name: str, days: int) -> in
     """把超过 ``days`` 天仍未解决的同 job_name sync_issue 标 resolved。
 
     目的：§14.1 让永久失败的 case 留在 watermark 窗口内重试，但
-    永久失败（订单/数据永远拿不到）的 case 不能无限重试——超期
+    永久失败（订单/数据永远拿不到）的 case 不能无限重试，超期
     后标 resolved 让下轮推 watermark 时跳过。返回 resolve 行数（供
     JobResult 监控可见）。
     """

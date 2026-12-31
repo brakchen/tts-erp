@@ -19,7 +19,7 @@ from tts_erp_v2.plugin.ads.campaign_status import spu_ad_delivery_view
 #     退役 DROP，不再存在。
 #   - 按 day BETWEEN :ws AND :we 裁剪（与销售/退款同语义）；:ws/:we 任一为 NULL
 #     时该侧条件短路（沿用 spu_roi 既有可空窗口约定）。
-# 已知数据窗口缺口：merge job 2026-09-13 禁用后 ad_daily 未增——09-14+ 选
+# 已知数据窗口缺口：merge job 2026-09-13 禁用后 ad_daily 未增，09-14+ 选
 # 日期范围 ad 消耗仍为 0。需重启用 merge job 或迁移 Chrome 扩展写入
 # 路径以填实 09-14+（不在本 lane；v8 §10 follow-up 提级为 P0）。
 _SQL_ROI_AD = text(

@@ -224,7 +224,7 @@ class ShopFeeRateEstimate:
     """一次店铺费率实测快照（``reporting.shop_fee_rate_estimates`` 的一行）。
 
     ``fee_rate = total_fee / kept_line_gmv``（GMV 加权，口径见
-    ``jobs/finance_fee_rate.py``）—— **只统计未退款(kept)订单**，因为
+    ``jobs/finance_fee_rate.py``），**只统计未退款(kept)订单**，因为
     页面公式的 ``(1−退款率)`` 已单独扣过退款，再混入退款订单会把退款
     效应算两遍。``line_gmv`` = 订单行 ``quantity × unit_price`` = 客户实付。
 

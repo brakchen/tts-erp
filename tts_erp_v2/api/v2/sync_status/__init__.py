@@ -14,7 +14,7 @@
 数据来源
 --------
 * 周期注册表：``sync_worker.scheduler.JOBS``（job_name → interval_seconds，
-  单一真相源——不在本模块复制间隔配置）。
+  单一真相源，不在本模块复制间隔配置）。
 * 运行记录：``integration.sync_jobs``（每次 run 一行，tiktok 类作业按
   shop 扇出多行，这里按 job_name 聚合取最新一行）。
 
@@ -33,7 +33,7 @@ severity 阈值解耦：severity 可能用更短阈值判红灯（如广告消�
 ``GET /v2/sync/freshness-overview`` 给经营驾驶舱顶部「数据同步进度」区块用：
 全店铺视角的广告消耗（已完成轮次最大源观察时间，旧数据回退事实写入，2 小时规则）/ 广告状态
 （``plugin.ad_campaigns`` campaign 快照最近接收，2 小时规则，2026-12-12 用户确认
-数据源——与 SPU ROI「投广中」同源，不再看已停止上报的 ``plugin.ad_today``）/
+数据源，与 SPU ROI「投广中」同源，不再看已停止上报的 ``plugin.ad_today``）/
 订单 / 售后 / 汇率五类。订单、汇率按注册表周期判灯（与 ``/v2/sync/status``
 同一套）；售后按最近一次成功同步超过 12 小时判滞后（2026-12-11 用户要求，
 周期判灯太敏感）。各阈值均读运行配置 ``sync.status_lights.v1``。

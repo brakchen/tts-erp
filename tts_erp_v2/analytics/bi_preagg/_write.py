@@ -150,7 +150,7 @@ def _lock_connection(session: Session) -> tuple[Connection, bool]:
     会话级 advisory lock 只属于拿锁的那条连接，而一次 run 里 session 自己的连接并不
     稳定：consistent_read_snapshot 要开只读 repeatable-read 事务，_write_plan 要开
     读写事务，中间还可能把连接还回池子。经 session 拿锁、解锁就可能落在两条不同的
-    连接上——解锁的那条其实没持锁，原连接带着锁回到池里，下一轮 run 抢锁失败被跳过。
+    连接上。解锁的那条其实没持锁，原连接带着锁回到池里，下一轮 run 抢锁失败被跳过。
     """
     bind = session.get_bind()
     if isinstance(bind, Engine):

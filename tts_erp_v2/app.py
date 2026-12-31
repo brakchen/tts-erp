@@ -175,14 +175,14 @@ def _build_routes(app: FastAPI) -> None:
     # config schema 枚举映射 CRUD（GET readonly；PUT/DELETE readwrite）。
     # 现行枚举字段清单见 docs/reference/enums/README.md。
     app.include_router(config_router.router)
-    # SPU 实际 ROI 看板主表(GET /v2/analytics/spu-roi, readonly)——
+    # SPU 实际 ROI 看板主表(GET /v2/analytics/spu-roi, readonly)。
     # 读 plugin.ad_* 表；URL 保持 /v2/analytics/ 前缀与 sync 端点同域。
     # 模块 tts_erp_v2/analytics/spu_roi/ 名称同理为历史残留。
     app.include_router(analytics.roi_router)
-    # 经营驾驶舱聚合读模型（GET /v2/bi/cockpit, readonly）——
+    # 经营驾驶舱聚合读模型（GET /v2/bi/cockpit, readonly）。
     # 窗口汇总/Top SPU 复用 spu_profitability 引擎，日趋势读 commerce + plugin.ad_daily。
     app.include_router(analytics.cockpit_router)
-    # sync-worker 周期作业同步状态（GET /v2/sync/status, readonly）——
+    # sync-worker 周期作业同步状态（GET /v2/sync/status, readonly）。
     # dashboard「数据同步状态」卡片数据源，只读 integration.sync_jobs。
     app.include_router(sync_status.router)
 

@@ -149,7 +149,7 @@ _CORE_METRIC_KEYS: frozenset[str] = frozenset(
 # ─── Endpoint 分层白名单（2026-09-11 fix/analytics-v4-campaign-rows）──────────────
 # v4 daily/today dump 协议假设每行都有 product_id（结构化表主键之一）。
 # 但部分 TikTok endpoint 是 campaign-level 粒度，rows 永远是 campaign 变更事件
-# （如 change_id / change_type），压根没有 product_id —— 硬走结构化表会 KeyError。
+# （如 change_id / change_type），压根没有 product_id，硬走结构化表会 KeyError。
 #
 # 解决：在 upsert_*_rows 入口判断 endpoint：白名单内 = product-level 写结构化表，
 # 不在白名单 = campaign-level 只写 ad_raw_log（rows 原样存进 response.body 备查）。

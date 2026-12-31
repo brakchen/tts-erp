@@ -267,7 +267,7 @@ def _parse_line_payload(order_id: str, raw: dict[str, Any]) -> dict[str, Any]:
     return {
         "external_line_id": str(line_id),
         # spu_pk 由调用方(orders/order_detail run)按本模块 spu_link 预载
-        # 目录解析,命中即填;未命中保持 NULL(产品未同步/已下架)——
+        # 目录解析,命中即填;未命中保持 NULL(产品未同步/已下架)，
         # 快照列(snapshot)保留 truth,products job 同步后由
         # spu_link.backfill_null_line_spu_pk 补关联(2026-09-06 修复)。
         "external_product_id_snapshot": raw.get("product_id"),
