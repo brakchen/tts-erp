@@ -2,7 +2,7 @@
 
 入口 `/v2/pages/runninghub`，API 前缀 `/v2/video-generation`。页面内以 `#create`、`#generation`、`#quality`、`#downloads` 连接选材、生成、机器质检和 Google Drive 下载。上游以 `workflowId + workflowVersion` 创建批次，在确认页选择供应商 Profile、GPU SKU 和卡数后启动。该模块不调用 TikTok 写接口，也不自动发布。
 
-新工作区只提供智算云扉。RunningHub adapter 与旧 `page:video-generation` 权限仅用于历史数据和授权兼容，页面不发起新的 RunningHub 批次。创建页读取供应商 Profile，未启用 AIGate 时明确提示并禁止保存计划。参考视频候选按 12 个分页，支持全目录名称/标签搜索，已选序列独立保留。生成 final Artifact 后自动进入边缘 QC；只有机器最终 `通过` 的原片或复检通过的修复副本才登记 Drive 交付。
+新工作区只提供智算云扉。RunningHub adapter 与旧 `page:video-generation` 权限仅用于历史数据和授权兼容，页面不发起新的 RunningHub 批次。创建页读取供应商 Profile，未启用 AIGate 时明确提示并禁止保存计划。创建页为三步向导（上传服装图片、选择参考视频、生成视频）：第一步可批量上传本地服装图片，上传完成后自动入库并选入本批；参考视频按素材包文件夹呈现，不进入文件夹也能在卡片内左右切换预览并点击放大播放，进入后可按缩略图条或上一段/下一段切换和勾选，虚拟「全部参考视频」文件夹支持名称/标签搜索（点「查询」后生效），已选序列独立保留。生成 final Artifact 后自动进入边缘 QC；只有机器最终 `通过` 的原片或复检通过的修复副本才登记 Drive 交付。
 
 ## 固定合同
 
