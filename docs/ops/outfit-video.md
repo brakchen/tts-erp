@@ -15,8 +15,8 @@
 
 生产私有 `/opt/tts-erp/.env` 除现有数据库、MinIO 和鉴权配置外，还需要：
 
-- `AIGATE_API_KEY`：只供服务端 token service 读取；供应商 Profile 保存 `env:AIGATE_API_KEY` 引用，不在 `config` 或请求正文保存明文。
-- AIGate Profile 的私有镜像、workflow binding、区域和 SSH host key。SSH 可使用 Profile 配置或 `AIGATE_SSH_KNOWN_HOSTS`，未知主机密钥必须拒绝。
+- 供应商 API Key 通过「运行配置 → 业务配置 → 凭证管理」或独立页面「供应商管理」（`/v2/pages/video-providers`）保存，加密存入 `config.runtime_config_secrets`；Provider Profile 保存 `secret://vg-<id>-<短哈希>-api-key` 引用（凭证名由 Profile ID 确定性生成，含短哈希避免归一化碰撞），不在 `config` 或普通业务表保存明文。旧的 `env:AIGATE_API_KEY` 引用仍兼容读取，但新建 Profile 不再默认环境变量。
+- 在「供应商管理」页面配置 AIGate Profile 的请求接口 `baseUrl`、区域、SKU/GPU 型号、私有镜像与 SSH host key；workflow binding 仍通过 `POST /v2/video-generation/providers/{id}/workflow-bindings` 绑定。SSH 也可使用 `AIGATE_SSH_KNOWN_HOSTS`，未知主机密钥必须拒绝。
 - `GOOGLE_DRIVE_DELIVERY_PARENT_ID`：专用 Shared Drive 中目标目录的 file ID。
 - `TTS_ERP_DRIVE_OAUTH_DB`：沿用现有离线 OAuth 数据库，默认 `/var/lib/tts-drive-oauth/oauth.sqlite`。授权身份需要目标 Shared Drive 的文件创建、读取、上传和下载权限。
 - `RUNNINGHUB_SPOOL_DIR`：可选的生成临时文件目录；名称保留用于兼容，不代表启用 RunningHub。

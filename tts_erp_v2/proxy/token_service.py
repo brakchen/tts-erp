@@ -35,6 +35,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -45,6 +46,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from tts_erp_v2.db.models.config import RuntimeConfigSecret
 from tts_erp_v2.db.models.integration import Credentials, TikTokAppCredential
 from tts_erp_v2.proxy.errors import DecryptionError, SigningError
 
@@ -60,15 +62,31 @@ _fernet: Fernet | Any | None = _UNSET
 DEFAULT_REFRESH_SKEW = timedelta(seconds=60)
 
 
+_SECRET_REFERENCE = re.compile(r"^secret://([a-z0-9_.-]{1,128})$")
+
+
+def _config_center_secret(session: Session | None, reference: str) -> str:
+    """Decrypt an active runtime-config secret referenced by ``secret://<name>``."""
+    match = _SECRET_REFERENCE.fullmatch(reference) if isinstance(reference, str) else None
+    if match is None or session is None:
+        return ""
+    row = session.get(RuntimeConfigSecret, match.group(1))
+    if row is None or row.retired_at is not None:
+        return ""
+    return decrypt(row.encrypted_value).strip()
+
+
 def load_runninghub_api_key(session: Session, reference: str) -> str:
     """Resolve the legacy provider credential without exposing it to callers."""
-    import re
-
+    if not isinstance(reference, str):
+        raise SigningError("Invalid RunningHub credential reference")
     if reference.startswith("env:") and re.fullmatch(r"RUNNINGHUB_[A-Z0-9_]*API_KEY", reference[4:]):
         value = os.environ.get(reference[4:], "").strip()
     elif reference.startswith("integration:") and reference[12:]:
         credential = load_credentials(session, provider="runninghub", external_account_id=reference[12:])
         value = credential.access_token if credential else ""
+    elif _SECRET_REFERENCE.fullmatch(reference):
+        value = _config_center_secret(session, reference)
     else:
         raise SigningError("Invalid RunningHub credential reference")
     if not value:
@@ -77,9 +95,7 @@ def load_runninghub_api_key(session: Session, reference: str) -> str:
 
 
 def load_aigate_api_key(session: Session | None, reference: str) -> str:
-    """Resolve an AIGate key from its env namespace or encrypted store."""
-    import re
-
+    """Resolve an AIGate key from the config-center secret store or legacy references."""
     if not isinstance(reference, str):
         raise SigningError("Invalid AIGate credential reference")
     if reference.startswith("env:") and re.fullmatch(r"AIGATE_[A-Z0-9_]*API_KEY", reference[4:]):
@@ -87,6 +103,8 @@ def load_aigate_api_key(session: Session | None, reference: str) -> str:
     elif reference.startswith("integration:") and reference[12:] and session is not None:
         credential = load_credentials(session, provider="aigate", external_account_id=reference[12:])
         value = credential.access_token if credential else ""
+    elif _SECRET_REFERENCE.fullmatch(reference):
+        value = _config_center_secret(session, reference)
     else:
         raise SigningError("Invalid AIGate credential reference")
     if not value:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -201,9 +202,7 @@ def _bind_motion(
 
 def test_policy_and_page_permissions() -> None:
     for path in (
-        "/v2/video-generation/providers",
         "/v2/video-generation/workflows",
-        "/v2/video-generation/providers/TEST_p/skus",
         "/v2/video-generation/batches",
         "/v2/video-generation/batches/TEST_b",
         "/v2/video-generation/jobs/TEST_j",
@@ -211,16 +210,34 @@ def test_policy_and_page_permissions() -> None:
     ):
         assert required_role("GET", path) is Role.READONLY
         assert required_pages("GET", path, {}) == ("page:runninghub", "page:video-generation")
+    for path in (
+        "/v2/video-generation/providers",
+        "/v2/video-generation/providers/TEST_p/skus",
+    ):
+        assert required_role("GET", path) is Role.READONLY
+        assert required_pages("GET", path, {}) == (
+            "page:runninghub",
+            "page:video-generation",
+            "page:video-providers",
+        )
     for method, path in (
         ("POST", "/v2/video-generation/batches"),
         ("POST", "/v2/video-generation/batches/TEST_b/estimate"),
         ("POST", "/v2/video-generation/batches/TEST_b/start"),
         ("POST", "/v2/video-generation/batches/TEST_b/cancel"),
+    ):
+        assert required_role(method, path) is Role.READWRITE
+        assert required_pages(method, path, {}) == ("page:runninghub", "page:video-generation")
+    for method, path in (
         ("PUT", "/v2/video-generation/providers/TEST_p"),
         ("POST", "/v2/video-generation/providers/TEST_p/workflow-bindings"),
     ):
         assert required_role(method, path) is Role.READWRITE
-        assert required_pages(method, path, {}) == ("page:runninghub", "page:video-generation")
+        assert required_pages(method, path, {}) == (
+            "page:runninghub",
+            "page:video-generation",
+            "page:video-providers",
+        )
 
 
 def test_provider_profile_secret_guards(harness, readwrite_key, readonly_key) -> None:
@@ -258,6 +275,93 @@ def test_provider_profile_secret_guards(harness, readwrite_key, readonly_key) ->
         "/v2/video-generation/providers", headers=_auth(readonly_key)
     ).json()["items"]
     assert all("credentialRef" not in r for r in unchanged if r["id"] == profile_id)
+
+
+def test_provider_api_key_is_stored_in_config_center(
+    harness, readwrite_key, readonly_key
+) -> None:
+    from tts_erp_v2.db.models.config import RuntimeConfigSecret
+    from tts_erp_v2.proxy.token_service import load_aigate_api_key
+
+    client = harness["client"]
+    session = harness["session"]
+    profile_id = "TEST_vg_cc_" + uuid4().hex[:8]
+    plaintext = "TEST_cc_secret"
+    response = client.put(
+        f"/v2/video-generation/providers/{profile_id}",
+        headers=_auth(readwrite_key),
+        json={
+            "provider": "aigate",
+            "apiKey": plaintext,
+            "config": {"baseUrl": "https://waas.aigate.cc", "areaName": "华东一区"},
+            "concurrency": 2,
+            "priority": 10,
+            "enabled": True,
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert plaintext not in response.text
+    assert "credentialRef" not in body
+    credential = body["credential"]
+    secret_name = (
+        f"vg-{profile_id.lower()}-{hashlib.sha256(profile_id.encode()).hexdigest()[:16]}-api-key"
+    )
+    assert credential["source"] == "config_center"
+    assert credential["configured"] is True
+    assert credential["secretName"] == secret_name
+    assert credential["fingerprint"]
+    row = session.get(RuntimeConfigSecret, secret_name)
+    assert row is not None and row.retired_at is None
+    assert plaintext.encode() not in row.encrypted_value
+    assert load_aigate_api_key(session, f"secret://{secret_name}") == plaintext
+
+    listed = client.get("/v2/video-generation/providers", headers=_auth(readonly_key))
+    assert listed.status_code == 200
+    assert plaintext not in listed.text
+    mine = [item for item in listed.json()["items"] if item["id"] == profile_id]
+    assert len(mine) == 1 and mine[0]["credential"] == credential
+
+    rotated = client.put(
+        f"/v2/video-generation/providers/{profile_id}",
+        headers=_auth(readwrite_key),
+        json={
+            "provider": "aigate",
+            "apiKey": "TEST_rotated_secret",
+            "config": {"baseUrl": "https://waas.aigate.cc", "areaName": "华东一区"},
+            "concurrency": 2,
+            "priority": 10,
+            "enabled": True,
+        },
+    )
+    assert rotated.status_code == 200, rotated.text
+    rotated_body = rotated.json()
+    assert rotated_body["credential"]["secretName"] == secret_name
+    assert rotated_body["credential"]["fingerprint"] != credential["fingerprint"]
+    assert load_aigate_api_key(session, f"secret://{secret_name}") == "TEST_rotated_secret"
+
+    default_id = "TEST_vg_default_" + uuid4().hex[:8]
+    defaulted = client.put(
+        f"/v2/video-generation/providers/{default_id}",
+        headers=_auth(readwrite_key),
+        json={"provider": "aigate", "config": {}},
+    )
+    assert defaulted.status_code == 200, defaulted.text
+    default_credential = defaulted.json()["credential"]
+    assert default_credential["source"] == "config_center"
+    assert default_credential["configured"] is False
+    default_digest = hashlib.sha256(default_id.encode()).hexdigest()[:16]
+    assert default_credential["secretName"] == (
+        f"vg-{default_id.lower()}-{default_digest}-api-key"
+    )
+
+
+def test_provider_secret_names_do_not_collide_after_sanitizing() -> None:
+    first = _routes._provider_secret_name("AIGate:E1")
+    second = _routes._provider_secret_name("aigate-e1")
+    assert first != second
+    assert _routes._SECRET_NAME.fullmatch(first)
+    assert len(first) <= 128
 
 
 def test_workflow_bindings_and_workflows(harness, readwrite_key, readonly_key) -> None:

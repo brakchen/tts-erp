@@ -6,6 +6,8 @@ provider operations are never executed synchronously by these endpoints.
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -25,6 +27,7 @@ from tts_erp_v2.api.deps import (
     require_cookie_csrf,
     require_role_at_least,
 )
+from tts_erp_v2.db.models.config import RuntimeConfigSecret
 from tts_erp_v2.db.models.runninghub import (
     GenerationArtifact,
     GenerationAttempt,
@@ -36,6 +39,7 @@ from tts_erp_v2.db.models.runninghub import (
     new_id,
 )
 from tts_erp_v2.proxy.errors import DecryptionError, SigningError
+from tts_erp_v2.runtime_config.repository import RetiredSecretError, upsert_secret
 from tts_erp_v2.runninghub.media import MediaError, ObjectStore
 from tts_erp_v2.runninghub.planner import (
     PlanError,
@@ -174,7 +178,64 @@ def _public_config(config: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
-def _profile_out(profile: ProviderProfile) -> dict[str, Any]:
+_SECRET_REFERENCE = re.compile(r"^secret://([a-z0-9_.-]{1,128})$")
+_SECRET_NAME = re.compile(r"^[a-z0-9_.-]{1,128}$")
+
+
+def _provider_secret_name(provider_id: str) -> str:
+    """Deterministic, collision-resistant config-center secret name for a profile API key."""
+    safe = re.sub(r"[^a-z0-9_.-]", "-", provider_id.lower())[:48]
+    digest = hashlib.sha256(provider_id.encode("utf-8")).hexdigest()[:16]
+    return f"vg-{safe}-{digest}-api-key"
+
+
+def _credential_out(
+    session: Session, profile: ProviderProfile
+) -> dict[str, Any]:
+    ref = profile.credential_ref or ""
+    if ref.startswith("secret://"):
+        match = _SECRET_REFERENCE.fullmatch(ref)
+        if match is None:
+            return {"source": "config_center", "configured": False, "secretName": None,
+                    "fingerprint": None, "updatedAt": None, "retired": False}
+        row = session.get(RuntimeConfigSecret, match.group(1))
+        retired = bool(row is not None and row.retired_at is not None)
+        return {
+            "source": "config_center",
+            "configured": bool(row is not None and not retired),
+            "secretName": match.group(1),
+            "fingerprint": row.fingerprint if row is not None else None,
+            "updatedAt": (
+                row.updated_at.isoformat()
+                if row is not None and row.updated_at is not None
+                else None
+            ),
+            "retired": retired,
+        }
+    if ref.startswith("env:"):
+        name = ref[4:]
+        return {
+            "source": "env",
+            "configured": bool(os.environ.get(name, "").strip()),
+            "secretName": name,
+            "fingerprint": None,
+            "updatedAt": None,
+            "retired": False,
+        }
+    if ref.startswith("integration:"):
+        return {
+            "source": "integration",
+            "configured": None,
+            "secretName": ref[12:],
+            "fingerprint": None,
+            "updatedAt": None,
+            "retired": False,
+        }
+    return {"source": "none", "configured": False, "secretName": None,
+            "fingerprint": None, "updatedAt": None, "retired": False}
+
+
+def _profile_out(session: Session, profile: ProviderProfile) -> dict[str, Any]:
     return {
         "id": profile.id,
         "provider": profile.provider,
@@ -182,6 +243,7 @@ def _profile_out(profile: ProviderProfile) -> dict[str, Any]:
         "concurrency": profile.concurrency,
         "priority": profile.priority,
         "enabled": profile.enabled,
+        "credential": _credential_out(session, profile),
         "workflowBindings": profile.workflow_bindings or {},
         "defaultWorkflows": profile.default_workflows or [],
         "createdAt": profile.created_at,
@@ -189,6 +251,8 @@ def _profile_out(profile: ProviderProfile) -> dict[str, Any]:
 
 
 def _valid_credential_ref(provider: str, ref: str) -> bool:
+    if ref.startswith("secret://"):
+        return bool(_SECRET_REFERENCE.fullmatch(ref))
     if ref.startswith("env:"):
         name = ref[4:]
         if provider == "aigate":
@@ -378,7 +442,7 @@ def list_providers(session: SessionDep) -> dict[str, Any]:
             ProviderProfile.priority, ProviderProfile.created_at, ProviderProfile.id
         )
     )
-    return {"items": [_profile_out(row) for row in rows]}
+    return {"items": [_profile_out(session, row) for row in rows]}
 
 
 @router.put("/providers/{provider_id}")
@@ -390,9 +454,24 @@ def put_provider(
     profile = session.get(ProviderProfile, provider_id)
     provider = body.provider or (profile.provider if profile else "aigate")
     _assert_no_plaintext_secrets(body.config)
+    if body.apiKey is not None and body.credentialRef is not None:
+        raise HTTPException(422, "AMBIGUOUS_CREDENTIAL")
     credential_ref = body.credentialRef
-    if credential_ref is None and profile is None:
-        credential_ref = f"env:{provider.upper()}_API_KEY"
+    if body.apiKey is not None:
+        api_key = body.apiKey.strip()
+        if not api_key:
+            raise HTTPException(422, "INVALID_CREDENTIAL_REFERENCE")
+        existing = _SECRET_REFERENCE.fullmatch(profile.credential_ref or "") if profile else None
+        secret_name = existing.group(1) if existing is not None else _provider_secret_name(provider_id)
+        if not _SECRET_NAME.fullmatch(secret_name):
+            raise HTTPException(422, "INVALID_CREDENTIAL_REFERENCE")
+        try:
+            upsert_secret(session, name=secret_name, value=api_key)
+        except RetiredSecretError:
+            raise HTTPException(409, "CREDENTIAL_SECRET_RETIRED") from None
+        credential_ref = f"secret://{secret_name}"
+    elif credential_ref is None and profile is None:
+        credential_ref = f"secret://{_provider_secret_name(provider_id)}"
     if credential_ref is not None and not _valid_credential_ref(
         provider, credential_ref
     ):
@@ -401,7 +480,7 @@ def put_provider(
         profile = ProviderProfile(
             id=provider_id,
             provider=provider,
-            credential_ref=credential_ref or "env:AIGATE_API_KEY",
+            credential_ref=credential_ref or f"secret://{_provider_secret_name(provider_id)}",
             config=body.config,
             concurrency=body.concurrency,
             priority=body.priority,
@@ -417,7 +496,7 @@ def put_provider(
         profile.priority = body.priority
         profile.enabled = body.enabled
     session.commit()
-    return _profile_out(profile)
+    return _profile_out(session, profile)
 
 
 @router.post("/providers/{provider_id}/workflow-bindings")
@@ -510,7 +589,7 @@ def add_workflow_binding(
     profile.default_workflows = defaults
     session.commit()
     return {
-        **_profile_out(profile),
+        **_profile_out(session, profile),
         "bindingKey": key,
         "workflowVersionId": version_row.id,
     }

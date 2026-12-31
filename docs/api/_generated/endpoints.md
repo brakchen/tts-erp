@@ -23,12 +23,12 @@
 
 | 项 | 数量 |
 | --- | --- |
-| 路径 | 268 |
-| 操作（method × path） | 291 |
+| 路径 | 269 |
+| 操作（method × path） | 292 |
 | 模型（components.schemas） | 173 |
 | 未进入 OpenAPI 的路由 | 11 |
 
-角色分布：公开 7 / readonly 127 / readwrite 136 / admin 21
+角色分布：公开 7 / readonly 128 / readwrite 136 / admin 21
 
 ## 端点
 
@@ -4702,6 +4702,17 @@ Shared React profitability page; all business values remain API-owned.
 frontend/src/pages/users/，数据 API 为 /v2/users* 与 /v2/roles*。
 ```
 
+### `GET /v2/pages/video-providers` — Video Providers Page
+
+- 角色：`readonly`
+- 标签：pages
+
+响应：
+
+| 状态码 | 描述 | 响应体 |
+| --- | --- | --- |
+| 200 | Successful Response | `text/html` → string |
+
 ### `GET /v2/pages/video-qc` — Video Qc Page
 
 - 角色：`readonly`
@@ -7890,6 +7901,7 @@ TikTok shop that can be selected for a per-shop manual run.
 | --- | --- | --- | --- |
 | provider | string nullable | 否 | pattern='^[a-z][a-z0-9_-]{0,31}$' |
 | credentialRef | string nullable | 否 | maxLength=150 |
+| apiKey | string nullable | 否 | minLength=1, maxLength=16384 |
 | config | object | 否 | — |
 | concurrency | integer | 否 | default=1, min=1.0, max=8.0 |
 | priority | integer | 否 | default=100, min=0.0, max=100000.0 |
