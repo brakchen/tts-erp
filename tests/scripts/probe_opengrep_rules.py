@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """opengrep 规则探针:量出 opengrep 规则与 scripts/check_repo_rules.py 的口径差。
 
 用法::
