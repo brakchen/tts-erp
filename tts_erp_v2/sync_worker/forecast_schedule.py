@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.db.models.integration import SyncJob
 from tts_erp_v2.db.models.profit_forecast import ProfitForecastRun as Run
+from tts_erp_v2.sync_worker.run_status import RunStatus
 
 JOB = "analytics.profit_forecast"
 log = logging.getLogger(__name__)
@@ -30,9 +31,9 @@ def queued_slot(session: Session, run_id: int) -> tuple[datetime, bool]:
         SELECT coalesce(parent.queued_at, r.queued_at)
         FROM integration.sync_runs r
         LEFT JOIN integration.sync_runs parent ON parent.id=r.replay_of
-        WHERE r.id=:id AND r.job_name=:name AND r.status='running'
+        WHERE r.id=:id AND r.job_name=:name AND r.status=:running
     """),
-        {"id": run_id, "name": JOB},
+        {"id": run_id, "name": JOB, "running": RunStatus.RUNNING},
     ).scalar_one()
     expected = slot_start(stamp)
     return expected, stamp >= expected
@@ -135,13 +136,13 @@ def _valid_publish(value: dict, day: date) -> bool:
     return True
 
 
-def result_status(result: dict) -> str:
+def result_status(result: dict) -> RunStatus:
     if result.get("status") == "skipped" and result.get("skip_reason") in (
         "slot_expired",
         "already_complete",
         "before_slot",
     ):
-        return "skipped"
+        return RunStatus.SKIPPED
     if (
         "status" in result
         or result.get("failed_stages")
@@ -149,12 +150,12 @@ def result_status(result: dict) -> str:
         or type(result.get("outcomes_inserted")) is not int
         or result["outcomes_inserted"] < 0
     ):
-        return "needs_review"
+        return RunStatus.NEEDS_REVIEW
     if (
         not {"run_id", "order_count", "inserted", "as_of_date"} <= result.keys()
         or type(result["order_count"]) is not int
     ):
-        return "needs_review"
+        return RunStatus.NEEDS_REVIEW
     if not result["forecast_enabled"]:
         if (
             result.get("inserted") is False
@@ -164,14 +165,14 @@ def result_status(result: dict) -> str:
             and "intraday" not in result
             and "shadow_run_id" not in result
         ):
-            return "succeeded"
-        return "needs_review"
+            return RunStatus.SUCCEEDED
+        return RunStatus.NEEDS_REVIEW
     try:
         expected = datetime.fromisoformat(result["expected_slot"])
     except (KeyError, TypeError, ValueError):
-        return "needs_review"
+        return RunStatus.NEEDS_REVIEW
     if expected.utcoffset() is None or slot_start(expected) != expected:
-        return "needs_review"
+        return RunStatus.NEEDS_REVIEW
     today = expected.astimezone(REPORTING_TIMEZONE).date()
     yesterday = today - timedelta(days=1)
     if result.get("pending_first_close") is True:
@@ -181,10 +182,10 @@ def result_status(result: dict) -> str:
             or result["order_count"] != 0
             or result["as_of_date"] != yesterday.isoformat()
         ):
-            return "needs_review"
+            return RunStatus.NEEDS_REVIEW
     elif not _valid_publish(result, yesterday):
-        return "needs_review"
+        return RunStatus.NEEDS_REVIEW
     hourly = result.get("intraday")
     if not isinstance(hourly, dict) or not _valid_publish(hourly, today):
-        return "needs_review"
-    return "succeeded"
+        return RunStatus.NEEDS_REVIEW
+    return RunStatus.SUCCEEDED

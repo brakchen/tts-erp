@@ -15,6 +15,7 @@ from tts_erp_v2.access import Role
 from tts_erp_v2.api.deps import SessionDep, require_cookie_csrf, require_role_at_least
 from tts_erp_v2.db.models.integration import SyncJob
 from tts_erp_v2.sync_worker.registry import JOBS, JobSpec
+from tts_erp_v2.sync_worker.run_status import RunStatus
 
 
 def _operator(request: Request, job_name: str) -> JobSpec:
@@ -110,7 +111,7 @@ def _summary(row) -> Run:
         heartbeat_at=row.heartbeat_at,
         progress_at=row.progress_at,
         progress=row.progress,
-        actions=["cancel"] if row.status == "queued" else [],
+        actions=["cancel"] if row.status == RunStatus.QUEUED else [],
     )
 
 
@@ -250,7 +251,7 @@ def run_detail(
                 status=job.status,
                 display_status=(
                     "partial"
-                    if not shop and row.status == "partial" and (
+                    if not shop and row.status == RunStatus.PARTIAL and (
                         job.status == "succeeded" or (
                             job_name == "raw.cold_archive" and job.rows_inserted and job.rows_failed
                         )
@@ -282,12 +283,12 @@ def run_detail(
                 {"id": run_id},
             )
         ]
-        if row.status == "running":
+        if row.status == RunStatus.RUNNING:
             action = "review"
-        elif row.status == "needs_review":
+        elif row.status == RunStatus.NEEDS_REVIEW:
             action = "resolve"
         elif (
-            row.status == "failed"
+            row.status == RunStatus.FAILED
             and row.failures == row.target_count
             and session.scalar(
                 text("""
@@ -324,9 +325,14 @@ def cancel_run(
     with session.begin():
         changed = session.scalar(
             text("""UPDATE integration.sync_runs
-            SET status='cancelled',finished_at=now()
-            WHERE job_name=:name AND id=:id AND status='queued' RETURNING id"""),
-            {"name": job_name, "id": run_id},
+            SET status=:cancelled,finished_at=now()
+            WHERE job_name=:name AND id=:id AND status=:queued RETURNING id"""),
+            {
+                "name": job_name,
+                "id": run_id,
+                "cancelled": RunStatus.CANCELLED,
+                "queued": RunStatus.QUEUED,
+            },
         )
         if changed is not None:
             session.execute(
@@ -335,7 +341,7 @@ def cancel_run(
                 {"id": run_id, "actor": actor, "reason": body.reason},
             )
         row = _row(session, job_name, run_id)
-        if row.status != "cancelled":
+        if row.status != RunStatus.CANCELLED:
             raise HTTPException(409, "Only queued runs can be cancelled")
         return _summary(row)
 
@@ -422,7 +428,7 @@ def _transition(
     status: str,
     failures: int = 0,
 ) -> Run:
-    review = status == "needs_review"
+    review = status == RunStatus.NEEDS_REVIEW
     changed = session.scalar(
         text("""UPDATE integration.sync_runs
         SET status=:dest,finished_at=CASE WHEN :review THEN NULL ELSE now() END,
@@ -436,7 +442,7 @@ def _transition(
             "expected": row.status,
             "dest": status,
             "review": review,
-            "ok": 0 if review or status == "partial" else row.target_count - failures,
+            "ok": 0 if review or status == RunStatus.PARTIAL else row.target_count - failures,
             "bad": failures,
         },
     )
@@ -444,7 +450,7 @@ def _transition(
         raise HTTPException(409, "Run changed during review")
     # The action confirms the audit status; evidence retains the batch outcome.
     action = "review" if review else status
-    if status == "partial":
+    if status == RunStatus.PARTIAL:
         action = "failed" if row.job_name == "raw.cold_archive" else "succeeded"
     _record(session, request, row, body, action)
     return _summary(_row(session, row.job_name, row.id))
@@ -456,8 +462,8 @@ def review_run(
 ) -> Run:
     """管理员核实旧执行已停止后转待核查，继续阻止同名提交。"""
     with session.begin():
-        row = _inspect(session, request, job_name, run_id, body, "running")
-        return _transition(session, request, row, body, "needs_review")
+        row = _inspect(session, request, job_name, run_id, body, RunStatus.RUNNING)
+        return _transition(session, request, row, body, RunStatus.NEEDS_REVIEW)
 
 
 @router.post("/{run_id}/resolve")
@@ -470,12 +476,12 @@ def resolve_run(
 ) -> Run:
     """按审计、业务键和外部结果确认终态，不启动新执行。"""
     with session.begin():
-        row = _inspect(session, request, job_name, run_id, body, "needs_review")
-        if body.failures > row.target_count or (body.outcome == "failed") != bool(
-            body.failures
-        ):
+        row = _inspect(session, request, job_name, run_id, body, RunStatus.NEEDS_REVIEW)
+        if body.failures > row.target_count or (
+            body.outcome == RunStatus.FAILED
+        ) != bool(body.failures):
             raise HTTPException(422, "Outcome and failure count disagree")
-        if body.outcome == "partial":
+        if body.outcome == RunStatus.PARTIAL:
             archive = job_name == "raw.cold_archive"
             if (not archive and job_name != "spu.image_mirror") or row.targets != [
                 "system"
@@ -505,7 +511,7 @@ def resolve_run(
         if job_name == "after_sales.reason_alert":
             from tts_erp_v2.jobs.after_sales_reason_alert import reconcile_delivery
 
-            if not reconcile_delivery(session,run_id,delivered=body.outcome=="succeeded"):
+            if not reconcile_delivery(session,run_id,delivered=body.outcome==RunStatus.SUCCEEDED):
                 raise HTTPException(409,"Delivery ledger requires reconciliation")
         return _transition(session, request, row, body, body.outcome, body.failures)
 
@@ -518,7 +524,7 @@ def replay_run(
     from tts_erp_v2.sync_worker.shops import _enumerate_tiktok_shops
 
     with session.begin():
-        row = _inspect(session, request, job_name, run_id, body, "failed")
+        row = _inspect(session, request, job_name, run_id, body, RunStatus.FAILED)
         if not row.targets or row.failures != row.target_count:
             raise HTTPException(409, "Cannot replay partially completed targets")
         if JOBS[job_name].is_tiktok:
@@ -535,10 +541,15 @@ def replay_run(
             SELECT r.job_name,'replay',r.targets,r.id FROM integration.sync_runs r
             JOIN integration.sync_run_reviews a ON a.run_id=r.id AND a.action='failed'
             AND a.claim_id IS NOT DISTINCT FROM r.claim_id
-            WHERE r.id=:id AND r.job_name=:name AND r.status='failed'
+            WHERE r.id=:id AND r.job_name=:name AND r.status=:failed
             AND r.claim_id IS NOT DISTINCT FROM :claim
             ON CONFLICT DO NOTHING RETURNING id"""),
-            {"name": job_name, "id": run_id, "claim": body.claim_id},
+            {
+                "name": job_name,
+                "id": run_id,
+                "claim": body.claim_id,
+                "failed": RunStatus.FAILED,
+            },
         )
         if new_id is None:
             raise HTTPException(409, "Not reviewed, active or already replayed")

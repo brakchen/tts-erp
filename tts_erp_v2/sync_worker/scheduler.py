@@ -11,7 +11,9 @@ from __future__ import annotations
 import logging
 import random
 from collections.abc import Callable
-from datetime import UTC, datetime, time, timedelta
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from zoneinfo import ZoneInfo
 
 from apscheduler.executors.pool import ThreadPoolExecutor
@@ -34,7 +36,7 @@ from tts_erp_v2.sync_worker.controls import (
     set_job_enabled,
 )
 from tts_erp_v2.sync_worker.execution import run_scheduled_job_once
-from tts_erp_v2.sync_worker.registry import JOBS, JobSpec
+from tts_erp_v2.sync_worker.registry import JOBS, JobSpec, Schedule
 from tts_erp_v2.sync_worker.shops import (
     NON_PRODUCTION_SHOP_PREFIXES,
     _enumerate_tiktok_shops,
@@ -51,38 +53,52 @@ _MAX_CATCHUP_SPREAD = 300
 # Reuse APScheduler 3.x named pools (MIT), without another queue or dependency.
 # https://apscheduler.readthedocs.io/en/3.x/userguide.html#configuring-the-scheduler
 _EXECUTOR_WORKERS = {"tiktok": 3, "default": 2, "miaoshou": 2}
-_PARALLEL_JOB = "analytics.profit_parallel"
 _BEIJING = ZoneInfo("Asia/Shanghai")
+
+
+class TickResult(StrEnum):
+    """What one scheduled tick did.
+
+    Never persisted: a row per tick would flood integration.sync_runs, whose
+    partial unique index sync_runs_active only tolerates one active run per job.
+    """
+
+    RAN = "ran"
+    SKIPPED = "skipped"
+    BUSY = "busy"
+
+
+@dataclass(frozen=True)
+class TickOutcome:
+    """One tick decision plus the reason a caller or log line can name."""
+
+    result: TickResult
+    reason: str
 
 
 def _make_executor(
     spec: JobSpec,
     session_factory: Callable[[], Session],
     draining=None,
-) -> Callable[[], None]:
-    """Check the operator switch, then wait for a short-lived child."""
+) -> Callable[[], TickOutcome]:
+    """Check the operator switch and the job gate, then start one tick."""
 
-    def run() -> None:
+    def run() -> TickOutcome:
         if draining is not None and draining.is_set():
-            return
+            log.debug("[%s] draining — skipping tick", spec.job_name)
+            return TickOutcome(TickResult.SKIPPED, "draining")
         if not _is_job_enabled_in_factory(session_factory, spec.job_name):
             log.info("[%s] disabled by operator — skipping tick", spec.job_name)
-            return
+            return TickOutcome(TickResult.SKIPPED, "disabled by operator")
         tick_at = None
-        if spec.job_name == forecast_schedule.JOB:
-            tick_at = datetime.now(UTC)
-            with session_factory() as session:
-                if not forecast_schedule.due(session, tick_at):
-                    return
-        elif spec.job_name == _PARALLEL_JOB:
-            now = datetime.now(UTC)
-            if now.astimezone(_BEIJING).time() < time(9, 15):
-                return
-            from tts_erp_v2.jobs.profit_parallel import due
-
-            with session_factory() as session:
-                if not due(session, now):
-                    return
+        if spec.tick_gate is not None:
+            # The job owns its clock; the scheduler only supplies the instant.
+            gate = spec.tick_gate(session_factory, datetime.now(UTC))
+            if not gate.open:
+                log.debug("[%s] %s — skipping tick", spec.job_name, gate.reason)
+                return TickOutcome(TickResult.SKIPPED, gate.reason)
+            if spec.submit_forecast_tick:
+                tick_at = gate.stamp
         if spec.queued:
             from .queue import Busy, submit
             try:
@@ -92,8 +108,10 @@ def _make_executor(
                     submit(session_factory, spec.job_name, "scheduled")
             except Busy:
                 log.warning("[%s] active run; skipping overlapping tick", spec.job_name)
-            return
+                return TickOutcome(TickResult.BUSY, "active run")
+            return TickOutcome(TickResult.RAN, "queued run submitted")
         _run_scheduled_job_child(spec.job_name, session_factory)
+        return TickOutcome(TickResult.RAN, "child process started")
 
     return run
 
@@ -144,10 +162,10 @@ def _executor_for_job(spec: JobSpec) -> str:
 
     The default executor is the system pool. In particular, image mirroring
     uses the system pool even though its implementation is in jobs/tiktok/.
+    A job that needs its own pool declares it on the JobSpec, so no pool is
+    ever chosen from the job name.
     """
-    if spec.job_name.startswith("miaoshou."):
-        return "miaoshou"
-    return "tiktok" if spec.is_tiktok else "default"
+    return spec.pool or ("tiktok" if spec.is_tiktok else "default")
 
 
 def build_scheduler(
@@ -182,11 +200,11 @@ def build_scheduler(
     for name, spec in JOBS.items():
         extra: dict = {}
         first_fire = overdue_runs.get(name)
-        if name == forecast_schedule.JOB:
+        if spec.schedule == Schedule.FORECAST_SLOT:
             # Only the inexpensive slot check runs every five minutes. No jitter
             # and no startup-relative offset, even after several deployments.
             trigger = CronTrigger(minute="*/5", second=0, timezone=forecast_schedule.REPORTING_TIMEZONE)
-        elif name == _PARALLEL_JOB:
+        elif spec.schedule == Schedule.DAILY_WINDOW:
             # A restart may fall after today's deadline but less than 24 h
             # since yesterday's late run. Check the business date immediately.
             trigger = CronTrigger(hour="9-23", minute="*/15", second=0, timezone=_BEIJING)
@@ -223,6 +241,8 @@ __all__ = [
     "NON_PRODUCTION_SHOP_PREFIXES",
     "SCHEDULER_CONTROL_JOB",
     "JobSpec",
+    "TickOutcome",
+    "TickResult",
     "_enumerate_tiktok_shops",
     "build_scheduler",
     "get_job_control_values",
