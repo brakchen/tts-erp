@@ -331,7 +331,7 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
 
   const libraryItems = images.data?.items ?? [];
   const mergedImages = [
-    ...uploadedImages.values().filter((item) => !libraryItems.some((row) => row.assetId === item.assetId)),
+    ...[...uploadedImages.values()].filter((item) => !libraryItems.some((row) => row.assetId === item.assetId)),
     ...libraryItems,
   ];
   const rows = mergedImages.filter((item) => !query
