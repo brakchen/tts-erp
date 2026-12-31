@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.analytics.spu_profitability._query_reader import ReadQuery
 from tts_erp_v2.analytics.spu_profitability._types import (
-    DEFAULT_COST_SOURCE,
     PriceFxUnavailable,
 )
 from tts_erp_v2.db.constants import PAID_SALES_ORDER_STATUSES
@@ -155,12 +154,9 @@ def build_price_stats(
     by_spu: dict[int, SpuPriceStats] = {}
     for spu_pk in request.selected_spu_pks:
         coverage = coverage_by_spu.get(spu_pk, PriceCoverage())
-        unit_cost_cny, cost_source = basis.unit_costs_cny.get(
-            spu_pk, (basis.default_k1_cny, DEFAULT_COST_SOURCE)
-        )
         by_spu[spu_pk] = SpuPriceStats(
             spu_pk=spu_pk,
-            purchase=_purchase_metric(coverage, unit_cost_cny, cost_source),
+            purchase=_purchase_metric(coverage, basis.unit_cost(spu_pk)),
             original_sale=_field_metric(
                 coverage,
                 aggregates.get((spu_pk, _ORIGINAL)),
@@ -179,13 +175,12 @@ def build_price_stats(
     for spu_pk, coverage in coverage_by_spu.items():
         if coverage.eligible_quantity <= 0:
             continue
-        unit_cost_cny, cost_source = basis.unit_costs_cny.get(
-            spu_pk, (basis.default_k1_cny, DEFAULT_COST_SOURCE)
+        unit_cost = basis.unit_cost(spu_pk)
+        totals_purchase_buckets[unit_cost.amount] = (
+            totals_purchase_buckets.get(unit_cost.amount, 0)
+            + coverage.eligible_quantity
         )
-        totals_purchase_buckets[unit_cost_cny] = (
-            totals_purchase_buckets.get(unit_cost_cny, 0) + coverage.eligible_quantity
-        )
-        totals_estimated = totals_estimated or cost_source == DEFAULT_COST_SOURCE
+        totals_estimated = totals_estimated or unit_cost.is_default
     totals = SpuPriceStats(
         spu_pk=0,
         purchase=summarize_price_metric(
@@ -216,8 +211,7 @@ def build_price_stats(
             basis.calculated_at, basis.unit_costs_cny
         ),
         cost_basis_estimated=any(
-            source == DEFAULT_COST_SOURCE
-            for _, source in basis.unit_costs_cny.values()
+            cost.is_default for cost in basis.unit_costs_cny.values()
         ),
         default_k1_cny=basis.default_k1_cny,
     )

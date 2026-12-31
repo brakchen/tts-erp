@@ -32,6 +32,7 @@ from tts_erp_v2.analytics.spu_profitability._assembly import (
 from tts_erp_v2.analytics.spu_profitability._calendar import REPORTING_TIMEZONE
 from tts_erp_v2.analytics.spu_profitability._context import (
     _TRACK_ACTION_CODE_OVERSEAS,
+    DEFAULT_UNIT_COST,
     K1_DEFAULT_CNY,
     MAX_ESTIMATE_AGE_DAYS,
 )
@@ -169,7 +170,7 @@ def _read_daily_facts(
         usd_cny=fx_basis.usd_cny,
         usd_vnd=fx_basis.usd_vnd,
         unit_cost_by_spu={
-            spu_pk: cost for spu_pk, (cost, _source) in cost_map.items()
+            spu_pk: unit_cost.amount for spu_pk, unit_cost in cost_map.items()
         },
         fee_rate_by_spu={
             spu_pk: shop_fee[shop_pk].fee_rate
@@ -585,9 +586,7 @@ def _read_formula_constants(
     for cat in catalog:
         spu_pk = int(cat["spu_pk"])
         shop_pk = int(cat["shop_pk"])
-        unit_cost, cost_source = cost_map.get(
-            spu_pk, (K1_DEFAULT_CNY, "DEFAULT_K1")
-        )
+        unit_cost = cost_map.get(spu_pk, DEFAULT_UNIT_COST)
         fee_entry = fee_by_shop.get(shop_pk)
         if fee_entry is None:
             fee_entry = _context._resolve_shop_fee(
@@ -601,8 +600,8 @@ def _read_formula_constants(
             SpuFormulaConstants(
                 spu_pk=spu_pk,
                 shop_pk=shop_pk,
-                unit_cost_cny=unit_cost,
-                cost_source=cost_source,
+                unit_cost_cny=unit_cost.amount,
+                cost_source=unit_cost.source,
                 unsettled_fee_rate=fee_entry.fee_rate,
                 fee_source=fee_entry.source,
             )

@@ -63,6 +63,7 @@ from tts_erp_v2.analytics.spu_profitability._snapshot import consistent_read_sna
 from tts_erp_v2.analytics.spu_profitability._types import (
     REFUND_RATE_ALERT_THRESHOLD,
     ActivitySelection,
+    CostSource,
     DailyNetProfit,
     DailyProfitAndRoi,
     DailyRoi,
@@ -92,6 +93,7 @@ from tts_erp_v2.analytics.spu_profitability._types import (
     SpuNotFound,
     SpuProfitability,
     SpuSelection,
+    UnitCost,
 )
 
 from ._reports import read_report as read_report
@@ -103,6 +105,7 @@ __all__ = [
     "REFUND_RATE_ALERT_THRESHOLD",
     "REPORTING_TIMEZONE",
     "ActivitySelection",
+    "CostSource",
     "DailyNetProfit",
     "DailyProfitAndRoi",
     "DailyRoi",
@@ -141,6 +144,7 @@ __all__ = [
     "SpuPriceStats",
     "SpuProfitability",
     "SpuSelection",
+    "UnitCost",
     "calculate",
     "calculate_order_metrics",
     "consistent_read_snapshot",

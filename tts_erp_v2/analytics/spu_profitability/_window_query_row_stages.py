@@ -23,7 +23,7 @@ from tts_erp_v2.analytics.spu_profitability._assembly import (
     spu_window_facts_from_rows,
 )
 from tts_erp_v2.analytics.spu_profitability._context import (
-    K1_DEFAULT_CNY,
+    DEFAULT_UNIT_COST,
 )
 from tts_erp_v2.analytics.spu_profitability._formula_v10 import FormulaOutput
 from tts_erp_v2.analytics.spu_profitability._sql import (
@@ -148,12 +148,12 @@ def _build_window_rows(
         )
 
         # 成本解析（D1 全链）与纯 v10 公式。
-        unit_cost_cny, cost_source = cost_map.get(pk, (K1_DEFAULT_CNY, "DEFAULT_K1"))
+        unit_cost = cost_map.get(pk, DEFAULT_UNIT_COST)
         fee_entry = shop_fee[int(cat["shop_pk"])]
         row_rate, row_fee_source = fee_entry.fee_rate, fee_entry.source
         formula = _formula_v10.calculate(
             facts.formula_input(
-                unit_cost_cny=unit_cost_cny,
+                unit_cost_cny=unit_cost.amount,
                 usd_cny=fx_usd_cny,
                 usd_vnd=fx_usd_vnd,
                 fee_rate=row_rate,
@@ -247,7 +247,7 @@ def _build_window_rows(
                 "roi_breakeven": formula.roi_breakeven,
                 "cpa": formula.cpa_cny,
                 "unit_cost_used": formula.unit_cost_cny,
-                "cost_source": cost_source,
+                "cost_source": unit_cost.source,
                 # v7 新增字段（§4）
                 "net_revenue": formula.net_revenue_cny,
                 "settled_net": formula.settled_net_cny,

@@ -19,7 +19,7 @@ a historical paid price observation.
 
 from __future__ import annotations
 
-from ._aggregation import DEFAULT_COST_SOURCE as DEFAULT_COST_SOURCE
+from tts_erp_v2.analytics.spu_profitability._types import DEFAULT_COST_SOURCE as DEFAULT_COST_SOURCE
 from ._aggregation import Any as Any
 from ._aggregation import _coverage_from_row as _coverage_from_row
 from ._aggregation import _field_metric as _field_metric

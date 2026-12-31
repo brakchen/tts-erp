@@ -24,6 +24,7 @@ from tts_erp_v2.analytics.spu_profitability._price_math import (
 from tts_erp_v2.analytics.spu_profitability._types import (
     FxBasis,
     PriceFxUnavailable,
+    UnitCost,
 )
 
 from ._models import PriceCoverageStatus, PriceMetric, PriceSource
@@ -175,11 +176,12 @@ def _cny_unit_price(native_price: Decimal, rate: Decimal) -> Decimal:
 
 
 def _cost_basis_fingerprint(
-    calculated_at: datetime, unit_costs_cny: Mapping[int, tuple[Decimal, str]]
+    calculated_at: datetime, unit_costs_cny: Mapping[int, UnitCost]
 ) -> str:
     digest = hashlib.sha256()
     digest.update(calculated_at.astimezone(UTC).isoformat().encode("utf-8"))
     for spu_pk in sorted(unit_costs_cny):
-        cost, source = unit_costs_cny[spu_pk]
-        digest.update(f"|{spu_pk}:{cost}:{source}".encode())
+        cost = unit_costs_cny[spu_pk]
+        # 指纹要与旧 tuple 版本逐字节相同，因此显式取 .value 而非依赖 StrEnum 的 str()。
+        digest.update(f"|{spu_pk}:{cost.amount}:{cost.source.value}".encode())
     return "sha256:" + digest.hexdigest()

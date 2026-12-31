@@ -87,6 +87,7 @@ from tts_erp_v2.analytics.spu_profitability._sql import (
     _SQL_SHOP_FEE_TABLE_EXISTS,  # noqa: F401
 )
 from tts_erp_v2.analytics.spu_profitability._types import (
+    CostSource,
     EmptyFocusedOverview,
     FocusedSelection,  # noqa: F401
     FormulaStatus,
@@ -472,7 +473,7 @@ def _query_spu_roi(
     unattributed = next(iter(scope_facts.get("unattributed", [])), None)
 
     warnings: list[str] = []
-    if any(row["cost_source"] == "DEFAULT_K1" for row in wide_rows):
+    if any(row["cost_source"] is CostSource.DEFAULT_K1 for row in wide_rows):
         warnings.append("default_unit_cost_used")
     if any(row["settled_order_count"] < row["order_count"] for row in wide_rows):
         warnings.append("unsettled_orders_estimated")

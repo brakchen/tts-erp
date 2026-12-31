@@ -11,7 +11,7 @@ from decimal import (
 from typing import Any
 
 from tts_erp_v2.analytics.spu_profitability._types import (
-    DEFAULT_COST_SOURCE,
+    UnitCost,
 )
 
 from ._metrics import summarize_price_metric
@@ -88,11 +88,11 @@ def _field_metric(
 
 
 def _purchase_metric(
-    coverage: PriceCoverage, unit_cost_cny: Decimal, cost_source: str
+    coverage: PriceCoverage, unit_cost: UnitCost
 ) -> PriceMetric:
     """``purchase`` is the current ROI effective unit cost for the whole SPU."""
     buckets = (
-        {unit_cost_cny: coverage.eligible_quantity}
+        {unit_cost.amount: coverage.eligible_quantity}
         if coverage.eligible_quantity > 0
         else {}
     )
@@ -102,5 +102,5 @@ def _purchase_metric(
         observed_buckets=buckets,
         observed_line_count=coverage.eligible_line_count,
         source=PriceSource.ROI_UNIT_COST,
-        estimated=cost_source == DEFAULT_COST_SOURCE,
+        estimated=unit_cost.is_default,
     )

@@ -276,14 +276,14 @@ def read_listing_in_snapshot(
 
     def make_row(cat: Mapping[str, Any]) -> dict[str, Any]:
         pk = int(cat["spu_pk"])
-        unit_cost, cost_source = costs.get(pk, (_context.K1_DEFAULT_CNY, "DEFAULT_K1"))
+        unit_cost = costs.get(pk, _context.DEFAULT_UNIT_COST)
         formula = _formula(
             ad=maps["ads"].get(pk, {}),
             sales=maps["sales"].get(pk, {}),
             status=maps["row_status"].get(pk, {}),
             refunds=maps["refunds"].get(pk, {}),
             loss=maps["current_loss"].get(pk, {}),
-            unit_cost=unit_cost,
+            unit_cost=unit_cost.amount,
             fx=fx,
             fee_rate=shop_fees[int(cat["shop_pk"])].fee_rate,
         )
@@ -304,7 +304,7 @@ def read_listing_in_snapshot(
             "cancel_rate": formula.cancel_rate,
             "effective_sales": formula.effective_sales_cny,
             "profit_status": _profit_status(formula.net_profit_cny),
-            "uses_default_unit_cost": cost_source == "DEFAULT_K1",
+            "uses_default_unit_cost": unit_cost.is_default,
             # Ranking-only: roi_real remains a supported saved/default sort.
             "roi_real": formula.roi_real,
         }

@@ -17,10 +17,12 @@ from tts_erp_v2.analytics.spu_profitability._sql import (
     _SQL_SHOP_FEE_TABLE_EXISTS,
 )
 from tts_erp_v2.analytics.spu_profitability._types import (
+    CostSource,
     FxBasis,
     FxRateUnavailable,
     ShopFeeRateEntry,
     ShopFeeRateEstimate,
+    UnitCost,
 )
 from tts_erp_v2.commerce.shop_access import (
     authorized_shop_clause,
@@ -42,6 +44,8 @@ log = logging.getLogger(__name__)
 
 # K1 默认 = 40 CNY/件（D1 拍板：原 K1=30 作废；≈ $5.95/件 @0.148823）
 K1_DEFAULT_CNY = DEFAULT_PURCHASE_UNIT_COST_CNY
+#: 缺采购价时每个 SPU 的单位成本兜底（金额 + 来源的唯一构造点）。
+DEFAULT_UNIT_COST = UnitCost(K1_DEFAULT_CNY, CostSource.DEFAULT_K1)
 # 平台佣金基线 r̂（dashboard D10 2026-09-06 实测重定）
 # 2026-09-29 起为兜底值：reporting.shop_fee_rate_estimates 有当前口径实测行的
 # 店铺使用近 180 天费率；analytics.shop_fee_rate 每 24h 重算。无新鲜实测样本
@@ -245,7 +249,7 @@ def _resolve_shop_fee(
 
 def _resolve_costs_batch(
     sess: Session, spu_pks: list[int]
-) -> dict[int, tuple[Decimal, str]]:
+) -> dict[int, UnitCost]:
     """批量读取统一采购价；缺价时保留现有 40 CNY/件估算兜底。"""
     if not spu_pks:
         return {}
@@ -255,11 +259,14 @@ def _resolve_costs_batch(
 def _costs_from_prices(
     prices: Mapping[int, PurchasePrice],
     spu_pks: list[int],
-) -> dict[int, tuple[Decimal, str]]:
-    out = {pk: (price.unit_cost, "PURCHASE_PRICE") for pk, price in prices.items()}
+) -> dict[int, UnitCost]:
+    out = {
+        pk: UnitCost(price.unit_cost, CostSource.PURCHASE_PRICE)
+        for pk, price in prices.items()
+    }
 
     for pk in spu_pks:
         if pk not in out:
-            out[pk] = (K1_DEFAULT_CNY, "DEFAULT_K1")
+            out[pk] = DEFAULT_UNIT_COST
 
     return out
