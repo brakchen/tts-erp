@@ -39,7 +39,6 @@ from tts_erp_v2.db.models.runninghub import (
     new_id,
 )
 from tts_erp_v2.proxy.errors import DecryptionError, SigningError
-from tts_erp_v2.runtime_config.repository import RetiredSecretError, upsert_secret
 from tts_erp_v2.runninghub.media import MediaError, ObjectStore
 from tts_erp_v2.runninghub.planner import (
     PlanError,
@@ -49,6 +48,7 @@ from tts_erp_v2.runninghub.planner import (
 from tts_erp_v2.runninghub.repository import request_termination
 from tts_erp_v2.runninghub.workflow import WORKFLOW_ID as RUNNINGHUB_WORKFLOW_ID
 from tts_erp_v2.runninghub.workflow import digest
+from tts_erp_v2.runtime_config.repository import RetiredSecretError, upsert_secret
 from tts_erp_v2.storage.minio_client import MinioConfigError
 from tts_erp_v2.video_generation import registry
 from tts_erp_v2.video_generation.contracts import (
