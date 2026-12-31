@@ -20,6 +20,9 @@ rules:
   # 自制脚本口径(_walk_async_body):遍历 async 函数体,跳过嵌套的 def / async def /
   # lambda / 内部类;被 await 的 .execute() 属异步会话调用,不判违规。
   # 嵌套定义的跳过交给 pattern-not-inside:匹配落在 def / class / lambda 范围内就丢弃。
+  # lambda 的形参个数在模式里是字面量:opengrep 的 Python 模式解析器不接受 `lambda ...: $BODY`
+  # (CI 实测 Parse_error),所以按 0~3 个形参分别写;≥4 个形参的 lambda 里出现同步库调用会被
+  # opengrep 多报(自制脚本跳过 lambda),探针与真实树报告都会显示。
   - id: repo-rule1-sync-driver-attribute
     languages: [python]
     severity: ERROR
@@ -40,7 +43,10 @@ rules:
       - pattern-not-inside: |
           class $CLASS:
               ...
-      - pattern-not-inside: "lambda ...: $BODY"
+      - pattern-not-inside: "lambda: $BODY"
+      - pattern-not-inside: "lambda $A: $BODY"
+      - pattern-not-inside: "lambda $A, $B: $BODY"
+      - pattern-not-inside: "lambda $A, $B, $C: $BODY"
 
   - id: repo-rule1-sync-session-constructor
     languages: [python]
@@ -62,7 +68,10 @@ rules:
       - pattern-not-inside: |
           class $CLASS:
               ...
-      - pattern-not-inside: "lambda ...: $BODY"
+      - pattern-not-inside: "lambda: $BODY"
+      - pattern-not-inside: "lambda $A: $BODY"
+      - pattern-not-inside: "lambda $A, $B: $BODY"
+      - pattern-not-inside: "lambda $A, $B, $C: $BODY"
 
   - id: repo-rule1-sync-session-call
     languages: [python]
@@ -90,7 +99,10 @@ rules:
       - pattern-not-inside: |
           class $CLASS:
               ...
-      - pattern-not-inside: "lambda ...: $BODY"
+      - pattern-not-inside: "lambda: $BODY"
+      - pattern-not-inside: "lambda $A: $BODY"
+      - pattern-not-inside: "lambda $A, $B: $BODY"
+      - pattern-not-inside: "lambda $A, $B, $C: $BODY"
 
   # ── 规则 2:凭证访问必须走 tts_erp_v2.proxy.token_service ───────────────
   # 自制脚本的豁免路径(RULE2_EXEMPT_*)用 paths.exclude 表达。
