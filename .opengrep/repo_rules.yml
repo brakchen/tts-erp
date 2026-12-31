@@ -1,0 +1,264 @@
+# opengrep 规则:scripts/check_repo_rules.py 规则 1/2/6/7 里能用 AST 模式表达的部分。
+#
+# PR 1 只报告不阻断,本文件与自制脚本**并跑**,不删自制脚本任何规则。
+#
+# 字段约定(探针 tests/scripts/probe_opengrep_rules.py 按它做差分):
+#   metadata.repo_rule    对应自制脚本的规则编号(1/2/6/7)。
+#   metadata.equivalence  asserted    探针断言与自制脚本逐行等价;差集只允许登记在探针 RESIDUALS。
+#                         exploratory 只报告不断言 —— 口径与自制脚本不同(更宽或更窄),
+#                                     用来量出差在哪,不作为门禁依据。
+#
+# 覆盖不缩小的保证在探针里:opengrep 少报的每一条要么在 RESIDUALS 登记了原因,要么探针变红;
+# opengrep 多报的每一条(未批准扩大)在 asserted 规则上一律变红。
+#
+# paths 模式按 gitignore 语义匹配「相对扫描根的路径」:含斜杠的模式锚定在根,
+# 所以 tests/** 只排除根级 tests/,不会误伤 tts_erp_v2/**/tests/。
+#
+# regex 一律用 YAML 单引号标量:反斜杠按字面量保留,只有单引号需要写成两个。
+rules:
+  # ── 规则 1:async handler 内同步数据库操作 ──────────────────────────────
+  # 自制脚本口径(_walk_async_body):遍历 async 函数体,跳过嵌套的 def / async def /
+  # lambda / 内部类;被 await 的 .execute() 属异步会话调用,不判违规。
+  # 嵌套定义的跳过交给 pattern-not-inside:匹配落在 def / class / lambda 范围内就丢弃。
+  - id: repo-rule1-sync-driver-attribute
+    languages: [python]
+    severity: ERROR
+    message: "规则 1:async 函数内访问同步驱动 psycopg/psycopg2"
+    metadata:
+      repo_rule: 1
+      equivalence: asserted
+    patterns:
+      - pattern-either:
+          - pattern: psycopg.$ATTR
+          - pattern: psycopg2.$ATTR
+      - pattern-inside: |
+          async def $FUNC(...):
+              ...
+      - pattern-not-inside: |
+          def $FUNC(...):
+              ...
+      - pattern-not-inside: |
+          class $CLASS:
+              ...
+      - pattern-not-inside: "lambda ...: $BODY"
+
+  - id: repo-rule1-sync-session-constructor
+    languages: [python]
+    severity: ERROR
+    message: "规则 1:async 函数内创建同步会话 Session/SessionLocal"
+    metadata:
+      repo_rule: 1
+      equivalence: asserted
+    patterns:
+      - pattern-either:
+          - pattern: Session(...)
+          - pattern: SessionLocal(...)
+      - pattern-inside: |
+          async def $FUNC(...):
+              ...
+      - pattern-not-inside: |
+          def $FUNC(...):
+              ...
+      - pattern-not-inside: |
+          class $CLASS:
+              ...
+      - pattern-not-inside: "lambda ...: $BODY"
+
+  - id: repo-rule1-sync-session-call
+    languages: [python]
+    severity: ERROR
+    message: "规则 1:async 函数内同步调用会话方法(未被 await)"
+    metadata:
+      repo_rule: 1
+      equivalence: asserted
+    patterns:
+      - pattern-either:
+          - pattern: $OBJ.execute(...)
+          - pattern: $OBJ.commit(...)
+          - pattern: $OBJ.scalars(...)
+          - pattern: $OBJ.scalar(...)
+      - pattern-not: await $AWAITED.execute(...)
+      - pattern-not: await $AWAITED.commit(...)
+      - pattern-not: await $AWAITED.scalars(...)
+      - pattern-not: await $AWAITED.scalar(...)
+      - pattern-inside: |
+          async def $FUNC(...):
+              ...
+      - pattern-not-inside: |
+          def $FUNC(...):
+              ...
+      - pattern-not-inside: |
+          class $CLASS:
+              ...
+      - pattern-not-inside: "lambda ...: $BODY"
+
+  # ── 规则 2:凭证访问必须走 tts_erp_v2.proxy.token_service ───────────────
+  # 自制脚本的豁免路径(RULE2_EXEMPT_*)用 paths.exclude 表达。
+  # 存量 3 条(notifications.py 直接调用 decrypt())**不**在这里豁免:PR 1 是报告模式,
+  # 让它们照常出现在报告里,等确认等价后再决定 allowlist 怎么落。
+  - id: repo-rule2-oauth-tokens-reference
+    languages: [python]
+    severity: ERROR
+    message: "规则 2:引用 legacy 表/模型 oauth_tokens"
+    metadata:
+      repo_rule: 2
+      equivalence: asserted
+    paths:
+      exclude:
+        - "tts_erp_v2/proxy/token_service.py"
+        - "tts_erp_v2/db/models/**"
+        - "alembic/versions/**"
+        - "tests/**"
+    pattern-either:
+      - pattern: oauth_tokens
+      - pattern: $OBJ.oauth_tokens
+
+  - id: repo-rule2-direct-decrypt-call
+    languages: [python]
+    severity: ERROR
+    message: "规则 2:直接调用解密实现"
+    metadata:
+      repo_rule: 2
+      equivalence: asserted
+    paths:
+      exclude:
+        - "tts_erp_v2/proxy/token_service.py"
+        - "tts_erp_v2/db/models/**"
+        - "alembic/versions/**"
+        - "tests/**"
+    pattern-either:
+      - pattern: decrypt(...)
+      - pattern: $OBJ.decrypt(...)
+      - pattern: decrypt_credentials(...)
+      - pattern: $OBJ.decrypt_credentials(...)
+      - pattern: Fernet(...)
+      - pattern: $OBJ.Fernet(...)
+
+  - id: repo-rule2-credentials-view-from-row
+    languages: [python]
+    severity: ERROR
+    message: "规则 2:禁止直接解密凭证行,使用 token_service.load_credentials"
+    metadata:
+      repo_rule: 2
+      equivalence: asserted
+    paths:
+      exclude:
+        - "tts_erp_v2/proxy/token_service.py"
+        - "tts_erp_v2/db/models/**"
+        - "alembic/versions/**"
+        - "tests/**"
+    pattern-either:
+      - pattern: CredentialsView.from_row(...)
+      - pattern: $OBJ.CredentialsView.from_row(...)
+
+  # SQL 文本半边:自制脚本对**所有**字符串常量(含 docstring)跑 OAUTH_SQL_RE,
+  # 所以这里同样不排除 docstring。metavariable-regex 锚定「整段文本是带引号的字符串字面量」,
+  # 否则外层表达式(text(...)、session.execute(...))的源码文本也会命中,造成未批准扩大。
+  - id: repo-rule2-oauth-tokens-sql-text
+    languages: [python]
+    severity: ERROR
+    message: "规则 2:SQL 文本引用旧表 oauth_tokens"
+    metadata:
+      repo_rule: 2
+      equivalence: asserted
+    paths:
+      exclude:
+        - "tts_erp_v2/proxy/token_service.py"
+        - "tts_erp_v2/db/models/**"
+        - "alembic/versions/**"
+        - "tests/**"
+    patterns:
+      - pattern: $SQL
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: '(?i)^(?:[rRbBuUfF]{0,2})?["''][\s\S]*\b(?:from|join|into|update|table)\s+(?:only\s+)?(?:(?:"[^"]+"|[a-z_]\w*)\s*\.\s*)?(?:"oauth_tokens"|oauth_tokens\b)[\s\S]*["'']$'
+
+  # ── 规则 6(探索):TikTok Shop 写接口路径 ────────────────────────────────
+  # 自制脚本只认「赋值 / proxy_call|proxy|request|post|put|patch|delete 调用」里的路径,
+  # 还会解析模块级大写常量、并按 HTTP method 判违规;opengrep 模式做不到这三件事,
+  # 只能对「任意字符串字面量的文本像写店路径」报警 —— 口径更宽(dict 值、docstring)
+  # 也更窄(method 判据、模块常量解析)。因此标 exploratory:只报告,不断言等价。
+  - id: repo-rule6-shop-write-path
+    languages: [python]
+    severity: WARNING
+    message: "规则 6(探索):TikTok Shop 写接口路径字面量"
+    metadata:
+      repo_rule: 6
+      equivalence: exploratory
+    paths:
+      exclude:
+        - "tests/**"
+        - "alembic/**"
+    patterns:
+      - pattern: $PATH
+      - metavariable-regex:
+          metavariable: $PATH
+          regex: '^(?:[rRbBuUfF]{0,2})?["''](?:https://open-api\.tiktokglobalshop\.com)?/(?:authorization|order|product|fulfillment|return_refund|finance|shop)/\d{6}/(?:.*/)?(?:returns|cancellations|confirm|cancel|update_status|shipping_info|verify_shipping|create|update|delete|activate|deactivate|publish|ship)/?(?:[?#].*)?["'']$'
+
+  # ── 规则 7:汇率上游仅允许 fx.sync 访问 ────────────────────────────────
+  # 自制脚本口径:只在 tts_erp_v2/ 与 miaoshou/ 下生效,且排除 jobs/exchangerate/ 与
+  # proxy/exchangerate/;导入 ExchangeRateAPIError / StandardRates 属豁免(Worker 要异常类型)。
+  - id: repo-rule7-exchangerate-api-key
+    languages: [python]
+    severity: ERROR
+    message: "规则 7:禁止在汇率同步以外访问上游密钥 EXCHANGERATE_API_KEY"
+    metadata:
+      repo_rule: 7
+      equivalence: asserted
+    paths:
+      include:
+        - "tts_erp_v2/**"
+        - "miaoshou/**"
+      exclude:
+        - "tts_erp_v2/jobs/exchangerate/**"
+        - "tts_erp_v2/proxy/exchangerate/**"
+    pattern-either:
+      - pattern: EXCHANGERATE_API_KEY
+      - pattern: $OBJ.EXCHANGERATE_API_KEY
+
+  # 只列了实际存在的子模块(__init__.py / client.py)。新增子模块要在这里补一条 import 模式;
+  # 漏了不会静默放过 —— 自制脚本的同名规则仍在跑。
+  - id: repo-rule7-fx-proxy-import
+    languages: [python]
+    severity: ERROR
+    message: "规则 7:请使用 tts_erp_v2.fx.rates 读取快照,不要直接导入汇率上游代理"
+    metadata:
+      repo_rule: 7
+      equivalence: asserted
+    paths:
+      include:
+        - "tts_erp_v2/**"
+        - "miaoshou/**"
+      exclude:
+        - "tts_erp_v2/jobs/exchangerate/**"
+        - "tts_erp_v2/proxy/exchangerate/**"
+    patterns:
+      - pattern-either:
+          - pattern: import tts_erp_v2.proxy.exchangerate
+          - pattern: import tts_erp_v2.proxy.exchangerate.client
+          - pattern: from tts_erp_v2.proxy.exchangerate import $NAME
+          - pattern: from tts_erp_v2.proxy import exchangerate
+      - pattern-not: from tts_erp_v2.proxy.exchangerate import ExchangeRateAPIError
+      - pattern-not: from tts_erp_v2.proxy.exchangerate import StandardRates
+
+  # 自制脚本对字符串常量查上游 host 与密钥名,但**显式排除 docstring**;
+  # opengrep 的字符串匹配分不出 docstring,所以这条标 exploratory,只用来量出差多少。
+  - id: repo-rule7-fx-upstream-string
+    languages: [python]
+    severity: WARNING
+    message: "规则 7(探索):字符串里出现汇率上游 host 或密钥名"
+    metadata:
+      repo_rule: 7
+      equivalence: exploratory
+    paths:
+      include:
+        - "tts_erp_v2/**"
+        - "miaoshou/**"
+      exclude:
+        - "tts_erp_v2/jobs/exchangerate/**"
+        - "tts_erp_v2/proxy/exchangerate/**"
+    patterns:
+      - pattern: $TEXT
+      - metavariable-regex:
+          metavariable: $TEXT
+          regex: '(?i)^(?:[rRbBuUfF]{0,2})?["''][\s\S]*(?:v6\.exchangerate-api\.com|EXCHANGERATE_API_KEY)[\s\S]*["'']$'
