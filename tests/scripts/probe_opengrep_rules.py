@@ -427,14 +427,26 @@ def _payload_problems(
         return problems
     if not check_scope:
         return problems
-    scanned = {_rel(str(item), root) for item in paths["scanned"]}
+    raw_scanned = [str(item) for item in paths["scanned"]]
+    scanned = {_rel(item, root) for item in raw_scanned}
     missing = sorted(expected - scanned)
     extra = sorted(scanned - expected)
     if missing:
-        problems.append(f"opengrep 漏扫 {len(missing)} 个自制脚本会扫的文件:{missing[:5]}")
+        problems.append(
+            f"opengrep 漏扫 {len(missing)} 个自制脚本会扫的文件:{missing[:5]}"
+            f"(paths.scanned 原始样例:{raw_scanned[:3]})"
+        )
     if extra:
-        problems.append(f"opengrep 多扫 {len(extra)} 个范围外文件:{extra[:5]}")
+        problems.append(
+            f"opengrep 多扫 {len(extra)} 个范围外文件:{extra[:5]}"
+            f"(paths.scanned 原始样例:{raw_scanned[:3]})"
+        )
     return problems
+
+
+# 允许的退出码:0=无发现,1=有发现。之外的退出码按工具失败阻断,
+# 但日志必须带上实际退出码,免得把「有发现」误判成工具故障。
+FINDINGS_EXIT_CODES = frozenset({0, 1})
 
 
 def _scan_problems(
@@ -446,11 +458,17 @@ def _scan_problems(
     check_scope: bool,
 ) -> list[str]:
     raw: list[str] = []
+    results = scan.payload.get("results")
+    result_count = len(results) if isinstance(results, list) else "缺失"
+    print(f"[{label}] 退出码 {scan.returncode},results {result_count},stderr {len(scan.stderr)} 字节")
     if scan.problem:
         raw.append(scan.problem)
     else:
-        if scan.returncode not in (0, 1):
-            raw.append(f"opengrep 退出码 {scan.returncode}(0/1 之外视为工具失败)")
+        if scan.returncode not in FINDINGS_EXIT_CODES:
+            raw.append(
+                f"opengrep 退出码 {scan.returncode} 不在允许集合 {sorted(FINDINGS_EXIT_CODES)}"
+                "(0=无发现,1=有发现);若本版本「有发现」用别的退出码,按本次日志改集合"
+            )
         raw += _payload_problems(scan.payload, expected, root, check_scope=check_scope)
     if raw:
         print(f"[{label}] 命令:{' '.join(scan.command)}", file=sys.stderr)
@@ -687,8 +705,80 @@ def _mode_self_test(residuals: dict[tuple[int, str, str], str]) -> list[str]:
     if not _diff_problems(custom, hits, sources, dead_meta, {})[0]:
         problems.append("自检失败:一次都没命中的规则未被判红")
 
+    # 退出码分类:有发现(1)不许被当成工具失败,异常退出码必须判红。
+    findings_payload = {
+        "results": [{"check_id": "rule-x", "path": "a.py", "start": {"line": 1}}],
+        "errors": [],
+        "paths": {"scanned": ["a.py"], "skipped": []},
+    }
+    findings_scan = Scan(
+        payload=findings_payload, command=["fake"], returncode=1, stderr="", problem=""
+    )
+    if _scan_problems("自检", findings_scan, expected, root, check_scope=True):
+        problems.append("自检失败:有发现的退出码 1 被误判为工具失败")
+    crash_scan = Scan(
+        payload=good, command=["fake"], returncode=2, stderr="boom", problem=""
+    )
+    if not _scan_problems("自检", crash_scan, expected, root, check_scope=True):
+        problems.append("自检失败:异常退出码 2 未被判红")
+
     if residuals is not RESIDUALS:  # pragma: no cover - 只防误传
         problems.append("自检失败:residuals 应当就是模块级 RESIDUALS")
+
+    # 接线自检:用假扫描桩把两个模式真跑一遍,证明 main 的调用签名没写错
+    # (CI 首跑就因为漏传 residuals 炸过 TypeError),同时证明「空结果」会被判红、
+    # 「报告模式」不会因为没有发现而阻断。
+    def fake_scan(scanned: list[str]):
+        def run(opengrep, config, root, targets, workdir):
+            payload = {
+                "results": [],
+                "errors": [],
+                "paths": {"scanned": scanned, "skipped": []},
+            }
+            return Scan(payload=payload, command=["fake"], returncode=0, stderr="", problem="")
+
+        return run
+
+    stub_meta = {
+        "stub-rule1": (1, "asserted"),
+        "stub-rule2": (2, "asserted"),
+        "stub-rule6": (6, "exploratory"),
+        "stub-rule7": (7, "asserted"),
+    }
+    try:
+        fixture_problems, _ = _mode_fixtures(
+            "fake-opengrep", stub_meta, [], residuals, run_scan=fake_scan(sorted(FIXTURES))
+        )
+    except TypeError as exc:
+        problems.append(f"自检失败:_mode_fixtures 接线错误:{exc!r}")
+    else:
+        if not any("覆盖缩小" in item for item in fixture_problems):
+            problems.append("自检失败:空结果桩没有被判成覆盖缩小")
+        if not any("一次都没命中" in item for item in fixture_problems):
+            problems.append("自检失败:空结果桩没有触发「规则一次都没命中」")
+
+    with tempfile.TemporaryDirectory(prefix="opengrep-selftest-") as tmp:
+        stub_root = pathlib.Path(tmp)
+        (stub_root / "a.py").write_text("x = 1\n", encoding="utf-8")
+        (stub_root / "b.py").write_text("y = 2\n", encoding="utf-8")
+        try:
+            repo_problems, _ = _mode_repo(
+                "fake-opengrep", stub_root, stub_meta, [], run_scan=fake_scan(["a.py", "b.py"])
+            )
+        except TypeError as exc:
+            problems.append(f"自检失败:_mode_repo 接线错误:{exc!r}")
+        else:
+            if repo_problems:
+                problems.append(f"自检失败:报告模式下空发现不该阻断:{repo_problems}")
+        try:
+            miss_problems, _ = _mode_repo(
+                "fake-opengrep", stub_root, stub_meta, [], run_scan=fake_scan(["a.py"])
+            )
+        except TypeError as exc:
+            problems.append(f"自检失败:_mode_repo 接线错误:{exc!r}")
+        else:
+            if not any("漏扫" in item for item in miss_problems):
+                problems.append("自检失败:漏扫没有被范围断言拦住")
 
     return problems
 
@@ -698,6 +788,7 @@ def _mode_fixtures(
     meta: dict[str, tuple[int, str]],
     config_problems: list[str],
     residuals: dict[tuple[int, str, str], str],
+    run_scan=_run_scan,
 ) -> tuple[list[str], list[str]]:
     """正反例差分:不等价即失败。"""
     problems = list(config_problems)
@@ -712,9 +803,9 @@ def _mode_fixtures(
         # 自制脚本的口径先算好,避免扫描工具往目录里写东西影响结果。
         custom = _custom_hits(root)
         targets = sorted(FIXTURES)
-        scope_scan = _run_scan(opengrep, SCOPE_CONFIG, root, targets, workdir)
+        scope_scan = run_scan(opengrep, SCOPE_CONFIG, root, targets, workdir)
         problems += _scan_problems("范围探针", scope_scan, set(FIXTURES), root, check_scope=True)
-        rules_scan = _run_scan(opengrep, RULES_CONFIG, root, targets, workdir)
+        rules_scan = run_scan(opengrep, RULES_CONFIG, root, targets, workdir)
         problems += _scan_problems("规则扫描", rules_scan, set(FIXTURES), root, check_scope=False)
         if problems:
             return problems, notes
@@ -731,6 +822,7 @@ def _mode_repo(
     root: pathlib.Path,
     meta: dict[str, tuple[int, str]],
     config_problems: list[str],
+    run_scan=_run_scan,
 ) -> tuple[list[str], list[str]]:
     """真实树:范围与 errors 阻断,发现只报告。"""
     problems = list(config_problems)
@@ -740,9 +832,9 @@ def _mode_repo(
     targets = sorted(scope)
     with tempfile.TemporaryDirectory(prefix="opengrep-repo-") as tmp:
         workdir = pathlib.Path(tmp)
-        scope_scan = _run_scan(opengrep, SCOPE_CONFIG, root, targets, workdir)
+        scope_scan = run_scan(opengrep, SCOPE_CONFIG, root, targets, workdir)
         problems += _scan_problems("范围探针", scope_scan, scope, root, check_scope=True)
-        rules_scan = _run_scan(opengrep, RULES_CONFIG, root, targets, workdir)
+        rules_scan = run_scan(opengrep, RULES_CONFIG, root, targets, workdir)
         problems += _scan_problems("规则扫描", rules_scan, scope, root, check_scope=False)
         if problems:
             return problems, notes
@@ -804,7 +896,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[opengrep] 可选标志:{' '.join(_optional_flags(opengrep)) or '(无)'}")
         meta, config_problems = _load_config_meta(RULES_CONFIG)
         if run_all or args.fixtures:
-            mode_problems, mode_notes = _mode_fixtures(opengrep, meta, config_problems)
+            mode_problems, mode_notes = _mode_fixtures(
+                opengrep, meta, config_problems, RESIDUALS
+            )
             problems += mode_problems
             notes += mode_notes
         if run_all or args.repo is not None:
