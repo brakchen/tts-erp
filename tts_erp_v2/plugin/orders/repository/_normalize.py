@@ -21,7 +21,7 @@ def _ts_to_datetime(value: Any) -> datetime | None:
     支持的形态（按 prod raw_log 实测）：
     - int/float 秒级（< 1e12）或毫秒级（>= 1e12）
     - 数字字符串（Seller Center order/list 实测形态：create_time 秒级、
-      update_time 毫秒级）——2026-09-14 前 str 分支只认 ISO，数字字符串
+      update_time 毫秒级）。2026-09-14 前 str 分支只认 ISO，数字字符串
       被静默吞成 None，导致 plugin.orders.order_time 全 NULL
     - ISO 字符串
     无法解析的非空值：log.warning 后返回 None（字段级失败不中断整批 dump，
@@ -74,7 +74,7 @@ def _ts_to_datetime(value: Any) -> datetime | None:
 def _to_decimal(value: Any, *, field: str = "") -> Decimal | None:
     """金额字符串/数字 → Decimal。None/缺失/空串 → None。
 
-    解析失败（非空但非法）：log.warning 带字段名 + 原始值后返回 None——
+    解析失败（非空但非法）：log.warning 带字段名 + 原始值后返回 None。
     字段级失败不中断整批 dump，但必须在日志里可见（2026-09-14 review
     结论：静默 None 不可接受）。
     """

@@ -175,7 +175,7 @@ def upsert_suppliers(
 
     # 行锁与 retention 清扫序列化：清扫先软删时，FOR UPDATE 等其提交后
     # 重读到 deleted_at（本事务随后复活）；反过来清扫的 UPDATE 被本锁阻塞，
-    # 等本事务提交后重评估 updated_at —— 已刷新，跳过该行。按主键顺序
+    # 等本事务提交后重评估 updated_at；已刷新，跳过该行。按主键顺序
     # 加锁，避免多行批量上报与并发批量上报之间死锁。
     stmt = (
         select(BuyAssistantSupplier)

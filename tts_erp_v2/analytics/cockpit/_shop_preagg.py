@@ -277,7 +277,7 @@ def _preagg_facts(
 
     # 上一个窗口与当前窗口在日期上首尾相接（上窗口最后一天就是当前窗口的前一天），
     # 所以一次查询就能覆盖两段：按 [previous.start, end] 取回后，按 report_day 切回
-    # 各自的窗口。覆盖判定仍然逐窗口做——任一段缺行或版本不符就整窗回退引擎。
+    # 各自的窗口。覆盖判定仍然逐窗口做，任一段缺行或版本不符就整窗回退引擎。
     previous: _Window | None = None
     if include_previous and start_date is not None and end_date is not None:
         previous = _Window(

@@ -1,7 +1,7 @@
 """服务端会话（设计：docs/design/user-account-authz-design.md §5）。
 
 会话凭证 = 不透明随机 token（cookie 明文携带，``v2.<token>`` 格式），
-库里 ``security.user_sessions`` 只存 ``sha256(token)``——库泄露无法冒用会话。
+库里 ``security.user_sessions`` 只存 ``sha256(token)``，库泄露无法冒用会话。
 登出/禁用/改密走 ``revoked_at`` 即时吊销；过期走 ``expires_at``。
 """
 

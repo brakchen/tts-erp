@@ -84,11 +84,11 @@ export default function Dashboard({ bootstrap }: PageProps) {
   ];
   const sortedJobs = sync.data?.jobs.slice().sort((a, b) => (severityRank[a.severity] ?? 9) - (severityRank[b.severity] ?? 9) || a.job_name.localeCompare(b.job_name));
   return <div className="erp-page">
-    <PageIntro eyebrow="OPERATIONS OVERVIEW" title="经营全局，一目了然" description="查看店铺数据覆盖、同步状态与常用工作入口。" />
+    <PageIntro eyebrow="总览" title="运营概览" description="查看店铺数据覆盖、同步状态与常用工作入口。" />
     <Card><Card.Header><Card.Title render={(props) => <h2 {...props} />} className="text-base font-semibold">快速导航</Card.Title><Card.Description>按当前权限显示常用入口</Card.Description></Card.Header><Card.Content>
       <nav aria-label="快速导航" className="grid grid-cols-2 gap-3 lg:flex lg:flex-wrap">
         {bootstrap.navigation.filter((item) => quickPageIds.has(item.id)).map((item) => <a key={item.id} href={href(item)} className={buttonVariants({ variant: 'secondary', className: 'w-full lg:w-auto' })}>
-          <span>{item.label}</span><span aria-hidden="true">→</span>
+          <span>{item.label}</span>
         </a>)}
       </nav>
     </Card.Content></Card>
@@ -101,7 +101,7 @@ export default function Dashboard({ bootstrap }: PageProps) {
         return <Card variant="secondary" key={metric.label} role="region" aria-label={metric.label}>
           <Card.Header><Card.Title className="text-muted">{metric.label}</Card.Title></Card.Header>
           <Card.Content><p className="text-3xl font-semibold tabular-nums">{metric.value ?? '—'}</p><Card.Description>{metric.hint}</Card.Description>
-            {target && <Link href={href(target)} className="mt-2 font-medium text-accent">{target.label}<span aria-hidden="true"> →</span></Link>}
+            {target && <Link href={href(target)} className="mt-2 font-medium text-accent">{target.label}</Link>}
           </Card.Content>
         </Card>;
       })}</div>

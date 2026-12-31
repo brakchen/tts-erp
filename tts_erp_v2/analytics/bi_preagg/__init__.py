@@ -26,7 +26,7 @@ scripts/envsetup/install-bi-preagg.py。本模块不改调度器，也不改任�
 
 * ``analytics.bi_shop_daily``：店铺日级指标（阶段一）。
 * ``analytics.bi_spu_daily``：SPU 日级**可加事实**（阶段二 PR2b）。按**宽集合
-  （大盘）**落库——窗口 totals 是宽集合求和，按在售集合落库会漏掉仍有订单的
+  （大盘）**落库，窗口 totals 是宽集合求和，按在售集合落库会漏掉仍有订单的
   非在售 SPU。只存有事实的 (店, SPU, 天)，不做零填充。
 * ``analytics.bi_scope_daily``：scope 级日级全局去重计数。**窗口内每店每天
   一行（零填充）**，它同时是两张新表的覆盖度标记。

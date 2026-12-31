@@ -62,7 +62,7 @@ _TRACK_ACTION_CODE_DELIVERED = 50101  # "Your package was delivered!"
 _DELIVERY_TERMINAL_ORDER_STATUSES = ("DELIVERED", "COMPLETED")
 _DELIVERY_TERMINAL_SHIPMENT_STATUSES = ("DELIVERED",)
 
-#: 店铺费率快照的最大有效期（天）。超过即视为过期并回退全局基线 —— job 长
+#: 店铺费率快照的最大有效期（天）。超过即视为过期并回退全局基线，job 长
 #: 期未跑时不应继续用陈旧费率估算未结算净额。
 MAX_ESTIMATE_AGE_DAYS = 7
 
@@ -169,7 +169,7 @@ def _load_shop_fee_estimates(
 ) -> dict[int, ShopFeeRateEstimate]:
     """加载每店最新费率快照：``{shop_pk: ShopFeeRateEstimate}``。
 
-    表不存在（迁移未跑）时按空 map 处理，全量回退全局基线 —— 读路径不因
+    表不存在（迁移未跑）时按空 map 处理，全量回退全局基线，读路径不因
     快照表缺失而失败（存在性用 ``to_regclass`` 探测，不走异常）。
     """
     if not sess.execute(_SQL_SHOP_FEE_TABLE_EXISTS).scalar():

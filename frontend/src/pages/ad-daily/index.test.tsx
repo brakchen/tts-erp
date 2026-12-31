@@ -65,7 +65,7 @@ it('keeps the ad day and date bounds literal while displaying write times across
   await screen.findByText('TEST_CAMPAIGN');
   const range = screen.getByLabelText('数据日期范围');
   expect(range).toHaveTextContent('越南时间（UTC+7）');
-  expect(range).toHaveTextContent(`${row.day} — ${row.day}`);
+  expect(range).toHaveTextContent(`${row.day} ~ ${row.day}`);
   const params = new URL(fetcher.mock.calls.find(([url]) => !url.endsWith('/options'))![0], 'https://test.invalid').searchParams;
   expect(params.get('day_from')).toBe(row.day);
   expect(params.get('day_to')).toBe(row.day);

@@ -2,7 +2,7 @@
 
 配置经运行配置键 ``after_sales.reason_alert.v1`` 发布（"运行配置"页维护）：
 启用开关、命中原因码清单、命中阈值、每日上限。飞书 webhook 渠道不在本键
-维护——按固定通知类型 ``NOTIFY_TYPE`` 从共享渠道键
+维护，按固定通知类型 ``NOTIFY_TYPE`` 从共享渠道键
 ``notification.feishu.v1`` 读取（见 ``notify.feishu_channels``）。
 
 命中语义（与发送台账 ``after_sales.reason_alert_sends`` 配合）：

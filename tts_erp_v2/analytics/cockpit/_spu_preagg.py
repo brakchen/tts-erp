@@ -44,7 +44,7 @@ _TOP_SPU_LIMIT = 10
 # 就整窗回退引擎，不做「部分预聚合 + 部分现算」的混合。
 #
 # 集合语义（与窗口路径逐字对齐）：
-# * totals 按**宽集合（大盘）**求和——同店铺、同授权范围、不带任何目录过滤，
+# * totals 按**宽集合（大盘）**求和，同店铺、同授权范围、不带任何目录过滤，
 #   与窗口 totals 的集合完全一致；宽集合里没有任何事实的 SPU 贡献 0，但要计入
 #   row_count。
 # * top_spus 只来自**明细集合（在售）**，与 overview.items 同口径；排序键与
@@ -52,7 +52,7 @@ _TOP_SPU_LIMIT = 10
 #
 # 公式与常量都走引擎自己的实现：成本 / 费率 / 汇率由
 # read_formula_constants_in_snapshot 解析，比率由 scope_overall_ratios 计算，
-# 每 SPU 的值由 calculate 计算——读侧不另写一份口径。
+# 每 SPU 的值由 calculate 计算，读侧不另写一份口径。
 _SPU_PREAGG_SCHEMA_SQL = """
 SELECT to_regclass('analytics.bi_spu_daily') IS NOT NULL AS spu_table,
        to_regclass('analytics.bi_scope_daily') IS NOT NULL AS scope_table
