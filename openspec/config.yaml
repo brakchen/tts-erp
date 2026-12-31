@@ -1,0 +1,36 @@
+schema: spec-driven
+skillsScope: project
+
+context: |
+  Language: 简体中文
+  All artifacts must be written in 简体中文.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  tts-erp 是面向 TikTok Shop 运营团队的 ERP。
+  后端 Python 3.13 + FastAPI + PostgreSQL，前端 React 19 + Vite（frontend/）。
+  业务口径以 docs/business/ 为准，接口契约在 docs/api/external-api.md，已实现模块设计在 docs/design/，未实施方案在 docs/plans/，产品需求在 prd/。
+  测试只走 scripts/test_isolated.sh（每轮起临时库），不连生产库；验证以 GitHub Actions 的 PR CI 为准。
+  生产默认只读：不做破坏性操作，不手跑生产迁移；数据库结构变更只写 alembic migration。
+  从最新 origin/master 建独立 worktree 分支，向 master 开 PR，只暂存自己的明确路径。
+
+rules:
+  proposal:
+    - 写明意图、范围（包含不做什么）、影响面与回滚方式
+    - 涉及页面或接口时，写明权限点与数据来源
+  specs:
+    - 每个 Requirement 至少一个 Scenario，用 WHEN/THEN 写可验证的行为
+    - 涉及金额、时间、ROI 时写明口径依据（docs/business/ 或 docs/design/ 的对应文档）
+  design:
+    - 数据库结构变更只写 alembic migration，不手改 schema 快照
+    - 说明对现有页面、权限门与 API 契约的影响
+  tasks:
+    - 每项任务写成可验证的完成标准；测试命令用 scripts/test_isolated.sh
+
+operations:
+  apply:
+    guidance:
+      - 按 tasks.md 顺序执行，完成后勾选
+      - 只暂存自己的明确路径，不覆盖其他 worktree 的改动
+  archive:
+    guidance:
+      - 在 PR 合并后归档，并注明对应 PR 编号
