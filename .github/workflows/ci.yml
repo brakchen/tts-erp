@@ -65,6 +65,165 @@ jobs:
       - name: 时区与 future 注解检查(生产树必须为零)
         run: ruff check --select DTZ,FA --output-format=github tts_erp_v2 miaoshou
 
+      # 开源等价物:pyflakes 的 F821,范围与 scripts/check_undefined_names.py 相同(生产树全量)。
+      # 自制脚本把模块内所有绑定都当成可用,pyflakes 按作用域判断,可能多报。
+      # 本步先与自制脚本并跑,确认差异可接受后再删自制脚本(后续 PR)。
+      # 注:pyproject 的 extend-select(DTZ,FA)会与命令行 --select 叠加,本步实际规则集是
+      # F821+DTZ+FA;上一步已单独门禁 DTZ/FA,叠加只会更严,不影响未定义名覆盖。
+      - name: 未定义名(ruff F821,生产树必须为零)
+        run: ruff check --select F821 --output-format=github tts_erp_v2
+
+      # 扫描范围断言:ruff 的文件发现比「目录下所有 *.py」窄 —— pyproject 的
+      # exclude/extend-exclude/include、.gitignore/.ignore、嵌套 ruff 配置都会让它静默漏扫。
+      # 本步逐条断言这些机制在 tts_erp_v2 下都不可能命中;命中即红,且不依赖 ruff 自身输出。
+      # 注意:[tool.ruff] exclude 会**替换** ruff 内置默认排除名单(configuration.rs:
+      # self.exclude.unwrap_or_else(|| EXCLUDE.to_vec())),所以本仓当前生效的排除名只有
+      # plugins 与 uiautomator2;内置那 25 个名字(.venv/dist/node_modules/…)当前并不生效,
+      # 名单一旦变化由第 6 条断言拦住。
+      - name: 未定义名扫描范围断言(ruff 不得静默漏扫)
+        run: |
+          set -euo pipefail
+          SCOPE="${SCOPE:-tts_erp_v2}"
+
+          # 1) 当前生效的排除名(pyproject [tool.ruff] exclude);单路径模式按路径分量匹配,
+          #    目录与文件都算,任意深度。
+          for name in plugins uiautomator2; do
+            hits="$(find "$SCOPE" -name "$name" -print)"
+            if [ -n "$hits" ]; then
+              echo "扫描范围断言失败:${SCOPE} 下存在 ruff 排除名 ${name},F821 会静默漏扫:" >&2
+              echo "$hits" >&2
+              exit 1
+            fi
+          done
+
+          # 2) 嵌套 ruff 配置会给子树单独加 exclude,tts_erp_v2 下不得有。
+          hits="$(find "$SCOPE" \( -name 'pyproject.toml' -o -name 'ruff.toml' -o -name '.ruff.toml' \) -print)"
+          if [ -n "$hits" ]; then
+            echo "扫描范围断言失败:${SCOPE} 下存在嵌套 ruff 配置:" >&2
+            echo "$hits" >&2
+            exit 1
+          fi
+
+          # 3) git 侧 ignore 规则(.gitignore / .git/info/exclude / core.excludesFile):
+          #    已跟踪文件不得被任何一条命中。--no-index 让已跟踪路径也参与匹配;
+          #    check-ignore 无命中时 exit 1,故用 || true 收住。
+          tracked="$(git ls-files -- "$SCOPE" | wc -l)"
+          if [ "$tracked" -eq 0 ]; then
+            echo "扫描范围断言失败:git ls-files ${SCOPE} 为空,断言失效" >&2
+            exit 1
+          fi
+          ignored="$(git ls-files -z -- "$SCOPE" | git check-ignore -z --stdin --no-index | tr '\0' '\n' || true)"
+          if [ -n "$ignored" ]; then
+            echo "扫描范围断言失败:已跟踪文件被 ignore 规则命中,ruff 会跳过:" >&2
+            echo "$ignored" >&2
+            exit 1
+          fi
+
+          # 4) lint 运行时不得有未跟踪/被忽略的文件(生成的 .py 若被 ignore,ruff 跳过而旧口径会扫)。
+          dirty="$(git status --porcelain --ignored -- "$SCOPE")"
+          if [ -n "$dirty" ]; then
+            echo "扫描范围断言失败:${SCOPE} 下存在未跟踪或被忽略的文件:" >&2
+            echo "$dirty" >&2
+            exit 1
+          fi
+
+          # 5) ruff 还读 .ignore(非 git 机制),仓库里不得有。
+          hits="$(find . -name '.ignore' -not -path './.git/*' -print)"
+          if [ -n "$hits" ]; then
+            echo "扫描范围断言失败:仓库存在 .ignore 文件,ruff 会按它跳过文件:" >&2
+            echo "$hits" >&2
+            exit 1
+          fi
+
+          # 6) pyproject:exclude 名单不得变,不得出现收窄扫描范围的键,不得出现 F821。
+          python - <<'PY'
+          import sys
+          import tomllib
+
+          raw = open("pyproject.toml", encoding="utf-8").read()
+          cfg = tomllib.loads(raw).get("tool", {}).get("ruff", {})
+          lint = cfg.get("lint", {})
+
+          problems = []
+          if cfg.get("exclude") != ["plugins", "uiautomator2"]:
+              problems.append(f"tool.ruff.exclude = {cfg.get('exclude')!r},期望 ['plugins', 'uiautomator2']")
+          for section_name, section in (("tool.ruff", cfg), ("tool.ruff.lint", lint)):
+              for key in ("extend-exclude", "include", "extend-include"):
+                  if section.get(key):
+                      problems.append(f"{section_name}.{key} = {section.get(key)!r} 会改变扫描范围")
+          if lint.get("exclude"):
+              problems.append(f"tool.ruff.lint.exclude = {lint.get('exclude')!r} 会改变扫描范围")
+          if "F821" in raw:
+              problems.append("pyproject.toml 出现 F821,会让未定义名门禁静默放行")
+
+          if problems:
+              for problem in problems:
+                  print(f"扫描范围断言失败:{problem}", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+          echo "扫描范围断言通过:${SCOPE} 下无 ruff 排除名与嵌套配置,已跟踪文件无一被 ignore 命中"
+
+      # 机制无关的经验断言:直接问 ruff 会检查哪些文件,要求它覆盖 tts_erp_v2 下全部 *.py。
+      # ruff 多出来的文件(*.pyi/*.ipynb/*.toml)只会让门禁更严,不算漏扫。
+      # --show-files 与 lint 共用 project_files_in_path,按路径排序逐行写到 stdout,退出码 0。
+      - name: 未定义名文件集合比对(ruff --show-files 不得漏 .py)
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          SCOPE="${SCOPE:-tts_erp_v2}"
+
+          expected="$(find "$SCOPE" -type f -name '*.py' -print | sed 's|^\./||' | sort -u)"
+          if [ -z "$expected" ]; then
+            echo "文件集合比对失败:${SCOPE} 下没有 .py 文件,断言失效" >&2
+            exit 1
+          fi
+
+          set +e
+          actual="$(ruff check --select F821 --show-files "$SCOPE")"
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            echo "文件集合比对失败:ruff --show-files 退出码 ${rc}" >&2
+            exit 1
+          fi
+          actual="$(printf '%s\n' "$actual" | sed -e "s|^${PWD}/||" -e 's|^\./||' -e '/^$/d' | sort -u)"
+          if [ -z "$actual" ]; then
+            echo "文件集合比对失败:ruff --show-files 没有输出" >&2
+            exit 1
+          fi
+
+          missing="$(comm -23 <(printf '%s\n' "$expected") <(printf '%s\n' "$actual"))"
+          if [ -n "$missing" ]; then
+            echo "文件集合比对失败:以下 .py 不会被 ruff 检查,F821 会漏扫:" >&2
+            echo "$missing" >&2
+            exit 1
+          fi
+
+          echo "文件集合比对通过:ruff 覆盖 $(printf '%s\n' "$expected" | wc -l) 个 .py"
+          extra="$(comm -13 <(printf '%s\n' "$expected") <(printf '%s\n' "$actual"))"
+          if [ -n "$extra" ]; then
+            echo "ruff 额外会检查以下文件(只增不减,不算漏扫):"
+            echo "$extra"
+          fi
+      # 门禁自检:探针必须命中 F821,负对照必须放行。探针写在 RUNNER_TEMP,不进仓库 ——
+      # 自制脚本用 rglob 且无排除,放进仓库会被它扫到。
+      - name: 未定义名门禁自检(探针)
+        run: |
+          set -euo pipefail
+          PROBE="$RUNNER_TEMP/ruff-f821-probe"
+          mkdir -p "$PROBE"
+          printf 'def render(value):\n    return _TrustedHtml(value)\n' > "$PROBE/undefined_name.py"
+          OUT="$(ruff check --config pyproject.toml --select F821 --output-format=concise "$PROBE" || true)"
+          echo "$OUT"
+          case "$OUT" in
+            *F821*) ;;
+            *) echo 'F821 探针未被拦住:门禁失效' >&2; exit 1 ;;
+          esac
+          # 负对照:同一探针换一条不该命中的规则必须 exit 0,证明上面的失败来自 F821,
+          # 不是语法错误或配置问题。
+          ruff check --config pyproject.toml --select DTZ --output-format=concise "$PROBE"
+
       # 破坏性迁移(删列/删表/清空/删数据)必须在白名单里登记 revision 与授权来源。
       - name: 破坏性迁移授权检查
         run: python scripts/check_destructive_migrations.py
