@@ -757,6 +757,25 @@ def _mode_self_test(residuals: dict[tuple[int, str, str], str]) -> list[str]:
     if _resolve_rule_id("rule-zzz", resolve_meta)[2] != "unknown":
         problems.append("自检失败:未知 check_id 没有被判成 unknown")
 
+    # 根级 tests/ 丢弃:只丢规则 2/6,规则 1 保留,嵌套 tests/ 不动;
+    # 自制脚本在根级 tests/ 里若有规则 2/6 命中,必须判红。
+    drop_hits = [
+        Hit("r2", 2, "asserted", "tests/a.py", 1),
+        Hit("r6", 6, "exploratory", "tests/a.py", 2),
+        Hit("r1", 1, "exploratory", "tests/a.py", 3),
+        Hit("r2", 2, "asserted", "tts_erp_v2/api/tests/b.py", 4),
+    ]
+    kept, drop_problems, dropped = _drop_root_tests(drop_hits, set())
+    if drop_problems:
+        problems.append(f"自检失败:自制脚本 0 命中时丢弃不该判红:{drop_problems}")
+    if dropped != 2 or [hit.rel for hit in kept] != [
+        "tests/a.py",
+        "tts_erp_v2/api/tests/b.py",
+    ]:
+        problems.append("自检失败:根级 tests/ 的丢弃没有按规则号生效")
+    if not _drop_root_tests(drop_hits, {(2, "tests/a.py", 9)})[1]:
+        problems.append("自检失败:自制脚本在根级 tests/ 有规则 2/6 命中时没有判红")
+
     if residuals is not RESIDUALS:  # pragma: no cover - 只防误传
         problems.append("自检失败:residuals 应当就是模块级 RESIDUALS")
 
@@ -818,6 +837,41 @@ def _mode_self_test(residuals: dict[tuple[int, str, str], str]) -> list[str]:
     return problems
 
 
+# 自制脚本里带根级 tests/ 豁免的规则:规则 2 豁免 rel.startswith("tests/"),
+# 规则 6 豁免 tests/ 与 alembic/;规则 1 与规则 7 没有这条豁免。
+ROOT_TESTS_EXEMPT_RULES = frozenset({2, 6})
+
+
+def _drop_root_tests(
+    hits: list[Hit], custom: set[tuple[int, str, int]]
+) -> tuple[list[Hit], list[str], int]:
+    """按自制脚本口径丢掉根级 tests/ 里的规则 2 / 规则 6 命中。
+
+    opengrep 2.3.0 的 paths.exclude 是任意深度匹配(CI 实测 tests/** 与 /tests/** 都把
+    tts_erp_v2/api/tests/ 一起排除),表达不了「只在根级」,所以规则文件里不写 tests 排除,
+    改由这里按规则号丢;规则 1 与规则 7 的命中不动。
+
+    护栏:自制脚本在根级 tests/ 里若报出规则 2/6 的命中,说明它的豁免口径变了,
+    这里的丢弃会掩盖真实发现 —— 直接判红。
+    """
+    problems: list[str] = []
+    hidden = sorted(
+        item
+        for item in custom
+        if item[0] in ROOT_TESTS_EXEMPT_RULES and item[1].startswith("tests/")
+    )
+    if hidden:
+        problems.append(
+            f"自制脚本在根级 tests/ 里报出规则 2/6 的命中,探针的丢弃会掩盖它:{hidden[:5]}"
+        )
+    kept = [
+        hit
+        for hit in hits
+        if not (hit.repo_rule in ROOT_TESTS_EXEMPT_RULES and hit.rel.startswith("tests/"))
+    ]
+    return kept, problems, len(hits) - len(kept)
+
+
 def _mode_fixtures(
     opengrep: str,
     meta: dict[str, tuple[int, str]],
@@ -845,6 +899,10 @@ def _mode_fixtures(
         if problems:
             return problems, notes
         hits = _hits(rules_scan.payload, root, meta)
+        hits, drop_problems, dropped = _drop_root_tests(hits, custom)
+        problems += drop_problems
+        if dropped:
+            notes.append(f"按自制脚本口径丢掉根级 tests/ 里的规则 2/6 命中 {dropped} 处")
         diff_problems, diff_notes = _diff_problems(custom, hits, FIXTURES, meta, residuals)
         problems += diff_problems
         notes += diff_notes
@@ -889,6 +947,10 @@ def _mode_repo(
         if problems:
             return problems, notes
         hits = _hits(rules_scan.payload, root, meta)
+        hits, drop_problems, dropped = _drop_root_tests(hits, custom)
+        problems += drop_problems
+        if dropped:
+            notes.append(f"按自制脚本口径丢掉根级 tests/ 里的规则 2/6 命中 {dropped} 处")
         notes.append(f"JSON 顶层键:{sorted(rules_scan.payload)}")
         paths = rules_scan.payload.get("paths", {})
         notes.append(

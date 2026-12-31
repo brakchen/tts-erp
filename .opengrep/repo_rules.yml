@@ -11,8 +11,15 @@
 # 覆盖不缩小的保证在探针里:opengrep 少报的每一条要么在 RESIDUALS 登记了原因,要么探针变红;
 # opengrep 多报的每一条(未批准扩大)在 asserted 规则上一律变红。
 #
-# paths 模式按 gitignore 语义匹配「相对扫描根的路径」:含斜杠的模式锚定在根,
-# 所以 tests/** 只排除根级 tests/,不会误伤 tts_erp_v2/**/tests/。
+# paths 的实测语义(CI 实测,opengrep 2.3.0):规则级 paths.include/exclude 是**任意深度**匹配 ——
+# `tests/**` 与 `/tests/**` 都会把 tts_erp_v2/api/tests/ 一起排除,锚定不到扫描根。
+# 因此「只在根级 tests/」的豁免不写在这里:规则文件不排除 tests,改由探针
+# tests/scripts/probe_opengrep_rules.py 按规则号丢掉根级 tests/ 里的规则 2 / 规则 6 命中
+# (自制脚本:规则 2 豁免 rel.startswith("tests/"),规则 6 豁免 tests/ 与 alembic/;
+# 规则 1 与规则 7 没有这条豁免),并断言自制脚本在根级 tests/ 里对规则 2/6 是 0 命中。
+# 其余排除路径(tts_erp_v2/proxy/token_service.py、tts_erp_v2/db/models/**、alembic/versions/**、
+# tts_erp_v2/jobs/exchangerate/**、tts_erp_v2/proxy/exchangerate/**)在本仓没有同名的嵌套副本
+# (已用 git ls-files 核过),任意深度匹配与前缀匹配等价;真实树报告里若出现差异会显示出来。
 #
 # regex 一律用 YAML 单引号标量:反斜杠按字面量保留,只有单引号需要写成两个。
 rules:
@@ -109,7 +116,7 @@ rules:
       - pattern-not-inside: "lambda $A, $B, $C: $BODY"
 
   # ── 规则 2:凭证访问必须走 tts_erp_v2.proxy.token_service ───────────────
-  # 自制脚本的豁免路径(RULE2_EXEMPT_*)用 paths.exclude 表达。
+  # 自制脚本的三个非 tests 豁免路径(RULE2_EXEMPT_*)用 paths.exclude 表达;根级 tests/ 的豁免由探针按规则号丢(见文件头)。
   # 存量 3 条(notifications.py 直接调用 decrypt())**不**在这里豁免:PR 1 是报告模式,
   # 让它们照常出现在报告里,等确认等价后再决定 allowlist 怎么落。
   - id: repo-rule2-oauth-tokens-reference
@@ -124,7 +131,6 @@ rules:
         - "tts_erp_v2/proxy/token_service.py"
         - "tts_erp_v2/db/models/**"
         - "alembic/versions/**"
-        - "tests/**"
     pattern-either:
       - pattern: oauth_tokens
       - pattern: $OBJ.oauth_tokens
@@ -141,7 +147,6 @@ rules:
         - "tts_erp_v2/proxy/token_service.py"
         - "tts_erp_v2/db/models/**"
         - "alembic/versions/**"
-        - "tests/**"
     pattern-either:
       - pattern: decrypt(...)
       - pattern: $OBJ.decrypt(...)
@@ -162,7 +167,6 @@ rules:
         - "tts_erp_v2/proxy/token_service.py"
         - "tts_erp_v2/db/models/**"
         - "alembic/versions/**"
-        - "tests/**"
     pattern-either:
       - pattern: CredentialsView.from_row(...)
       - pattern: $OBJ.CredentialsView.from_row(...)
@@ -182,7 +186,6 @@ rules:
         - "tts_erp_v2/proxy/token_service.py"
         - "tts_erp_v2/db/models/**"
         - "alembic/versions/**"
-        - "tests/**"
     patterns:
       - pattern: $SQL
       - metavariable-regex:
@@ -203,7 +206,6 @@ rules:
       equivalence: exploratory
     paths:
       exclude:
-        - "tests/**"
         - "alembic/**"
     patterns:
       - pattern: $PATH
@@ -279,82 +281,3 @@ rules:
           metavariable: $TEXT
           regex: '(?i)^(?:[rRbBuUfF]{0,2})?["''][\s\S]*(?:v6\.exchangerate-api\.com|EXCHANGERATE_API_KEY)[\s\S]*["'']$'
 
-  # ══ 临时诊断(第二轮,确认后整块删除,不得合并)══
-  # 1) await 抑制:正式规则改用 pattern-not-inside,这里留一条 pattern-not 的对照。
-  # 2) paths.exclude 的锚定:上一轮实测 `tests/**` 连 tts_erp_v2/api/tests/ 一起排除了
-  #    (规则 2 因此少报 tts_erp_v2/api/tests/test_nested.py:2),这里量出三种写法的差别。
-  # 读法:看探针 fixture 模式的「各规则命中」列表。
-  #   paths-baseline 应当同时命中 tests/test_creds.py 与 tts_erp_v2/api/tests/test_nested.py;
-  #   paths-current(tests/**)若少掉嵌套那处,说明它没有锚定到扫描根;
-  #   paths-leading-slash(/tests/**)若两处都在,说明前导斜杠能锚定。
-
-  - id: diag-await-pattern-not
-    languages: [python]
-    severity: WARNING
-    message: "诊断:await 用 pattern-not(对照 pattern-not-inside)"
-    metadata:
-      repo_rule: 1
-      equivalence: exploratory
-    patterns:
-      - pattern-either:
-          - pattern: psycopg.$ATTR
-          - pattern: psycopg2.$ATTR
-          - pattern: Session(...)
-          - pattern: SessionLocal(...)
-          - pattern: $OBJ.execute(...)
-          - pattern: $OBJ.commit(...)
-          - pattern: $OBJ.scalars(...)
-          - pattern: $OBJ.scalar(...)
-      - pattern-not: await $AWAITED.execute(...)
-      - pattern-not: await $AWAITED.commit(...)
-      - pattern-not: await $AWAITED.scalars(...)
-      - pattern-not: await $AWAITED.scalar(...)
-      - pattern-inside: |
-          async def $F(...):
-              ...
-      - pattern-not-inside: |
-          class $C:
-              ...
-      - pattern-not-inside: "lambda: $BODY"
-      - pattern-not-inside: "lambda $A: $BODY"
-      - pattern-not-inside: "lambda $A, $B: $BODY"
-      - pattern-not-inside: "lambda $A, $B, $C: $BODY"
-
-  - id: diag-paths-baseline
-    languages: [python]
-    severity: WARNING
-    message: "诊断:decrypt 调用,不带 paths"
-    metadata:
-      repo_rule: 2
-      equivalence: exploratory
-    pattern-either:
-      - pattern: decrypt(...)
-      - pattern: $OBJ.decrypt(...)
-
-  - id: diag-paths-current
-    languages: [python]
-    severity: WARNING
-    message: "诊断:decrypt 调用,paths.exclude = tests/**"
-    metadata:
-      repo_rule: 2
-      equivalence: exploratory
-    paths:
-      exclude:
-        - "tests/**"
-    pattern-either:
-      - pattern: decrypt(...)
-      - pattern: $OBJ.decrypt(...)
-
-  - id: diag-paths-leading-slash
-    languages: [python]
-    severity: WARNING
-    message: "诊断:decrypt 调用,paths.exclude = /tests/**"
-    metadata:
-      repo_rule: 2
-      equivalence: exploratory
-    paths:
-      exclude:
-        - "/tests/**"
-    pattern-either:
-      - pattern: decrypt(...)
-      - pattern: $OBJ.decrypt(...)
