@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toast, toastQueue } from '@heroui/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -12,7 +12,7 @@ const bootstrap: PageProps['bootstrap'] = {
 const names = ['薄荷绿衬衫', '白色连衣裙', '黑色西装', '印花T恤', '米色针织开衫', '浅蓝牛仔外套', '印花半裙', '卡其风衣', '灰色连帽卫衣', '真丝衬衫', '运动套装', '针织连衣裙'];
 const ids = ['mint', 'dress', 'suit', 'tee', 'cardigan', 'denim', 'skirt', 'trench', 'hoodie', 'silk', 'sport', 'knit-dress'];
 
-function mediaAsset(id: string, filename: string, kind: 'image' | 'video') {
+function mediaAsset(id: string, filename: string, kind: 'image' | 'video', extra: Record<string, unknown> = {}) {
   return {
     asset_id: id,
     kind,
@@ -30,15 +30,31 @@ function mediaAsset(id: string, filename: string, kind: 'image' | 'video') {
     url_expires_at: null,
     captionUrl: null,
     captionLanguage: null,
+    ...extra,
   };
 }
 
 const assets = names.map((filename, index) => mediaAsset(String(index + 1), filename, 'image'));
 const videos = [1, 2, 3].map((index) => mediaAsset(String(100 + index), `参考视频 ${index}`, 'video'));
 const manyVideos = Array.from({ length: 30 }, (_, index) => mediaAsset(String(100 + index), `参考视频 ${index + 1}`, 'video'));
-const json = (data: unknown) => new Response(JSON.stringify(data), { status: 200 });
+const packVideos = ['模板视频 A', '模板视频 B', '模板视频 C'].map((filename, index) =>
+  mediaAsset(String(201 + index), filename, 'video', { url: `/TEST/pack-${index + 1}.mp4` }));
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
 const nativeShowModal = HTMLDialogElement.prototype.showModal as (() => void) | undefined;
 const nativeDialogClose = HTMLDialogElement.prototype.close as (() => void) | undefined;
+
+class Upload {
+  static instances: Upload[] = [];
+  status = 200;
+  upload: { onprogress?: (event: ProgressEvent) => void } = {};
+  onload?: () => void;
+  onloadend?: () => void;
+  open = vi.fn();
+  setRequestHeader = vi.fn();
+  abort() {}
+  constructor() { Upload.instances.push(this); }
+  send() {}
+}
 
 interface MockOptions {
   batches?: Record<string, unknown>[];
@@ -46,14 +62,42 @@ interface MockOptions {
   qcDashboard?: Record<string, unknown>;
   liveDispatch?: boolean;
   manyVideos?: boolean;
+  withPack?: boolean;
+  uploadedAsset?: Record<string, unknown>;
 }
 
 function mockFetch(options: MockOptions = {}) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    if (url.endsWith('/v2/media/assets/upload-url') && method === 'POST') {
+      const body = JSON.parse(String(init?.body)) as { contentType: string };
+      return json({
+        asset_id: 900, object_key: 'TEST_900', upload_url: 'https://upload.test/TEST_900',
+        upload_expires_at: '2099-01-01T00:00:00Z', required_headers: { 'Content-Type': body.contentType },
+      }, 201);
+    }
+    if (url.includes('/v2/media/assets/') && url.endsWith('/confirm') && method === 'POST') {
+      const id = url.match(/assets\/(\d+)\/confirm/)![1];
+      return json({
+        asset_id: Number(id), status: 'ready', object_key: 'TEST_' + id, size_bytes: 100, content_type: 'image/png',
+      });
+    }
+    if (url.includes('/v2/media/assets/') && !url.includes('?') && method === 'GET') {
+      return json(options.uploadedAsset ?? mediaAsset('900', '新上传服装', 'image'));
+    }
     if (url.includes('/v2/media/assets')) {
       const isVideo = url.includes('kind=video');
       const items = isVideo ? (options.manyVideos ? manyVideos : videos) : assets;
       return json({ items, total: items.length, limit: 24, offset: 0, nextCursor: null });
+    }
+    if (url.includes('/v2/media/packs/7/videos')) {
+      return json({ items: packVideos.map((asset, index) => ({ position: index + 1, asset })), total: packVideos.length });
+    }
+    if (url.includes('/v2/media/packs')) {
+      const items = options.withPack
+        ? [{ packId: '7', name: 'TEST 换装素材包', videoCount: 3, category: 'TEST', templateNumber: 1 }]
+        : [];
+      return json({ items, total: items.length, nextCursor: null });
     }
     if (url.endsWith('/v2/video-generation/batches') && init?.method === 'POST') {
       return json({ id: 'batch-new', workflowId: 'motion-sol16', workflowVersion: 1, mode: 'live', status: 'PLANNED', total: 4, counts: { PLANNED: 4 } });
@@ -114,6 +158,30 @@ function renderPage() {
   return render(<><OutfitVideo bootstrap={bootstrap} /><Toast.Provider /></>);
 }
 
+function stubDialog() {
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+    configurable: true, writable: true,
+    value: function (this: HTMLDialogElement) { this.setAttribute('open', ''); },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', {
+    configurable: true, writable: true,
+    value: function (this: HTMLDialogElement) { this.removeAttribute('open'); },
+  });
+}
+
+async function openStepTwo(user: ReturnType<typeof userEvent.setup>) {
+  await screen.findByLabelText('选择 黑色西装');
+  const next = screen.getByRole('button', { name: /下一步：选择参考视频/ });
+  await waitFor(() => expect(next).toBeEnabled());
+  await user.click(next);
+}
+
+async function openStepThree(user: ReturnType<typeof userEvent.setup>) {
+  const next = await screen.findByRole('button', { name: /下一步：生成视频/ });
+  await waitFor(() => expect(next).toBeEnabled());
+  await user.click(next);
+}
+
 function mockRects() {
   const positions = new Map(ids.map((id, index) => [id, { x: index % 6 * 100, y: Math.floor(index / 6) * 100 }]));
   for (const id of ids) {
@@ -136,6 +204,8 @@ function mockRects() {
 afterEach(() => {
   cleanup();
   toastQueue.clear();
+  Upload.instances = [];
+  vi.unstubAllGlobals();
   history.replaceState(null, '', '/');
   for (const [name, value] of [['showModal', nativeShowModal], ['close', nativeDialogClose]] as const) {
     if (value) Object.defineProperty(HTMLDialogElement.prototype, name, { configurable: true, writable: true, value });
@@ -161,14 +231,132 @@ it('supports additive mouse drag selection without a phantom click', async () =>
   await waitFor(() => expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(7), { timeout: 3000 });
 });
 
-it('initializes the reference sequence from video assets', async () => {
+it('walks through the three create steps with a node progress bar', async () => {
+  const user = userEvent.setup({ delay: null });
   mockFetch();
   renderPage();
+  await screen.findByLabelText('选择 黑色西装');
+  const steps = screen.getByRole('list', { name: '创建生成步骤' });
+  expect(within(steps).getByRole('button', { name: /上传服装图片/ })).toHaveAttribute('aria-current', 'step');
+  const workspace = screen.getByRole('navigation', { name: '换装视频工作区' });
+  expect(within(workspace).getByRole('link', { name: /创建生成/ })).toHaveAttribute('aria-current', 'page');
+  expect(within(workspace).getByRole('link', { name: /生成管理/ })).not.toHaveAttribute('aria-current');
+
+  await openStepTwo(user);
+  expect(within(steps).getByRole('button', { name: /选择参考视频/ })).toHaveAttribute('aria-current', 'step');
+  expect(within(steps).getByRole('button', { name: /上传服装图片/ })).not.toHaveAttribute('aria-current');
+  expect(screen.queryByLabelText('选择 黑色西装')).not.toBeInTheDocument();
+
+  await openStepThree(user);
+  expect(within(steps).getByRole('button', { name: /生成视频/ })).toHaveAttribute('aria-current', 'step');
+  expect(await screen.findByText('GPU 调度计划')).toBeVisible();
+
+  await user.click(screen.getByRole('button', { name: '上一步' }));
+  expect(within(steps).getByRole('button', { name: /选择参考视频/ })).toHaveAttribute('aria-current', 'step');
+});
+
+it('initializes the reference sequence from video assets', async () => {
+  const user = userEvent.setup({ delay: null });
+  mockFetch();
+  renderPage();
+  await openStepTwo(user);
   const sequence = await screen.findByRole('list', { name: '本批视频序列' });
 
   expect(await within(sequence).findByText('参考视频 1')).toBeVisible();
   expect(await within(sequence).findByText('参考视频 2')).toBeVisible();
   expect(within(sequence).queryByText('薄荷绿衬衫')).not.toBeInTheDocument();
+});
+
+it('previews folder videos with left and right arrows without entering and enlarges the video on click', async () => {
+  stubDialog();
+  const user = userEvent.setup({ delay: null });
+  mockFetch({ withPack: true });
+  renderPage();
+  await openStepTwo(user);
+
+  const folder = await screen.findByRole('article', { name: '文件夹 TEST 换装素材包' });
+  expect(await within(folder).findByText('模板视频 A')).toBeVisible();
+  await user.click(within(folder).getByRole('button', { name: 'TEST 换装素材包 下一个视频' }));
+  expect(within(folder).getByText('模板视频 B')).toBeVisible();
+  expect(within(folder).getByText('2 / 3')).toBeVisible();
+  await user.click(within(folder).getByRole('button', { name: 'TEST 换装素材包 上一个视频' }));
+  expect(within(folder).getByText('模板视频 A')).toBeVisible();
+
+  await user.click(within(folder).getByRole('button', { name: '放大播放 模板视频 A' }));
+  const dialog = await screen.findByRole('dialog', { name: '模板视频 A' });
+  const player = within(dialog).getByLabelText('播放 模板视频 A');
+  expect(player.tagName).toBe('VIDEO');
+  expect(player).toHaveAttribute('controls');
+  expect(player).toHaveAttribute('src', '/TEST/pack-1.mp4');
+  await user.click(within(dialog).getByRole('button', { name: '加入本批视频' }));
+  expect(within(dialog).getByRole('button', { name: '移出本批视频' })).toBeVisible();
+  await user.click(within(dialog).getByRole('button', { name: '完成' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+});
+
+it('enters a folder, switches videos and selects one into the batch sequence', async () => {
+  const user = userEvent.setup({ delay: null });
+  mockFetch({ withPack: true });
+  renderPage();
+  await openStepTwo(user);
+
+  const folder = await screen.findByRole('article', { name: '文件夹 TEST 换装素材包' });
+  await within(folder).findByText('模板视频 A');
+  await user.click(within(folder).getByRole('button', { name: '进入文件夹' }));
+
+  expect(await screen.findByRole('button', { name: '放大播放 模板视频 A' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '下一个视频' }));
+  expect(screen.getByText('第 2 / 3 段')).toBeVisible();
+  expect(screen.getByRole('button', { name: '放大播放 模板视频 B' })).toBeVisible();
+
+  const strip = screen.getByRole('list', { name: '文件夹内视频缩略图' });
+  await user.click(within(strip).getByRole('checkbox', { name: '选择 模板视频 C' }));
+  const sequence = screen.getByRole('list', { name: '本批视频序列' });
+  expect(await within(sequence).findByText('模板视频 C')).toBeVisible();
+  expect(within(sequence).queryByText('模板视频 A')).not.toBeInTheDocument();
+});
+
+it('filters the full reference video catalog in the virtual folder after query', async () => {
+  const user = userEvent.setup({ delay: null });
+  mockFetch({ manyVideos: true });
+  renderPage();
+  await openStepTwo(user);
+
+  const folder = await screen.findByRole('article', { name: '文件夹 全部参考视频' });
+  expect(await within(folder).findByText('参考视频 1')).toBeVisible();
+  await user.click(within(folder).getByRole('button', { name: '全部参考视频 下一个视频' }));
+  expect(within(folder).getByText('参考视频 2')).toBeVisible();
+
+  await user.click(within(folder).getByRole('button', { name: '进入文件夹' }));
+  const search = await screen.findByRole('textbox', { name: '搜索参考视频' });
+  const strip = await screen.findByRole('list', { name: '文件夹内视频缩略图' });
+  await user.type(search, '参考视频 26');
+  expect(within(strip).getByRole('checkbox', { name: '选择 参考视频 13' })).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '查询' }));
+  expect(await within(strip).findByRole('checkbox', { name: '选择 参考视频 26' })).toBeVisible();
+  expect(within(strip).queryByRole('checkbox', { name: '选择 参考视频 13' })).not.toBeInTheDocument();
+});
+
+it('batch uploads garment images into the library and selects them', async () => {
+  const user = userEvent.setup({ delay: null });
+  mockFetch({ uploadedAsset: mediaAsset('900', '新上传服装', 'image') });
+  vi.stubGlobal('XMLHttpRequest', Upload);
+  renderPage();
+  await screen.findByLabelText('选择 黑色西装');
+  const input = screen.getByLabelText('选择要上传的服装图片');
+  fireEvent.change(input, { target: { files: [
+    new File(['TEST first'], '第一件.png', { type: 'image/png' }),
+    new File(['TEST second'], '第二件.jpg', { type: 'image/jpeg' }),
+  ] } });
+
+  await waitFor(() => expect(Upload.instances).toHaveLength(1));
+  await act(async () => { Upload.instances[0]!.onload?.(); });
+  await waitFor(() => expect(Upload.instances).toHaveLength(2));
+  await act(async () => { Upload.instances[1]!.onload?.(); });
+
+  expect(await screen.findByText('已上传 2 张服装图片')).toBeVisible();
+  expect(screen.getAllByText('已入库并选中')).toHaveLength(2);
+  expect(screen.getByRole('checkbox', { name: '选择 新上传服装' })).toBeChecked();
 });
 
 it('shows generation jobs and provider resources from the batch detail', async () => {
@@ -231,20 +419,13 @@ it('exports selected eligible deliveries as a Drive ZIP', async () => {
   expect(JSON.parse(String(exportCall?.[1]?.body))).toMatchObject({ deliveryIds: ['delivery-1'] });
 });
 
-
 it('saves a batch, estimates GPU time and starts with explicit paid confirmation', async () => {
-  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
-    configurable: true, writable: true,
-    value: function (this: HTMLDialogElement) { this.setAttribute('open', ''); },
-  });
-  Object.defineProperty(HTMLDialogElement.prototype, 'close', {
-    configurable: true, writable: true,
-    value: function (this: HTMLDialogElement) { this.removeAttribute('open'); },
-  });
+  stubDialog();
   const user = userEvent.setup({ delay: null });
   const fetchMock = mockFetch({ liveDispatch: true });
   renderPage();
-  await screen.findByLabelText('选择 黑色西装');
+  await openStepTwo(user);
+  await openStepThree(user);
 
   await user.click(screen.getByRole('button', { name: /保存生成计划/ }));
   expect(await screen.findByRole('dialog', { name: '确认批次派发' }, { timeout: 3000 })).toBeVisible();
@@ -265,7 +446,6 @@ it('saves a batch, estimates GPU time and starts with explicit paid confirmation
     providerProfileId: 'aigate-test', skuName: 'TEST_GPU', gpuCount: 1, confirmPaid: true,
   });
 });
-
 
 it('seeks the original video to the incident timestamp and plays it', async () => {
   const user = userEvent.setup({ delay: null });
@@ -296,23 +476,12 @@ it('seeks the original video to the incident timestamp and plays it', async () =
 });
 
 it('blocks saving and explains when no AIGate profile is enabled', async () => {
+  const user = userEvent.setup({ delay: null });
   mockFetch();
   renderPage();
-  await screen.findByLabelText('选择 黑色西装');
+  await openStepTwo(user);
+  await openStepThree(user);
 
   expect(await screen.findByText('未配置智算云扉，无法保存生成计划')).toBeVisible();
   expect(screen.getByRole('button', { name: /保存生成计划/ })).toBeDisabled();
-});
-
-it('searches and paginates the full reference video catalog', async () => {
-  const user = userEvent.setup({ delay: null });
-  mockFetch({ manyVideos: true });
-  renderPage();
-  await screen.findByRole('list', { name: '本批视频序列' });
-
-  await user.click(await screen.findByRole('button', { name: '下一页参考视频' }));
-  expect(await screen.findByRole('button', { name: '加入 参考视频 13' })).toBeVisible();
-  await user.type(screen.getByRole('textbox', { name: '筛选参考视频' }), '参考视频 26');
-  expect(await screen.findByRole('button', { name: '加入 参考视频 26' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: '加入 参考视频 13' })).not.toBeInTheDocument();
 });
