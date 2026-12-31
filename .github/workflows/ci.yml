@@ -65,6 +65,30 @@ jobs:
       - name: 时区与 future 注解检查(生产树必须为零)
         run: ruff check --select DTZ,FA --output-format=github tts_erp_v2 miaoshou
 
+      # 开源等价物:pyflakes 的 F821,范围与 scripts/check_undefined_names.py 相同(生产树全量)。
+      # 自制脚本把模块内所有绑定都当成可用,pyflakes 按作用域判断,可能多报。
+      # 本步先与自制脚本并跑,确认差异可接受后再删自制脚本(后续 PR)。
+      - name: 未定义名(ruff F821,生产树必须为零)
+        run: ruff check --select F821 --output-format=github tts_erp_v2
+
+      # 门禁自检:探针必须命中 F821,负对照必须放行。探针写在 RUNNER_TEMP,不进仓库 ——
+      # 自制脚本用 rglob 且无排除,放进仓库会被它扫到。
+      - name: 未定义名门禁自检(探针)
+        run: |
+          set -euo pipefail
+          PROBE="$RUNNER_TEMP/ruff-f821-probe"
+          mkdir -p "$PROBE"
+          printf 'def render(value):\n    return _TrustedHtml(value)\n' > "$PROBE/undefined_name.py"
+          OUT="$(ruff check --config pyproject.toml --select F821 --output-format=concise "$PROBE" || true)"
+          echo "$OUT"
+          case "$OUT" in
+            *F821*) ;;
+            *) echo 'F821 探针未被拦住:门禁失效' >&2; exit 1 ;;
+          esac
+          # 负对照:同一探针换一条不该命中的规则必须 exit 0,证明上面的失败来自 F821,
+          # 不是语法错误或配置问题。
+          ruff check --config pyproject.toml --select DTZ --output-format=concise "$PROBE"
+
       # 破坏性迁移(删列/删表/清空/删数据)必须在白名单里登记 revision 与授权来源。
       - name: 破坏性迁移授权检查
         run: python scripts/check_destructive_migrations.py
