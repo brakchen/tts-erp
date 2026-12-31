@@ -218,6 +218,7 @@ it('supports additive mouse drag selection without a phantom click', async () =>
   mockFetch();
   renderPage();
   const suit = await screen.findByLabelText('选择 黑色西装');
+  await waitFor(() => expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(2));
   const { grid, positions } = mockRects();
   const start = positions.get('suit')!;
   const end = positions.get('sport')!;

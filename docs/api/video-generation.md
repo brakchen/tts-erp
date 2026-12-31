@@ -1,6 +1,6 @@
 # 多供应商视频生成
 
-入口 `/v2/pages/runninghub`，API 前缀 `/v2/video-generation`。页面内以 `#create`、`#generation`、`#quality`、`#downloads` 连接选材、生成、机器质检和 Google Drive 下载。上游以 `workflowId + workflowVersion` 创建批次，在确认页选择供应商 Profile、GPU SKU 和卡数后启动。该模块不调用 TikTok 写接口，也不自动发布。
+入口 `/v2/pages/runninghub`，API 前缀 `/v2/video-generation`。页面内以 `#create`、`#generation`、`#quality`、`#downloads` 连接选材、生成、机器质检和 Google Drive 下载；独立页面 `/v2/pages/video-providers`（供应商管理）配置供应商的请求接口、API Key 与实例参数。上游以 `workflowId + workflowVersion` 创建批次，在确认页选择供应商 Profile、GPU SKU 和卡数后启动。该模块不调用 TikTok 写接口，也不自动发布。
 
 新工作区只提供智算云扉。RunningHub adapter 与旧 `page:video-generation` 权限仅用于历史数据和授权兼容，页面不发起新的 RunningHub 批次。创建页读取供应商 Profile，未启用 AIGate 时明确提示并禁止保存计划。创建页为三步向导（上传服装图片、选择参考视频、生成视频）：第一步可批量上传本地服装图片，上传完成后自动入库并选入本批；参考视频按素材包文件夹呈现，不进入文件夹也能在卡片内左右切换预览并点击放大播放，进入后可按缩略图条或上一段/下一段切换和勾选，虚拟「全部参考视频」文件夹支持名称/标签搜索（点「查询」后生效），已选序列独立保留。生成 final Artifact 后自动进入边缘 QC；只有机器最终 `通过` 的原片或复检通过的修复副本才登记 Drive 交付。
 
@@ -36,9 +36,9 @@
 
 ## Profile 与 workflow binding
 
-- `PUT /providers/{id}`：创建或更新 Profile，字段包括 provider、credentialRef、config、concurrency、priority、enabled。密钥只能使用 `env:` 或 `integration:` 引用，不能写入 config。
+- `PUT /providers/{id}`：创建或更新 Profile，字段包括 provider、credentialRef、apiKey（只写）、config、concurrency、priority、enabled。密钥只能使用配置中心 `secret://<凭证名>` 引用或历史 `env:`/`integration:` 引用，不能写入 config。传 `apiKey` 时服务端加密写入运行配置凭证（`config.runtime_config_secrets`），Profile 保存 `secret://` 引用并返回凭证指纹，不回显明文；未显式指定引用时新建 Profile 默认绑定 `secret://vg-<id>-<短哈希>-api-key`（由 Profile ID 确定性生成），写入前处于未配置状态。供应商管理页面通过运行配置凭证管理写入和轮换 API Key。
 - `POST /providers/{id}/workflow-bindings`：传完整 API graph + validation，或引用已有 `workflowVersionId`。保存前校验 provider、逻辑 workflowId/version、外部 workflowId 和节点映射。
-- `GET /providers`、`GET /workflows`：读取可用 Profile 和固定合同；响应不返回 credentialRef 或秘密。
+- `GET /providers`、`GET /workflows`：读取可用 Profile 和固定合同；响应不返回 credentialRef 或秘密。Profile 返回 `credential` 元数据（来源、凭证名、指纹、更新时间、是否已配置或归档）。
 - `GET /providers/{id}/skus?areaName=华东一区`：实时查询供应商 SKU 规格。返回不代表实时库存或可用余量。
 
 RunningHub 绑定保存时使用外部数字 workflowId；启动后走原有任务链，不创建 GPU resource。AIGate 绑定保存逻辑 workflowId，启动时按卡数创建 `ProviderResource`。
@@ -88,7 +88,7 @@ dry-run 不加载真实供应商凭据、不创建实例、不调用 SSH 或供�
 
 ## 接口与权限
 
-GET 为 readonly，写命令为 readwrite；cookie 写请求需 `X-Requested-With: tts-erp`。站点会话需 `page:runninghub`（兼容 `page:video-generation`），API key 走角色矩阵。
+GET 为 readonly，写命令为 readwrite；cookie 写请求需 `X-Requested-With: tts-erp`。站点会话的换装视频接口需 `page:runninghub`（兼容 `page:video-generation`），供应商配置接口（`/providers*`）同时接受 `page:video-providers`；API key 走角色矩阵。
 
 | 方法与后缀 | 用途 |
 | --- | --- |

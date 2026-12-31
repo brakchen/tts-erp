@@ -326,7 +326,7 @@ Google Drive Shared Drive（下载长期存储）
 
 ## 10. 当前实现范围
 
-本次代码交付四个 React 工作区和真实 API 连接：公共图片/视频与素材包选材、跨页多选和鼠标拖选、批次保存与智算云扉派发、生成任务和 GPU 资源详情、机器质检与证据、Google Drive 单文件下载及 ZIP/manifest 导出。页面 hash 为 `#create`、`#generation`、`#quality`、`#downloads`。创建页是三步向导：上传服装图片（批量上传或从公共素材库选择）→ 选择参考视频（文件夹卡片内外左右切换预览、点击放大播放）→ 生成视频（GPU 调度计划摘要与保存）；顶部工作区导航与创建向导都用节点进度条显示当前位置。保存前检查 AIGate Profile，缺失时提示并禁用保存。异常时段定位有真实 Chromium 媒体场景回归。
+本次代码交付四个 React 工作区和真实 API 连接：公共图片/视频与素材包选材、跨页多选和鼠标拖选、批次保存与智算云扉派发、生成任务和 GPU 资源详情、机器质检与证据、Google Drive 单文件下载及 ZIP/manifest 导出。页面 hash 为 `#create`、`#generation`、`#quality`、`#downloads`。创建页是三步向导：上传服装图片（批量上传或从公共素材库选择）→ 选择参考视频（文件夹卡片内外左右切换预览、点击放大播放）→ 生成视频（GPU 调度计划摘要与保存）；顶部工作区导航与创建向导都用节点进度条显示当前位置。保存前检查 AIGate Profile，缺失时提示并禁用保存。异常时段定位有真实 Chromium 媒体场景回归。供应商 Profile 配置使用独立页面 `/v2/pages/video-providers`（仅管理员页面授权），可配置请求接口、实例参数与 API Key；API Key 通过运行配置凭证管理加密保存，Profile 只保存 `secret://` 引用。
 
 生成 final Artifact 自动进入现有边缘 QC；QC 机器最终通过后登记 original 或 repaired 交付。Drive 列表同时展示待上传、上传中、就绪和失败记录，每行下载资格由服务端实时核验。长期交付使用 `GOOGLE_DRIVE_DELIVERY_PARENT_ID` 指向的 Shared Drive 目录，过程素材仍使用现有 MinIO。
 

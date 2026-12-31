@@ -77,6 +77,7 @@ _SPU_ROI_PAGES = _codes("spu-roi", "focused-spus")
 _MEDIA_PAGES = _codes("media-assets", "runninghub")
 _OUTFIT_GENERATION_PAGES = _codes("runninghub", "video-generation")
 _OUTFIT_QC_PAGES = _codes("runninghub", "video-qc")
+_OUTFIT_PROVIDER_PAGES = _codes("runninghub", "video-generation", "video-providers")
 _INTERCEPT_CONFIG_PAGES = _codes("runtime-configs", "intercept-configs")
 _INTERCEPT_REQUEST_PAGES = _codes("intercept-stats", "intercept-requests")
 _DAILY_VIDEO_DEVICE_PAGES = _codes("daily-video", "daily-video-devices")
@@ -86,6 +87,8 @@ RULES: tuple[RoutePageRule, ...] = (
     RoutePageRule(ALL_METHODS, "/v2/github-downloads/", (), _codes("github-download"), "管理员下载及 Git 令牌"),
     RoutePageRule(ALL_METHODS, "/v2/github-git/", (), _codes("github-download"), "Git 只读拉取"),
     RoutePageRule(READ_METHODS, "/v2/finance/", (), _codes("finance"), "财务中心只读查询"),
+    RoutePageRule(ALL_METHODS, "/v2/video-generation/providers", (), _OUTFIT_PROVIDER_PAGES, "供应商管理页与换装视频共用的供应商配置"),
+    RoutePageRule(ALL_METHODS, "/v2/video-generation/providers/", (), _OUTFIT_PROVIDER_PAGES, "供应商 SKU、workflow 绑定与凭证写入"),
     RoutePageRule(ALL_METHODS, "/v2/video-generation/", (), _OUTFIT_GENERATION_PAGES, "换装视频生成与下载"),
     RoutePageRule(ALL_METHODS, "/v2/video-qc/", (), _OUTFIT_QC_PAGES, "边缘节点和视频质检"),
     RoutePageRule(READ_METHODS, "/v2/video-search/seed", (), _codes("video-search"), "同款检索种子查询"),

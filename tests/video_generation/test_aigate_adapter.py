@@ -1002,6 +1002,9 @@ def test_load_aigate_api_key_env_namespace(
         "integration:",
         "integration:acct",
         "vault:AIGATE_API_KEY",
+        "secret://",
+        "secret://UPPER_CASE",
+        "secret://a/b",
         "",
     ],
 )
@@ -1037,3 +1040,24 @@ def test_load_aigate_api_key_integration_uses_encrypted_store(
     with pytest.raises(SigningError) as exc_info:
         token_service.load_aigate_api_key(fake_session, "integration:missing")
     assert API_KEY not in str(exc_info.value)
+
+
+def test_load_aigate_api_key_secret_reference_uses_config_center() -> None:
+    row = SimpleNamespace(encrypted_value=token_service.encrypt(API_KEY), retired_at=None)
+    calls: list[str] = []
+
+    def fake_get(model: object, name: str) -> object | None:
+        calls.append(name)
+        return row if name == "aigate-east1-key" else None
+
+    session = SimpleNamespace(get=fake_get)
+    assert token_service.load_aigate_api_key(session, "secret://aigate-east1-key") == API_KEY
+    assert calls == ["aigate-east1-key"]
+    with pytest.raises(SigningError) as exc_info:
+        token_service.load_aigate_api_key(session, "secret://missing-key")
+    assert API_KEY not in str(exc_info.value)
+    row.retired_at = object()
+    with pytest.raises(SigningError):
+        token_service.load_aigate_api_key(session, "secret://aigate-east1-key")
+    with pytest.raises(SigningError):
+        token_service.load_aigate_api_key(None, "secret://aigate-east1-key")

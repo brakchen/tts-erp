@@ -47,6 +47,7 @@ PAGES: tuple[PageDef, ...] = (
     PageDef("daily-video-devices", "机", "设备绑定", "数据工具"),
     PageDef("media-assets", "资", "资产管理", "内容资产"),
     PageDef("runninghub", "换", "换装视频", "内容资产"),
+    PageDef("video-providers", "供", "供应商管理", "内容资产"),
     PageDef("video-generation", "视", "视频生成兼容接口", "内容资产"),
     PageDef("video-qc", "质", "视频质检", "内容资产"),
     PageDef("video-search", "检", "同款检索", "内容资产"),
@@ -121,7 +122,7 @@ BUILTIN_ROLES: dict[str, tuple[str, tuple[str, ...]]] = {
     "admin": ("admin", tuple(p.page_id for p in PAGES)),
     "operator": (
         "readwrite",
-        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "daily-video", "finance", "alibaba-refunds", "github-download"}),
+        tuple(p.page_id for p in PAGES if p.page_id not in {"users", "daily-video", "finance", "alibaba-refunds", "github-download", "video-providers"}),
     ),
     "viewer": (
         "readonly",
@@ -156,6 +157,7 @@ PAGE_MIN_WRITE_TIER: dict[str, str] = {
     "daily-video-devices": "readwrite",
     "media-assets": "readwrite",
     "runninghub": "readwrite",
+    "video-providers": "readwrite",
     "video-generation": "readwrite",
 }
 
