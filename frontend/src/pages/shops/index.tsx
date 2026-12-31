@@ -222,7 +222,7 @@ export default function Shops({ bootstrap }: PageProps) {
   const dialogKey = shopKey(dialog?.shop);
   const dialogPending = Boolean(dialog && pending[dialogKey]);
   return <div className="erp-page shops-page">
-    <PageIntro eyebrow="SHOP CONNECTIONS" title="店铺接入管理" description="从插件发现到 App 配置与授权，在这里完成每家店铺的接入。">
+    <PageIntro eyebrow="基础设置" title="店铺接入管理" description="管理店铺、插件数据来源与 TikTok 授权。">
       <Button variant="secondary" className="h-11" isDisabled={readBlocked || list.loading} onPress={() => setRefresh((value) => value + 1)}>刷新店铺</Button>
       <Button className="h-11" isDisabled={blocked('register')} onPress={() => open('register')}>手工补录</Button>
     </PageIntro>

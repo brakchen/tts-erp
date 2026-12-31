@@ -443,7 +443,7 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
       </div>
       <div className="ov-step-actions">
         <span className="ov-muted ov-small">已选 {selected.size} 张服装图</span>
-        <Button onPress={() => { if (canNextToVideos) setStep(2); }} isDisabled={!canNextToVideos}>下一步：选择参考视频 →</Button>
+        <Button onPress={() => { if (canNextToVideos) setStep(2); }} isDisabled={!canNextToVideos}>下一步：选择参考视频</Button>
       </div>
     </section>}
 
@@ -460,7 +460,7 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
       <dl className="ov-summary-list">
         <div><dt>供应商</dt><dd>{aigate ? `智算云扉 · ${aigate.id}` : providers.data ? '未配置智算云扉' : '读取中…'}</dd></div>
         <div><dt>工作流</dt><dd>{workflow?.key ?? (workflows.data ? 'motion-sol16@1 未注册' : '读取中…')}</dd></div>
-        <div><dt>下游流程</dt><dd>边缘机器质检 → Google Drive</dd></div>
+        <div><dt>下游流程</dt><dd>边缘机器质检后上传 Google Drive</dd></div>
         <div><dt>计划状态</dt><dd>{batch?.status ?? '尚未保存'}</dd></div>
       </dl>
       {workflow && <div className="ov-specs">{Object.entries(workflow.outputSpec).map(([key, value]) =>
@@ -471,7 +471,7 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
       <div className="ov-step-actions">
         <Button variant="secondary" onPress={() => setStep(2)}>上一步</Button>
         <Button isDisabled={!canWrite || !aigate || providers.loading || Boolean(providers.error) || busy || !selected.size || !sequence.length}
-          isPending={busy} onPress={() => void save()}>保存生成计划 →</Button>
+          isPending={busy} onPress={() => void save()}>保存生成计划</Button>
       </div>
     </section>}
 

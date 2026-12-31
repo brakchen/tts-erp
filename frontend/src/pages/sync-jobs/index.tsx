@@ -187,7 +187,7 @@ export default function SyncJobs({ bootstrap }: PageProps) {
   }
 
   return <div className="erp-page">
-    <PageIntro eyebrow="SYNCHRONIZATION" title="让数据按计划到达" description="查看同步任务、执行记录与周期调度，按需手动触发。" />
+    <PageIntro eyebrow="基础设置" title="定时任务" description="查看同步任务、执行记录与周期调度，按需手动触发。" />
     <div className="erp-toolbar"><h2 className="text-xl font-semibold">任务清单</h2>
       <Button variant="secondary" isDisabled={!canRead || loading || pending || cooldown || recovery?.phase === 'checking'} onPress={refreshJobs}>刷新任务</Button></div>
     <p>立即执行和启停周期调度均需要 readwrite 权限。停用周期调度不影响立即执行，权限以服务端判定为准。</p>

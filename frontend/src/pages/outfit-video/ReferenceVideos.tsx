@@ -413,7 +413,7 @@ export default function ReferenceVideos({ root, videos, videosLoading, videosErr
 
     <div className="ov-step-actions">
       <Button variant="secondary" onPress={onBack}>上一步</Button>
-      <Button onPress={onNext} isDisabled={!sequence.length}>下一步：生成视频 →</Button>
+      <Button onPress={onNext} isDisabled={!sequence.length}>下一步：生成视频</Button>
     </div>
     {playing && <VideoDialog asset={playing} selected={sequence.includes(playing.assetId)}
       onToggle={() => toggleAsset(playing)} onClose={() => setPlaying(undefined)} />}

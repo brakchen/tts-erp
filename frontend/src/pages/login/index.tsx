@@ -94,11 +94,11 @@ export default function Login({ bootstrap }: PageProps) {
     <div className="login-layout">
       <BrandPanel />
       <section className="login-access" aria-labelledby="login-welcome">
-        <div className="login-access-caption"><span className="login-access-dot" aria-hidden="true" />你的店铺，你的工作台</div>
+        <div className="login-access-caption"><span className="login-access-dot" aria-hidden="true" />TTS ERP 运营工作台</div>
         <div className="login-form-content">
-          <p className="login-eyebrow">WELCOME BACK</p>
+          <p className="login-eyebrow">登录</p>
           <h2 id="login-welcome" className="login-welcome">欢迎回来</h2>
-          <p className="login-intro">登录工作账号，继续今天的经营。</p>
+          <p className="login-intro">登录工作账号。</p>
           <div className="login-form-body">
             <form aria-label="登录表单" className="space-y-5" aria-busy={pending} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
               <TextField name="username" value={username} onChange={(value) => edited('username', value)} isRequired isDisabled={pending} isInvalid={Boolean(failure?.fieldErrors.username)}>
@@ -115,7 +115,7 @@ export default function Login({ bootstrap }: PageProps) {
                   </InputGroup.Suffix>
                 </InputGroup>
               </TextField>
-              <Button type="submit" fullWidth size="lg" isDisabled={blocked}>登录<span aria-hidden="true">↗</span></Button>
+              <Button type="submit" fullWidth size="lg" isDisabled={blocked}>登录</Button>
             </form>
           </div>
           <p className="login-account-help">账号由管理员分配。<br />如需开通账号或重置密码，请联系管理员。</p>

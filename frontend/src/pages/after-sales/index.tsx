@@ -174,7 +174,7 @@ export function Cases({ bootstrap,extra,revision=0 }: PageProps & {extra:string;
   const rows = state.data;
 
   return <div className="erp-page">
-    <PageIntro eyebrow="AFTER SALES" title="售后明细" description="TikTok 退货退款、仅退款与订单取消案例列表（含售后原因），按创建时间倒序。数据每 15 分钟同步。" />
+    <PageIntro eyebrow="售后" title="售后明细" description="TikTok 退货退款、仅退款与订单取消案例列表（含售后原因），按创建时间倒序。数据每 15 分钟同步。" />
     <form onSubmit={(event) => { event.preventDefault(); applySearch(); }} className="erp-filters" role="search" aria-label="售后案例筛选">
       <label>类型
         <select className="erp-select" value={caseType} onChange={(event) => { setCaseType(event.target.value); setStatusFilter(''); resetPage(); }}>

@@ -157,7 +157,7 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
     }
   }
   return <div className="erp-page">
-    <PageIntro eyebrow="PROCUREMENT WORKSPACE" title="维护商品采购价" />
+    <PageIntro eyebrow="基础设置" title="维护商品采购价" />
     <section className="erp-panel erp-filter-workspace" aria-label="采购范围与筛选">
       <form aria-label="工作台筛选" className="space-y-3"
         onSubmit={(event) => { event.preventDefault(); changeScope(() => setQuery(searchInput.trim())); }}>

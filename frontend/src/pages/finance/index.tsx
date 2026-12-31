@@ -652,7 +652,7 @@ function FinanceInfo({ meta, asOf, dateTitle, range, ongoing, scopeLabel, onView
     <section>
       <h3 className="mb-1 text-sm font-semibold">查询范围</h3>
       <p>当前范围：{scopeLabel}</p>
-      <p>{dateTitle} {range.start ? `${range.start} — ${range.end}` : '全部日期'}{ongoing ? ' · 进行中' : ''}</p>
+      <p>{dateTitle} {range.start ? `${range.start} ~ ${range.end}` : '全部日期'}{ongoing ? ' · 进行中' : ''}</p>
     </section>
     <section>
       <h3 className="mb-1 text-sm font-semibold">数据覆盖</h3>

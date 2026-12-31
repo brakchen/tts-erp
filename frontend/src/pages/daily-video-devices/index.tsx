@@ -336,12 +336,12 @@ export default function DailyVideoDevices({ bootstrap }: PageProps) {
     <Button variant={agentsOpen ? 'primary' : 'secondary'} onPress={() => showAgents(true)}>客户机</Button>
   </nav>;
   if (agentsOpen && bootstrap.roleCapabilities?.admin) return <div className="erp-page">
-    <PageIntro eyebrow="DAILY VIDEO" title="客户机管理" description="配对设备助手，检查主机健康与设备归属。" />
+    <PageIntro eyebrow="数据工具" title="客户机管理" description="配对设备助手，检查主机健康与设备归属。" />
     {tabs}
     <AgentsPanel editConfig={bootstrap.pageCapabilities?.runtimeConfigs === true} root={bootstrap.rootPath} changed={() => list.retry()} />
   </div>;
   return <div className="erp-page">
-    <PageIntro eyebrow="DAILY VIDEO" title="设备绑定管理" description="设备助手接入手机后即可远控。只有发视频时才需要绑定店铺，停用发布绑定不影响助手远控。">
+    <PageIntro eyebrow="数据工具" title="设备绑定管理" description="设备助手接入手机后即可远控。只有发视频时才需要绑定店铺，停用发布绑定不影响助手远控。">
       <div className="erp-device-intro-actions grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
         <Button variant="secondary" className="h-11 w-full sm:w-auto" isDisabled={list.loading} onPress={() => list.retry()}>刷新</Button>
         <Button className="h-11 w-full sm:w-auto" isDisabled={!canWrite || pending} onPress={() => openCreate()}>新增绑定</Button>
