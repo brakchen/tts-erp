@@ -303,6 +303,7 @@ class Hit:
     equivalence: str
     rel: str
     line: int
+    raw_rule_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -472,9 +473,34 @@ def _scan_problems(
         raw += _payload_problems(scan.payload, expected, root, check_scope=check_scope)
     if raw:
         print(f"[{label}] 命令:{' '.join(scan.command)}", file=sys.stderr)
-        if scan.stderr:
-            print(f"[{label}] stderr 尾部:\n{scan.stderr[-2000:]}", file=sys.stderr)
+    if scan.stderr:
+        # 原文打印、不截尾:skipped rule / 模式解析失败之类的提示通常在开头。
+        if len(scan.stderr) <= 20000:
+            body = scan.stderr
+        else:
+            body = (
+                f"{scan.stderr[:10000]}\n"
+                f"…(中间 {len(scan.stderr) - 20000} 字节省略)…\n"
+                f"{scan.stderr[-10000:]}"
+            )
+        print(f"[{label}] opengrep stderr 原文:\n{body}")
     return [f"[{label}] {item}" for item in raw]
+
+
+def _resolve_rule_id(rule_id: str, meta: dict[str, tuple[int, str]]) -> tuple[str, int, str]:
+    """把 opengrep 的 check_id 还原成配置里的规则 id。
+
+    opengrep 的 check_id 带配置位置前缀(斜杠变点,连配置文件名都可能不在里头),
+    前缀随配置路径变化,不能硬编码。这里只认两种形态:等于裸 id,或以 `.<裸 id>` 结尾。
+    匹配不到、或同时匹配到多条(歧义)一律返回 unknown,由上层判红。
+    """
+    if rule_id in meta:
+        return rule_id, *meta[rule_id]
+    matches = [key for key in meta if rule_id.endswith(f".{key}")]
+    if len(matches) == 1:
+        key = matches[0]
+        return key, *meta[key]
+    return rule_id, -1, "unknown"
 
 
 def _hits(payload: dict, root: pathlib.Path, meta: dict[str, tuple[int, str]]) -> list[Hit]:
@@ -482,8 +508,8 @@ def _hits(payload: dict, root: pathlib.Path, meta: dict[str, tuple[int, str]]) -
     for item in payload.get("results", []):
         if not isinstance(item, dict):
             continue
-        rule_id = str(item.get("check_id", ""))
-        repo_rule, equivalence = meta.get(rule_id, (-1, "unknown"))
+        raw_id = str(item.get("check_id", ""))
+        rule_id, repo_rule, equivalence = _resolve_rule_id(raw_id, meta)
         line = (item.get("start") or {}).get("line", 0)
         hits.append(
             Hit(
@@ -492,6 +518,7 @@ def _hits(payload: dict, root: pathlib.Path, meta: dict[str, tuple[int, str]]) -
                 equivalence=equivalence,
                 rel=_rel(str(item.get("path", "")), root),
                 line=line if isinstance(line, int) else 0,
+                raw_rule_id=raw_id,
             )
         )
     return hits
@@ -722,6 +749,21 @@ def _mode_self_test(residuals: dict[tuple[int, str, str], str]) -> list[str]:
     if not _scan_problems("自检", crash_scan, expected, root, check_scope=True):
         problems.append("自检失败:异常退出码 2 未被判红")
 
+    # check_id 还原:裸 id、点前缀、歧义、未知四种情况都要判对。
+    resolve_meta = {"rule-a": (1, "asserted"), "ns.rule-a": (2, "exploratory")}
+    if _resolve_rule_id("rule-a", resolve_meta) != ("rule-a", 1, "asserted"):
+        problems.append("自检失败:裸 check_id 没有还原成自身")
+    if _resolve_rule_id("home.runner.x..opengrep.rule-a", resolve_meta) != (
+        "rule-a",
+        1,
+        "asserted",
+    ):
+        problems.append("自检失败:带前缀的 check_id 没有按后缀还原")
+    if _resolve_rule_id("x.ns.rule-a", resolve_meta)[2] != "unknown":
+        problems.append("自检失败:歧义后缀没有被判成 unknown")
+    if _resolve_rule_id("rule-zzz", resolve_meta)[2] != "unknown":
+        problems.append("自检失败:未知 check_id 没有被判成 unknown")
+
     if residuals is not RESIDUALS:  # pragma: no cover - 只防误传
         problems.append("自检失败:residuals 应当就是模块级 RESIDUALS")
 
@@ -813,6 +855,21 @@ def _mode_fixtures(
         diff_problems, diff_notes = _diff_problems(custom, hits, FIXTURES, meta, residuals)
         problems += diff_problems
         notes += diff_notes
+        notes.append("── 各规则命中(还原后的规则 id | 原始 check_id)──")
+        grouped: dict[str, list[str]] = {}
+        raws: dict[str, set[str]] = {}
+        for hit in hits:
+            grouped.setdefault(hit.rule_id, []).append(f"{hit.rel}:{hit.line}")
+            raws.setdefault(hit.rule_id, set()).add(hit.raw_rule_id)
+        for rule_id in sorted(meta):
+            lines = sorted(grouped.get(rule_id, []))
+            notes.append(f"    {rule_id}: {len(lines)} 处 {lines} | raw={sorted(raws.get(rule_id, set()))}")
+        unresolved = sorted({hit.raw_rule_id for hit in hits if hit.equivalence == "unknown"})
+        if unresolved:
+            notes.append(f"    未能还原的 check_id:{unresolved}")
+        skipped = rules_scan.payload.get("paths", {}).get("skipped")
+        if isinstance(skipped, list) and skipped:
+            notes.append(f"    paths.skipped {len(skipped)} 个:{skipped[:5]}")
         notes.append(f"fixture:{len(FIXTURES)} 个文件,自制脚本 {len(custom)} 处命中")
     return problems, notes
 
@@ -851,9 +908,10 @@ def _mode_repo(
     notes.append(f"扫描范围:{len(scope)} 个 .py,与自制脚本口径一致")
     by_rule: dict[int, dict[tuple[str, int], set[str]]] = {}
     for hit in hits:
-        by_rule.setdefault(hit.repo_rule, {}).setdefault((hit.rel, hit.line), set()).add(
-            f"{hit.rule_id}({hit.equivalence})"
-        )
+        label = f"{hit.rule_id}({hit.equivalence})"
+        if hit.raw_rule_id and hit.raw_rule_id != hit.rule_id:
+            label += f"[raw={hit.raw_rule_id}]"
+        by_rule.setdefault(hit.repo_rule, {}).setdefault((hit.rel, hit.line), set()).add(label)
     for rule in MIGRATED_RULES:
         found = by_rule.get(rule, {})
         custom_count = sum(1 for item in custom if item[0] == rule)

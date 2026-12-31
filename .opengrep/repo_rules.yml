@@ -274,3 +274,189 @@ rules:
       - metavariable-regex:
           metavariable: $TEXT
           regex: '(?i)^(?:[rRbBuUfF]{0,2})?["''][\s\S]*(?:v6\.exchangerate-api\.com|EXCHANGERATE_API_KEY)[\s\S]*["'']$'
+
+  # ══ 临时诊断:定位规则 1 为什么 0 命中(确认后整块删除,不得合并)══
+  # 全部标 exploratory:只进探针的「各规则命中」列表,不参与等价断言。
+  # 读法:
+  #   baseline 必须有命中 —— 若它也是 0,问题在 pattern-either 本身,不在作用域;
+  #   def-notinside-only 若为 0,说明 def 的 not-inside 连 async def 一起吃掉;
+  #   no-def / no-lambda / no-class 逐项排除是哪一条 not-inside 把命中吃掉;
+  #   distinct-metavars 用不同元变量名,排除「inside 与 not-inside 共用 $FUNC」的绑定干扰。
+
+  - id: diag-r1-baseline
+    languages: [python]
+    severity: WARNING
+    message: "诊断:只有 pattern-either(基线)"
+    metadata:
+      repo_rule: 1
+      equivalence: exploratory
+    pattern-either:
+      - pattern: psycopg.$ATTR
+      - pattern: psycopg2.$ATTR
+      - pattern: Session(...)
+      - pattern: SessionLocal(...)
+      - pattern: $OBJ.execute(...)
+      - pattern: $OBJ.commit(...)
+      - pattern: $OBJ.scalars(...)
+      - pattern: $OBJ.scalar(...)
+
+  - id: diag-r1-inside-only
+    languages: [python]
+    severity: WARNING
+    message: "诊断:pattern-either + pattern-inside(async def)"
+    metadata:
+      repo_rule: 1
+      equivalence: exploratory
+    patterns:
+      - pattern-either:
+          - pattern: psycopg.$ATTR
+          - pattern: psycopg2.$ATTR
+          - pattern: Session(...)
+          - pattern: SessionLocal(...)
+          - pattern: $OBJ.execute(...)
+          - pattern: $OBJ.commit(...)
+          - pattern: $OBJ.scalars(...)
+          - pattern: $OBJ.scalar(...)
+      - pattern-inside: |
+          async def $F(...):
+              ...
+
+  - id: diag-r1-def-notinside-only
+    languages: [python]
+    severity: WARNING
+    message: "诊断:pattern-either + 只有 def 的 pattern-not-inside"
+    metadata:
+      repo_rule: 1
+      equivalence: exploratory
+    patterns:
+      - pattern-either:
+          - pattern: psycopg.$ATTR
+          - pattern: psycopg2.$ATTR
+          - pattern: Session(...)
+          - pattern: SessionLocal(...)
+          - pattern: $OBJ.execute(...)
+          - pattern: $OBJ.commit(...)
+          - pattern: $OBJ.scalars(...)
+          - pattern: $OBJ.scalar(...)
+      - pattern-not-inside: |
+          def $F(...):
+              ...
+
+  - id: diag-r1-no-def
+    languages: [python]
+    severity: WARNING
+    message: "诊断:inside + class + lambda(去掉 def 的 not-inside)"
+    metadata:
+      repo_rule: 1
+      equivalence: exploratory
+    patterns:
+      - pattern-either:
+          - pattern: psycopg.$ATTR
+          - pattern: psycopg2.$ATTR
+          - pattern: Session(...)
+          - pattern: SessionLocal(...)
+          - pattern: $OBJ.execute(...)
+          - pattern: $OBJ.commit(...)
+          - pattern: $OBJ.scalars(...)
+          - pattern: $OBJ.scalar(...)
+      - pattern-inside: |
+          async def $F(...):
+              ...
+      - pattern-not-inside: |
+          class $C:
+              ...
+      - pattern-not-inside: "lambda: $BODY"
+      - pattern-not-inside: "lambda $A: $BODY"
+      - pattern-not-inside: "lambda $A, $B: $BODY"
+      - pattern-not-inside: "lambda $A, $B, $C: $BODY"
+
+  - id: diag-r1-no-lambda
+    languages: [python]
+    severity: WARNING
+    message: "诊断:inside + def + class(去掉 lambda 的 not-inside)"
+    metadata:
+      repo_rule: 1
+      equivalence: exploratory
+    patterns:
+      - pattern-either:
+          - pattern: psycopg.$ATTR
+          - pattern: psycopg2.$ATTR
+          - pattern: Session(...)
+          - pattern: SessionLocal(...)
+          - pattern: $OBJ.execute(...)
+          - pattern: $OBJ.commit(...)
+          - pattern: $OBJ.scalars(...)
+          - pattern: $OBJ.scalar(...)
+      - pattern-inside: |
+          async def $F(...):
+              ...
+      - pattern-not-inside: |
+          def $F(...):
+              ...
+      - pattern-not-inside: |
+          class $C:
+              ...
+
+  - id: diag-r1-no-class
+    languages: [python]
+    severity: WARNING
+    message: "诊断:inside + def + lambda(去掉 class 的 not-inside)"
+    metadata:
+      repo_rule: 1
+      equivalence: exploratory
+    patterns:
+      - pattern-either:
+          - pattern: psycopg.$ATTR
+          - pattern: psycopg2.$ATTR
+          - pattern: Session(...)
+          - pattern: SessionLocal(...)
+          - pattern: $OBJ.execute(...)
+          - pattern: $OBJ.commit(...)
+          - pattern: $OBJ.scalars(...)
+          - pattern: $OBJ.scalar(...)
+      - pattern-inside: |
+          async def $F(...):
+              ...
+      - pattern-not-inside: |
+          def $F(...):
+              ...
+      - pattern-not-inside: "lambda: $BODY"
+      - pattern-not-inside: "lambda $A: $BODY"
+      - pattern-not-inside: "lambda $A, $B: $BODY"
+      - pattern-not-inside: "lambda $A, $B, $C: $BODY"
+
+  - id: diag-r1-distinct-metavars
+    languages: [python]
+    severity: WARNING
+    message: "诊断:全量,但 inside / not-inside 用不同元变量名"
+    metadata:
+      repo_rule: 1
+      equivalence: exploratory
+    patterns:
+      - pattern-either:
+          - pattern: psycopg.$ATTR
+          - pattern: psycopg2.$ATTR
+          - pattern: Session(...)
+          - pattern: SessionLocal(...)
+          - pattern: $OBJ.execute(...)
+          - pattern: $OBJ.commit(...)
+          - pattern: $OBJ.scalars(...)
+          - pattern: $OBJ.scalar(...)
+      - pattern-not: await $AWAITED.execute(...)
+      - pattern-not: await $AWAITED.commit(...)
+      - pattern-not: await $AWAITED.scalars(...)
+      - pattern-not: await $AWAITED.scalar(...)
+      - pattern-inside: |
+          async def $ASYNC_F(...):
+              ...
+      - pattern-not-inside: |
+          def $SYNC_F(...):
+              ...
+      - pattern-not-inside: |
+          class $CLS:
+              ...
+      - pattern-not-inside: "lambda: $BODY"
+      - pattern-not-inside: "lambda $A: $BODY"
+      - pattern-not-inside: "lambda $A, $B: $BODY"
+      - pattern-not-inside: "lambda $A, $B, $C: $BODY"
+
