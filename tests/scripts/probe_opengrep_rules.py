@@ -266,16 +266,9 @@ RESIDUALS: dict[tuple[int, str, str], str] = {
         "tts_erp_v2/api/v2/rule2_bad.py",
         "from cryptography.fernet import Fernet",
     ): "自制脚本按「模块名或导入名里含 fernet」判断,opengrep 模式无法对 import 语句做这种文本匹配",
-    (
-        2,
-        "tts_erp_v2/api/rule2_alias.py",
-        "unwrap(row.ciphertext)",
-    ): "别名解析(decrypt as unwrap)要读 import 表,opengrep 模式匹配不做别名解析",
-    (
-        2,
-        "tts_erp_v2/api/rule2_alias.py",
-        "View.from_row(cipher_row)",
-    ): "同上(CredentialsView as View)",
+    # 别名不需要登记:opengrep 会解析 `from x import y as z` 的别名。上一版登记的
+    # unwrap(row.ciphertext) / View.from_row(cipher_row) 两条在 run 53010556999 里
+    # 被判为「登记没用上」(opengrep 实际报出了这两行),已删除。
     (
         7,
         "tts_erp_v2/api/v2/rule7_bad.py",

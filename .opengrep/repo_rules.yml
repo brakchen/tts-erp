@@ -16,29 +16,38 @@
 #
 # regex 一律用 YAML 单引号标量:反斜杠按字面量保留,只有单引号需要写成两个。
 rules:
-  # ── 规则 1:async handler 内同步数据库操作 ──────────────────────────────
+  # ── 规则 1(探索):async handler 内的同步数据库操作 ──────────────────────
   # 自制脚本口径(_walk_async_body):遍历 async 函数体,跳过嵌套的 def / async def /
   # lambda / 内部类;被 await 的 .execute() 属异步会话调用,不判违规。
-  # 嵌套定义的跳过交给 pattern-not-inside:匹配落在 def / class / lambda 范围内就丢弃。
+  #
+  # 为什么是 exploratory 而不是 asserted —— CI 实测的诊断矩阵(run 53010556999,18 条规则、
+  # 19 个 fixture,逐条命中数见 PR #447 的 lint job 日志):
+  #   * 只有 pattern-either 的基线 13 处;加 pattern-inside(async def) 8 处;
+  #     inside + class + lambda(去掉 def 的 not-inside)6 处 —— 与自制脚本口径逐行一致;
+  #   * 只有 def 的 pattern-not-inside 只剩 1 处模块级命中;带上它的三条
+  #     (含把元变量改名的全量版本)全是 0 处。
+  #   结论:opengrep 2.3.0 的 `pattern-not-inside: def $F(...): ...` 会把 async def 的函数体
+  #   一起吃掉,而 opengrep 模式里没有「最近的 enclosing function 是 async」这种表达。
+  #   去掉它 → 嵌套同步 def 里的调用会被多报;改成语句序列写法 → if/for/try 里的调用会漏报。
+  #   两者都会破坏等价,所以这三条只报「放宽口径」:async 函数体内(不含内部类、不含 lambda、
+  #   不含被 await 的调用)的同步库调用 —— 比自制脚本多报「嵌套同步 def 里的调用」。
+  #   规则 1 的门禁仍由 scripts/check_repo_rules.py 承担;要按放宽口径迁就(改自制脚本口径)
+  #   需要单独批准。
   # lambda 的形参个数在模式里是字面量:opengrep 的 Python 模式解析器不接受 `lambda ...: $BODY`
-  # (CI 实测 Parse_error),所以按 0~3 个形参分别写;≥4 个形参的 lambda 里出现同步库调用会被
-  # opengrep 多报(自制脚本跳过 lambda),探针与真实树报告都会显示。
+  # (CI 实测 Parse_error),所以按 0~3 个形参分别写;≥4 个形参的 lambda 同样会被多报。
   - id: repo-rule1-sync-driver-attribute
     languages: [python]
-    severity: ERROR
-    message: "规则 1:async 函数内访问同步驱动 psycopg/psycopg2"
+    severity: WARNING
+    message: "规则 1(探索):async 函数内访问同步驱动 psycopg/psycopg2"
     metadata:
       repo_rule: 1
-      equivalence: asserted
+      equivalence: exploratory
     patterns:
       - pattern-either:
           - pattern: psycopg.$ATTR
           - pattern: psycopg2.$ATTR
       - pattern-inside: |
           async def $FUNC(...):
-              ...
-      - pattern-not-inside: |
-          def $FUNC(...):
               ...
       - pattern-not-inside: |
           class $CLASS:
@@ -50,20 +59,17 @@ rules:
 
   - id: repo-rule1-sync-session-constructor
     languages: [python]
-    severity: ERROR
-    message: "规则 1:async 函数内创建同步会话 Session/SessionLocal"
+    severity: WARNING
+    message: "规则 1(探索):async 函数内创建同步会话 Session/SessionLocal"
     metadata:
       repo_rule: 1
-      equivalence: asserted
+      equivalence: exploratory
     patterns:
       - pattern-either:
           - pattern: Session(...)
           - pattern: SessionLocal(...)
       - pattern-inside: |
           async def $FUNC(...):
-              ...
-      - pattern-not-inside: |
-          def $FUNC(...):
               ...
       - pattern-not-inside: |
           class $CLASS:
@@ -75,26 +81,24 @@ rules:
 
   - id: repo-rule1-sync-session-call
     languages: [python]
-    severity: ERROR
-    message: "规则 1:async 函数内同步调用会话方法(未被 await)"
+    severity: WARNING
+    message: "规则 1(探索):async 函数内同步调用会话方法(未被 await)"
     metadata:
       repo_rule: 1
-      equivalence: asserted
+      equivalence: exploratory
     patterns:
       - pattern-either:
           - pattern: $OBJ.execute(...)
           - pattern: $OBJ.commit(...)
           - pattern: $OBJ.scalars(...)
           - pattern: $OBJ.scalar(...)
-      - pattern-not: await $AWAITED.execute(...)
-      - pattern-not: await $AWAITED.commit(...)
-      - pattern-not: await $AWAITED.scalars(...)
-      - pattern-not: await $AWAITED.scalar(...)
+      # 被 await 的调用要按范围抑制:pattern-not 比的是「命中本身」,压不住内层的 $OBJ.execute(...)
+      - pattern-not-inside: await $AWAITED.execute(...)
+      - pattern-not-inside: await $AWAITED.commit(...)
+      - pattern-not-inside: await $AWAITED.scalars(...)
+      - pattern-not-inside: await $AWAITED.scalar(...)
       - pattern-inside: |
           async def $FUNC(...):
-              ...
-      - pattern-not-inside: |
-          def $FUNC(...):
               ...
       - pattern-not-inside: |
           class $CLASS:
@@ -275,160 +279,19 @@ rules:
           metavariable: $TEXT
           regex: '(?i)^(?:[rRbBuUfF]{0,2})?["''][\s\S]*(?:v6\.exchangerate-api\.com|EXCHANGERATE_API_KEY)[\s\S]*["'']$'
 
-  # ══ 临时诊断:定位规则 1 为什么 0 命中(确认后整块删除,不得合并)══
-  # 全部标 exploratory:只进探针的「各规则命中」列表,不参与等价断言。
-  # 读法:
-  #   baseline 必须有命中 —— 若它也是 0,问题在 pattern-either 本身,不在作用域;
-  #   def-notinside-only 若为 0,说明 def 的 not-inside 连 async def 一起吃掉;
-  #   no-def / no-lambda / no-class 逐项排除是哪一条 not-inside 把命中吃掉;
-  #   distinct-metavars 用不同元变量名,排除「inside 与 not-inside 共用 $FUNC」的绑定干扰。
+  # ══ 临时诊断(第二轮,确认后整块删除,不得合并)══
+  # 1) await 抑制:正式规则改用 pattern-not-inside,这里留一条 pattern-not 的对照。
+  # 2) paths.exclude 的锚定:上一轮实测 `tests/**` 连 tts_erp_v2/api/tests/ 一起排除了
+  #    (规则 2 因此少报 tts_erp_v2/api/tests/test_nested.py:2),这里量出三种写法的差别。
+  # 读法:看探针 fixture 模式的「各规则命中」列表。
+  #   paths-baseline 应当同时命中 tests/test_creds.py 与 tts_erp_v2/api/tests/test_nested.py;
+  #   paths-current(tests/**)若少掉嵌套那处,说明它没有锚定到扫描根;
+  #   paths-leading-slash(/tests/**)若两处都在,说明前导斜杠能锚定。
 
-  - id: diag-r1-baseline
+  - id: diag-await-pattern-not
     languages: [python]
     severity: WARNING
-    message: "诊断:只有 pattern-either(基线)"
-    metadata:
-      repo_rule: 1
-      equivalence: exploratory
-    pattern-either:
-      - pattern: psycopg.$ATTR
-      - pattern: psycopg2.$ATTR
-      - pattern: Session(...)
-      - pattern: SessionLocal(...)
-      - pattern: $OBJ.execute(...)
-      - pattern: $OBJ.commit(...)
-      - pattern: $OBJ.scalars(...)
-      - pattern: $OBJ.scalar(...)
-
-  - id: diag-r1-inside-only
-    languages: [python]
-    severity: WARNING
-    message: "诊断:pattern-either + pattern-inside(async def)"
-    metadata:
-      repo_rule: 1
-      equivalence: exploratory
-    patterns:
-      - pattern-either:
-          - pattern: psycopg.$ATTR
-          - pattern: psycopg2.$ATTR
-          - pattern: Session(...)
-          - pattern: SessionLocal(...)
-          - pattern: $OBJ.execute(...)
-          - pattern: $OBJ.commit(...)
-          - pattern: $OBJ.scalars(...)
-          - pattern: $OBJ.scalar(...)
-      - pattern-inside: |
-          async def $F(...):
-              ...
-
-  - id: diag-r1-def-notinside-only
-    languages: [python]
-    severity: WARNING
-    message: "诊断:pattern-either + 只有 def 的 pattern-not-inside"
-    metadata:
-      repo_rule: 1
-      equivalence: exploratory
-    patterns:
-      - pattern-either:
-          - pattern: psycopg.$ATTR
-          - pattern: psycopg2.$ATTR
-          - pattern: Session(...)
-          - pattern: SessionLocal(...)
-          - pattern: $OBJ.execute(...)
-          - pattern: $OBJ.commit(...)
-          - pattern: $OBJ.scalars(...)
-          - pattern: $OBJ.scalar(...)
-      - pattern-not-inside: |
-          def $F(...):
-              ...
-
-  - id: diag-r1-no-def
-    languages: [python]
-    severity: WARNING
-    message: "诊断:inside + class + lambda(去掉 def 的 not-inside)"
-    metadata:
-      repo_rule: 1
-      equivalence: exploratory
-    patterns:
-      - pattern-either:
-          - pattern: psycopg.$ATTR
-          - pattern: psycopg2.$ATTR
-          - pattern: Session(...)
-          - pattern: SessionLocal(...)
-          - pattern: $OBJ.execute(...)
-          - pattern: $OBJ.commit(...)
-          - pattern: $OBJ.scalars(...)
-          - pattern: $OBJ.scalar(...)
-      - pattern-inside: |
-          async def $F(...):
-              ...
-      - pattern-not-inside: |
-          class $C:
-              ...
-      - pattern-not-inside: "lambda: $BODY"
-      - pattern-not-inside: "lambda $A: $BODY"
-      - pattern-not-inside: "lambda $A, $B: $BODY"
-      - pattern-not-inside: "lambda $A, $B, $C: $BODY"
-
-  - id: diag-r1-no-lambda
-    languages: [python]
-    severity: WARNING
-    message: "诊断:inside + def + class(去掉 lambda 的 not-inside)"
-    metadata:
-      repo_rule: 1
-      equivalence: exploratory
-    patterns:
-      - pattern-either:
-          - pattern: psycopg.$ATTR
-          - pattern: psycopg2.$ATTR
-          - pattern: Session(...)
-          - pattern: SessionLocal(...)
-          - pattern: $OBJ.execute(...)
-          - pattern: $OBJ.commit(...)
-          - pattern: $OBJ.scalars(...)
-          - pattern: $OBJ.scalar(...)
-      - pattern-inside: |
-          async def $F(...):
-              ...
-      - pattern-not-inside: |
-          def $F(...):
-              ...
-      - pattern-not-inside: |
-          class $C:
-              ...
-
-  - id: diag-r1-no-class
-    languages: [python]
-    severity: WARNING
-    message: "诊断:inside + def + lambda(去掉 class 的 not-inside)"
-    metadata:
-      repo_rule: 1
-      equivalence: exploratory
-    patterns:
-      - pattern-either:
-          - pattern: psycopg.$ATTR
-          - pattern: psycopg2.$ATTR
-          - pattern: Session(...)
-          - pattern: SessionLocal(...)
-          - pattern: $OBJ.execute(...)
-          - pattern: $OBJ.commit(...)
-          - pattern: $OBJ.scalars(...)
-          - pattern: $OBJ.scalar(...)
-      - pattern-inside: |
-          async def $F(...):
-              ...
-      - pattern-not-inside: |
-          def $F(...):
-              ...
-      - pattern-not-inside: "lambda: $BODY"
-      - pattern-not-inside: "lambda $A: $BODY"
-      - pattern-not-inside: "lambda $A, $B: $BODY"
-      - pattern-not-inside: "lambda $A, $B, $C: $BODY"
-
-  - id: diag-r1-distinct-metavars
-    languages: [python]
-    severity: WARNING
-    message: "诊断:全量,但 inside / not-inside 用不同元变量名"
+    message: "诊断:await 用 pattern-not(对照 pattern-not-inside)"
     metadata:
       repo_rule: 1
       equivalence: exploratory
@@ -447,16 +310,51 @@ rules:
       - pattern-not: await $AWAITED.scalars(...)
       - pattern-not: await $AWAITED.scalar(...)
       - pattern-inside: |
-          async def $ASYNC_F(...):
+          async def $F(...):
               ...
       - pattern-not-inside: |
-          def $SYNC_F(...):
-              ...
-      - pattern-not-inside: |
-          class $CLS:
+          class $C:
               ...
       - pattern-not-inside: "lambda: $BODY"
       - pattern-not-inside: "lambda $A: $BODY"
       - pattern-not-inside: "lambda $A, $B: $BODY"
       - pattern-not-inside: "lambda $A, $B, $C: $BODY"
 
+  - id: diag-paths-baseline
+    languages: [python]
+    severity: WARNING
+    message: "诊断:decrypt 调用,不带 paths"
+    metadata:
+      repo_rule: 2
+      equivalence: exploratory
+    pattern-either:
+      - pattern: decrypt(...)
+      - pattern: $OBJ.decrypt(...)
+
+  - id: diag-paths-current
+    languages: [python]
+    severity: WARNING
+    message: "诊断:decrypt 调用,paths.exclude = tests/**"
+    metadata:
+      repo_rule: 2
+      equivalence: exploratory
+    paths:
+      exclude:
+        - "tests/**"
+    pattern-either:
+      - pattern: decrypt(...)
+      - pattern: $OBJ.decrypt(...)
+
+  - id: diag-paths-leading-slash
+    languages: [python]
+    severity: WARNING
+    message: "诊断:decrypt 调用,paths.exclude = /tests/**"
+    metadata:
+      repo_rule: 2
+      equivalence: exploratory
+    paths:
+      exclude:
+        - "/tests/**"
+    pattern-either:
+      - pattern: decrypt(...)
+      - pattern: $OBJ.decrypt(...)
