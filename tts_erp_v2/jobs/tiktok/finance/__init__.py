@@ -40,22 +40,35 @@ Statements without a payment ID retain their raw transactions. Since the
 cursor tracks issuance, a bounded pass also checks previously unresolved
 statements for later payment changes independently of new issuance.
 
-Upstream pagination — why page_size defaults to 100
---------------------------------------------------
-``GET /finance/202309/payments`` **freezes its cursor** for every
-page_size below 100: the endpoint hands back the *same* 244-char
-``next_page_token`` on every page, and page 2 repeats page 1's rows.
-Measured live on 2026-11-10 (both shops, read-only):
+Upstream pagination — page_size 100 plus a create_time window
+-------------------------------------------------------------
+``GET /finance/202309/payments`` **freezes its cursor** and ignores
+``update_time_ge``: the endpoint hands back the *same* 244-char
+``next_page_token`` on every page and page 2 repeats page 1's rows, so a
+token walk can never advance. Measured live, read-only:
 
-* page_size=50 → page 1: 50 payments + token; page 2 (that token): the same
-  50 payments + the *same* token ⇒ the walk can never advance. The
-  repeated-token guard turns this into one failed tick with the watermark
-  untouched — correct, but the finance job never completes.
-* page_size=100 → all 76 payments in one page, no token ⇒ the walk ends.
+* 2026-11-10, page_size=50 → page 1: 50 payments + token; page 2 (that
+  token): the same 50 payments + the *same* token ⇒ the walk can never
+  advance. The repeated-token guard turns this into one failed tick with
+  the watermark untouched.
+* 2026-11-10, page_size=100 → all 76 payments in one page, no token ⇒ the
+  walk ends. That is why page_size defaults to 100; the endpoint's own error
+  message gives the legal range ``$this>=1 && $this<=100`` (500 / 1000 are
+  rejected).
+* 2026-12-31, page_size=100 with 100 payments → page 1 is the newest 100 rows
+  plus a token; page 2 (with that token, with or without the time filter) is
+  the same 100 rows and the *same* token. A shop reaches 100 payments and
+  every later tick fails, which under ``_coverage`` blocks the whole daily
+  and hourly forecast batch.
 
-The endpoint's own error message gives the legal range:
-``$this>=1 && $this<=100`` (500 / 1000 are rejected). 100 is therefore both
-the workaround and the maximum the endpoint accepts.
+``create_time_ge`` / ``create_time_lt`` *are* honoured and rows arrive
+ordered by ``create_time`` descending, so the payouts sub-job walks
+``create_time`` windows (``_fetch._walk_window_pages``): the incremental
+lower bound is the watermark and each page lowers the exclusive upper bound
+to the oldest row it returned. A window that cannot be narrowed (more rows at
+one second than one page carries) still fails the tick loudly with the
+watermark untouched.
+
 ``GET /finance/202309/statements`` paginates normally at any page_size ≥ 1
 (it does not share the payments defect).
 
@@ -104,6 +117,7 @@ from ._constants import Callable as Callable
 from ._constants import InvalidTransactionPage as InvalidTransactionPage
 from ._constants import annotations as annotations
 from ._fetch import _walk_pages as _walk_pages
+from ._fetch import _walk_window_pages as _walk_window_pages
 from ._parse import UTC as UTC
 from ._parse import Any as Any
 from ._parse import Decimal as Decimal
