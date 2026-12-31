@@ -280,4 +280,3 @@ rules:
       - metavariable-regex:
           metavariable: $TEXT
           regex: '(?i)^(?:[rRbBuUfF]{0,2})?["''][\s\S]*(?:v6\.exchangerate-api\.com|EXCHANGERATE_API_KEY)[\s\S]*["'']$'
-
