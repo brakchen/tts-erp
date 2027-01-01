@@ -120,8 +120,47 @@
   border-radius: var(--radius);
   background: var(--surface);
 }
+.ov-workspace-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  min-inline-size: 0;
+}
+.ov-workspace-tab {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  color: var(--ink);
+  text-decoration: none;
+}
+.ov-workspace-tab:hover { background: var(--paper); }
+.ov-workspace-tab:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.ov-workspace-tab[aria-current="page"] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.ov-workspace-tab[aria-current="page"] strong { color: var(--accent); }
+.ov-workspace-tab strong {
+  overflow: hidden;
+  font-size: 0.86rem;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ov-workspace-tab small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .ov-create { display: grid; gap: 16px; min-inline-size: 0; }
+.ov-create[hidden],
+.ov-workspace-hidden[hidden] { display: none !important; }
+.ov-workspace-hidden { min-inline-size: 0; }
 .ov-wizard-bar { padding: 8px 12px; }
 .ov-stage { min-inline-size: 0; }
 .ov-stack { display: grid; gap: 16px; min-inline-size: 0; }
@@ -157,13 +196,17 @@
 .ov-link { display: inline-flex; align-items: center; padding-inline: 8px; color: var(--accent); font-weight: 650; }
 
 .ov-step-actions {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  padding-block-start: 12px;
+  padding-block: 12px;
   border-block-start: 1px solid var(--rule-soft);
+  background: var(--surface);
 }
 .ov-step-actions > .ov-muted { margin-inline-end: auto; }
 .ov-step-actions > button { min-inline-size: 170px; }
@@ -178,7 +221,10 @@
   border: 1px dashed color-mix(in srgb, var(--accent) 45%, var(--rule));
   border-radius: var(--radius);
   background: var(--paper);
+  cursor: pointer;
 }
+.ov-upload-zone:has(input:disabled) { cursor: not-allowed; }
+.ov-upload-zone:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .ov-upload-copy { display: grid; gap: 3px; min-inline-size: 0; }
 .ov-upload-copy strong { font-size: 0.9rem; }
 .ov-upload-panel {
@@ -300,8 +346,10 @@
   cursor: pointer;
 }
 .ov-folder-name:hover { color: var(--accent); text-decoration: underline; }
+.ov-folder-name:disabled { cursor: not-allowed; opacity: 0.6; text-decoration: none; }
 .ov-folder-count { flex: none; color: var(--muted); font-size: 0.76rem; white-space: nowrap; }
 .ov-folder-carousel { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; align-items: center; gap: 6px; }
+.ov-folder-carousel:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: var(--radius); }
 .ov-carousel-arrow { min-inline-size: 36px; padding-inline: 0; font-size: 1.15rem; }
 .ov-carousel-large { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 8px; }
 .ov-video-thumb,
@@ -360,17 +408,27 @@
 .ov-video-select input,
 .ov-thumb-check input { flex: none; inline-size: 18px; block-size: 18px; }
 .ov-thumb-strip {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(148px, 100%), 1fr));
   gap: 10px;
+  max-block-size: min(46vh, 420px);
   padding: 4px 2px 8px;
   margin: 0;
-  overflow-x: auto;
+  overflow-y: auto;
   overscroll-behavior: contain;
   list-style: none;
 }
-.ov-thumb-strip > li { display: grid; flex: 0 0 132px; gap: 4px; align-content: start; min-inline-size: 0; }
+.ov-thumb-strip > li { display: grid; gap: 4px; align-content: start; min-inline-size: 0; }
 .ov-thumb-check { display: flex; align-items: center; gap: 6px; min-inline-size: 0; font-size: 0.74rem; cursor: pointer; }
-.ov-thumb-check span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-thumb-check span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  min-inline-size: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .ov-thumb-selected {
   position: absolute;
   inset-block-start: 6px;
@@ -394,7 +452,17 @@
   border-block-start: 1px solid var(--rule-soft);
 }
 .ov-sequence-panel .ov-card-header h3 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; }
-.ov-sequence { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.ov-sequence {
+  display: grid;
+  gap: 8px;
+  max-block-size: min(48vh, 420px);
+  padding: 0;
+  padding-inline-end: 4px;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
 .ov-sequence-item {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) auto;
@@ -414,6 +482,56 @@
 .ov-summary-list dt { color: var(--muted); }
 .ov-summary-list dd { margin: 0; overflow-wrap: anywhere; }
 .ov-summary-note { color: var(--muted); font-size: 0.8rem; }
+
+.ov-saved-state {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--rule));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+.ov-saved-state strong { color: var(--ink); font-size: 0.9rem; }
+.ov-saved-state span { color: var(--muted); font-size: 0.8rem; }
+.ov-plan-notice {
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+.ov-picked-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-inline-size: 0;
+}
+.ov-picked-group {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--rule-soft);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+.ov-picked-group h3 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+.ov-picked-list {
+  display: grid;
+  gap: 4px;
+  max-block-size: 168px;
+  padding: 0;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  font-size: 0.82rem;
+}
+.ov-picked-list li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 6px; align-items: start; }
+.ov-picked-list li > span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ov-picked-list strong { font-weight: 600; overflow-wrap: anywhere; }
 
 .ov-native-dialog {
   inline-size: min(760px, calc(100% - 32px));
@@ -441,6 +559,7 @@
 .ov-check input { inline-size: 22px; block-size: 22px; flex: none; }
 
 .ov-video-dialog { inline-size: min(960px, calc(100% - 32px)); }
+.ov-confirm-dialog { inline-size: min(540px, calc(100% - 32px)); }
 .ov-video-player {
   display: block;
   inline-size: 100%;
@@ -486,6 +605,9 @@
 
 @media (max-width: 760px) {
   .ov-workspace-nav { padding: 8px; }
+  .ov-workspace-tab { padding: 6px 4px; text-align: center; justify-items: center; }
+  .ov-workspace-tab small { display: none; }
+  .ov-workspace-tab strong { font-size: 0.78rem; line-height: 1.2; white-space: normal; }
   .ov-wizard-bar { padding: 8px; }
   .ov-flow-link { flex-direction: column; gap: 6px; padding: 4px 2px; text-align: center; }
   .ov-flow-copy { justify-items: center; }
@@ -499,8 +621,12 @@
   .ov-card { padding: 12px; }
   .ov-dispatch-form,
   .ov-fact-grid { grid-template-columns: 1fr; }
-  .ov-sequence-item { grid-template-columns: 24px minmax(0, 1fr); }
-  .ov-sequence-item .ov-icon-actions { grid-column: 1 / -1; }
+  .ov-picked-groups { grid-template-columns: 1fr; }
+  .ov-sequence { max-block-size: min(40vh, 300px); }
+  .ov-sequence-item { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 6px; padding: 6px 8px; }
+  .ov-sequence-item > div:nth-child(2) { min-inline-size: 0; overflow-wrap: anywhere; }
+  .ov-sequence-item .ov-icon-actions { flex-wrap: nowrap; gap: 2px; }
+  .ov-sequence-item .ov-icon-actions button { min-inline-size: 0; padding-inline: 6px; font-size: 0.75rem; }
 }
 
 @media (max-width: 520px) {

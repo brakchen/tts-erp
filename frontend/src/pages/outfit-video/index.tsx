@@ -24,7 +24,6 @@ export default function OutfitVideo({ bootstrap }: PageProps) {
   const root = bootstrap.rootPath;
   const canWrite = bootstrap.roleCapabilities?.readwrite === true;
   const [section, setSection] = useState<Section>(currentSection);
-  const activeIndex = sections.findIndex((item) => item.id === section);
 
   useEffect(() => {
     const update = () => setSection(currentSection());
@@ -34,20 +33,19 @@ export default function OutfitVideo({ bootstrap }: PageProps) {
 
   return <div className="erp-page ov-page">
     <nav className="ov-workspace-nav" aria-label="换装视频工作区">
-      <ol className="ov-flow">
-        {sections.map((item, index) => {
-          const current = index === activeIndex;
-          const state = current ? 'current' : index < activeIndex ? 'done' : 'upcoming';
-          return <li className={`ov-flow-node is-${state}`} key={item.id}>
-            <a className="ov-flow-link" href={`#${item.id}`} aria-current={current ? 'page' : undefined}>
-              <span className="ov-flow-number" aria-hidden="true">{state === 'done' ? '✓' : String(index + 1).padStart(2, '0')}</span>
-              <span className="ov-flow-copy"><strong>{item.label}</strong><small>{item.description}</small></span>
-            </a>
-          </li>;
+      <div className="ov-workspace-tabs">
+        {sections.map((item) => {
+          const current = item.id === section;
+          return <a key={item.id} className="ov-workspace-tab" href={`#${item.id}`}
+            aria-current={current ? 'page' : undefined}>
+            <strong>{item.label}</strong><small>{item.description}</small>
+          </a>;
         })}
-      </ol>
+      </div>
     </nav>
-    {section === 'create' && <CreateGeneration root={root} canWrite={canWrite} />}
+    <div className="ov-workspace-hidden" hidden={section !== 'create'}>
+      <CreateGeneration root={root} canWrite={canWrite} />
+    </div>
     {section === 'generation' && <GenerationManagement root={root} canWrite={canWrite} />}
     {section === 'quality' && <QualityManagement root={root} />}
     {section === 'downloads' && <DownloadManagement root={root} canWrite={canWrite} />}
