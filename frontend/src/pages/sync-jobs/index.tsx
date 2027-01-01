@@ -74,18 +74,26 @@ export default function SyncJobs({ bootstrap }: PageProps) {
     const waiting: Recovery = { ...previous, phase: 'waiting' };
     gate.current = waiting; setRecovery(waiting);
   }
+  // 这三个函数每次渲染都会重建，直接写进依赖数组会让下面的拉取 effect 每渲染一次就重发一次请求；用 ref 持住最新闭包，行为与原来一致。
+  const waitRef = useRef(wait);
+  const acceptSnapshotRef = useRef(acceptSnapshot);
+  const invalidateVerificationRef = useRef(invalidateVerification);
+  waitRef.current = wait;
+  acceptSnapshotRef.current = acceptSnapshot;
+  invalidateVerificationRef.current = invalidateVerification;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; stopDelay.current?.(); verification.current?.abort(); }; }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh 是手动刷新计数器（刷新任务按钮、提交成功、关闭批次记录都会 +1），它变化时必须重新拉取任务列表。
   useEffect(() => {
     if (!canRead || performance.now() < notBefore.current) return;
     const controller = new AbortController(); let current = true;
-    invalidateVerification();
+    invalidateVerificationRef.current();
     reading.current = true; setLoading(true); setReadError('');
     requestJson<unknown>(bootstrap.rootPath, listPath, { signal: controller.signal }).then(({ data: value }) => {
       const decoded = decodeJobs(value);
-      if (current) acceptSnapshot(decoded);
+      if (current) acceptSnapshotRef.current(decoded);
     }).catch((error: unknown) => {
       if (!current) return;
-      if (error instanceof ApiError) wait(error.retryAfter ?? 0);
+      if (error instanceof ApiError) waitRef.current(error.retryAfter ?? 0);
       setData(undefined); setReadError(error instanceof ApiError ? `任务列表不可用（HTTP ${error.status}）` : '任务列表不可用，请明确刷新重试');
     }).finally(() => { if (current) { reading.current = false; setLoading(false); } });
     return () => { current = false; controller.abort(); reading.current = false; };

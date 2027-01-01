@@ -7,6 +7,7 @@ export default function VideoPoster({ url, filename }: { url: string | null; fil
   const [poster, setPoster] = useState<string>();
   const [failed, setFailed] = useState(false);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: url 换了视频，必须清掉上一段的封面帧、失败标记和可见状态，否则会显示上一条视频的封面。
   useEffect(() => {
     setPoster(undefined);
     setFailed(false);

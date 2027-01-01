@@ -36,6 +36,7 @@ function usePackFeed(root: string) {
   const [error, setError] = useState<string>();
   const generation = useRef(0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt 是重试计数，变化时需要重新读取批次列表
   useEffect(() => {
     const current = ++generation.current;
     setLoading(true);
@@ -305,6 +306,7 @@ function VideoDialog({ asset, selected, onToggle, onClose }: {
       <Button variant="ghost" onPress={onClose}>关闭</Button>
     </div>
     {asset.url
+      /* biome-ignore lint/a11y/useMediaCaption: 仓库没有字幕文件，参考视频没有字幕轨道可挂 */
       ? <video key={asset.url} className="ov-video-player" controls autoPlay playsInline src={asset.url}
           aria-label={`播放 ${asset.filename}`} />
       : <p className="ov-muted">该视频暂无可播放地址。</p>}
@@ -330,7 +332,7 @@ export default function ReferenceVideos({ root, videos, videosLoading, videosErr
     setExtraVideos((current) => {
       if (assets.every((asset) => current.get(asset.assetId) === asset)) return current;
       const next = new Map(current);
-      assets.forEach((asset) => next.set(asset.assetId, asset));
+      assets.forEach((asset) => { next.set(asset.assetId, asset); });
       return next;
     });
   }
@@ -394,7 +396,7 @@ export default function ReferenceVideos({ root, videos, videosLoading, videosErr
     <section className="ov-sequence-panel" aria-label="已选参考视频">
       <div className="ov-card-header">
         <h3>本批视频序列 <small className="ov-muted">顺序仅保存到当前批次</small></h3>
-        {sequence.length > 0 && <Button size="sm" variant="ghost" onPress={() => sequence.forEach((id) => onRemoveVideo(id))}>清空已选</Button>}
+        {sequence.length > 0 && <Button size="sm" variant="ghost" onPress={() => sequence.forEach((id) => { onRemoveVideo(id); })}>清空已选</Button>}
       </div>
       {sequence.length
         ? <ol className="ov-sequence" aria-label="本批视频序列">

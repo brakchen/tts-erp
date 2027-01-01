@@ -124,11 +124,11 @@ export function HintValue({ label, children, summary, detail = summary, context,
   const openDialog = () => setOpen(true);
   return <>
     <Tooltip delay={240} closeDelay={100} isDisabled={open}>
-      {textTrigger ? <span role="button" tabIndex={0} className={`erp-metric-hint ${className ?? ''}`}
+      {textTrigger ? <button type="button" className={`erp-metric-hint ${className ?? ''}`}
         aria-label={`查看${label}口径，${children}`} aria-haspopup="dialog" onClick={openDialog}
         onKeyDown={event => {
           if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openDialog(); }
-        }}>{children}</span>
+        }}>{children}</button>
         : <Button variant="ghost" className={`erp-metric-hint ${className ?? ''}`} aria-label={`查看${label}口径，${children}`}
           aria-haspopup="dialog" onPress={openDialog}>
           {children}
@@ -206,24 +206,24 @@ function ProfitHeadline({ totals, meta, modelProfit, showMissingNote }: {
     ['预计净收入', 'projected_net_revenue', 'sum-projected-net-revenue'],
   ] : [['预计净利润', 'projected_net_profit', 'sum-projected-net-profit']];
   return <div className="erp-overview-comparison">
-    <div role="group" aria-label="当前">
+    <fieldset aria-label="当前">
       <Metrics values={totals} meta={meta} metrics={current} missingNotes={showMissingNote ? { net_revenue: '缺少净收入合计，净利润按已有核算结果显示' } : undefined} />
-    </div>
-    <div role="group" aria-label="预计最终">
+    </fieldset>
+    <fieldset aria-label="预计最终">
       <Metrics values={totals} meta={meta} metrics={projected} />
-    </div>
+    </fieldset>
   </div>;
 }
 
 function ProfitComparison({ totals, meta }: { totals: Overview['totals']; meta: RecordValue }) {
-  return <div className="erp-overview-roi" role="group" aria-label="ROI对照">
+  return <fieldset className="erp-overview-roi" aria-label="ROI对照">
     {[0, 2].map((offset) => {
       const [actual, breakeven] = currentRoiMetrics.slice(offset, offset + 2);
       return <section key={actual[1]} aria-label={`${actual[0]}与${breakeven[0]}对照`}>
         <Metrics values={totals} meta={meta} metrics={[actual, breakeven]} />
       </section>;
     })}
-  </div>;
+  </fieldset>;
 }
 
 function ProfitHelp({ meta, modelTotals }: { meta: RecordValue; modelTotals?: Overview['totals'] }) {
@@ -316,7 +316,7 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
     </header>
     {focused && Number(report.idleCount) > 0 && <p className="erp-table-meta">{String(report.idleCount)} 个关注商品当期无活动，已保留在明细中。</p>}
     <Card className="erp-overview-panel">
-      <div className="erp-overview-profit" aria-label="利润" role="group">
+      <fieldset className="erp-overview-profit" aria-label="利润">
         <section>
           <h3>利润对比</h3>
           <ProfitHeadline totals={totals} meta={profitMeta} modelProfit={modelProfit} showMissingNote={!dataPending} />
@@ -325,7 +325,7 @@ export function Summary({ data, scope, dataPending, feeFacts, projectionControl,
           <h3>当前经营 ROI</h3>
           <ProfitComparison totals={totals} meta={profitMeta} />
         </section>
-      </div>
+      </fieldset>
       <div id="overview-details" className="erp-overview-grid" hidden={!expanded}>
         <section aria-label="销售">
           <h3>销售</h3>

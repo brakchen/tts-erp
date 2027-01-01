@@ -14,7 +14,7 @@ export function transferMediaFile(ticket: FileUploadTicket, file: File, controll
     const request = new XMLHttpRequest();
     request.open('PUT', ticket.uploadUrl);
     request.withCredentials = false;
-    Object.entries(ticket.requiredHeaders).forEach(([key, value]) => request.setRequestHeader(key, value));
+    Object.entries(ticket.requiredHeaders).forEach(([key, value]) => { request.setRequestHeader(key, value); });
     if (onProgress) request.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) onProgress(Math.min(100, Math.floor(100 * event.loaded / event.total)));
     };

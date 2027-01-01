@@ -87,6 +87,7 @@ export function useRealtimeRead<T>(options: RealtimeReadOptions<T>): RealtimeRea
   const [state, setState] = useState<ReadState<T>>({ key: null, loading: false });
   const [cooldown, setCooldown] = useState<{ blocked: boolean; retryAt?: number }>({ blocked: false });
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt 是显式重试和冷却结束后自动重读的计数，变化时需要重新读取，函数体内只调用它的 setter
   useEffect(() => {
     const fromTimer = lastPoll.current !== poll;
     lastPoll.current = poll;

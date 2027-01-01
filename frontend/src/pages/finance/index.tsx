@@ -162,6 +162,8 @@ function Center({
     pastRef.current = list.slice(0, depth);
     remember(pastRef.current);
   };
+  const previousRef = useRef(previous);
+  previousRef.current = previous;
   const [stack, frames] = useState<Frame[]>([]);
   const current = stack.at(-1);
   const dialog = useRef<HTMLDivElement>(null);
@@ -189,6 +191,7 @@ function Center({
   const data = request.data;
   const listBox = useRef<HTMLElement>(null);
   const sortPosition = useRef<{ field: string; left: number; top: number; tab: Tab } | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: filters 变化（点击表头排序）后需要立即恢复滚动位置与排序按钮焦点，函数体内不引用它
   useEffect(() => {
     const saved = sortPosition.current;
     if (!saved || (!data && !request.error)) return;
@@ -232,13 +235,14 @@ function Center({
   useEffect(() => {
     const pop = (e: PopStateEvent) => {
       frames((old) => old.slice(0, e.state?.financeDepth || 0));
-      previous(e.state?.financePast || 0);
+      previousRef.current(e.state?.financePast || 0);
     };
     window.addEventListener('popstate', pop);
     return () => {
       window.removeEventListener('popstate', pop);
     };
   }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: current 是抽屉栈顶页面，换页或换游标时都需要把抽屉滚回顶部，函数体内不引用它
   useEffect(() => {
     if (dialog.current && stack.length >= lastDepth.current) dialog.current.scrollTop = 0;
   }, [current, stack.length]);

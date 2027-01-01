@@ -573,6 +573,13 @@ it('首帧解码异常只尝试一次软件解码并补回关键帧，忽略旧�
   expect(await result).toBe(1000);
 });
 
+function View({ agent }: Pick<Parameters<typeof useRemoteInput>[0], 'agent'>) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const keyboardInputRef = useRef<HTMLInputElement>(null);
+  const input = useRemoteInput({ enabled: true, viewport, keyboardInputRef, agent, runtime: { current: undefined }, onNavigate: vi.fn() });
+  return <div ref={viewport} {...input.pointerProps} />;
+}
+
 function tapStream() {
   const state = openStream(0, undefined, undefined, 'tap-v1');
   state.decoders[0].paint(0);
@@ -582,14 +589,7 @@ function tapStream() {
 
 it.each(['touch', 'mouse'])('%s 短按只在抬起时发送一次 tap，捕获丢失不补发', pointerType => {
   const { stream, host, inputs, events } = tapStream();
-  function View() {
-    const viewport = useRef<HTMLDivElement>(null);
-    const keyboardInputRef = useRef<HTMLInputElement>(null);
-    const input = useRemoteInput({ enabled: true, viewport, keyboardInputRef,
-      agent: { current: stream }, runtime: { current: undefined }, onNavigate: vi.fn() });
-    return <div ref={viewport} {...input.pointerProps} />;
-  }
-  const view = render(<View />);
+  const view = render(<View agent={{ current: stream }} />);
   const node = view.container.firstElementChild as HTMLElement;
   node.append(host);
   node.setPointerCapture = vi.fn();

@@ -17,7 +17,9 @@ function QualityEvidence({ job, root }: { job: QcJob; root: string }) {
     <ReadToast loading={preview.loading} title="正在读取质检证据" />
     <ReadToast title="质检证据读取失败" error={preview.error} retry={preview.retry} blocked={preview.blocked} />
     <div className="ov-evidence">
+      {/* biome-ignore lint/a11y/useMediaCaption: 仓库没有字幕文件，原片视频没有字幕轨道可挂 */}
       {preview.data?.source && <video ref={source} aria-label={`${job.name} 原片`} controls preload="metadata" src={preview.data.source} />}
+      {/* biome-ignore lint/a11y/useMediaCaption: 仓库没有字幕文件，修复副本视频没有字幕轨道可挂 */}
       {preview.data?.video && <video aria-label={`${job.name} 修复副本`} controls preload="metadata" src={preview.data.video} />}
       {preview.data?.proof && <img src={preview.data.proof} alt={`${job.name} 机器质检截图`} />}
       {open && preview.data && !preview.data.source && !preview.data.video && !preview.data.proof && <p>当前任务没有可展示的媒体证据。</p>}
@@ -52,15 +54,16 @@ export default function QualityManagement({ root }: { root: string }) {
     <section className="ov-card" aria-labelledby="ov-quality-title">
       <div className="ov-card-header"><h2 id="ov-quality-title">机器质检任务</h2><Button variant="ghost" onPress={dashboard.retry}>刷新</Button></div>
       <p className="ov-muted">初判、最终结论与修复状态来自边缘 QC 回执；证据按任务实时读取。</p>
-      <div className="ov-filter-bar" aria-label="质检结果筛选">
+      <fieldset className="ov-filter-bar" aria-label="质检结果筛选">
         <Button size="sm" variant={!filter ? 'primary' : 'secondary'} onPress={() => chooseFilter('')}>全部</Button>
         {verdicts.map((verdict) => <Button key={verdict} size="sm" variant={filter === `&verdict=${encodeURIComponent(verdict)}` ? 'primary' : 'secondary'}
           onPress={() => chooseFilter(`&verdict=${encodeURIComponent(verdict)}`)}>{verdict} {data?.counts[verdict] ?? 0}</Button>)}
         {states.map((state) => <Button key={state} size="sm" variant={filter === `&state=${state}` ? 'primary' : 'secondary'}
           onPress={() => chooseFilter(`&state=${state}`)}>{qcStateLabels[state]} {data?.states[state] ?? 0}</Button>)}
-      </div>
+      </fieldset>
       {data && !data.jobs.length && <p className="ov-empty">当前筛选没有质检任务。</p>}
-      {data && data.jobs.length > 0 && <div className="ov-table-wrap" role="region" aria-label="机器质检任务列表" tabIndex={0}><table>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: ov-table-wrap 是 overflow:auto 的可滚动表格容器，tabIndex 让键盘能滚动它；section 带 aria-label 作为区域语义 */}
+      {data && data.jobs.length > 0 && <section className="ov-table-wrap" aria-label="机器质检任务列表" tabIndex={0}><table>
         <thead><tr><th>视频</th><th>节点</th><th>进度</th><th>初判</th><th>最终</th><th>回执说明</th><th>证据</th></tr></thead>
         <tbody>{data.jobs.map((job) => <tr key={job.jobId}>
           <td><strong>{job.name}</strong><small className="ov-mono ov-break">{job.jobId}</small></td>
@@ -71,7 +74,7 @@ export default function QualityManagement({ root }: { root: string }) {
           <td>{job.result?.error ?? job.result?.reason ?? '—'}{job.result ? <small>{job.result.seconds} 秒 · {job.attempts} 次领取</small> : null}</td>
           <td><QualityEvidence job={job} root={root} /></td>
         </tr>)}</tbody>
-      </table></div>}
+      </table></section>}
       <div className="ov-pagination">
         <span>共 {data?.total ?? 0} 条</span>
         <Button size="sm" variant="ghost" isDisabled={!offset || dashboard.loading} onPress={() => setOffset((value) => Math.max(0, value - 40))}>上一页</Button>

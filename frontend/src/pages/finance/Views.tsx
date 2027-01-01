@@ -103,7 +103,7 @@ export function Grid({ titles, rows, rowKeys, sorting }: { titles: string; rows:
         {rows.map((row, i) => (
           <Table.Row className="erp-table-row" id={rowKeys[i] ?? String(i)} key={rowKeys[i] ?? String(i)}>
             {row.map((v, j) => (
-              <Table.Cell className={j === 0 ? 'erp-table-cell fc-first-col' : 'erp-table-cell'} key={j}>
+              <Table.Cell className={j === 0 ? 'erp-table-cell fc-first-col' : 'erp-table-cell'} key={titles.split('|')[j]}>
                 {v}
               </Table.Cell>
             ))}
@@ -198,6 +198,7 @@ export function DailyTrend({ records, all, go }: {
                         '—'
                       ) : (
                         <button
+                          type="button"
                           aria-label={row.day + ' · ' + item.label + ' · ' + text}
                           onClick={() => openDay(item.key, row.day, go)}
                         >
@@ -242,7 +243,7 @@ export function Overview({
     <>
       <div className="fc-cards">
         {cards.map(([name, v, n, t, q], i) => (
-          <button className={'fc-box ' + (i === 3 && n ? 'fc-warn' : '')} key={name} onClick={() => go(t, q)}>
+          <button type="button" className={'fc-box ' + (i === 3 && n ? 'fc-warn' : '')} key={name} onClick={() => go(t, q)}>
             {name}
             <strong>{amount(v)}</strong>
             <small>
@@ -263,7 +264,7 @@ export function Overview({
         <section className="fc-box">
           <h3>待核对</h3>
           {risks.map(([k, n, t, q]) => (
-            <button className="fc-risk" disabled={!n} key={k} onClick={() => go(t, q)}>
+            <button type="button" className="fc-risk" disabled={!n} key={k} onClick={() => go(t, q)}>
               {k}
               <b>{n}{n > 0 && ' ›'}</b>
             </button>
@@ -276,9 +277,9 @@ export function Overview({
           titles="店铺|已打款|账单结算额|处理中|打款差额|不符笔数"
           rowKeys={data.byShop.map(({ shop }) => shop.shopPk)}
           rows={data.byShop.map(({ shop, totals: t }) => [
-            <button onClick={() => go('payouts', {}, { shop_pk: shop.shopPk })}>{shop.label}</button>,
+            <button type="button" key="shop" onClick={() => go('payouts', {}, { shop_pk: shop.shopPk })}>{shop.label}</button>,
             ...[t.paidAmount, t.billedAmount, t.processingAmount, t.signedDelta].map(amount),
-            <button disabled={!t.mismatchCount} onClick={() => go('payouts', mismatch, { shop_pk: shop.shopPk })}>
+            <button type="button" key="mismatch" disabled={!t.mismatchCount} onClick={() => go('payouts', mismatch, { shop_pk: shop.shopPk })}>
               {t.mismatchCount}{t.mismatchCount > 0 && ' · 查差异'}
             </button>,
           ])}
@@ -295,7 +296,7 @@ export function bills(items: F.Statement[], open: Open, range?: Query, sorting?:
       rows={items.map((b) => {
         const d = day(b.statementTime);
         return [
-          <button onClick={() => open('statement', { shop_pk: b.shop.shopPk, statement_id: b.statementId })}>
+          <button type="button" key={b.statementId} onClick={() => open('statement', { shop_pk: b.shop.shopPk, statement_id: b.statementId })}>
             {b.statementId}
           </button>,
           b.shop.label,
@@ -317,6 +318,8 @@ export function flow(items: F.Transaction[], open: Open, selected = false, sorti
       rowKeys={items.map((t) => t.transactionId)}
       rows={items.map((t) => [
         <button
+          type="button"
+          key={t.transactionId}
           onClick={() =>
             open('transaction', {
               shop_pk: t.shop.shopPk,
@@ -367,6 +370,7 @@ export function listing(
                 '—'
               ) : (
                 <button
+                  type="button"
                   onClick={() =>
                     go('transactions', {
                       component_code: c.code,
@@ -403,7 +407,7 @@ export function listing(
         sorting={sorting} titles="打款号|店铺|付款时间|平台状态|实际打款|账单合计|结算金额|差额|核对|关联账单"
         rowKeys={(data.items as F.Payout[]).map((p) => p.payoutId)}
         rows={(data.items as F.Payout[]).map((p) => [
-          <button onClick={() => open('payout', { shop_pk: p.shop.shopPk, payout_id: p.payoutId })}>
+          <button type="button" key={p.payoutId} onClick={() => open('payout', { shop_pk: p.shop.shopPk, payout_id: p.payoutId })}>
             {p.payoutId}
           </button>,
           p.shop.label,
@@ -415,6 +419,8 @@ export function listing(
           amount(p.delta),
           label(p.check),
           <button
+            type="button"
+            key="bills"
             disabled={!p.billCount}
             onClick={() => enter(
               {
@@ -437,6 +443,8 @@ export function listing(
       rowKeys={(data.items as F.Order[]).map((o) => o.orderId)}
       rows={(data.items as F.Order[]).map((o) => [
         <button
+          type="button"
+          key={o.orderId}
           onClick={() => open('order', { shop_pk: o.shop.shopPk, order_id: o.orderId, currency: o.currency })}
         >
           {o.orderId}
@@ -474,7 +482,7 @@ export function detail(
         titles="单号|店铺|类型|日期|原币"
         rowKeys={data.items.map((h) => h.entity + ':' + h.shop.shopPk + ':' + h.externalId)}
         rows={data.items.map((h) => [
-          <button onClick={() => hit(h, open)}>{h.externalId}</button>,
+          <button type="button" key={h.externalId} onClick={() => hit(h, open)}>{h.externalId}</button>,
           h.shop.label,
           label(h.entity),
           day(h.occurredAt),
@@ -501,7 +509,7 @@ export function detail(
     n: F.Money | null,
     d: F.Money | null,
   ) => <Grid titles="收入|费用|调整|净额|公式差" rowKeys={['formula']} rows={[[a, b, c, n, d].map(amount)]} />;
-  let body;
+  let body: ReactNode;
   if ('info' in data) {
     const p = data.item,
       i = data.info;
@@ -549,7 +557,7 @@ export function detail(
           {b.formulaIssues ?? '—'}
         </p>
         {b.payoutId && b.link === 'LINKED' ? (
-          <button onClick={() => open('payout', { shop_pk, payout_id: b.payoutId! })}>
+          <button type="button" onClick={() => open('payout', { shop_pk, payout_id: b.payoutId! })}>
             打款 {b.payoutId} ›
           </button>
         ) : (
@@ -593,11 +601,11 @@ export function detail(
           {label(t.type)} · 出账日 {day(t.statementTime)} · 交易日 {day(t.transactionTime)}
         </p>
         {formula(t.revenue, t.fee, t.adjustment, t.net, t.formulaDelta)}
-        <button onClick={() => open('statement', { shop_pk, statement_id: t.statementId })}>
+        <button type="button" onClick={() => open('statement', { shop_pk, statement_id: t.statementId })}>
           账单 {t.statementId} ›
         </button>
         {order && (
-          <button onClick={() => open('order', { shop_pk, order_id: order, currency: t.currency })}>
+          <button type="button" onClick={() => open('order', { shop_pk, order_id: order, currency: t.currency })}>
             订单 {order} ›
           </button>
         )}
@@ -632,7 +640,7 @@ export function detail(
         {item.shop.label} · 人民币 CNY · {label(item.status)}{' '}
         {item.status === 'OTHER' && 'rawStatus' in item ? item.rawStatus : ''}
       </p>
-      <button onClick={() => navigator.clipboard.writeText(id)}>{id} · 复制</button>
+      <button type="button" onClick={() => navigator.clipboard.writeText(id)}>{id} · 复制</button>
       {body}
     </>
   );

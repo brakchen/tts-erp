@@ -128,14 +128,15 @@ export default function QualityControl({ bootstrap }: PageProps) {
         <span>初判一致 {data.quality.correct} 条（{data.quality.accuracy}%）</span>
         {data.quality.missRate!==null && <span>漏检 {data.quality.missed} / {data.quality.problems}（{data.quality.missRate}%）</span>}
       </div>}
-      <div className="qc-bar" aria-label="全部任务筛选">
+      <fieldset className="qc-bar" aria-label="全部任务筛选">
         <Button variant={!filter?'primary':'secondary'} onPress={() => {setOffset(0);setFilter('');}}>全部</Button>
         {labels.map(v => <Button key={v} variant={filter==='&verdict='+v?'primary':'secondary'}
           onPress={() => {setOffset(0);setFilter('&verdict='+v);}}>{v} {data.counts[v] ?? 0}</Button>)}
         {(['queued','running','expired','error'] as const).map(s => <Button key={s} variant={filter==='&state='+s?'primary':'secondary'}
           onPress={() => {setOffset(0);setFilter('&state='+s);}}>{progress[s]} {data.states[s] ?? 0}</Button>)}
-      </div>
-      <div className="qc-table" tabIndex={0} role="region" aria-label="质检任务列表"><table>
+      </fieldset>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: .qc-table 是 overflow:auto 的滚动区域，tabIndex 让键盘可以聚焦并滚动表格 */}
+      <section className="qc-table" tabIndex={0} aria-label="质检任务列表"><table>
         <thead><tr>{['视频','节点','进度','初判','最终','人工复核','耗时','操作'].map(t=><th key={t}>{t}</th>)}</tr></thead>
         <tbody>{data.jobs.map(j=><tr key={j.jobId}>
           <td>{j.name}<small>{date(j.created)}</small></td><td>{name(j.nodeId ?? j.target)}</td>
@@ -143,7 +144,7 @@ export default function QualityControl({ bootstrap }: PageProps) {
           <td data-outcome={j.result?.final}>{j.result?.final ?? '—'}</td><td>{j.review?.verdict ?? '—'}</td>
           <td>{j.result?.seconds!==undefined?j.result.seconds.toFixed(1)+' 秒':'—'}</td>
           <td><Button variant="secondary" onPress={() => setCurrent(j)}>查看</Button></td>
-        </tr>)}</tbody></table></div>
+        </tr>)}</tbody></table></section>
       <div className="qc-bar">共 {data.total} 条
         <Button variant="ghost" isDisabled={!offset || loading} onPress={()=>setOffset(offset-40)}>上一页</Button>
         <Button variant="ghost" isDisabled={offset+40>=data.total || loading} onPress={()=>setOffset(offset+40)}>下一页</Button></div>
@@ -154,7 +155,9 @@ export default function QualityControl({ bootstrap }: PageProps) {
         {current.result?.version && <p>{current.result.version} · 保留 {current.result.retained.toFixed(2)} 秒
           {current.result.rechecked?' · 已复检':''}</p>}
         <div className="qc-media">
+          {/* biome-ignore lint/a11y/useMediaCaption: 仓库没有字幕文件，视频是质检素材原片，硬加空 track 是假数据 */}
           {preview?.source && <video aria-label="原片" controls ref={source} src={preview.source} />}
+          {/* biome-ignore lint/a11y/useMediaCaption: 仓库没有字幕文件，视频是质检成片，硬加空 track 是假数据 */}
           {preview?.video && <video aria-label="通过成片" controls src={preview.video} />}
           {preview?.proof && <img alt="模型检查时段截图" src={preview.proof} />}</div>
         <div className="qc-bar">{current.result?.incidents?.map(i=><Button key={i.start} variant="secondary"

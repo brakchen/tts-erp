@@ -77,8 +77,8 @@ function CompletedMessageFailure({ bootstrap }: PageProps) {
       <p className="break-all"><code>{data.authorization.url}</code></p>
       <a className={buttonVariants()} href={data.authorization.url} target="_blank" rel="noopener noreferrer">打开授权页面</a>
     </div>}
-    {data.sections.map((section, index) => <section key={index}><h2>{section.title}</h2>
-      <dl>{section.facts.map((fact, factIndex) => <div key={factIndex}>
+    {data.sections.map((section) => <section key={section.title}><h2>{section.title}</h2>
+      <dl>{section.facts.map((fact) => <div key={fact.label}>
         <dt>{fact.label}</dt><dd className="break-all">{fact.value}</dd>
       </div>)}</dl>
     </section>)}

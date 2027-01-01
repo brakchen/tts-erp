@@ -66,7 +66,7 @@ function mountHook(options?: ClientRouterOptions) {
 
 beforeEach(() => { window.history.replaceState(null, '', '/tts/v2/pages/dashboard'); });
 afterEach(() => {
-  created.splice(0).forEach((element) => element.remove());
+  created.splice(0).forEach((element) => { element.remove(); });
   if (suppressNavigation) document.removeEventListener('click', suppressNavigation);
   suppressNavigation = undefined;
   window.history.replaceState(null, '', '/');

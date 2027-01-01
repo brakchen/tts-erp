@@ -44,6 +44,7 @@ export default function AdDaily({ bootstrap }: PageProps) {
     const onPop = () => { const next = readQuery(location.search); setDraft(next); setQuery(next); setValidation(''); };
     window.addEventListener('popstate', onPop); return () => window.removeEventListener('popstate', onPop);
   }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh 是手动刷新计数，变化时需要重新读取筛选项，函数体内不引用它
   useEffect(() => {
     if (performance.now() < deadline.current) { setOptionsLoading(false); return; }
     let current = true; const controller = new AbortController();
@@ -54,6 +55,7 @@ export default function AdDaily({ bootstrap }: PageProps) {
       .finally(() => { if (current) setOptionsLoading(false); });
     return () => { current = false; controller.abort(); };
   }, [bootstrap.rootPath, refresh, blockReads]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh 是手动刷新计数，变化时需要重新读取广告日明细，函数体内不引用它
   useEffect(() => {
     // History can change scope during a cooldown. Hide the old scope, cancel its
     // loading state, and leave the next read to an explicit action after expiry.

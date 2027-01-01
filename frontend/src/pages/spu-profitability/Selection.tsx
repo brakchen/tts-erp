@@ -25,14 +25,17 @@ export default function Selection({ root, shopPk, blocked, fence, applied, onApp
   const resolveController = useRef<AbortController | undefined>(undefined); const resolveGeneration = useRef(0);
   function cancelResolution() { resolveGeneration.current += 1; resolveController.current?.abort(); resolveController.current = undefined; pending.current = false; setBusy(false); }
   function hold(error: unknown) { if (error instanceof ApiError && error.retryAfter) { notBefore.current = Math.max(notBefore.current, performance.now() + error.retryAfter * 1000); setCooldown(true); cancelDelay.current?.(); cancelDelay.current = scheduleReadDelay(() => setCooldown(false), notBefore.current - performance.now()); } }
+  const holdRef = useRef(hold); holdRef.current = hold;
   const optionsPath = '/v2/commerce/channel-product-options';
   useEffect(() => { setDraft(applied); }, [applied]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: root 与 shopPk 变化（切换数据根或店铺）时需要重建 AbortController 并重排冷却计时；notBefore 是 ref 对象，current 不响应式，不能放进依赖数组
   useEffect(() => {
     const controller = new AbortController(); lifetime.current = controller; pending.current = false;
     const cooling = performance.now() < notBefore.current;
     if (cooling) cancelDelay.current = scheduleReadDelay(() => setCooldown(false), notBefore.current - performance.now());
     return () => { controller.abort(); resolveController.current?.abort(); cancelDelay.current?.(); };
   }, [root, shopPk]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: notBefore 是 ref 对象，current 不响应式，不能放进依赖数组
   useEffect(() => {
     setSearching(false);
     if (!shopPk || !query.trim() || busy || performance.now() < notBefore.current) return;
@@ -41,7 +44,7 @@ export default function Selection({ root, shopPk, blocked, fence, applied, onApp
       const params = new URLSearchParams({ shop_pk: shopPk, q: query, limit: '50' });
       void withinRequestLifetime(controller, (signal) => requestJson<unknown>(root, `${optionsPath}?${params}`, { signal }, parseIdentityJson)).then(({ data }) => {
         const result = decodeOptions(data); if (!controller.signal.aborted) setChoices((old) => [...new Map([...old.filter((item) => draft.includes(item.spu_id)), ...result].map((item) => [item.spu_id, item])).values()]);
-      }).catch((error: unknown) => { if (!controller.signal.aborted) { hold(error); notify.failure('商品搜索失败', error instanceof Error ? error.message : undefined); } })
+      }).catch((error: unknown) => { if (!controller.signal.aborted) { holdRef.current(error); notify.failure('商品搜索失败', error instanceof Error ? error.message : undefined); } })
         .finally(() => { if (!controller.signal.aborted) setSearching(false); });
     }, 250);
     return () => { clearTimeout(timer); controller.abort(); };
@@ -79,7 +82,7 @@ export default function Selection({ root, shopPk, blocked, fence, applied, onApp
     <div className="erp-spu-selection-heading">
       <h2 className="erp-section-heading">{'SPU 范围'}</h2>
       <TextField className="erp-spu-selection-search" value={query} onChange={setQuery} aria-label="按 SPU ID / 标题搜索" isDisabled={disabled && !busy} isReadOnly={busy}>
-        <div id="spu-selection-field" className="erp-spu-selection-field" role="group" aria-label="SPU 搜索与已选标签">
+        <fieldset id="spu-selection-field" className="erp-spu-selection-field" aria-label="SPU 搜索与已选标签">
           {selected.length > 0 && <TagGroup aria-label={'已选 SPU 标签'} disabledKeys={disabled ? draft : []} onRemove={(keys) => { void change(draft.filter((id) => !keys.has(id))); }} size="sm">
             <TagGroup.List>{selected.map((item) => <Tag key={item.spu_id} id={item.spu_id} aria-label={item.spu_id} aria-description={item.title ?? undefined} textValue={`${item.spu_id} ${item.title ?? ''}`}>
               <span className="min-w-0 break-all" title={item.title ?? item.spu_id}>{item.spu_id}</span><Tag.RemoveButton aria-label="移除 SPU" isDisabled={disabled} />
@@ -102,7 +105,7 @@ export default function Selection({ root, shopPk, blocked, fence, applied, onApp
               if (ids.every(id => /^\d+$/.test(id)) || /[,，]/.test(query)) void resolveIds(ids);
               else onApply(draft, draft.length ? '' : query.trim());
             }} />
-        </div>
+        </fieldset>
       </TextField>
       <div className="flex flex-wrap items-center gap-2"><Button id="btn-spu-apply" className={unapplied ? 'erp-spu-apply-pending' : undefined} isDisabled={disabled} onPress={() => {
         const value = query.trim();

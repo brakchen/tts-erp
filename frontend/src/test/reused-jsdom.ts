@@ -167,8 +167,8 @@ export default {
         clearEventTarget();
         clearWindowErrors();
         delete global.jsdom;
-        keys.forEach(key => Reflect.deleteProperty(global, key));
-        originals.forEach((descriptor, key) => Object.defineProperty(global, key, descriptor));
+        keys.forEach(key => { Reflect.deleteProperty(global, key); });
+        originals.forEach((descriptor, key) => { Object.defineProperty(global, key, descriptor); });
       },
     };
   },

@@ -161,8 +161,8 @@ export default function MediaAssets({ bootstrap }: PageProps) {
     }} /></div>;
 
   return <div className="erp-page media-workspace">
-    <div className="media-actions" role="group" aria-label="资产类型">{assetTabs.map((item) => <Button key={item.id}
-      variant={tab === item.id ? 'primary' : 'secondary'} aria-pressed={tab === item.id} onPress={() => changeTab(item.id)}>{item.label}</Button>)}</div>
+    <fieldset className="media-actions" aria-label="资产类型">{assetTabs.map((item) => <Button key={item.id}
+      variant={tab === item.id ? 'primary' : 'secondary'} aria-pressed={tab === item.id} onPress={() => changeTab(item.id)}>{item.label}</Button>)}</fieldset>
     {tab === 'packs' ? <PackCatalog bootstrap={bootstrap} canWrite={canWrite} revision={revision} onOpen={selectPack} /> : <>
     <div className="media-library-toolbar">
       <form className="media-filters" onSubmit={(event) => {

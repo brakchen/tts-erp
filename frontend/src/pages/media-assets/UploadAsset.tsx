@@ -28,6 +28,7 @@ function LocalFilePreview({ file }: { file: File }) {
       ? <NoticeToast source="media-local-preview" title="暂时无法预览所选文件。你可以继续上传，或重新选择文件。" tone="warning" timeout={0} />
       : <div className="media-preview media-preview-upload">
           {file.type.startsWith('video/')
+            // biome-ignore lint/a11y/useMediaCaption: 这是上传前本地文件的临时预览（URL.createObjectURL），没有字幕来源；仓库没有字幕文件，加空 <track> 是假数据。
             ? <video src={current.url} aria-label={'本地视频预览 ' + file.name} controls preload="metadata" playsInline onError={failed} />
             : <img src={current.url} alt={'本地图片预览 ' + file.name} onError={failed} />}
         </div>}

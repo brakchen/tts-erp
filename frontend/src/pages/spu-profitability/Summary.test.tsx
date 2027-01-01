@@ -140,7 +140,7 @@ it('keeps focused zero and missing projections distinct from the current profit 
 
 it('separates the reporting dates from the server sample and keeps the sample inside profit', () => {
   const data = { items: [], total: 0, totals: {}, meta: { projection: { calculated_at: '2026-11-25T18:00:00Z', sample_start: '2026-10-20', sample_end: '2026-11-18', lookback_days: 30, maturity_lag_days: 7 } } };
-  const view = render(<Summary data={data} scope="2026-11-19 ~ 2026-11-25" projectionControl={<button>TEST 样本切换</button>} />);
+  const view = render(<Summary data={data} scope="2026-11-19 ~ 2026-11-25" projectionControl={<button type="button">TEST 样本切换</button>} />);
   const profit = screen.getByLabelText('利润');
   // 2026-12-13 统计投影下线（逻辑保留待恢复）：历史预测依据 region 与样本切换按钮随投影下线隐藏，原断言：
   // const sample = screen.getByRole('region', { name: '历史预测依据' });

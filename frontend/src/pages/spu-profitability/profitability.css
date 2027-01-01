@@ -67,7 +67,9 @@
 .erp-forecast-coverage-trigger {
   --interest-delay-start: .2s;
   --interest-delay-end: .1s;
+  /* biome-ignore lint/correctness/noUnknownProperty: interest-delay-start 是 CSS interest invoker 的真实属性，Biome 2.6 尚未收录 */
   interest-delay-start: var(--interest-delay-start);
+  /* biome-ignore lint/correctness/noUnknownProperty: interest-delay-end 是 CSS interest invoker 的真实属性，Biome 2.6 尚未收录 */
   interest-delay-end: var(--interest-delay-end);
   display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
   margin-inline-start: 4px; padding: 0; border: 0; border-radius: 3px; background: transparent;

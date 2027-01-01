@@ -7,7 +7,7 @@ import { decodeAssetList, decodeMediaPack, type MediaPack, type PackReference } 
 import { uploadVideo, videoTypes, type UploadQueueItem } from './media-upload';
 import { ActionError, DiscardDialog, ReadStatus, mediaWrite, uncertainResult, useLeaveGuard, useMediaAction } from './media-ui';
 
-type QueuedVideo = UploadQueueItem;
+type QueuedVideo = UploadQueueItem & { queueId: number };
 const maximumVideosPerWrite = 200;
 
 export default function PackEditor({ root, target, initialAssetIds = [], onDone, onClose }: {
@@ -27,6 +27,7 @@ export default function PackEditor({ root, target, initialAssetIds = [], onDone,
   const [uncertainSave, setUncertainSave] = useState(false);
   const token = useRef<string | undefined>(undefined);
   const input = useRef<HTMLInputElement>(null);
+  const nextQueueId = useRef(0);
   const transfer = useRef<AbortController | undefined>(undefined);
   const action = useMediaAction();
   const [keyword, setKeyword] = useState('');
@@ -58,7 +59,8 @@ export default function PackEditor({ root, target, initialAssetIds = [], onDone,
       return;
     }
     setFileError('');
-    setQueue((previous) => [...previous, ...files.map((file) => ({ file }))]);
+    const queued = files.map((file) => ({ file, queueId: nextQueueId.current++ }));
+    setQueue((previous) => [...previous, ...queued]);
   }
 
   function save() {
@@ -130,7 +132,7 @@ export default function PackEditor({ root, target, initialAssetIds = [], onDone,
             <input ref={input} hidden id="pack-video-files" type="file" multiple accept={videoTypes} disabled={locked}
               onChange={(event) => { chooseFiles(Array.from(event.currentTarget.files ?? [])); event.currentTarget.value = ''; }} />
             <Button variant="secondary" className="self-start" isDisabled={locked} onPress={() => input.current?.click()}>选择视频文件</Button>
-            {queue.length > 0 && <ul className="media-stack" aria-label="待上传视频">{queue.map((item, index) => <li key={index} className="media-actions">
+            {queue.length > 0 && <ul className="media-stack" aria-label="待上传视频">{queue.map((item) => <li key={item.queueId} className="media-actions">
               <span className="min-w-0 [overflow-wrap:anywhere]">{item.file.name}{item.readyId && ' · 已入库'}</span>
               {!item.readyId && <Button size="sm" variant="ghost" isDisabled={locked} aria-label={'取消上传 ' + item.file.name}
                 onPress={() => setQueue((previous) => previous.filter((entry) => entry !== item))}>移出</Button>}

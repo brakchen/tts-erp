@@ -125,14 +125,14 @@ export function UploadTags({ root, selected, onChange, disabled }: {
           </TextField>
           <ReadStatus title="已有标签" loading={read.loading} error={read.error} onRetry={read.retry} />
           {!key && read.data && !choices.length && <p className="text-muted">暂无已有标签。</p>}
-          {matches.length > 0 && <div className="media-upload-tag-options" role="group" aria-label="可选标签">
+          {matches.length > 0 && <fieldset className="media-upload-tag-options" aria-label="可选标签">
             {matches.map((tag) => <Checkbox key={tag.toLowerCase()} isSelected={selectedKeys.has(tag.toLowerCase())}
               onChange={(checked) => onChange(checked ? withPendingTag(selected, tag) : selected.filter((value) => value !== tag))}>
               <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
                 <Label className="min-w-0 [overflow-wrap:anywhere]">{tag}</Label>
               </Checkbox.Content>
             </Checkbox>)}
-          </div>}
+          </fieldset>}
           {key && !existing && read.data && !read.loading && <Button type="button" variant="secondary" className="justify-self-start whitespace-normal [overflow-wrap:anywhere]"
             onPress={add}>新建「{normalized}」</Button>}
         </div>}

@@ -1,5 +1,5 @@
 import { Button, Chip } from '@heroui/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useOperationToast } from '../../shared/operation-toast';
 import { ReadToast } from '../../shared/read-toast';
 import { displayBytes } from '../media-assets/contracts';
@@ -16,9 +16,10 @@ export default function DownloadManagement({ root, canWrite }: { root: string; c
   const [busy, setBusy] = useState(false);
   const exporting = useRef(false);
   const requestId = useRef(crypto.randomUUID());
-  const rows = downloads.data?.items ?? [];
-  const eligible = rows.filter((item) => item.downloadEligible);
+  const rows = useMemo(() => downloads.data?.items ?? [], [downloads.data]);
+  const eligible = useMemo(() => rows.filter((item) => item.downloadEligible), [rows]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: selected 变化时要换新的 requestId 并清掉上一次导出结果，函数体内不引用它
   useEffect(() => {
     requestId.current = crypto.randomUUID();
     setResult(undefined);
@@ -31,7 +32,7 @@ export default function DownloadManagement({ root, canWrite }: { root: string; c
       const next = new Set([...current].filter((id) => available.has(id)));
       return next.size === current.size ? current : next;
     });
-  }, [downloads.data]);
+  }, [downloads.data, eligible]);
 
   function toggle(id: string, checked: boolean) {
     setSelected((current) => {

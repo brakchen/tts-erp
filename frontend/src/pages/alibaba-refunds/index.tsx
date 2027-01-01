@@ -1,5 +1,5 @@
 import { Button, Drawer, Input, Table } from '@heroui/react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import type { PageProps } from '../../shared/contracts';
 import PageIntro from '../../shared/PageIntro';
@@ -60,7 +60,7 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
   const data=list.data, d=detail.data;
   const catalog=useRef<string[]>([]);
   useEffect(()=>{if(data) catalog.current=data.accounts;},[data]);
-  function change(patch:Partial<typeof defaults>) { set(f=>({...f,offset:0,...patch})); }
+  const change = useCallback((patch:Partial<typeof defaults>) => { set(f=>({...f,offset:0,...patch})); }, []);
   function reset(next=accountId,range='today') {
     type(''); select(null); show(false); setPickupDraft(''); set({...defaults,accountId:next,scope:range});
   }
@@ -68,10 +68,10 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
     if(input.trim()===q) return;
     const timer=setTimeout(()=>change({q:input.trim()}),300);
     return ()=>clearTimeout(timer);
-  },[input,q]);
+  },[input,q,change]);
   useEffect(()=>{
     if(data && offset && offset>=data.total) change({});
-  },[data,offset]);
+  },[data,offset,change]);
   return <div className="erp-page ar-page">
     <PageIntro eyebrow="数据工具" title="1688 退款核对" description="仅展示平台最后采集状态。今日未采到不代表退款结束。时间均为北京时间。">
       <Button variant="secondary" onPress={()=>{setLogAccount(accountId);setLogInput(accountId);show(true);}}>采集日志</Button>
@@ -99,7 +99,7 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
           <option value="">全部平台状态</option>
           {(data?.statusOptions??(filters.titleType?[filters.titleType]:[])).map(t=><option key={t}>{t}</option>)}
         </select>
-        <label>取件日 <Input type="date" value={pickupDraft} onClick={openDatePicker} onChange={e=>setPickupDraft(e.target.value)}/></label>
+        <label htmlFor="refund-pickup-date">取件日 <Input id="refund-pickup-date" type="date" value={pickupDraft} onClick={openDatePicker} onChange={e=>setPickupDraft(e.target.value)}/></label>
         <label><input type="checkbox" checked={filters.multipleOnly} onChange={e=>change({multipleOnly:e.target.checked})}/> 一单多退</label>
         <Button onPress={()=>{change({pickupDate:pickupDraft});setRevision(value=>value+1);}}>查询</Button>
         <Button variant="ghost" onPress={()=>reset()}>重置</Button>
@@ -166,7 +166,7 @@ export default function AlibabaRefunds({bootstrap}:PageProps) {
           <p>当前范围 · {logAccount || '全部采购账号'}</p>
           <Feedback read={logs} name="采集日志"/>
           {logs.data?.length===0 && '暂无日志'}
-          {logs.data?.map((e,i)=><div key={i}><strong>{e.accountId} · {results[e.result]} {e.result==='processed'?e.rowsWritten+' 行':''}</strong>
+          {logs.data?.map((e)=><div key={`${e.accountId}-${e.receivedAt}-${e.capturedAt}-${e.result}`}><strong>{e.accountId} · {results[e.result]} {e.result==='processed'?e.rowsWritten+' 行':''}</strong>
             <p>接收 {time(e.receivedAt)} · 采集 {time(e.capturedAt)}</p></div>)}
         </Drawer.Body>
       </Drawer.Dialog></Drawer.Content>

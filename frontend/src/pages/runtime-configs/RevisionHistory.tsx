@@ -9,7 +9,7 @@ function displayTime(value: string) {
   return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' }).format(date);
 }
 
-export default function RevisionHistory({ rows, disabled, useRevision }: { rows: Revision[]; disabled: boolean; useRevision: (row: Revision) => void }) {
+export default function RevisionHistory({ rows, disabled, onUseRevision }: { rows: Revision[]; disabled: boolean; onUseRevision: (row: Revision) => void }) {
   const [viewing, setViewing] = useState<Revision | null>(null);
   return <section className="erp-panel space-y-4" aria-label="发布历史">
     <div className="space-y-1">
@@ -25,7 +25,7 @@ export default function RevisionHistory({ rows, disabled, useRevision }: { rows:
         <Table.Cell className="erp-table-cell runtime-config-rev-operator">{row.createdBy}</Table.Cell>
         <Table.Cell className="erp-table-cell"><div className="flex items-center gap-2">
           <Button size="sm" variant="secondary" aria-label={`查看 v${row.version} 内容`} onPress={() => setViewing(row)}>查看内容</Button>
-          <Button size="sm" variant="secondary" isDisabled={disabled} onPress={() => useRevision(row)}>使用 v{row.version} 内容</Button>
+          <Button size="sm" variant="secondary" isDisabled={disabled} onPress={() => onUseRevision(row)}>使用 v{row.version} 内容</Button>
         </div></Table.Cell>
       </Table.Row>)}</Table.Body>
     </VirtualizedTable>
@@ -35,11 +35,11 @@ export default function RevisionHistory({ rows, disabled, useRevision }: { rows:
         <Modal.Header><Modal.Heading>{viewing ? `v${viewing.version} 内容` : ''}</Modal.Heading></Modal.Header>
         {viewing && <Modal.Body className="space-y-3">
           <p className="text-sm text-muted"><time dateTime={viewing.createdAt}>{displayTime(viewing.createdAt)}</time> · {viewing.createdBy} · {viewing.comment ?? '无发布说明'}</p>
-          <pre className="runtime-config-view-pre" aria-label={`v${viewing.version} 配置内容`}>{stringifyRuntime(viewing.payload, 2)}</pre>
+          <section aria-label={`v${viewing.version} 配置内容`}><pre className="runtime-config-view-pre">{stringifyRuntime(viewing.payload, 2)}</pre></section>
         </Modal.Body>}
         {viewing && <Modal.Footer>
           <Button variant="secondary" onPress={() => setViewing(null)}>关闭</Button>
-          <Button isDisabled={disabled} onPress={() => { useRevision(viewing); setViewing(null); }}>使用 v{viewing.version} 内容</Button>
+          <Button isDisabled={disabled} onPress={() => { onUseRevision(viewing); setViewing(null); }}>使用 v{viewing.version} 内容</Button>
         </Modal.Footer>}
       </Modal.Dialog></Modal.Container>
     </Modal.Backdrop>

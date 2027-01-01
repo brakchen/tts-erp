@@ -76,6 +76,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     setBusinessRetry(value => value + 1);
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: optionsRevision 是店铺筛选项的刷新计数，变化时需要重新拉取店铺列表，函数体内不引用它
   useEffect(() => {
     let current = true;
     const controller = new AbortController();
@@ -93,6 +94,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
   }
   if (shopPk !== null) params.set('shop_pk', String(shopPk));
   const query = params.toString();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh 与 roiRetry 是手动刷新和重试计数，变化时需要重新拉取日 ROI，函数体内不引用它们
   useEffect(() => {
     const controller = new AbortController();
     let current = true;
@@ -109,6 +111,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     return () => { current = false; controller.abort(); };
   }, [bootstrap.rootPath, query, refresh, roiRetry, blockReads]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh 与 businessRetry 是手动刷新和重试计数，变化时需要重新拉取经营数据，函数体内不引用它们
   useEffect(() => {
     let current = true;
     const controller = new AbortController();
@@ -208,7 +211,7 @@ export default function BiCockpit({ bootstrap }: PageProps) {
     setRefresh((value) => value + 1);
   };
 
-  const usePreset = (next: Period) => {
+  const applyPreset = (next: Period) => {
     if (performance.now() < (cooldown.current?.deadline ?? 0)) return;
     const selected = resolvePreset(next);
     setDraftPeriod(next);
@@ -234,12 +237,12 @@ export default function BiCockpit({ bootstrap }: PageProps) {
           <Card.Content>
             <div className="flex flex-wrap items-end gap-3">
               <ShopPicker shops={shops} shopPk={draftShopPk} onChange={setDraftShopPk} />
-              <div className="flex flex-wrap items-end gap-1" role="group" aria-label="对比周期">
+              <fieldset className="flex flex-wrap items-end gap-1" aria-label="对比周期">
                 {(Object.keys(presets) as Period[]).map((p) => <Button key={p}
                   variant={p === draftPeriod ? 'primary' : 'ghost'}
                   aria-pressed={p === draftPeriod}
-                  isDisabled={retryBlocked} onPress={() => usePreset(p)}>{presets[p]}</Button>)}
-              </div>
+                  isDisabled={retryBlocked} onPress={() => applyPreset(p)}>{presets[p]}</Button>)}
+              </fieldset>
               <TextField className="min-w-36">
                 <Label>开始日期</Label>
                 <Input fullWidth className="min-w-0 h-11" type="date" value={draftRange.start} aria-invalid={!!dateError} onClick={openDatePicker} onChange={(event) => { setDraftRange((value) => ({ ...value, start: event.target.value })); setDraftPeriod(null); setDateError(''); }} />

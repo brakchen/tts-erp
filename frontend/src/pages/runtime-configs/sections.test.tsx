@@ -6,7 +6,7 @@ import type { PageCapabilities } from '../../shared/contracts';
 
 vi.mock('./BusinessConfigs', () => ({ default: ({ onNavigationBlockedChange }: { onNavigationBlockedChange: (value: boolean) => void }) => {
   const [blocked, setBlocked] = useState(false);
-  return <button onClick={() => { setBlocked(!blocked); onNavigationBlockedChange(!blocked); }}>TEST 业务配置</button>;
+  return <button type="button" onClick={() => { setBlocked(!blocked); onNavigationBlockedChange(!blocked); }}>TEST 业务配置</button>;
 } }));
 vi.mock('../intercept-configs', () => ({ default: () => <p>TEST 拦截配置</p> }));
 const pages: PageCapabilities = { runtimeConfigs: true, interceptConfigs: true, interceptStats: false, interceptRequests: false };

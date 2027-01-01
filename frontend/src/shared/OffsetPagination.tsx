@@ -1,12 +1,12 @@
 import { Pagination } from '@heroui/react';
 import type { ReactNode } from 'react';
 
-function pageSequence(current: number, pages: number): (number | '…')[] {
+function pageSequence(current: number, pages: number): { key: string; page: number | '…' }[] {
   const selected = [...new Set([1, pages, current - 2, current - 1, current, current + 1, current + 2].filter((page) => page >= 1 && page <= pages))].sort((left, right) => left - right);
-  const result: (number | '…')[] = [];
+  const result: { key: string; page: number | '…' }[] = [];
   selected.forEach((page, index) => {
-    if (index && page - selected[index - 1] > 1) result.push('…');
-    result.push(page);
+    if (index && page - selected[index - 1] > 1) result.push({ key: `gap-${selected[index - 1]}-${page}`, page: '…' });
+    result.push({ key: String(page), page });
   });
   return result;
 }
@@ -29,7 +29,7 @@ export default function OffsetPagination({ label, offset, pageSize, total, hasNe
   const lastSafePage = BigInt(Math.floor(Number.MAX_SAFE_INTEGER / pageSize) + 1);
   const visiblePages = pageCount !== undefined && pageCount <= lastSafePage && BigInt(current) <= pageCount
     ? pageSequence(current, Number(pageCount))
-    : [current];
+    : [{ key: String(current), page: current }];
   const nextOffset = offset + pageSize;
   const canGoNext = Number.isSafeInteger(nextOffset) &&
     (hasNext ?? (totalRows !== undefined && BigInt(nextOffset) < totalRows));
@@ -45,9 +45,9 @@ export default function OffsetPagination({ label, offset, pageSize, total, hasNe
           <Pagination.PreviousIcon />上一页
         </Pagination.Previous>
       </Pagination.Item>
-      {visiblePages.map((page, index) => page === '…'
-        ? <Pagination.Item key={'gap-' + index}><Pagination.Ellipsis /></Pagination.Item>
-        : <Pagination.Item key={page}>
+      {visiblePages.map(({ key, page }) => page === '…'
+        ? <Pagination.Item key={key}><Pagination.Ellipsis /></Pagination.Item>
+        : <Pagination.Item key={key}>
           <Pagination.Link aria-label={'第 ' + page + ' 页'} isActive={page === current} isDisabled={disabled}
             onPress={() => { if (page !== current) onPage((page - 1) * pageSize); }}>{page}</Pagination.Link>
         </Pagination.Item>)}

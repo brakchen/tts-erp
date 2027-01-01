@@ -32,7 +32,7 @@ describe('运行配置表格列最小宽度', () => {
   });
 
   it('发布历史的发布时间与操作列不窄于内容所需宽度', () => {
-    render(<RevisionHistory rows={revisions} disabled={false} useRevision={() => {}} />);
+    render(<RevisionHistory rows={revisions} disabled={false} onUseRevision={() => {}} />);
     const grid = screen.getByRole('grid', { name: '发布历史' });
     expect(width(grid, '发布时间（本地时间）')).toBeGreaterThanOrEqual(144);
     expect(width(grid, '操作')).toBeGreaterThanOrEqual(248);

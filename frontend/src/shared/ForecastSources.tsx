@@ -41,10 +41,11 @@ export function ForecastSources({ value, quality }: { value: unknown; quality?: 
     '越南时间',
   ].filter(Boolean).join(' · ');
   const lines = [summary, warnings, incomplete].filter(Boolean);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: warnings、lines、incomplete 是每次渲染由 value 和 quality 算出的派生值，加进依赖数组会让 effect 每次渲染都重开一次提示；quality 变化时本就需要按新口径重新生成文案再提示，所以依赖仍是 value 和 quality。
   useEffect(() => {
     if (!value || typeof value !== 'object') return;
     const options = {
-      description: <div className="grid gap-1">{lines.map((line, index) => <p key={index}>{line}</p>)}</div>,
+      description: <div className="grid gap-1">{lines.map((line) => <p key={line}>{line}</p>)}</div>,
       timeout: 10_000,
     };
     const id = warnings || incomplete

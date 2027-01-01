@@ -7,7 +7,7 @@ import Selection from './Selection';
 import type { FrontendBootstrap } from '../../shared/contracts';
 import { datePresets, reportingDate } from './query';
 
-vi.mock('./ProfitabilityTable', () => ({ sortLabel: (value: string) => value, ProfitabilityTable: ({ rows, selected, onSelect }: { rows: { spu_id: string }[]; selected: readonly string[]; onSelect: (id: string, selected: boolean) => void }) => <div aria-label="TEST 盈利行">{rows.map((row) => <span key={row.spu_id}>{row.spu_id}<input type="checkbox" aria-label={`导出选择 ${row.spu_id}`} checked={selected.includes(row.spu_id)} onChange={(event) => onSelect(row.spu_id, event.target.checked)} /></span>)}</div> }));
+vi.mock('./ProfitabilityTable', () => ({ sortLabel: (value: string) => value, ProfitabilityTable: ({ rows, selected, onSelect }: { rows: { spu_id: string }[]; selected: readonly string[]; onSelect: (id: string, selected: boolean) => void }) => <div>{rows.map((row) => <span key={row.spu_id}>{row.spu_id}<input type="checkbox" aria-label={`导出选择 ${row.spu_id}`} checked={selected.includes(row.spu_id)} onChange={(event) => onSelect(row.spu_id, event.target.checked)} /></span>)}</div> }));
 const exportActions = vi.hoisted(() => ({ build: vi.fn(), download: vi.fn() }));
 vi.mock('./exportIds', async (original) => ({ ...await original<typeof import('./exportIds')>(), buildSpuIdWorkbook: exportActions.build, downloadFile: exportActions.download }));
 // Keep Summary real by default for layout, dates and the focused-save integration.
@@ -36,7 +36,7 @@ function asReport(result: ReturnType<typeof payload>, params: URLSearchParams) {
     reportScope: { kind, version: 2, shopPk: params.get('shop_pk'), baseCount: result.total,
       idleCount: kind === 'focused' ? 0 : null, emptyFocus: false,
       focusedCount: kind === 'focused' ? result.total : stored.length } });
-  result.items.forEach(item => Object.assign(item, {shopPk: params.get('shop_pk') ?? '8', isFocused: kind === 'focused', hasActivity: true}));
+  result.items.forEach(item => { Object.assign(item, {shopPk: params.get('shop_pk') ?? '8', isFocused: kind === 'focused', hasActivity: true}); });
   return result;
 }
 function response(data: unknown, status = 200) { return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } }); }

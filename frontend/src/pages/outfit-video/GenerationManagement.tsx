@@ -39,13 +39,14 @@ function BatchDetail({ id, root, revision, canWrite, onClose }: {
         <div><dt>GPU SKU</dt><dd>{batch.skuName ?? '—'}</dd></div>
         <div><dt>卡数</dt><dd>{batch.gpuCount ?? '—'}</dd></div>
       </dl>
-      <div className="ov-status-list" aria-label="任务状态计数">
+      <fieldset className="ov-status-list" aria-label="任务状态计数">
         {Object.entries(batch.counts).map(([status, count]) => <Chip key={status}>{jobStatusLabels[status] ?? status} {count}</Chip>)}
-      </div>
+      </fieldset>
       {canWrite && batch.status === 'PLANNED' && <Button onPress={() => setDispatch(batch)}>继续派发</Button>}
 
       <h3>生成任务</h3>
-      {batch.jobs?.length ? <div className="ov-table-wrap" role="region" aria-label="生成任务列表" tabIndex={0}><table>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: .ov-table-wrap 是 overflow:auto 的滚动区域，tabIndex 让键盘可以聚焦并滚动表格 */}
+      {batch.jobs?.length ? <section className="ov-table-wrap" aria-label="生成任务列表" tabIndex={0}><table>
         <thead><tr><th>任务 ID</th><th>服装图片</th><th>参考视频</th><th>状态</th><th>当前 Attempt</th><th>异常</th></tr></thead>
         <tbody>{batch.jobs.map((job) => <tr key={job.id}>
           <td className="ov-mono ov-break">{job.id}</td>
@@ -55,7 +56,7 @@ function BatchDetail({ id, root, revision, canWrite, onClose }: {
           <td className="ov-mono ov-break">{job.attemptId ?? '—'}</td>
           <td>{job.error ?? '—'}</td>
         </tr>)}</tbody>
-      </table></div> : <p className="ov-muted">当前批次没有任务记录。</p>}
+      </table></section> : <p className="ov-muted">当前批次没有任务记录。</p>}
 
       <h3>GPU 实例与资源</h3>
       {batch.resources?.length ? <div className="ov-resource-grid">{batch.resources.map((resource) => <article key={resource.id}>
@@ -89,7 +90,8 @@ export default function GenerationManagement({ root, canWrite }: { root: string;
     <section className="ov-card" aria-labelledby="ov-generation-title">
       <div className="ov-card-header"><h2 id="ov-generation-title">生成批次与资源</h2><Button variant="ghost" onPress={() => setRevision((value) => value + 1)}>刷新</Button></div>
       {batches.data && !rows.length && <p className="ov-empty">暂无生成批次。可先在「创建生成」保存并派发。</p>}
-      {rows.length > 0 && <div className="ov-table-wrap" role="region" aria-label="生成批次列表" tabIndex={0}><table>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: .ov-table-wrap 是 overflow:auto 的滚动区域，tabIndex 让键盘可以聚焦并滚动表格 */}
+      {rows.length > 0 && <section className="ov-table-wrap" aria-label="生成批次列表" tabIndex={0}><table>
         <thead><tr><th>批次 ID</th><th>工作流</th><th>任务数</th><th>任务状态</th><th>批次状态</th><th>操作</th></tr></thead>
         <tbody>{rows.map((batch) => <tr key={batch.id}>
           <td className="ov-mono ov-break">{batch.id}</td>
@@ -103,7 +105,7 @@ export default function GenerationManagement({ root, canWrite }: { root: string;
             {canWrite && batch.status === 'PLANNED' && <Button size="sm" onPress={() => setDispatch(batch)}>派发</Button>}
           </div></td>
         </tr>)}</tbody>
-      </table></div>}
+      </table></section>}
       <div className="ov-pagination">
         <span>共 {batches.data?.total ?? 0} 个批次</span>
         <Button size="sm" variant="ghost" isDisabled={!offset || batches.loading} onPress={() => setOffset((value) => Math.max(0, value - 30))}>上一页</Button>

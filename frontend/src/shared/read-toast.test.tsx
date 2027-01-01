@@ -5,11 +5,12 @@ import { ReadToast, useProgressToast } from './read-toast';
 
 afterEach(() => { toastQueue.clear(); });
 
+function Operation({ stage }: { stage: string }) {
+  useProgressToast(stage ? '读取数据' : '', stage);
+  return null;
+}
+
 it('updates one progress toast and closes it on completion or unmount', () => {
-  function Operation({ stage }: { stage: string }) {
-    useProgressToast(stage ? '读取数据' : '', stage);
-    return null;
-  }
   const page = render(<Operation stage="读取列表" />);
   expect(toastQueue.visibleToasts).toHaveLength(1);
   page.rerender(<Operation stage="计算利润" />);

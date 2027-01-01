@@ -122,7 +122,7 @@ function ShopIndicator({ source, summary }: { source: FreshnessSource; summary: 
   const Panel = mode === 'hover' ? 'div' : Popover.Dialog;
   const minutes = summary.thresholdMinutes;
   const threshold = minutes % 60 ? `${minutes} 分钟` : `${minutes / 60} 小时`;
-  return <div className="erp-sync-anchor" onMouseEnter={preview} onMouseLeave={leave}>
+  return <fieldset className="erp-sync-anchor" onMouseEnter={preview} onMouseLeave={leave}>
     <Popover isOpen={mode !== null} onOpenChange={open => setMode(open ? 'press' : null)}>
       <Button variant="ghost" size="sm" className="erp-sync-freshness-item" data-source={source.key} data-severity={source.severity}>
         <span className="erp-sync-freshness-chip" data-color={badgeColors[source.severity]}>{summary.badge}</span>
@@ -164,7 +164,7 @@ function ShopIndicator({ source, summary }: { source: FreshnessSource; summary: 
         </Panel>
       </Popover.Content>
     </Popover>
-  </div>;
+  </fieldset>;
 }
 
 export function SyncFreshness({ root, compact }: { root: string; compact?: boolean }) {

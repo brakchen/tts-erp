@@ -116,7 +116,7 @@ export function Cases({ bootstrap,extra,revision=0 }: PageProps & {extra:string;
 
   const query = useMemo(() => {
     const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
-    new URLSearchParams(extra).forEach((v,k)=>params.set(k,v));
+    new URLSearchParams(extra).forEach((v,k)=>{ params.set(k,v); });
     if (caseType) params.set('caseType', caseType);
     if (statusFilter) params.set('status', statusFilter);
     if (handledFilter) params.set('handled', handledFilter);
@@ -133,6 +133,7 @@ export function Cases({ bootstrap,extra,revision=0 }: PageProps & {extra:string;
     return () => { current = false; controller.abort(); };
   }, [bootstrap.rootPath]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh 与 revision 是手动刷新和重试计数，变化时需要重新拉取售后案例，函数体内不引用它们
   useEffect(() => {
     const controller = new AbortController(); let current = true; let stopDelay: (() => void) | undefined;
     setState({ loading: true });
@@ -175,7 +176,7 @@ export function Cases({ bootstrap,extra,revision=0 }: PageProps & {extra:string;
 
   return <div className="erp-page">
     <PageIntro eyebrow="售后" title="售后明细" description="TikTok 退货退款、仅退款与订单取消案例列表（含售后原因），按创建时间倒序。数据每 15 分钟同步。" />
-    <form onSubmit={(event) => { event.preventDefault(); applySearch(); }} className="erp-filters" role="search" aria-label="售后案例筛选">
+    <form onSubmit={(event) => { event.preventDefault(); applySearch(); }} className="erp-filters" aria-label="售后案例筛选">
       <label>类型
         <select className="erp-select" value={caseType} onChange={(event) => { setCaseType(event.target.value); setStatusFilter(''); resetPage(); }}>
           {CASE_TYPE_FILTER_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}

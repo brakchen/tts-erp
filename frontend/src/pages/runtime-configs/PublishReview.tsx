@@ -17,11 +17,12 @@ export default function PublishReview({ review, comment, disabled, changeComment
     <NoticeToast source="runtime-no-changes" title={!review.hasChanges ? '与当前发布内容一致，无需重复发布。' : ''} tone="warning" timeout={0} />
     <section aria-label="内容变更" className="min-w-0">
       <h3 className="font-semibold">本次内容变更</h3>
-      {changes ? <div className="rounded-lg bg-default p-3 text-sm" aria-label="增加和删除的内容">{changes.map((change, index) => {
+      {changes ? <section className="rounded-lg bg-default p-3 text-sm" aria-label="增加和删除的内容">{changes.map((change, index) => {
+        const key = `diff-${changes.slice(0, index).reduce((total, item) => total + item.value.length, 0)}`;
         const lines = change.value.split('\n').length;
-        const content = <pre className={`runtime-config-diff ${change.added ? 'text-emerald-800 dark:text-emerald-300' : change.removed ? 'text-red-800 dark:text-red-300' : ''}`}>{change.added ? '＋ 新增\n' : change.removed ? '− 删除\n' : '  未变\n'}{change.value}</pre>;
-        return !change.added && !change.removed && lines > 8 ? <details key={index}><summary>展开未变内容（{lines} 行）</summary>{content}</details> : <div key={index}>{content}</div>;
-      })}</div> : <p>差异过大，未生成高亮；请检查下方完整内容。</p>}
+        const content = <pre key={key} className={`runtime-config-diff ${change.added ? 'text-emerald-800 dark:text-emerald-300' : change.removed ? 'text-red-800 dark:text-red-300' : ''}`}>{change.added ? '＋ 新增\n' : change.removed ? '− 删除\n' : '  未变\n'}{change.value}</pre>;
+        return !change.added && !change.removed && lines > 8 ? <details key={key}><summary>展开未变内容（{lines} 行）</summary>{content}</details> : <div key={key}>{content}</div>;
+      })}</section> : <p>差异过大，未生成高亮；请检查下方完整内容。</p>}
     </section>
     <Disclosure><Disclosure.Heading><Disclosure.Trigger type="button" className="inline-flex items-center gap-2 text-left">查看当前生效内容和准备发布的完整内容<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading><Disclosure.Content><Disclosure.Body className="grid min-w-0 gap-4 lg:grid-cols-2">
       <section className="min-w-0"><h3 className="font-semibold">当前生效内容</h3><pre className="whitespace-pre-wrap break-all">{review.publishedText ?? '尚未发布'}</pre></section>

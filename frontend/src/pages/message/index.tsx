@@ -24,11 +24,11 @@ export default function MessagePage({ bootstrap }: PageProps) {
       <p className="break-all"><code>{data.authorization.url}</code></p>
       <div><a href={data.authorization.url} target="_blank" rel="noopener noreferrer" className={buttonVariants()}>打开授权页面</a></div>
     </Card.Content></Card>}
-    {data.sections.map((section, sectionIndex) => <section key={sectionIndex} className="min-w-0 space-y-3">
+    {data.sections.map((section) => <section key={section.title} className="min-w-0 space-y-3">
       <h3 className="erp-section-heading">{section.title}</h3>
       <VirtualizedTable variant="secondary" className="erp-table" aria-label={`${section.title}授权结果`} scrollContainerProps={{ className: 'erp-table-scroll', role: 'region', 'aria-label': section.title, tabIndex: 0 }}>
         <Table.Header><Table.Column isRowHeader className="min-w-20">项目</Table.Column><Table.Column>内容</Table.Column></Table.Header>
-        <Table.Body>{section.facts.map((fact, factIndex) => <Table.Row key={factIndex} id={String(factIndex)}>
+        <Table.Body>{section.facts.map((fact, factIndex) => <Table.Row key={fact.label} id={String(factIndex)}>
           <Table.Cell className="min-w-20">{fact.label}</Table.Cell><Table.Cell><span className="break-all">{fact.value}</span></Table.Cell>
         </Table.Row>)}</Table.Body>
       </VirtualizedTable>

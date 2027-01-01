@@ -10,6 +10,7 @@
     "dev": "vite --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "build": "vite build",
+    "lint": "biome lint . --max-diagnostics=none",
     "test:unit": "vitest run",
     "pretypecheck": "node scripts/check-runtime.mjs && node --test scripts/check-boundaries.mjs",
     "prebuild": "node scripts/check-runtime.mjs",
@@ -40,6 +41,7 @@
     "vanilla-jsoneditor": "3.13.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.12",
     "@tailwindcss/vite": "4.3.3",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "7.0.1",

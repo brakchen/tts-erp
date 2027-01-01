@@ -161,14 +161,16 @@ function SelectionHeader({ ids, store, onChange }: { ids: readonly string[]; sto
 
 export function ProfitabilityTable({ rows, sort, order, prices, showShops, modelProfit = false, meta, selected, onSelect, onSort, onZoom }: Props) {
   // Selection is keyed by export ID across pages. Only change IDs on this page.
-  const ids = [...new Set(rows.map(row => row.spu_id))];
-  const selection = useMemo(() => createSelectionStore(selected), []);
+  const ids = useMemo(() => [...new Set(rows.map(row => row.spu_id))], [rows]);
+  const initialSelected = useRef(selected);
+  const selection = useMemo(() => createSelectionStore(initialSelected.current), []);
   useEffect(() => { selection.replace(selected); }, [selection, selected]);
   const anchor = useRef<string | undefined>(undefined);
   const shiftClick = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: rows 变化（换页或换排序）时要清掉多选锚点，函数体内不引用它
   useEffect(() => { anchor.current = undefined; }, [rows]);
   useEffect(() => { if (!selected.length) anchor.current = undefined; }, [selected]);
-  const latest = useRef({ onSelect, onSort, onZoom }); latest.current = { onSelect, onSort, onZoom };
+  const latest = useRef({ onSelect, onSort, onZoom, updateSelection, changeRowSelection }); latest.current = { onSelect, onSort, onZoom, updateSelection, changeRowSelection };
   function updateSelection(id: string, picked: boolean) { selection.update(id, picked); latest.current.onSelect(id, picked); }
   function changeRowSelection(id: string, next: boolean) {
     const from = anchor.current;
@@ -202,7 +204,7 @@ export function ProfitabilityTable({ rows, sort, order, prices, showShops, model
         onSortChange={({ column, direction }) => latest.current.onSort(String(column), direction === 'ascending' ? 'asc' : 'desc')}>
         <Table.Header className="erp-table-head">
           <Table.Column id="pick" width={44} minWidth={44} className="erp-table-column erp-profit-pick">
-            <SelectionHeader ids={ids} store={selection} onChange={next => ids.forEach(id => { if (selection.has(id) !== next) updateSelection(id, next); })} />
+            <SelectionHeader ids={ids} store={selection} onChange={next => ids.forEach(id => { if (selection.has(id) !== next) latest.current.updateSelection(id, next); })} />
           </Table.Column>
           <Table.Column id="spu_id" width={productWidth} isRowHeader data-field="spu_id" className="erp-table-column erp-profit-frozen">商品</Table.Column>
           {visible.map(({ field, title, sortKey }) =>
@@ -222,10 +224,10 @@ export function ProfitabilityTable({ rows, sort, order, prices, showShops, model
           {row => <Table.Row key={row.spu_pk} id={row.spu_pk} className="erp-table-row" style={{ width: 'inherit', height: 'inherit' }} onClickCapture={event => {
             shiftClick.current = event.shiftKey;
             if (!event.shiftKey || (event.target instanceof Element && event.target.closest('.erp-profit-pick'))) return;
-            event.preventDefault(); event.stopPropagation(); changeRowSelection(row.spu_id, true);
+            event.preventDefault(); event.stopPropagation(); latest.current.changeRowSelection(row.spu_id, true);
           }}>
             <Table.Cell className="erp-table-cell erp-profit-pick" focusMode="child" onClickCapture={event => { shiftClick.current = event.shiftKey; }}>
-              <SelectionCheckbox id={row.spu_id} store={selection} onChange={next => changeRowSelection(row.spu_id, next)} />
+              <SelectionCheckbox id={row.spu_id} store={selection} onChange={next => latest.current.changeRowSelection(row.spu_id, next)} />
             </Table.Cell>
             <RowDetails row={row} visible={visible} showShops={showShops} modelProfit={modelProfit} meta={meta} onZoom={stableZoom} />
           </Table.Row>}
@@ -233,5 +235,5 @@ export function ProfitabilityTable({ rows, sort, order, prices, showShops, model
       </Table.Content>
       </Virtualizer>
     </Table.ScrollContainer>
-  </Table>, [rows, sort, order, visible, showShops, modelProfit, meta, stableZoom, selection, productWidth]);
+  </Table>, [rows, sort, order, visible, showShops, modelProfit, meta, stableZoom, selection, productWidth, ids, onZoom]);
 }
