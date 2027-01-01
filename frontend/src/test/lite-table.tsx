@@ -16,8 +16,9 @@ function Root({ children, className }: PropsWithChildren<{ className?: string }>
 }
 
 function ScrollContainer({ children, className, 'aria-label': ariaLabel }: PropsWithChildren<{ className?: string; 'aria-label'?: string }>) {
-  // biome-ignore lint/a11y/noNoninteractiveTabindex: 这是表格横向滚动区域的测试替身，与真实滚动容器（src/shared/table/VirtualizedTable.tsx 的 role="region" + tabIndex={0}）一致，tabIndex 用于让键盘能滚动该区域。
-  return <section className={className} aria-label={ariaLabel} tabIndex={0}>{children}</section>;
+  // biome-ignore lint/a11y/useSemanticElements: 这是表格滚动区域的测试替身，必须与 src/shared/table/VirtualizedTable.tsx 的 DOM 一致，换成 <section> 会改变结构
+  // biome-ignore lint/a11y/noNoninteractiveTabindex: 可滚动区域，tabIndex 让键盘能滚动它，与真实滚动容器一致
+  return <div className={className} role="region" aria-label={ariaLabel} tabIndex={0}>{children}</div>;
 }
 
 function Content({ children, 'aria-label': ariaLabel, className, id, sortDescriptor, onSortChange }: PropsWithChildren<{
@@ -31,12 +32,13 @@ function Content({ children, 'aria-label': ariaLabel, className, id, sortDescrip
     (child): child is ReactElement<{ children?: ReactNode }> => isValidElement(child) && child.type === Body,
   );
   const rowCount = body ? Children.count(body.props.children) + 1 : 1;
-  // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: role="grid" 是这个表格组件的语义必需项，测试用 getByRole('grid') 定位表格，删掉会破坏测试与读屏语义。
+  // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: role="grid" 是表格的语义必需项，测试用 getByRole('grid') 定位，删掉会让测试失效
   return <SortContext.Provider value={{ descriptor: sortDescriptor, onSortChange }}><table id={id} role="grid" aria-label={ariaLabel} aria-rowcount={rowCount} className={className}>{children}</table></SortContext.Provider>;
 }
 
 function Header({ children, className }: PropsWithChildren<{ className?: string }>) {
-  return <thead className={className}><tr>{children}</tr></thead>;
+  // biome-ignore lint/a11y/noRedundantRoles: 测试用 closest('[role="row"]') 属性选择器定位行，删掉属性会让选择器返回 null
+  return <thead className={className}><tr role="row">{children}</tr></thead>;
 }
 
 function Column({ children, className, id, allowsSorting = true }: PropsWithChildren<{
@@ -48,9 +50,9 @@ function Column({ children, className, id, allowsSorting = true }: PropsWithChil
   const { descriptor, onSortChange } = useContext(SortContext);
   const sortDirection = descriptor && descriptor.column === id ? descriptor.direction : undefined;
   const direction = sortDirection === 'ascending' ? 'descending' : 'ascending';
-  return <th
+  // biome-ignore lint/a11y/useSemanticElements: 测试用 getByRole('columnheader') 与 closest('[role="columnheader"]') 定位表头，src/shared/tables.css 也按该属性选择器设样式
+  return <th role="columnheader"
     className={className}
-    scope="col"
     aria-sort={sortDirection}
     tabIndex={allowsSorting ? 0 : undefined}
     onClick={() => { if (allowsSorting && id) onSortChange?.({ column: id, direction }); }}
@@ -73,7 +75,8 @@ function Body({ children, renderEmptyState }: PropsWithChildren<{ renderEmptySta
 }
 
 function Row({ children, className, id }: PropsWithChildren<{ className?: string; id?: string }>) {
-  return <tr id={id} className={className}>{Children.map(children, (child, index) => (
+  // biome-ignore lint/a11y/noRedundantRoles: 测试用 closest('[role="row"]') 属性选择器定位行，删掉属性会让选择器返回 null
+  return <tr id={id} role="row" className={className}>{Children.map(children, (child, index) => (
     index === 0 && isValidElement<{ isRowHeader?: boolean }>(child) && child.type === Cell
       ? cloneElement(child, { isRowHeader: true })
       : child
