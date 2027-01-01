@@ -561,6 +561,28 @@ it('saves a batch, automatically estimates GPU time and starts with explicit pai
   });
 });
 
+
+it('keeps a retry button when editing the area clears the automatic estimate', async () => {
+  stubDialog();
+  const user = userEvent.setup({ delay: null });
+  mockFetch({ liveDispatch: true });
+  renderPage();
+  await openStepThree(user);
+
+  await user.click(screen.getByRole('button', { name: /保存生成计划/ }));
+  const dialog = await screen.findByRole('dialog', { name: '确认批次派发' }, { timeout: 3000 });
+  expect(await within(dialog).findByText('约 8 分钟')).toBeVisible();
+
+  const area = within(dialog).getByRole('textbox', { name: '区域' });
+  await user.clear(area);
+  await user.type(area, '华南');
+  expect(within(dialog).queryByText('约 8 分钟')).not.toBeInTheDocument();
+  expect(within(dialog).getByRole('button', { name: '确认启动' })).toBeDisabled();
+
+  await user.click(within(dialog).getByRole('button', { name: '重新计算预计时间' }));
+  expect(await within(dialog).findByText('约 8 分钟')).toBeVisible();
+});
+
 it('seeks the original video to the incident timestamp and plays it', async () => {
   const user = userEvent.setup({ delay: null });
   mockFetch({

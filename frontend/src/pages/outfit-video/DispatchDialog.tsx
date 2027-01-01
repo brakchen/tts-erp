@@ -60,6 +60,8 @@ export default function DispatchDialog({ batch, root, canWrite, onClose, onStart
   const selectedSku = skuRows.find((item) => item.skuName === skuName);
   const hasSelectedSku = Boolean(selectedSku);
   const maxGpu = Math.max(1, Math.min(8, selectedSku?.maxGpuCount ?? 8));
+  const canEstimate = canWrite && Boolean(providerId) && Boolean(skuName) && hasSelectedSku
+    && gpuCount >= 1 && gpuCount <= maxGpu;
   const isLive = batch.mode === 'live';
 
   useEffect(() => {
@@ -149,13 +151,12 @@ export default function DispatchDialog({ batch, root, canWrite, onClose, onStart
     }
   }
 
-  // 供应商、GPU 规格和卡数确定后自动估算一次；busy 不进依赖，避免估算结束再次触发
+  // 供应商、GPU 规格和卡数确定后自动估算；估算在途时改了输入会作废旧结果，等本次结束再按新输入重算
   useEffect(() => {
-    if (!canWrite || busy || !providerId || !skuName || !hasSelectedSku) return;
-    if (gpuCount < 1 || gpuCount > maxGpu) return;
+    if (!canEstimate || busy || estimate || estimateError) return;
     if (estimating.current || starting.current) return;
     void runEstimate();
-  }, [canWrite, providerId, skuName, gpuCount, hasSelectedSku, maxGpu]);
+  }, [canEstimate, busy, estimateError, providerId, skuName, gpuCount, hasSelectedSku, maxGpu]);
 
   async function runStart() {
     if (!canWrite || starting.current || estimating.current || !estimate || (isLive && !paid)) return;
@@ -234,7 +235,7 @@ export default function DispatchDialog({ batch, root, canWrite, onClose, onStart
     {selectedSku && <p className="ov-muted">规格 {selectedSku.vmSize ?? '—'} · 价格 {selectedSku.price ?? '—'}</p>}
     {!skus.loading && skus.data?.note && <p className="ov-muted ov-small">{skus.data.note}</p>}
     {busy === 'estimate' && <p className="ov-muted" role="status">正在计算预计时间…</p>}
-    {estimateError && !busy && <Button variant="secondary" isDisabled={!canWrite}
+    {!estimate && !busy && canEstimate && <Button variant="secondary" isDisabled={!canWrite}
       onPress={() => void runEstimate()}>重新计算预计时间</Button>}
 
     {estimate && <section className="ov-estimate" aria-label="预计完成时间" aria-live="polite">
