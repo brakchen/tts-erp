@@ -38,6 +38,7 @@ export default function AgentsPanel({ root, changed, editConfig }: {
   const prompt = useRef<HTMLElement>(null);
   useEffect(() => { if (action) prompt.current?.focus(); }, [action]);
   const [pending, setPending] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision 是手动刷新计数器（操作成功后 refresh() 触发），它变化时要重新读取客户机列表和当前详情。
   useEffect(() => {
     let live = true;
     setLoading(true);

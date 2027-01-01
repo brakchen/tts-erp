@@ -28,7 +28,7 @@ function DistributionTable({ title, rows, field, drill }: { title: string; rows:
     <VirtualizedTable variant="secondary" className="erp-table" aria-label={`${title}分布`} contentClassName="erp-table-content min-w-[296px]">
       {/* 虚拟化表格按 1fr 均分列宽；不换行的数字列与表头需要最小宽度，否则窄屏会溢出到相邻单元格。 */}
       <Table.Header className="erp-table-head"><Table.Column className="erp-table-column" isRowHeader>{title}</Table.Column><Table.Column className="erp-table-column erp-table-number" minWidth={96}>请求数</Table.Column><Table.Column className="erp-table-column erp-table-number" minWidth={104}>占比（服务端）</Table.Column></Table.Header>
-      <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无{title}数据</div>}>{rows.map((row, index) => <Table.Row className="erp-table-row" key={index} id={index}>
+      <Table.Body className="erp-table-body" renderEmptyState={() => <div className="erp-table-empty">暂无{title}数据</div>}>{rows.map((row, index) => <Table.Row className="erp-table-row" key={row.label} id={index}>
         <Table.Cell className="erp-table-cell" focusMode="child">{drill && row.label !== '未知' ? <Button variant="tertiary" size="sm" className="h-auto max-w-full whitespace-normal break-all text-left" onPress={() => drill({ [field]: row.label })}>{row.label}</Button> : <span className="break-all">{row.label}</span>}</Table.Cell>
         <Table.Cell className="erp-table-cell erp-table-number">{number(row.count)}</Table.Cell><Table.Cell className="erp-table-cell erp-table-number">{row.percentage}%</Table.Cell>
       </Table.Row>)}</Table.Body>
@@ -45,7 +45,7 @@ export default function StatsOverview({ rootPath, query, refresh, drill, applied
     ] as const).map(([label, value, filter]) => <section key={label} aria-label={label} className="erp-metric"><h3>{label}</h3><p>{value === undefined ? '—' : number(value)}</p>{filter && drill && <Button variant="tertiary" size="sm"
       isDisabled={value === undefined || Object.entries(filter).some(([key, target]) => Boolean(appliedFilters[key as keyof Filters]) && appliedFilters[key as keyof Filters] !== target)}
       onPress={() => drill(filter)}>筛选{label}</Button>}</section>)}</div>
-    <p className="text-sm text-muted" aria-label="今日请求（UTC）">今日请求（UTC）：{stats ? number(stats.today_requests) : '—'}；使用当前非日期筛选，不受所选日期范围限制。</p>
+    <p className="text-sm text-muted" role="note" aria-label="今日请求（UTC）">今日请求（UTC）：{stats ? number(stats.today_requests) : '—'}；使用当前非日期筛选，不受所选日期范围限制。</p>
     <div className="min-w-0 space-y-3"><h3>每日请求（UTC）</h3>{stats ? stats.daily.length > 0 ? <DailyChart rows={stats.daily} /> : <p>暂无每日数据</p> : <p>—</p>}
       {stats && <details><summary className="cursor-pointer">每日明细与分布</summary><div className="mt-3 space-y-4">
         <VirtualizedTable variant="secondary" className="erp-table" aria-label="每日请求（UTC）" contentClassName="erp-table-content erp-compact-table" scrollContainerProps={{ 'aria-label': '每日请求横向滚动区域' }}>

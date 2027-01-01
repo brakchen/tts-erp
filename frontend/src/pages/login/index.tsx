@@ -39,7 +39,7 @@ export default function Login({ bootstrap }: PageProps) {
       for (const controller of controllers.current) controller.abort();
       controllers.current.clear();
     };
-  }, []);
+  }, [next, notify]);
   function holdCooldown(seconds: number) {
     if (seconds <= 0) return;
     notBefore.current = Math.max(notBefore.current, performance.now() + seconds * 1000);

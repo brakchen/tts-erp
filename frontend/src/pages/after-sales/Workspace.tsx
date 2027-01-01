@@ -35,7 +35,7 @@ export default function Workspace(props: PageProps) {
   const get = (k: string, d = "") => filter.get(k) || d;
   const [dateDraft, setDateDraft] = useState({ from: get("from"), to: get("to"), signedTo: get("signedTo") });
   useEffect(() => {
-    setDateDraft({ from: get("from"), to: get("to"), signedTo: get("signedTo") });
+    setDateDraft({ from: filter.get("from") || "", to: filter.get("to") || "", signedTo: filter.get("signedTo") || "" });
   }, [filter]);
   const trigger = useRef<HTMLElement | null>(null);
   function showDetail(target: Element, detail: Detail) {
@@ -87,9 +87,9 @@ export default function Workspace(props: PageProps) {
   };
   const common = query(["shopPk", "offset", "scope", "spuIdSearch"]);
   const co = query(["signedTo", "days", "metric", "onlyProblems"]);
-  common.forEach((v, k) => co.set(k, v));
+  common.forEach((v, k) => { co.set(k, v); });
   const req = query(["from", "to", "reason", "view", "freqSpu", "freqShop"]);
-  common.forEach((v, k) => req.set(k, v));
+  common.forEach((v, k) => { req.set(k, v); });
   req.set("scope", scope);
   co.set("scope", scope);
   if (tab === 3) {
@@ -166,9 +166,10 @@ export default function Workspace(props: PageProps) {
     </Select>
   );
   const field = (k: string, name: string, type = "search") => (
-    <label>
+    <label htmlFor={`after-field-${k}`}>
       {name}
       <Input
+        id={`after-field-${k}`}
         type={type as "date" | "number" | "search"}
         max={
           k === "signedTo" && b?.watermark.completeThrough

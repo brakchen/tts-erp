@@ -17,7 +17,7 @@ const file = async (rows: unknown[][] = [
 ]) => {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('TEST');
-  rows.forEach((row) => sheet.addRow(row));
+  rows.forEach((row) => { sheet.addRow(row); });
   const buffer = await workbook.xlsx.writeBuffer();
   return new File([buffer], 'TEST_costs.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 };

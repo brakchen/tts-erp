@@ -8,7 +8,7 @@ async function buffer(rows: unknown[][], headers: unknown[] = HEADERS): Promise<
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('TEST');
   sheet.addRow(headers);
-  rows.forEach((row) => sheet.addRow(row));
+  rows.forEach((row) => { sheet.addRow(row); });
   const out = await workbook.xlsx.writeBuffer();
   return out as unknown as ArrayBuffer;
 }
@@ -26,7 +26,7 @@ it('extracts rows with cell kinds and skips empty rows', async () => {
 });
 
 it('marks numeric cells so the server can reject precision-loss IDs', async () => {
-  const payload = await buildImportPayload(await buffer([[12.5, 'TEST', 1730000000000000001]]));
+  const payload = await buildImportPayload(await buffer([[12.5, 'TEST', Number('1730000000000000001')]]));
   const row = payload.rows[0];
   expect(row.amount).toBe('12.5'); expect(row.amountKind).toBe('n');
   expect(row.spuIdKind).toBe('n'); expect(row.spuId).not.toBe('1730000000000000001');

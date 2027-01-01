@@ -21,6 +21,13 @@ const filters = [['', '全部'], ['active', '尚未结束'], ['planned', '待发
 const batchPath = (id: string) => `${api}/batches/${encodeURIComponent(id)}`;
 const holdPath = (id: string) => `${api}/holds/${encodeURIComponent(id)}`;
 function exactBatch(value: unknown, id: string): Batch { const row = decodeBatch(value); if (row.batchId !== id) throw new Error('批次身份不匹配'); return row; }
+
+function BatchActions({ batch, canWrite, blocked, act }: { batch: Batch; canWrite: boolean; blocked: boolean; act: (batch: Batch, action: 'pause' | 'resume') => unknown }) {
+  return <div className="flex flex-wrap gap-2">
+    {batch.allowedActions.includes('pause') && <Button size="sm" variant="secondary" isDisabled={!canWrite || blocked} onPress={() => { void act(batch, 'pause'); }}>暂停此批次</Button>}
+    {batch.allowedActions.includes('resume') && <Button size="sm" variant="secondary" isDisabled={!canWrite || blocked} onPress={() => { void act(batch, 'resume'); }}>继续此批次</Button>}
+  </div>;
+}
 function exactHold(value: unknown, id: string): Hold { const row = decodeHold(value); if (row.incidentId !== id) throw new Error('待办身份不匹配'); return row; }
 
 function DailyVideoContent({ bootstrap }: PageProps) {
@@ -89,12 +96,6 @@ function DailyVideoContent({ bootstrap }: PageProps) {
       setHandoff(undefined); refresh();
     }
   }
-  function BatchActions({ batch }: { batch: Batch }) {
-    return <div className="flex flex-wrap gap-2">
-      {batch.allowedActions.includes('pause') && <Button size="sm" variant="secondary" isDisabled={!canWrite || command.blocked} onPress={() => { void actBatch(batch, 'pause'); }}>暂停此批次</Button>}
-      {batch.allowedActions.includes('resume') && <Button size="sm" variant="secondary" isDisabled={!canWrite || command.blocked} onPress={() => { void actBatch(batch, 'resume'); }}>继续此批次</Button>}
-    </div>;
-  }
 
   return <div className="erp-page">
     <PageIntro eyebrow="数据工具" title="每日视频发布" description="查看每日批次、处理手机验证码，跟进发布与设备收尾。" />
@@ -137,7 +138,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
           <Table.Cell className="erp-table-cell">{batch.counts.submittedUnconfirmed} / {batch.counts.unknown}</Table.Cell>
           <Table.Cell className="erp-table-cell">{batch.counts.musicExceptions} / {batch.counts.musicUnknown}</Table.Cell>
           <Table.Cell className="erp-table-cell">{batch.closeout.label}</Table.Cell>
-          <Table.Cell className="erp-table-cell" focusMode="child"><div className="space-y-2"><Button size="sm" variant="secondary" aria-label={`查看批次 ${batch.batchId}`} onPress={() => setSelectedBatch(batch.batchId)}>查看详情</Button><BatchActions batch={batch} /></div></Table.Cell>
+          <Table.Cell className="erp-table-cell" focusMode="child"><div className="space-y-2"><Button size="sm" variant="secondary" aria-label={`查看批次 ${batch.batchId}`} onPress={() => setSelectedBatch(batch.batchId)}>查看详情</Button><BatchActions batch={batch} canWrite={canWrite} blocked={command.blocked} act={actBatch} /></div></Table.Cell>
         </Table.Row>)}</Table.Body></VirtualizedTable>
         <Pagination name="每日批次" {...batches} />
       </>}
@@ -154,7 +155,7 @@ function DailyVideoContent({ bootstrap }: PageProps) {
       <Modal.CloseTrigger aria-label="关闭批次详情" /><Modal.Header><Modal.Heading>批次详情</Modal.Heading></Modal.Header><Modal.Body className="space-y-5">
         <ReadError name="批次详情" error={detail.error} /><ReadToast loading={detail.loading && !detail.background} title="正在读取批次…" />
         <NoticeToast source="daily-batch-identity" title={detail.data && detail.data.batchId !== selectedBatch ? '批次身份不匹配，请重新查询。' : ''} tone="danger" timeout={0} />
-        {detail.data && detail.data.batchId === selectedBatch && <><BatchFacts batch={detail.data} /><BatchActions batch={detail.data} />
+        {detail.data && detail.data.batchId === selectedBatch && <><BatchFacts batch={detail.data} /><BatchActions batch={detail.data} canWrite={canWrite} blocked={command.blocked} act={actBatch} />
           <p className="text-sm">暂停仅针对这个批次，已在途动作仍需完成取证；设备上的手工任务不会因此被强制停止。</p></>}
         <section aria-label="视频明细" className="space-y-3"><h3 className="text-lg font-semibold">视频明细</h3><ReadError name="视频明细" error={videos.error} />
           <ReadToast loading={videos.loading && !videos.background} title="正在读取视频明细…" />

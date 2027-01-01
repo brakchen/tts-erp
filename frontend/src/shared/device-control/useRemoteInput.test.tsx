@@ -6,22 +6,25 @@ import { useRemoteInput } from './useRemoteInput';
 
 afterEach(() => vi.useRealTimers());
 
+type ScreenProps = Pick<Parameters<typeof useRemoteInput>[0], 'enabled' | 'agent' | 'runtime' | 'onNavigate'>;
+
+function Screen({ enabled, agent, runtime, onNavigate }: ScreenProps) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const keyboardInputRef = useRef<HTMLInputElement>(null);
+  const input = useRemoteInput({ enabled, viewport, keyboardInputRef, agent, runtime, onNavigate });
+  return <div ref={viewport} {...input.pointerProps} role="application" onKeyDown={event => { input.shortcut(event); }}>
+    <canvas width={200} height={400} />
+    <input ref={keyboardInputRef} />
+  </div>;
+}
+
 function setup(legacy = false) {
   const stream = { touch: vi.fn(), cancel: vi.fn() };
   const injectTouch = vi.fn(async () => {});
   const agent = { current: legacy ? undefined : stream };
   const runtime = { current: legacy ? { video: { width: 200, height: 400 }, controller: { injectTouch } } : undefined };
   const navigate = vi.fn();
-  function Screen({ enabled }: { enabled: boolean }) {
-    const viewport = useRef<HTMLDivElement>(null);
-    const keyboardInputRef = useRef<HTMLInputElement>(null);
-    const input = useRemoteInput({ enabled, viewport, keyboardInputRef, agent, runtime, onNavigate: navigate });
-    return <div ref={viewport} {...input.pointerProps} onKeyDown={event => { input.shortcut(event); }}>
-      <canvas width={200} height={400} />
-      <input ref={keyboardInputRef} />
-    </div>;
-  }
-  const view = render(<Screen enabled />);
+  const view = render(<Screen enabled agent={agent} runtime={runtime} onNavigate={navigate} />);
   const canvas = view.container.querySelector('canvas')!;
   const screen = canvas.parentElement!;
   const keyboard = view.getByRole('textbox');
@@ -30,7 +33,7 @@ function setup(legacy = false) {
   screen.setPointerCapture = vi.fn();
   const pointer = { pointerType: 'mouse', pointerId: 7, clientX: 210, clientY: 220, button: 0 };
   return { ...stream, screen, keyboard, canvas, pointer, navigate, injectTouch, agent,
-    disable: () => view.rerender(<Screen enabled={false} />), unmount: view.unmount };
+    disable: () => view.rerender(<Screen enabled={false} agent={agent} runtime={runtime} onNavigate={navigate} />), unmount: view.unmount };
 }
 
 it('只在实际画面按下，拖出边界后在边缘抬起，忽略第二根手指和迟到的丢失捕获事件', () => {

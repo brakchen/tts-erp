@@ -24,14 +24,16 @@ const entries = [
   { enumType: 'order_status', enumValue: 'TEST_ORDER', labelZh: 'TEST 订单', sortOrder: 1 },
   { enumType: 'TEST_unknown', enumValue: 'TEST_OTHER', labelZh: 'TEST 其他', sortOrder: 2 },
 ];
+function Harness({ readOnly, initialEntries, onChange }: { readOnly: boolean; initialEntries: typeof entries; onChange: (next: string) => void }) {
+  const [text, setText] = useState(stringifyRuntime({ entries: initialEntries }));
+  const [removals, setRemovals] = useState<EnumRemoval[]>([]);
+  return <><EnumMapEditor text={text} disabled={false} readOnly={readOnly} removals={removals} onRemovals={setRemovals} onChange={(next) => { onChange(next); setText(next); }} /><Toast.Provider /></>;
+}
+
 function mount(readOnly = false, initialEntries = entries) {
   const change = vi.fn();
-  function Harness() {
-    const [text, setText] = useState(stringifyRuntime({ entries: initialEntries }));
-    const [removals, setRemovals] = useState<EnumRemoval[]>([]);
-    return <><EnumMapEditor text={text} disabled={false} readOnly={readOnly} removals={removals} onRemovals={setRemovals} onChange={(next) => { change(next); setText(next); }} /><Toast.Provider /></>;
-  }
-  render(<Harness />); return change;
+  render(<Harness readOnly={readOnly} initialEntries={initialEntries} onChange={change} />);
+  return change;
 }
 afterEach(() => toastQueue.clear());
 describe('runtime enum editor', () => {

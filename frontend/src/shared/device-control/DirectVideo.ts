@@ -85,13 +85,15 @@ export class DirectVideo {
   }
 
   private async connect() {
-    const pc = this.peer = new RTCPeerConnection({ iceServers: [] });
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    this.peer = pc;
     this.timer = setTimeout(() => this.fail(), 8000);
     pc.onconnectionstatechange = () => {
       if (['closed', 'failed', 'disconnected'].includes(pc.connectionState)) this.fail();
     };
     pc.ondatachannel = event => { event.channel.close(); this.fail(); };
-    const channel = this.channel = pc.createDataChannel('erp-video-v1', { ordered: true });
+    const channel = pc.createDataChannel('erp-video-v1', { ordered: true });
+    this.channel = channel;
     channel.binaryType = 'arraybuffer';
     channel.onopen = () => clearTimeout(this.timer);
     channel.onclose = channel.onerror = () => this.fail();

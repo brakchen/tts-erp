@@ -38,11 +38,12 @@ export interface Comparison {
   defaultPurchaseUnitCost: string;
 }
 
-export function valueOf(value: string | null | undefined) {
+function toNumber(value: string | null | undefined) {
   if (value == null || !value.trim()) return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }
+export { toNumber as valueOf };
 export function formatValue(n: number | null, metric: Metric) {
   if (n === null) return '—';
   return n.toLocaleString('zh-CN', {

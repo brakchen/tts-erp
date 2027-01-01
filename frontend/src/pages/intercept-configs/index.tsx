@@ -56,6 +56,7 @@ export default function InterceptConfigs({ bootstrap, onNavigationBlockedChange 
     readTimer.current = scheduleReadDelay(() => { if (mounted.current) setReadBlocked(false); }, readDeadline.current - performance.now());
   }, []);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; readTimer.current?.(); commandTimer.current?.(); detailController.current?.abort(); verification.current?.abort(); fileVersion.current++; }; }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh 是手动刷新与写成功后重读列表的计数，变化时需要重新读取配置列表，函数体内不引用它
   useEffect(() => {
     if (performance.now() < readDeadline.current) return;
     let current = true; const controller = new AbortController(); setList({ loading: true });

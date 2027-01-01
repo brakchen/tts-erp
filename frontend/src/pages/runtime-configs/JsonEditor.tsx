@@ -20,6 +20,7 @@ export default function JsonEditor({ label, value, onChange, readOnly = false, d
   const changed = useRef(onChange); changed.current = onChange;
   const locked = useRef(readOnly || disabled); locked.current = readOnly || disabled;
   const canonical = useRef(value); canonical.current = value;
+  const labelRef = useRef(label); labelRef.current = label;
   const lastText = useRef(value);
   const [mode, setMode] = useState<View>('code');
   const notify = useOperationToast();
@@ -30,7 +31,7 @@ export default function JsonEditor({ label, value, onChange, readOnly = false, d
     if (!host.current) return;
     const instance = createJSONEditor({ target: host.current, props: {
       content: { text: canonical.current }, mode: Mode.text,
-      readOnly: locked.current, ariaLabel: `${label} 编辑器`,
+      readOnly: locked.current, ariaLabel: `${labelRef.current} 编辑器`,
       parser, validationParser: parser, mainMenuBar: false, navigationBar: true, statusBar: true, askToFormat: false,
       onChange: (content: Content) => {
         if (locked.current) return;

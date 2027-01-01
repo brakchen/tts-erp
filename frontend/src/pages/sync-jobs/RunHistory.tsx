@@ -42,6 +42,7 @@ export function RunHistory({ root, name, close }: { root: string; name: string; 
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh 是刷新批次计数，变化时需要重新读取批次记录，函数体内不引用它
   useEffect(() => {
     const controller = new AbortController();
     setError(''); setReason(''); setPage(undefined); setDetail(undefined);

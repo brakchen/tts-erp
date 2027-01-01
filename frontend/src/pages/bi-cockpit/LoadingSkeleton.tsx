@@ -1,17 +1,21 @@
 import { Card, Skeleton } from '@heroui/react';
 
+/** Fixed 10-column shape of the comparison skeleton placeholder grid. */
+const SKELETON_COLUMNS = ['col-1', 'col-2', 'col-3', 'col-4', 'col-5', 'col-6', 'col-7', 'col-8', 'col-9', 'col-10'];
+
 /** Page shapes composed from the installed HeroUI 3.2.6 Skeleton (MIT).
  * https://heroui.com/en/docs/react/components/skeleton
  * Decorative only; the owning request announces progress through its toast.
  */
 export function ComparisonSkeleton({ rowCount = 4, isLoading = true }: { rowCount?: number; isLoading?: boolean }) {
   const animationType = isLoading ? 'shimmer' : 'none';
+  const rowKeys = Array.from({ length: rowCount + 1 }, (_, row) => (row === 0 ? 'row-head' : `row-${row}`));
   return <div aria-hidden="true" data-comparison-skeleton className="grid min-w-0 gap-3">
     <div className="max-w-full overflow-x-auto rounded-lg border border-default">
       <div className="min-w-[960px]">
-        {Array.from({ length: rowCount + 1 }, (_, row) => <div key={row}
+        {rowKeys.map((key, row) => <div key={key}
           className={`grid grid-cols-10 gap-4 px-3 py-2 ${row === 0 ? 'bg-default/40' : 'border-t border-default'}`}>
-          {Array.from({ length: 10 }, (_, column) => <Skeleton key={column} animationType={animationType}
+          {SKELETON_COLUMNS.map((column) => <Skeleton key={column} animationType={animationType}
             className="h-4 w-full motion-reduce:after:animate-none" />)}
         </div>)}
       </div>

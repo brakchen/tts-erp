@@ -22,7 +22,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 function SelectionHarness({ rows, initialSelected = [] }: { rows: ProfitRow[]; initialSelected?: string[] }) {
   const [selected, setSelected] = useState<string[]>(initialSelected);
   const table = <ProfitabilityTable rows={rows} sort="roi_real" order="desc" prices={false} meta={emptyMeta} selected={selected} onSelect={(id, picked) => setSelected((old) => picked ? [...new Set([...old, id])] : old.filter((value) => value !== id))} onSort={noop} onZoom={noop} />;
-  return <><output aria-label="TEST 选中ID">{selected.join(',')}</output><button onClick={() => setSelected([])}>TEST 清空</button>{table}</>;
+  return <><output aria-label="TEST 选中ID">{selected.join(',')}</output><button type="button" onClick={() => setSelected([])}>TEST 清空</button>{table}</>;
 }
 
 it('空行本身不能证明本次查询没有商品', () => {

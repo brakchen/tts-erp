@@ -107,6 +107,8 @@ export function useControlSession(rootPath: string, open: boolean, target?: Devi
   const canvasHost = useRef<HTMLDivElement | null>(null);
   const [meter, setMeter] = useState(() => new StreamMetrics());
   const key = targetKey(target);
+  const targetRef = useRef(target);
+  targetRef.current = target;
   const pendingRelease = useRef<Promise<unknown> | undefined>(undefined);
 
   function retry(force = false) {
@@ -123,7 +125,8 @@ export function useControlSession(rootPath: string, open: boolean, target?: Devi
   }, [open]);
 
   useEffect(() => {
-    if (!open || !target) return;
+    const targetValue = targetRef.current;
+    if (!open || !targetValue) return;
     const abort = new AbortController();
     const stats = new StreamMetrics();
     setMeter(stats);
@@ -216,7 +219,7 @@ export function useControlSession(rootPath: string, open: boolean, target?: Devi
       let current: DeviceControlSession;
       try {
         current = sessionOverride ?? decodeDeviceControlSession(await request(
-          '/v2/daily-video/device-control/session', JSON.stringify({ ...target, force }), true));
+          '/v2/daily-video/device-control/session', JSON.stringify({ ...targetValue, force }), true));
       } catch (reason) {
         if (abort.signal.aborted) return;
         const code = apiErrorCode(reason);
@@ -251,7 +254,8 @@ export function useControlSession(rootPath: string, open: boolean, target?: Devi
           if (!host) return shutdown();
           lastError = '';
           if (current.transport === 'agent-stream-v1') {
-            const stream = agent.current = new AgentStream();
+            const stream = new AgentStream();
+            agent.current = stream;
             const code = await stream.run(current, host, ready, {
               allowDirect,
               onDirect() {

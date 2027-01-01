@@ -45,6 +45,7 @@ function LocalFilePreview({ file }: { file: File }) {
   if (current.failed) return <p className="video-preview-fallback">暂时无法预览，仍可上传检索。</p>;
   return <div className="video-upload-preview">
     {file.type.startsWith('video/')
+      // biome-ignore lint/a11y/useMediaCaption: 这是上传前本地文件的临时预览（URL.createObjectURL），没有字幕来源；仓库没有字幕文件，加空 <track> 是假数据。
       ? <video src={current.url} aria-label={`本地视频预览 ${file.name}`} controls preload="metadata" playsInline onError={() => setPreview({ ...current, failed: true })} />
       : <img src={current.url} alt={`本地图片预览 ${file.name}`} onError={() => setPreview({ ...current, failed: true })} />}
   </div>;
@@ -366,10 +367,10 @@ export default function VideoSearch({ bootstrap }: PageProps) {
     </section>}
     {base && <section className="video-result-section" aria-busy={applying || loading}>
       <div className="video-result-toolbar">
-        <div className="video-mode-actions" role="group" aria-label="排序方式">
+        <fieldset className="video-mode-actions" aria-label="排序方式">
           <Button variant={mode === 'base' ? 'primary' : 'secondary'} aria-pressed={mode === 'base'} onPress={() => setMode('base')}>原排序</Button>
           <Button variant={mode === 'frozen' ? 'primary' : 'secondary'} aria-pressed={mode === 'frozen'} onPress={() => setMode('frozen')}>冻结版 {base.rankerVersion}</Button>
-        </div>
+        </fieldset>
         {firstTwenty.length > 0 && <div className="video-confirm-actions">
           <Button size="sm" variant="secondary" onPress={() => setConfirmed(new Set(firstTwenty.map((item) => item.awemeId)))}>全选首屏</Button>
           <Button size="sm" variant="ghost" isDisabled={!hasConfirmation} onPress={() => setConfirmed(new Set())}>清空确认</Button>

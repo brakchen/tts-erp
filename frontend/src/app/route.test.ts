@@ -27,7 +27,7 @@ function anchor(attributes: Record<string, string>): HTMLAnchorElement {
 
 beforeEach(() => { window.history.replaceState(null, '', '/tts/v2/pages/dashboard'); });
 afterEach(() => {
-  created.splice(0).forEach((element) => element.remove());
+  created.splice(0).forEach((element) => { element.remove(); });
   window.history.replaceState(null, '', '/');
 });
 

@@ -6,7 +6,7 @@ import { withinRequestLifetime } from '../../shared/api/request-lifetime';
 import { coverageHint, decodeForecastQuality, displayForecastQuality, type ForecastQuality } from '../../shared/forecast-quality';
 import { VirtualizedTable } from '../../shared/table/VirtualizedTable';
 import { ComparisonSkeleton } from './LoadingSkeleton';
-import { formatValue, metrics, valueOf, type Comparison, type ComparisonRow, type Metric, type Period } from './comparison';
+import { formatValue, metrics, valueOf as toNumber, type Comparison, type ComparisonRow, type Metric, type Period } from './comparison';
 
 const columns = Object.keys(metrics) as Metric[];
 // 虚拟化表格按 1fr 均分列宽；金额与 ROI 不换行，需要最小宽度，避免压到相邻列。
@@ -79,6 +79,7 @@ export default function ShopComparison({ rootPath, period, range, shopPk, refres
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const lastRowCount = useRef(4);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh 是页面「查询」的重取信号，revision 是失败重试计数，变化时都需要重新读取店铺对比，函数体内不引用它们
   useEffect(() => {
     let current = true;
     const controller = new AbortController();
@@ -149,7 +150,7 @@ export function ComparisonTable({ data, shopPk, loading, failed, rowCount = 4 }:
             {/* 单元格宽度跟随列布局：不设 max-w，否则列比它宽时单元格填不满，表头与数据格宽度不一致。 */}
             <Table.Cell className="truncate bg-surface px-2 text-left"><span className="block truncate" title={row.name}>{row.name}</span></Table.Cell>
             {columns.map(k => {
-              const n = valueOf(row.current[k]);
+              const n = toNumber(row.current[k]);
               return <Table.Cell key={k} className="px-2 py-0.5 leading-tight">
                 <span className="inline-flex items-center justify-center gap-1 align-middle">
                   <span className={n !== null && n < 0 ? 'text-danger' : ''}>{formatValue(n, k)}</span>

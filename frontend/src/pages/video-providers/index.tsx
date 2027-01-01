@@ -172,6 +172,7 @@ export default function VideoProviders({ bootstrap }: PageProps) {
   const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision 是刷新计数，变化时需要重新读取供应商配置，函数体内不引用它
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);

@@ -52,6 +52,7 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
     else navigate('list', false);
   } });
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 视图或配置项切换后需要把焦点移到标题，函数体内不引用这两个值
   useEffect(() => {
     if (firstView.current) { firstView.current = false; return; }
     heading.current?.focus();
@@ -92,11 +93,14 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
       const rows = decodeList(data, decodeItem); if (alive.current) setItems(rows);
     });
   }
+  // openKey 与 loadList 每次渲染都会重建，用 ref 固定住，避免把首次读取变成每次渲染都重跑。
+  const openKeyRef = useRef(openKey); openKeyRef.current = openKey;
+  const loadListRef = useRef(loadList); loadListRef.current = loadList;
   useEffect(() => {
     if (!writable) return;
     const key = new URLSearchParams(window.location.search).get('configKey');
-    if (key) void openKey(key, false); else void loadList(false);
-  }, [bootstrap.rootPath, writable]);
+    if (key) void openKeyRef.current(key, false); else void loadListRef.current(false);
+  }, [writable]);
 
   async function getDetail(key: string) {
     const { data } = await commands.read<unknown>(path(key), {}, parseRuntime);
@@ -175,7 +179,7 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
   }
   useEffect(() => {
     if (commands.failure?.message.startsWith('版本已变化')) { setConflict(true); dispatch({ type: 'invalidate' }); }
-  }, [commands.failure]);
+  }, [commands.failure, dispatch]);
 
   async function loadLatest() {
     if (!detail) return;
@@ -188,7 +192,7 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
       const rows = decodeList(data, decodeRevision); if (alive.current) { setHistory(rows); dispatch({ type: 'view', view: 'history' }); }
     });
   }
-  function useRevision(row: Revision) {
+  function applyRevision(row: Revision) {
     if (!detail) return;
     setEnumRemovals([]);
     setReadRetry(undefined);
@@ -273,7 +277,7 @@ export default function BusinessConfigs({ bootstrap, onNavigationBlockedChange }
       onText={(value) => { edited(); dispatch({ type: 'text', value }); }} edit={() => { setReadRetry(undefined); commands.clear(); dispatch({ type: 'edit' }); }} save={() => { void saveDraft(); }} check={() => { void check(); }} history={() => { void loadHistory(); }} lifecycle={() => protect(() => confirmLifecycle())}
       loadLatest={() => { void loadLatest(); }} rebase={() => { setReadRetry(undefined); commands.clear(); setConflict(false); dispatch({ type: 'rebase' }); }} back={() => protect(() => navigate(editing ? 'overview' : 'list'))} backDisabled={commands.pending || loading} onExternalDirty={setExternalDirty} enumRemovals={enumRemovals} onEnumRemovals={setEnumRemovals} />}
     {state.view === 'review' && state.review && <PublishReview review={state.review} comment={state.comment} disabled={disabled} changeComment={(value) => dispatch({ type: 'comment', value })} back={() => { setReadRetry(undefined); dispatch({ type: 'edit' }); }} publish={() => { void publish(); }} />}
-    {state.view === 'history' && <RevisionHistory rows={history} disabled={disabled} useRevision={useRevision} />}
+    {state.view === 'history' && <RevisionHistory rows={history} disabled={disabled} onUseRevision={applyRevision} />}
     {state.view === 'create' && <CreateConfig key={formVersion} disabled={disabled} errors={errors} edited={edited} invalid={commands.invalid} create={create} preview={infer} dirty={setExternalDirty} />}
     {state.view === 'secrets' && <SecretPanel key={formVersion} secrets={secrets} disabled={disabled} errors={errors} edited={edited} invalid={commands.invalid} dirty={setExternalDirty} lifecycle={(secret) => protect(() => confirmLifecycle(secret))} save={async (name, value) => { setReadRetry(undefined); const result = await commands.run({ kind: 'secret-save', key: name }, `/secrets/${encodeURIComponent(name)}`, 'PUT', stringifyRuntime({ value }), '凭证加密保存已确认'); if (result) { setExternalDirty(false); void loadSecrets(); } return Boolean(result); }} />}
     <Modal.Backdrop isOpen={Boolean(leave)} isDismissable={!leaveBusy} isKeyboardDismissDisabled={leaveBusy} onOpenChange={(open) => { if (!open && !leaveBusy && !leaveFlight.current) setLeave(undefined); }}>

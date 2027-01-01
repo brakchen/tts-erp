@@ -165,7 +165,7 @@ export function MediaSelect({ label, value, options, onChange, disabled = false 
     <Label>{label}</Label>
     <Select.Trigger className="media-select-trigger"><Select.Value /><Select.Indicator /></Select.Trigger>
     <Select.Popover><ListBox>{options.map((item, index) =>
-      <ListBox.Item key={index} id={String(index)} textValue={item.label}>{item.label}</ListBox.Item>)}
+      <ListBox.Item key={item.label} id={String(index)} textValue={item.label}>{item.label}</ListBox.Item>)}
     </ListBox></Select.Popover>
   </Select>;
 }
@@ -182,7 +182,7 @@ export function assetStatus(status: string) {
 }
 
 export function AssetTags({ tags }: { tags: readonly string[] }) {
-  return tags.length ? <div className="media-tags" role="list" aria-label="素材标签">{tags.map((tag) =>
-    <Chip key={tag} size="sm" className="media-tag" role="listitem"><Chip.Label className="[overflow-wrap:anywhere] whitespace-normal">{tag}</Chip.Label></Chip>)}</div>
+  return tags.length ? <ul className="media-tags" aria-label="素材标签">{tags.map((tag) =>
+    <Chip key={tag} size="sm" className="media-tag" role="listitem"><Chip.Label className="[overflow-wrap:anywhere] whitespace-normal">{tag}</Chip.Label></Chip>)}</ul>
     : <span className="media-muted">未设置标签</span>;
 }

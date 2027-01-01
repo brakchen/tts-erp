@@ -63,7 +63,13 @@ export default function Users({ bootstrap }: PageProps) {
       catch (error) { if (alive.current && version === dialogVersion.current) setPublicUser({ loading: false, error: readError(error) }); }
     }
   }
-  useEffect(() => { alive.current = true; void loadPeople(); void loadCatalog(); return () => { alive.current = false; }; }, [bootstrap.rootPath]); // Reads are explicitly refreshed, never automatically replayed.
+  // loadPeople 和 loadCatalog 每次渲染都会重建，写进依赖数组会让这个挂载期 effect 每渲染一次就重读一次；用 ref 持住最新闭包。
+  // bootstrap.rootPath 在本页已由 useCommands 读取，页面生命周期内不变，不再作为挂载依赖。
+  const loadPeopleRef = useRef(loadPeople);
+  const loadCatalogRef = useRef(loadCatalog);
+  loadPeopleRef.current = loadPeople;
+  loadCatalogRef.current = loadCatalog;
+  useEffect(() => { alive.current = true; void loadPeopleRef.current(); void loadCatalogRef.current(); return () => { alive.current = false; }; }, []); // Reads are explicitly refreshed, never automatically replayed.
   const unresolved = command.phase !== 'none';
   const catalogReady = catalog.data !== undefined && !catalog.loading && !catalog.error;
   function open(target: Dialog) {

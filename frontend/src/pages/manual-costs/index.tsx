@@ -78,6 +78,7 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
     mounted.current = false; cancelDelay.current?.(); writeController.current?.abort();
     if (saveToast.current) toast.close(saveToast.current);
   }; }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: shopRefresh 是「重试店铺」计数，变化时需要重新读取店铺列表，函数体内不引用它
   useEffect(() => {
     if (performance.now() < notBefore.current) { setShopsLoading(false); return; }
     const controller = new AbortController(); let current = true; setShopsLoading(true); setShopError('');
@@ -95,6 +96,7 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
     if (status) params.set('status', status); if (hasOrders) params.set('has_orders', 'true'); if (missingPrice) params.set('missing_purchase_cost', 'true');
   }
   const path = `${view === 'all' ? '/v2/commerce/channel-products' : view === 'missing' ? '/v2/reporting/missing-cost-products' : '/v2/reporting/purchase-prices'}?${params}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh 是保存/导入成功后的手动刷新计数，变化时需要重新读取列表，函数体内不引用它
   useEffect(() => {
     if (performance.now() < notBefore.current) return;
     const controller = new AbortController(); let current = true; setList({ key: path, loading: true });
@@ -161,7 +163,7 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
     <section className="erp-panel erp-filter-workspace" aria-label="采购范围与筛选">
       <form aria-label="工作台筛选" className="space-y-3"
         onSubmit={(event) => { event.preventDefault(); changeScope(() => setQuery(searchInput.trim())); }}>
-        <div className="grid min-w-0 gap-3 lg:grid-cols-[20rem_minmax(0,1fr)]" aria-label="店铺与搜索">
+        <fieldset className="grid min-w-0 gap-3 lg:grid-cols-[20rem_minmax(0,1fr)]" aria-label="店铺与搜索">
           <Select className="w-full min-w-0" value={shopId || 'all'} isDisabled={pending || cooldown} onChange={(key) => {
             if (typeof key === 'string') changeScope(() => setShopId(key === 'all' ? '' : key));
           }}>
@@ -170,19 +172,19 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
               {shops?.map((shop) => <ListBox.Item key={shop.id} id={shop.id} textValue={`${displayShopName(shop, shop.shop_id)} · ${shop.shop_id} · #${shop.id}`}>{displayShopName(shop, shop.shop_id)} · {shop.shop_id} · #{shop.id}</ListBox.Item>)}
             </ListBox></Select.Popover>
           </Select>
-          {view !== 'missing' && <div className="erp-filter-row flex-nowrap" role="group" aria-label="搜索商品">
-            <label className="flex-1">搜索<Input fullWidth aria-label="按 SPU 或标题搜索" placeholder="SPU ID 或商品标题" maxLength={200}
+          {view !== 'missing' && <fieldset className="erp-filter-row flex-nowrap" aria-label="搜索商品">
+            <label className="flex-1" htmlFor="purchase-price-search">搜索<Input id="purchase-price-search" fullWidth aria-label="按 SPU 或标题搜索" placeholder="SPU ID 或商品标题" maxLength={200}
               value={searchInput} disabled={pending || cooldown} onChange={(event) => setSearchInput(event.target.value)} /></label>
             <Button type="submit" isDisabled={pending || cooldown}>搜索</Button>
-          </div>}
-        </div>
-        {view === 'all' && <div className="erp-filter-row" role="group" aria-label="商品状态筛选">
+          </fieldset>}
+        </fieldset>
+        {view === 'all' && <fieldset className="erp-filter-row" aria-label="商品状态筛选">
           <Select className="w-40 max-w-full" value={`choice:${status}`} isDisabled={pending || cooldown} onChange={(key) => { if (typeof key === 'string') changeScope(() => setStatus(key.slice(7))); }}>
             <Label>状态</Label><Select.Trigger><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[['', '全部'], ...Object.entries(statuses)].map(([value, label]) => <ListBox.Item key={value} id={`choice:${value}`} textValue={label}>{label}</ListBox.Item>)}</ListBox></Select.Popover>
           </Select>
           <Checkbox isSelected={hasOrders} isDisabled={pending || cooldown} onChange={(checked) => changeScope(() => setHasOrders(checked))}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>仅看有单</Checkbox.Content></Checkbox>
           <Checkbox isSelected={missingPrice} isDisabled={pending || cooldown} onChange={(checked) => changeScope(() => setMissingPrice(checked))}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>仅看缺采购价</Checkbox.Content></Checkbox>
-        </div>}
+        </fieldset>}
         {view === 'missing' && <div className="erp-filter-row">
           <Checkbox isSelected={onlyPhoto} isDisabled={pending || cooldown} onChange={setOnlyPhoto}><Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>仅看本页缺图</Checkbox.Content></Checkbox>
           {currentList.totalPhoto != null && <span className="erp-table-meta">缺图总数 {currentList.totalPhoto}</span>}
@@ -195,11 +197,11 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
     <div className="erp-toolbar justify-between">
       <h2 className="erp-section-heading">{view === 'missing' ? '待补全采购价的商品' : view === 'recent' ? '最近提交记录' : '商品采购价明细'}</h2>
       <div className="flex min-w-0 flex-wrap items-center justify-end gap-3">
-        <div className="erp-tabs" role="group" aria-label="工作台视图">
+        <fieldset className="erp-tabs" aria-label="工作台视图">
           {([['all', '全部 SPU'], ['missing', '缺采购价候选'], ['recent', '最近提交']] as const).map(([key, label]) =>
             <Button key={key} className="whitespace-nowrap" variant={view === key ? 'primary' : 'ghost'} aria-pressed={view === key}
               isDisabled={pending || cooldown} onPress={() => changeScope(() => setView(key))}>{label}</Button>)}
-        </div>
+        </fieldset>
         <CostImport rootPath={bootstrap.rootPath} blocked={commandBlocked || Boolean(editor)}
           onBusy={(busy) => { singleFlight.current = busy; setImportBusy(busy); }} onFence={setWriteFenced}
           onFailure={(error) => { gate(error); if (error instanceof ApiError && error.status === 403) setDenied(true); }}
@@ -221,7 +223,7 @@ export default function PurchasePrices({ bootstrap }: PageProps) {
       <Table.Row className="erp-table-row" key={product.id} id={product.id}>
         <Table.Cell className="erp-table-cell"><p className="w-44 whitespace-normal break-words">{shopName(product.shop_pk)}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><p className="w-40 break-all">{product.spu_id}</p></Table.Cell>
-        <Table.Cell className="erp-table-cell">{product.title ? <Tooltip delay={400}><p tabIndex={0} className="block w-56 truncate">{product.title}</p><Tooltip.Content>{product.title}</Tooltip.Content></Tooltip> : <p>—</p>}</Table.Cell>
+        <Table.Cell className="erp-table-cell">{product.title ? <Tooltip delay={400}><p className="block w-56 truncate">{product.title}</p><Tooltip.Content>{product.title}</Tooltip.Content></Tooltip> : <p>—</p>}</Table.Cell>
         <Table.Cell className="erp-table-cell"><p>{statusLabel(product.status)}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><p>{product.unit_cost ?? '—'} {product.currency ?? '—'}</p></Table.Cell>
         <Table.Cell className="erp-table-cell"><p>{product.source_created_at ?? '—'}</p></Table.Cell>

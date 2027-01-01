@@ -34,6 +34,7 @@ function ConnectionStatus({ meter, retry, streaming }: { meter: StreamMetrics; r
     document.addEventListener('fullscreenchange', changed);
     return () => document.removeEventListener('fullscreenchange', changed);
   }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: streaming 是出流开关键，切换时要清空上一段会话的采样并重启采样计时器。
   useEffect(() => {
     setData(undefined);
     const tick = setInterval(() => setData(meter.sample()), 1000);
@@ -94,6 +95,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
   const connecting = phase === 'idle' || phase === 'authorizing' || phase === 'connecting' || phase === 'reconnecting';
   useLoadingToast(open && connecting, PHASE_LABEL[phase]);
   const remote = useRemoteInput({ enabled: open && streaming, viewport, keyboardInputRef, agent, runtime, onNavigate: navigate });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: open 是对话框开关、key 是会话标识，两者变化时要清空已输入文字、收起文字面板并重置输入队列。
   useEffect(() => {
     setText('');
     setTyping(false);
@@ -220,7 +222,7 @@ export default function DeviceControlDialog({ rootPath, open, target, title, ses
     </header>
     <NoticeToast source="device-automation-busy" title={session?.automationBusy ? '设备上的自动任务可能仍在执行，人工操作可能与其冲突。' : ''} tone="warning" timeout={0} />
     <main className="rc-body">
-      <div ref={viewport} {...remote.pointerProps} className="rc-view" onKeyDown={onKeyboard}
+      <div ref={viewport} {...remote.pointerProps} role="application" aria-label="远程设备画面" className="rc-view" onKeyDown={onKeyboard}
         onCompositionEnd={(event) => {
           insertText(event.data);
           if (keyboardInputRef.current) keyboardInputRef.current.value = '';

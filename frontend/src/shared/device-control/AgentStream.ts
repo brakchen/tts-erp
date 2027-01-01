@@ -44,7 +44,8 @@ export class AgentStream {
 
   run(session: AgentSession, node: HTMLElement, started: () => void, events: AgentStreamEvents = {}): Promise<number> {
     if (typeof VideoDecoder === 'undefined') return Promise.resolve(4010);
-    const ws = this.socket = new WebSocket(session.gatewayUrl);
+    const ws = new WebSocket(session.gatewayUrl);
+    this.socket = ws;
     this.onInput = events.onInput;
     ws.binaryType = 'arraybuffer';
     this.canvas.style.cssText = 'width:100%;height:100%;object-fit:contain;display:block;pointer-events:none';
@@ -262,7 +263,7 @@ export class AgentStream {
   }
   text(text: string): boolean {
     // The relay ends the session on malformed UTF-16, NUL or queue overflow.
-    if (!text || /[\u0000\uD800-\uDFFF]/u.test(text)) return false;
+    if (!text || text.includes('\u0000') || /[\uD800-\uDFFF]/u.test(text)) return false;
     const chunks = textChunks(text);
     return chunks.length < 64 && this.beforeKeyboard() && chunks.every(chunk => this.send({ type: 'text', text: chunk }));
   }

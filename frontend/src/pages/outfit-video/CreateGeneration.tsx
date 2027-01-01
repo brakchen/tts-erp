@@ -91,7 +91,7 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
     uploadMounted.current = true;
     return () => {
       uploadMounted.current = false;
-      uploadControllers.current.forEach((controller) => controller.abort());
+      uploadControllers.current.forEach((controller) => { controller.abort(); });
     };
   }, []);
 
@@ -245,7 +245,7 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
     input.value = '';
   }
 
-  function onDropImages(event: React.DragEvent<HTMLDivElement>) {
+  function onDropImages(event: React.DragEvent<HTMLFieldSetElement>) {
     event.preventDefault();
     if (event.dataTransfer?.files?.length) enqueueFiles(event.dataTransfer.files);
   }
@@ -377,7 +377,7 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
           <Button size="sm" variant="ghost" isDisabled={!selected.size} onPress={() => { setSelected(new Set()); invalidate(); }}>清空全部</Button>
         </div>
       </div>
-      <div className="ov-upload-zone" onDragOver={(event) => { event.preventDefault(); }} onDrop={onDropImages}>
+      <fieldset className="ov-upload-zone" onDragOver={(event) => { event.preventDefault(); }} onDrop={onDropImages}>
         <div className="ov-upload-copy">
           <strong>批量上传服装图片</strong>
           <span className="ov-muted ov-small">支持 JPG、PNG、WebP、GIF，可一次选择多张；上传完成后自动入库并选入本批。</span>
@@ -385,7 +385,7 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
         <input ref={fileInput} className="ov-upload-input" type="file" multiple hidden
           aria-label="选择要上传的服装图片" accept={imageTypes} disabled={!canWrite} onChange={onPickImages} />
         <Button size="sm" variant="secondary" isDisabled={!canWrite} onPress={() => fileInput.current?.click()}>上传服装图片</Button>
-      </div>
+      </fieldset>
       {uploads.length > 0 && <div className="ov-upload-panel">
         <div className="ov-upload-head">
           <strong>上传列表 {uploading ? '· 正在上传' : ''}</strong>

@@ -11,6 +11,7 @@ export function useCaptureRead<T>(rootPath: string, path: string | null, decode:
   const cooldown = useRef<(() => void) | undefined>(undefined);
   const [state, setState] = useState<ReadState<T>>({ loading: path !== null });
   useEffect(() => () => cooldown.current?.(), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version 与 attempt 是外部刷新和重试计数，变化时需要重新读取，函数体内不引用它们的值
   useEffect(() => {
     if (path === null) { setState({ loading: false }); return; }
     if (performance.now() < deadline.current) { setState({ loading: false, blocked: true, error: '请求冷却中，结束后请明确重试。' }); return; }
@@ -37,6 +38,6 @@ export function useCaptureRead<T>(rootPath: string, path: string | null, decode:
     const id = toast.danger(`${label}读取失败`, { description: state.error, timeout: 0,
       actionProps: { children: `重试${label}`, isDisabled: state.blocked, onPress: () => setAttempt((value) => value + 1) } });
     return () => toast.close(id);
-  }, [state.error, state.blocked, path]);
+  }, [state.error, state.blocked, path, label]);
   return { ...state, retry: () => { if (performance.now() >= deadline.current) setAttempt((value) => value + 1); } };
 }

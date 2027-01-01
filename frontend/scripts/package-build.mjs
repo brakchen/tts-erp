@@ -39,7 +39,7 @@ function validateManifest(manifest, files) {
   }
   const available = new Set(files);
   function asset(name, suffixes) {
-    if (typeof name !== 'string' || !name || /[\\%?#:\x00-\x20]/.test(name)
+    if (typeof name !== 'string' || !name || /[\\%?#:]|[^\u0021-\uFFFF]/.test(name)
         || name.split('/').some((part) => ['', '.', '..'].includes(part)) || !available.has(name)) {
       throw new Error('Missing or escaping frontend asset');
     }

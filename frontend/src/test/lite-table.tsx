@@ -16,7 +16,8 @@ function Root({ children, className }: PropsWithChildren<{ className?: string }>
 }
 
 function ScrollContainer({ children, className, 'aria-label': ariaLabel }: PropsWithChildren<{ className?: string; 'aria-label'?: string }>) {
-  return <div className={className} role="region" aria-label={ariaLabel} tabIndex={0}>{children}</div>;
+  // biome-ignore lint/a11y/noNoninteractiveTabindex: 这是表格横向滚动区域的测试替身，与真实滚动容器（src/shared/table/VirtualizedTable.tsx 的 role="region" + tabIndex={0}）一致，tabIndex 用于让键盘能滚动该区域。
+  return <section className={className} aria-label={ariaLabel} tabIndex={0}>{children}</section>;
 }
 
 function Content({ children, 'aria-label': ariaLabel, className, id, sortDescriptor, onSortChange }: PropsWithChildren<{
@@ -30,11 +31,12 @@ function Content({ children, 'aria-label': ariaLabel, className, id, sortDescrip
     (child): child is ReactElement<{ children?: ReactNode }> => isValidElement(child) && child.type === Body,
   );
   const rowCount = body ? Children.count(body.props.children) + 1 : 1;
+  // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: role="grid" 是这个表格组件的语义必需项，测试用 getByRole('grid') 定位表格，删掉会破坏测试与读屏语义。
   return <SortContext.Provider value={{ descriptor: sortDescriptor, onSortChange }}><table id={id} role="grid" aria-label={ariaLabel} aria-rowcount={rowCount} className={className}>{children}</table></SortContext.Provider>;
 }
 
 function Header({ children, className }: PropsWithChildren<{ className?: string }>) {
-  return <thead className={className}><tr role="row">{children}</tr></thead>;
+  return <thead className={className}><tr>{children}</tr></thead>;
 }
 
 function Column({ children, className, id, allowsSorting = true }: PropsWithChildren<{
@@ -48,7 +50,7 @@ function Column({ children, className, id, allowsSorting = true }: PropsWithChil
   const direction = sortDirection === 'ascending' ? 'descending' : 'ascending';
   return <th
     className={className}
-    role="columnheader"
+    scope="col"
     aria-sort={sortDirection}
     tabIndex={allowsSorting ? 0 : undefined}
     onClick={() => { if (allowsSorting && id) onSortChange?.({ column: id, direction }); }}
@@ -71,7 +73,7 @@ function Body({ children, renderEmptyState }: PropsWithChildren<{ renderEmptySta
 }
 
 function Row({ children, className, id }: PropsWithChildren<{ className?: string; id?: string }>) {
-  return <tr id={id} role="row" className={className}>{Children.map(children, (child, index) => (
+  return <tr id={id} className={className}>{Children.map(children, (child, index) => (
     index === 0 && isValidElement<{ isRowHeader?: boolean }>(child) && child.type === Cell
       ? cloneElement(child, { isRowHeader: true })
       : child

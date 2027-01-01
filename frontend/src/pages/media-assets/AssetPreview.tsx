@@ -13,6 +13,7 @@ function CompactVideoPoster({ url, filename, onError, children }: {
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [poster, setPoster] = useState<string>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: url 变化时要清掉上一段视频截出的封面图，否则会用旧封面冒充新视频。
   useEffect(() => setPoster(undefined), [url]);
 
   function capture() {
@@ -86,6 +87,7 @@ export default function AssetPreview({ asset, root, compact = false, canWrite = 
           ? <CompactVideoPoster url={url} filename={source.filename} onError={() => setFailedUrl(url)}>
             {captionUrl && <track kind="captions" src={captionUrl} srcLang={captionLanguage ?? 'zh-CN'} label="字幕" default />}
           </CompactVideoPoster>
+          // biome-ignore lint/a11y/useMediaCaption: 字幕轨只在服务端返回 captionUrl 时才渲染（条件子元素 Biome 识别不到）；仓库没有可写死的字幕文件，无条件塞空 <track> 是假数据。
           : <video key={url} src={url} aria-label={'视频预览 ' + source.filename} controls preload="metadata" playsInline
             width={1280} height={720} onError={() => setFailedUrl(url)}>
             {captionUrl && <track kind="captions" src={captionUrl} srcLang={captionLanguage ?? 'zh-CN'} label="字幕" default />}

@@ -74,10 +74,10 @@ export function useFocusedSpus(root: string, shop: string, writable: boolean, re
     const controller = new AbortController();
     setOwner(shop); lifetime.current = controller;
     pending.current = false;
-    setList(undefined); setError(''); setOpen(false); setUndo(undefined);
+    setList(undefined); setError(''); setOpenShop(''); setUndo(undefined);
     setUncertain(''); setDenied(new Set()); setBusy(false); setNotice('');
     return () => controller.abort();
-  }, [shop, root]);
+  }, [shop]);
   useEffect(() => {
     if (!undo) return;
     const timeout = setTimeout(() => setUndo(undefined), 5000);
@@ -89,12 +89,15 @@ export function useFocusedSpus(root: string, shop: string, writable: boolean, re
       setCooling(true);
     }
   }
+  const holdRef = useRef(hold);
+  holdRef.current = hold;
   useEffect(() => {
     if (!cooling) return;
     const timer = setTimeout(() => setCooling(false), Math.max(0, fence.current - performance.now()));
     return () => clearTimeout(timer);
   }, [cooling, fence]);
   const readShop = uncertain || managedShop;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version 是手动刷新与重试计数，变化时需要重新读取关注清单；fence 是 ref 对象，current 不响应式，不能放进依赖数组
   useEffect(() => {
     if (!readShop) return;
     const controller = new AbortController();
@@ -103,7 +106,7 @@ export function useFocusedSpus(root: string, shop: string, writable: boolean, re
     void members(root, readShop, controller.signal).then(items => {
       if (!controller.signal.aborted) { setList(items); setUncertain(''); }
     }).catch(reason => {
-      if (!controller.signal.aborted) { hold(reason); setError('关注清单读取失败'); }
+      if (!controller.signal.aborted) { holdRef.current(reason); setError('关注清单读取失败'); }
     });
     return () => controller.abort();
   }, [root, readShop, version]);

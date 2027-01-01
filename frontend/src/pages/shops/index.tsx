@@ -74,8 +74,9 @@ export default function Shops({ bootstrap }: PageProps) {
     mounted.current = true;
     const focus = () => setRefresh((value) => value + 1);
     window.addEventListener('focus', focus);
-    return () => { mounted.current = false; delays.current.forEach((cancel) => cancel()); window.removeEventListener('focus', focus); };
+    return () => { mounted.current = false; delays.current.forEach((cancel) => { cancel(); }); window.removeEventListener('focus', focus); };
   }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh 是手动刷新与核对后的刷新计数，filters/offset 变化经 path 重新读取；三者变化时都要重新读取店铺列表，函数体内不引用它们
   useEffect(() => {
     if (performance.now() < readNotBefore.current) return;
     const controller = new AbortController();

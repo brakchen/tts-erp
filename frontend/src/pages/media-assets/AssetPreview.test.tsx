@@ -51,7 +51,7 @@ it('captures a compact poster only after a decoded frame is presented', () => {
   expect(context.drawImage).not.toHaveBeenCalled();
   fireEvent.seeked(preview);
   expect(context.drawImage).not.toHaveBeenCalled();
-  act(() => callbacks.forEach((callback) => callback(0)));
+  act(() => callbacks.forEach((callback) => { callback(0); }));
 
   expect(context.drawImage).toHaveBeenCalled();
   expect(screen.getByRole('img', { name: '视频封面 TEST_video.mp4' })).toHaveAttribute('src', 'data:image/jpeg;base64,TEST_poster');

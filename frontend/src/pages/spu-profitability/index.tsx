@@ -126,6 +126,7 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   }, [staleKey, staleSources]);
   useEffect(() => () => { if (staleToast.current) toast.close(staleToast.current.id); }, []);
   useEffect(() => { if (preference) persistQuery(profile, query, preference); }, [profile, query, preference]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: focused 表示在"重点关注"和"全店/全部店铺"之间切换视图，切换后未手改的日期要按新视图重置为今天。
   useEffect(() => {
     if (query.datesTouched || !today) return;
     setQuery(old => old.shopPk !== query.shopPk || old.datesTouched ? old : { ...old, wStart: today, wEnd: today, presetId: "today" });
@@ -200,8 +201,11 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   // 预览可能只有汇总数据，空结果必须由当前查询的正式报表确认。
   const reportReady = !overview.loading && !overview.error ? overview.data : undefined;
   const empty = optionalRecord(reportReady?.meta.reportScope).emptyFocus === true;
+  // update 每次渲染都会重建，写进依赖数组会让这个 effect 每渲染一次就重跑；用 ref 持住最新闭包，行为不变。
+  const updateRef = useRef(update);
+  updateRef.current = update;
   useEffect(() => {
-    if (!empty && priceCapability === false && /Price(Mean|Median)$/.test(query.sort)) update({sort:'roi_real'});
+    if (!empty && priceCapability === false && /Price(Mean|Median)$/.test(query.sort)) updateRef.current({sort:'roi_real'});
   }, [empty, priceCapability, query.sort]);
   const [filterKey, setFilterKey] = useState(0);
   const write = bootstrap.roleCapabilities?.readwrite === true;
@@ -223,15 +227,16 @@ function ProfitabilityContent({ bootstrap }: PageProps) {
   const filterBar = <section className="erp-profit-controls" aria-label="店铺、日期与 SPU 筛选">
       <div className="erp-profit-toolbar">
       <Select className="erp-shop-picker" isDisabled={shops.loading || blocked} aria-label="当前店铺" value={`choice:${allShops ? ALL_SHOPS : shop?.id ?? ''}`} onChange={(key) => { if (typeof key === 'string') { changeShop(key.slice(7)); } } }><Label>当前店铺</Label><Select.Trigger id="shop-switcher" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox><ListBox.Item id="choice:" textValue="请选择店铺" isDisabled>请选择店铺</ListBox.Item>{canStore && <ListBox.Item id={`choice:${ALL_SHOPS}`} textValue="全部店铺">全部店铺</ListBox.Item>}{shops.data?.map((row) => <ListBox.Item key={row.id} id={`choice:${row.id}`} textValue={`${displayShopName(row, row.shop_id)} · ${row.shop_id}`}>{`${displayShopName(row, row.shop_id)} · ${row.shop_id}`}</ListBox.Item>)}</ListBox></Select.Popover></Select>
-      <div className="erp-profit-dates"><label>起始日<Input fullWidth className="min-w-0" id="filter-w-start" type="date" aria-label="销售/退款起始日期（空 = 不限）" value={dateStart} disabled={blocked} onClick={openDatePicker} onChange={(event) => { setDateStart(event.target.value); setDatePreset(undefined); }} /></label><label>截止日<Input fullWidth className="min-w-0" id="filter-w-end" type="date" aria-label="销售/退款截止日期（空 = 不限）" value={dateEnd} disabled={blocked} onClick={openDatePicker} onChange={(event) => { setDateEnd(event.target.value); setDatePreset(undefined); }} /></label>
+      <div className="erp-profit-dates"><label htmlFor="filter-w-start">起始日<Input fullWidth className="min-w-0" id="filter-w-start" type="date" aria-label="销售/退款起始日期（空 = 不限）" value={dateStart} disabled={blocked} onClick={openDatePicker} onChange={(event) => { setDateStart(event.target.value); setDatePreset(undefined); }} /></label><label htmlFor="filter-w-end">截止日<Input fullWidth className="min-w-0" id="filter-w-end" type="date" aria-label="销售/退款截止日期（空 = 不限）" value={dateEnd} disabled={blocked} onClick={openDatePicker} onChange={(event) => { setDateEnd(event.target.value); setDatePreset(undefined); }} /></label>
       </div>
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="快捷日期范围">{presetOptions.map(({ id, label, start, end }) => <Button key={id} size="sm" variant="secondary" data-date-preset={id} aria-pressed={datePreset === id} isDisabled={blocked} onPress={id === 'today' ? selectToday : () => preset(start, end, id)}>{label}</Button>)}</div>
+      <fieldset className="flex flex-wrap items-center gap-2" aria-label="快捷日期范围">{presetOptions.map(({ id, label, start, end }) => <Button key={id} size="sm" variant="secondary" data-date-preset={id} aria-pressed={datePreset === id} isDisabled={blocked} onPress={id === 'today' ? selectToday : () => preset(start, end, id)}>{label}</Button>)}</fieldset>
       <NoticeToast source="spu-date-draft" title={datesDirty ? '日期未应用' : ''}
         description="点击查询后生效" tone="warning" timeout={0} />
       </div>
     </section>;
   // 2026-12-13 统计投影下线（逻辑保留待恢复）：预测样本天数选择控件随统计投影下线隐藏
   // const projectionControl = <Select className="erp-profit-projection" isDisabled={overview.loading || blocked} aria-label={focused ? '预测样本天数' : '历史风险样本天数'} value={`choice:${query.projectionLookbackDays}`} onChange={(key) => { if (typeof key === 'string') { update({ projectionLookbackDays: key.slice(7) === '90' ? 90 : 30 }); } } }><Select.Trigger id="filter-projection-lookback-days" className="w-full"><Select.Value /><Select.Indicator /></Select.Trigger><Select.Popover><ListBox>{[30, 90].map((days) => <ListBox.Item key={days} id={`choice:${days}`} textValue={`${days} 天`}>{`${days} 天`}</ListBox.Item>)}</ListBox></Select.Popover></Select>;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 这些是查询范围与筛选项，任一项变化都要清空已勾选的产品 ID，否则会带着上一份结果的勾选去导出或加关注。
   useEffect(() => { setPickedIds([]); }, [query.shopPk, focused, query.wStart, query.wEnd, query.keyword, query.spuIds, query.adDelivery, query.listingStatus]);
   const pickId = useCallback((spuId: string, picked: boolean) => {
     setPickedIds((old) => picked ? (old.includes(spuId) ? old : [...old, spuId]) : old.filter((id) => id !== spuId));
