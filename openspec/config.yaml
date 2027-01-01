@@ -1,0 +1,35 @@
+schema: spec-driven
+skillsScope: project
+
+context: |
+  Language: 简体中文
+  All artifacts must be written in 简体中文.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  openspec/specs/ 只写需求与场景；公式、参数和细节引用 docs/business/、docs/design/、docs/api/ 原文，不复制。
+  业务口径以 docs/business/ 为准，接口契约在 docs/api/external-api.md；与实现或旧文档冲突时以实际权限、路由和运行状态（代码）为准，并在交付中标出差异。
+  测试只走 scripts/test_isolated.sh，不连生产库；验证以 GitHub Actions 的 PR CI 为准。
+  生产默认只读：不做破坏性操作，不手跑生产迁移；数据库结构变更只走 alembic migration。
+  从最新 origin/master 建独立 worktree 分支，向 master 开 PR，只暂存自己的明确路径。
+
+rules:
+  proposal:
+    - 写明意图、范围（包含不做什么）、影响面与回滚方式
+  specs:
+    - 每个 Requirement 至少一个 Scenario，用 WHEN/THEN 写可验证的行为
+    - 涉及金额、时间、ROI 时标明出处文件（docs/business/ 或 docs/design/）
+    - 只写可核查的行为，不把 docs/plans/、prd/ 或 docs/archive/ 的内容当成现状
+  design:
+    - 数据库结构变更只写 alembic migration，不手改 schema 快照
+    - 说明对现有页面、权限门与 API 契约的影响
+  tasks:
+    - 每项任务写成可验证的完成标准；测试命令用 scripts/test_isolated.sh
+
+operations:
+  apply:
+    guidance:
+      - 按 tasks.md 顺序执行，完成后勾选
+      - 只暂存自己的明确路径，不覆盖其他 worktree 的改动
+  archive:
+    guidance:
+      - 在 PR 合并后归档，并注明对应 PR 编号
