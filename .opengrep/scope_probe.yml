@@ -1,0 +1,9 @@
+# 扫描范围探针:本规则故意永不命中,只用来确认 opengrep 真的解析了每个目标文件。
+# 不能带 paths 过滤 —— 探针要断言 paths.scanned 恰好等于自制脚本 iter_python_files 的范围,
+# 用来防「静默漏扫」(.semgrepignore / gitignore / 默认忽略名单把文件吞掉)。
+rules:
+  - id: opengrep-scope-probe
+    languages: [python]
+    severity: INFO
+    message: "扫描范围探针(不应命中)"
+    pattern: opengrep_scope_probe_marker_never_matches(...)

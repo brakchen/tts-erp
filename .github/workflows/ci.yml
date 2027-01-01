@@ -35,6 +35,9 @@ jobs:
     timeout-minutes: 10
     env:
       GITLEAKS_VERSION: '8.28.0'
+      OPENGREP_VERSION: 'v2.3.0'
+      OPENGREP_SHA256: 'd4bbf1f13eb9d56aca7b4d61a1976fa81008bfe948745852c9d42f93053e9f07'
+      OPENGREP_PYYAML_VERSION: '6.0.5'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -235,6 +238,64 @@ jobs:
 
       - name: 仓库规则检查
         run: python scripts/check_repo_rules.py
+
+      # ── opengrep(PR 1:报告模式)────────────────────────────────────────
+      # 把自制脚本规则 1/2/6/7 里能用 AST 模式表达的部分搬到 opengrep,先只报告不阻断:
+      # opengrep 没有 allowlist 等价物(自制脚本现有 22 条存量豁免),且 162MB 二进制只能在
+      # CI 上验证。阻断项只有两类:opengrep 自身报错、扫描范围不等于自制脚本口径。
+      # 探针 tests/scripts/probe_opengrep_rules.py 负责:正反例逐行差分(阻断)、
+      # 扫描范围断言(阻断)、真实树发现(只报告)。
+      - name: 缓存 opengrep 二进制
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/opengrep
+          key: opengrep-${{ runner.os }}-x86-${{ env.OPENGREP_VERSION }}-${{ env.OPENGREP_SHA256 }}
+
+      - name: 安装 opengrep(固定版本 + sha256 校验)
+        run: |
+          set -euo pipefail
+          DIR="$HOME/.cache/opengrep"
+          mkdir -p "$DIR"
+          if [ ! -x "$DIR/opengrep" ]; then
+            for attempt in 1 2 3; do
+              if curl -sSfL --retry 3 --retry-all-errors --connect-timeout 20 \
+                   -o "$DIR/opengrep" \
+                   "https://github.com/opengrep/opengrep/releases/download/${OPENGREP_VERSION}/opengrep_linux_x86"; then
+                break
+              fi
+              echo "opengrep 下载失败(第 ${attempt} 次)" >&2
+              rm -f "$DIR/opengrep"
+              sleep $((attempt * 5))
+            done
+          fi
+          [ -f "$DIR/opengrep" ] || { echo 'opengrep 二进制不可用' >&2; exit 1; }
+          chmod +x "$DIR/opengrep"
+          # 摘要取自 GitHub release 资产的 digest 字段(sha256),防资产被替换。
+          echo "${OPENGREP_SHA256}  $DIR/opengrep" | sha256sum -c -
+          "$DIR/opengrep" --version
+          # 探针要读规则配置里的 metadata;lint job 不装业务依赖,单独固定一个 pyyaml。
+          python -m pip install --quiet "pyyaml==${OPENGREP_PYYAML_VERSION}"
+
+      - name: opengrep 规则语法校验
+        run: |
+          set -euo pipefail
+          OG="$HOME/.cache/opengrep/opengrep"
+          "$OG" validate .opengrep/repo_rules.yml
+          "$OG" validate .opengrep/scope_probe.yml
+
+      - name: opengrep 探针自检与正反例差分(阻断)
+        run: |
+          set -euo pipefail
+          python tests/scripts/probe_opengrep_rules.py \
+            --opengrep "$HOME/.cache/opengrep/opengrep" \
+            --self-test --fixtures
+
+      - name: opengrep 全量扫描(仅报告,发现不阻断)
+        run: |
+          set -euo pipefail
+          python tests/scripts/probe_opengrep_rules.py \
+            --opengrep "$HOME/.cache/opengrep/opengrep" \
+            --repo .
 
       - name: 未定义名检查(生产树必须为零)
         run: python scripts/check_undefined_names.py tts_erp_v2
