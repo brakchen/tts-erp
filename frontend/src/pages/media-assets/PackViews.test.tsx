@@ -49,7 +49,7 @@ it('shows persisted pack order and saves a moved clip before rereading', async (
     if (url.endsWith('/packs/9')) return json({ packId: 9, name: 'TEST_模板', videoCount: 2 });
     throw new Error('Unexpected request: ' + url);
   }));
-  render(<><PackDetail bootstrap={bootstrap} id="9" canWrite backLabel="素材包" onBack={vi.fn()} /><Toast.Provider /></>);
+  render(<><PackDetail bootstrap={bootstrap} id="9" canWrite backLabel="素材包" onBack={vi.fn()} onPreview={vi.fn()} /><Toast.Provider /></>);
 
   const second = await screen.findByRole('button', { name: '上移 TEST_clip2.mp4' });
   await user.click(second);
@@ -69,7 +69,7 @@ it('keeps the current order and explains a rejected reorder', async () => {
     if (url.endsWith('/packs/9')) return json({ packId: 9, name: 'TEST_模板', videoCount: 2 });
     throw new Error('Unexpected request: ' + url);
   }));
-  render(<><PackDetail bootstrap={bootstrap} id="9" canWrite backLabel="素材包" onBack={vi.fn()} /><Toast.Provider /></>);
+  render(<><PackDetail bootstrap={bootstrap} id="9" canWrite backLabel="素材包" onBack={vi.fn()} onPreview={vi.fn()} /><Toast.Provider /></>);
 
   await user.click(await screen.findByRole('button', { name: '上移 TEST_clip2.mp4' }));
   expect(await screen.findByText('包内成员已变化，请刷新后重试。')).toBeVisible();
@@ -98,7 +98,7 @@ it('applies pack keyword and category filters together', async () => {
   await user.type(await screen.findByLabelText('搜索素材包'), '模板10');
   await user.click(screen.getByRole('button', { name: /分类/ }));
   await user.click(await screen.findByRole('option', { name: '短袖模板' }));
-  await user.click(screen.getByRole('button', { name: '筛选' }));
+  await user.click(screen.getByRole('button', { name: '查询' }));
   expect(await screen.findByRole('heading', { name: '短袖模板 / 模板10' })).toBeVisible();
   const latest = new URL(requests.filter((url) => url.includes('/packs?')).at(-1)!, location.origin);
   expect(latest.searchParams.get('keyword')).toBe('模板10');

@@ -5,7 +5,7 @@ import ClipSource from './ClipSource';
 import { CursorTail, useCursorFeed } from './CursorFeed';
 import { decodeAssetList, decodeMediaPack, type MediaPack, type PackReference } from './contracts';
 import { uploadVideo, videoTypes, type UploadQueueItem } from './media-upload';
-import { ActionError, DiscardDialog, ReadStatus, mediaWrite, uncertainResult, useLeaveGuard, useMediaAction } from './media-ui';
+import { ActionError, DiscardDialog, MediaAria, ReadStatus, mediaWrite, uncertainResult, useLeaveGuard, useMediaAction, useRestoreFocus } from './media-ui';
 
 type QueuedVideo = UploadQueueItem;
 const maximumVideosPerWrite = 200;
@@ -42,6 +42,7 @@ export default function PackEditor({ root, target, initialAssetIds = [], onDone,
   const canSave = !action.pending && !overLimit && Boolean(total && (target || name.trim()));
   useProgressToast(action.pending ? transferStatus : '');
   useLeaveGuard(dirty || action.pending);
+  useRestoreFocus();
   useEffect(() => () => transfer.current?.abort(), []);
 
   function close() {
@@ -97,6 +98,7 @@ export default function PackEditor({ root, target, initialAssetIds = [], onDone,
     <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={action.pending || discard}
       onOpenChange={(open) => { if (!open) close(); }}>
       <Modal.Container size="lg" scroll="inside"><Modal.Dialog className="media-dialog">
+        <MediaAria />
         <Modal.Header>
           <Modal.Heading>{target ? '添加视频' : '新建素材包'}</Modal.Heading>
           {target && <p>添加到「{target.name}」</p>}
@@ -123,7 +125,7 @@ export default function PackEditor({ root, target, initialAssetIds = [], onDone,
                 <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control><Label><ClipSource asset={asset} /></Label></Checkbox.Content>
               </Checkbox>
             </li>)}
-            <li><CursorTail {...feed} paused={locked} /></li>
+            <li><CursorTail {...feed} error={feed.data ? feed.error : undefined} paused={locked} /></li>
           </ul>
           <div className="media-stack">
             <Label htmlFor="pack-video-files">上传新视频</Label>

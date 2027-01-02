@@ -19,6 +19,12 @@ export interface Asset {
   urlExpiresAt: string | null;
   captionUrl: string | null;
   captionLanguage: string | null;
+  /** Server-generated cover for videos; absent or null falls back to client capture. */
+  coverUrl?: string | null;
+  coverUrlExpiresAt?: string | null;
+  durationSeconds?: number | null;
+  width?: number | null;
+  height?: number | null;
   usedByPacks?: PackReference[] | null;
 }
 
@@ -91,6 +97,15 @@ function tags(value: unknown): string[] {
   if (!Array.isArray(value)) return invalid();
   return value.map((item) => text(item));
 }
+function optionalUrl(value: unknown): string | null {
+  return typeof value === 'string' && value ? value : null;
+}
+function optionalSeconds(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+function optionalPixels(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
 
 function decodePackReference(value: unknown): PackReference {
   const row = object(value);
@@ -152,6 +167,11 @@ export function decodeAsset(value: unknown): Asset {
     urlExpiresAt: nullableText(row.url_expires_at),
     captionUrl: nullableText(row.captionUrl),
     captionLanguage: nullableText(row.captionLanguage),
+    coverUrl: optionalUrl(row.cover_url),
+    coverUrlExpiresAt: optionalUrl(row.cover_url_expires_at),
+    durationSeconds: optionalSeconds(row.duration_seconds),
+    width: optionalPixels(row.width),
+    height: optionalPixels(row.height),
     ...(row.usedByPacks !== undefined && {
       usedByPacks: row.usedByPacks === null ? null : row.usedByPacks.map(decodePackReference),
     }),
@@ -211,6 +231,31 @@ export function displayBytes(value: Count): string {
     index += 1;
   }
   return `${scaled.toFixed(scaled >= 10 ? 0 : 1)} ${units[index]}`;
+}
+
+/** Display-only time formatting; an unknown or invalid time renders a placeholder. */
+export function displayUploadedAt(value: string | null | undefined): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  const pad = (part: number) => String(part).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** Display-only duration: whole seconds as m:ss, unknown stays a placeholder. */
+export function displayDuration(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—';
+  const seconds = Math.round(value);
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/** Display-only frame size; only complete integer pairs are shown. */
+export function displayDimensions(asset: Pick<Asset, 'width' | 'height'>): string {
+  const { width, height } = asset;
+  if (typeof width !== 'number' || typeof height !== 'number') return '—';
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1) return '—';
+  return `${width} × ${height}`;
 }
 
 export const assetKinds = [

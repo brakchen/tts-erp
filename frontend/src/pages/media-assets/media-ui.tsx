@@ -106,19 +106,27 @@ export function useMediaAction() {
 
 export { useLeaveGuard } from '../../shared/leave-guard';
 
-export function useRecordSelection(parameter: string) {
-  const [selected, setSelected] = useState(() => {
-    const value = new URLSearchParams(window.location.search).get(parameter);
-    return value && /^[1-9]\d*$/.test(value) ? value : null;
-  });
-  function select(id: string | null) {
-    const url = new URL(window.location.href);
-    if (id) url.searchParams.set(parameter, id);
-    else url.searchParams.delete(parameter);
-    window.history.replaceState(window.history.state, '', url);
-    setSelected(id);
-  }
-  return [selected, select] as const;
+/**
+ * React Aria intentionally leaves aria-modal off its dialogs, so the page marks
+ * the dialog element it rendered. The callback ref runs whenever it attaches.
+ */
+export function MediaAria() {
+  return <span hidden aria-hidden="true" ref={(node) => {
+    node?.closest('[role="dialog"], [role="alertdialog"]')?.setAttribute('aria-modal', 'true');
+  }} />;
+}
+
+/** Returns focus to the control that opened a dialog once the dialog closes. */
+export function useRestoreFocus(active = true) {
+  useEffect(() => {
+    if (!active) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => {
+      if (opener?.isConnected) {
+        try { opener.focus(); } catch { /* the opener may have been re-rendered away */ }
+      }
+    };
+  }, [active]);
 }
 
 export function recordLink(bootstrap: FrontendBootstrap, page: string, parameter?: string, id?: string) {
@@ -144,8 +152,10 @@ export function ActionError({ message }: { message: string }) {
 export function DiscardDialog({ open, description, onKeep, onDiscard }: {
   open: boolean; description: string; onKeep: () => void; onDiscard: () => void;
 }) {
+  useRestoreFocus(open);
   return <AlertDialog.Backdrop isOpen={open} onOpenChange={(next) => { if (!next) onKeep(); }}>
     <AlertDialog.Container><AlertDialog.Dialog className="media-dialog">
+      <MediaAria />
       <AlertDialog.Header><AlertDialog.Heading>放弃本次操作？</AlertDialog.Heading></AlertDialog.Header>
       <AlertDialog.Body><p>{description}</p></AlertDialog.Body>
       <AlertDialog.Footer>
