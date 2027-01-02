@@ -177,7 +177,9 @@ it('opens a pack from the list and closes it with the browser and the page back 
     throw new Error('Unexpected request: ' + url);
   }));
   render(<><MediaAssets bootstrap={bootstrap} /><Toast.Provider /></>);
+  const depth = window.history.length;
   await user.click(await screen.findByRole('button', { name: '打开素材包 TEST_模板9' }));
+  expect(window.history.length).toBe(depth + 1);
   expect(window.location.search).toBe('?view=packs&pack=9');
   expect(await screen.findByRole('heading', { name: 'TEST_模板9' })).toBeVisible();
   act(() => window.history.back());
@@ -203,7 +205,9 @@ it('previews a clip inside a pack with an edit entry and its own history step', 
   }));
   render(<><MediaAssets bootstrap={bootstrap} /><Toast.Provider /></>);
   await user.click(await screen.findByRole('button', { name: '打开素材包 TEST_模板9' }));
+  const depth = window.history.length;
   await user.click(await screen.findByRole('button', { name: '预览 TEST_clip2.mp4' }));
+  expect(window.history.length).toBe(depth + 1);
   expect(window.location.search).toBe('?view=packs&pack=9&asset=2');
   const dialog = await screen.findByRole('dialog', { name: 'TEST_clip2.mp4' });
   expect(within(dialog).getByRole('link', { name: '下载' })).toHaveAttribute('href', 'https://minio.test/TEST_clip2.mp4');

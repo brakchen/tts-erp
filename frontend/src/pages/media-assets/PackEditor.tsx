@@ -114,7 +114,7 @@ export default function PackEditor({ root, target, initialAssetIds = [], onDone,
             <TextField value={keyword} onChange={setKeyword} isDisabled={locked}>
               <Label>选择库内视频</Label><Input maxLength={120} placeholder="搜索视频" />
             </TextField>
-            <Button type="submit" variant="secondary" isDisabled={locked}>搜索</Button>
+            <Button type="submit" variant="secondary" isDisabled={locked}>查询</Button>
           </form>
           <ReadStatus title="库内视频" loading={feed.loading} error={!feed.data ? feed.error : undefined} onRetry={feed.retry} />
           {feed.data && !feed.data.items.length && <p className="text-muted">没有可添加的视频。</p>}
