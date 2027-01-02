@@ -79,7 +79,8 @@ from tts_erp_v2.db.constants import (
 )
 from tts_erp_v2.plugin.ads.campaign_status import spu_ad_delivery_view
 from tts_erp_v2.reporting.purchase_cost import (
-    effective_purchase_prices_query,
+    cny_positive_prices_query,
+    open_row_prices_query,
     purchase_prices_from_rows,
 )
 
@@ -345,7 +346,11 @@ def _build_fact_queries_and_read(
         )
     if selected_pks:
         fact_queries["costs"] = ReadQuery(
-            *effective_purchase_prices_query(selected_pks, manual_only=manual_costs_only)
+            *(
+                cny_positive_prices_query(selected_pks)
+                if manual_costs_only
+                else open_row_prices_query(selected_pks)
+            )
         )
     price_request = (
         PriceStatsRequest(
