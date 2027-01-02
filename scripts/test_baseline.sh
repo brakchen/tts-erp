@@ -176,9 +176,32 @@ if [[ "$SCOPED" -eq 1 ]]; then
   BASE="$("$SELECT_PYTHON" -c 'import json, sys; print(json.load(sys.stdin)["base"])' <"$RUN_TMP/plan.json")"
   HEAD_SHA="$("$SELECT_PYTHON" -c 'import json, sys; print(json.load(sys.stdin)["head"])' <"$RUN_TMP/plan.json")"
   git diff --check "$BASE" "$HEAD_SHA" --
-  if "$SELECT_PYTHON" -c 'import json, sys; p = json.load(sys.stdin); sys.exit(any(p[k] for k in ("frontend", "backend", "backend_all", "checks", "scenarios")))' <"$RUN_TMP/plan.json"; then
+  # A frontend-only selection can legitimately leave zero phases when CI runs
+  # vitest in its own job (TTS_ERP_TEST_EXTERNAL_VITEST=1): the page vitest
+  # filter and the external vitest job already cover the change, so there is no
+  # pytest phase left. Ask phase_plan instead of re-deriving that rule here.
+  PHASES_EMPTY="$("$SELECT_PYTHON" - "$RUN_TMP/plan.json" "$SCOPE" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+from scripts._run_selected_tests import phase_plan
+from scripts._test_selection import Selection
+
+plan = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+selection = Selection(**{key: value for key, value in plan.items() if key in Selection.__dataclass_fields__})
+print("true" if not phase_plan(selection, sys.argv[2]) else "false")
+PYTHON
+)"
+  if [[ "$PHASES_EMPTY" == "true" ]]; then
+    if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+      echo 'has_phases=false' >> "$GITHUB_OUTPUT"
+    fi
     echo '[test-baseline] no application tests selected; perform any indicated documentation checks'
     exit 0
+  fi
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    echo 'has_phases=true' >> "$GITHUB_OUTPUT"
   fi
   # The baseline is read from the lane's own HEAD commit, not from the base:
   # master can lag behind the failure set it actually carries (its committed
