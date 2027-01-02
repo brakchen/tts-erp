@@ -1,5 +1,5 @@
 import { Button, Chip, Input, Label, TextField } from '@heroui/react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useOperationToast } from '../../shared/operation-toast';
 import { ReadToast } from '../../shared/read-toast';
 import { decodeMediaPackFeed, decodePackVideos, type Asset, type MediaPack } from '../media-assets/contracts';
@@ -16,8 +16,12 @@ interface ReferenceVideosProps {
   videosBlocked?: boolean;
   videosRetry: () => void;
   videosTotal: number;
+  imageCount: number;
+  knownAssets: Map<string, Asset>;
   sequence: string[];
   onAddVideos: (assets: Asset[]) => void;
+  onAddFolderVideos: (assets: Asset[]) => void;
+  onClearVideos: () => void;
   onRemoveVideo: (id: string) => void;
   onMoveVideo: (index: number, delta: number) => void;
   onBack: () => void;
@@ -25,6 +29,26 @@ interface ReferenceVideosProps {
 }
 
 type OpenFolder = { kind: 'all' } | { kind: 'pack'; pack: MediaPack };
+
+type ConfirmState =
+  | { kind: 'add-folder'; name: string; assets: Asset[] }
+  | { kind: 'clear' };
+
+function uniqueAssets(assets: Asset[]): Asset[] {
+  const seen = new Set<string>();
+  return assets.filter((asset) => {
+    if (seen.has(asset.assetId)) return false;
+    seen.add(asset.assetId);
+    return true;
+  });
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const selector = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]';
+  return Boolean(target.closest(selector));
+}
 
 function usePackFeed(root: string) {
   const [items, setItems] = useState<MediaPack[]>([]);
@@ -97,6 +121,7 @@ function FolderCard({ name, summary, assets, loading, error, blocked, onRetry, s
   const [index, setIndex] = useState(0);
   const total = assets.length;
   const currentIndex = total ? Math.min(index, total - 1) : 0;
+  const folderDisabled = !loading && total === 0;
   useEffect(() => {
     if (total && index >= total) setIndex(total - 1);
   }, [total, index]);
@@ -105,15 +130,24 @@ function FolderCard({ name, summary, assets, loading, error, blocked, onRetry, s
     if (total < 2) return;
     setIndex((value) => ((Math.min(value, total - 1) + delta + total) % total));
   }
-  return <article className="ov-folder-card" aria-label={`文件夹 ${name}`}>
+  function onKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
+    if (event.defaultPrevented) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (isEditableTarget(event.target)) return;
+    if (total < 2) return;
+    event.preventDefault();
+    step(event.key === 'ArrowLeft' ? -1 : 1);
+  }
+  return <article className="ov-folder-card" aria-label={`文件夹 ${name}`} onKeyDown={onKeyDown}>
     <ReadToast loading={loading} title={`正在读取文件夹 ${name}`} />
     <ReadToast title={`文件夹 ${name} 读取失败`} error={error} retry={onRetry} blocked={blocked} />
     <header className="ov-folder-head">
-      <button type="button" className="ov-folder-name" onClick={onEnter}>{name}</button>
+      <button type="button" className="ov-folder-name" onClick={onEnter} disabled={folderDisabled}>{name}</button>
       <span className="ov-folder-count">{summary}</span>
     </header>
     {current ? <>
-      <div className="ov-folder-carousel">
+      <div className="ov-folder-carousel" tabIndex={0}>
         <Button size="sm" variant="ghost" className="ov-carousel-arrow" aria-label={`${name} 上一个视频`}
           isDisabled={total < 2} onPress={() => step(-1)}>‹</Button>
         <button type="button" className="ov-video-thumb" aria-label={`放大播放 ${current.filename}`}
@@ -130,7 +164,7 @@ function FolderCard({ name, summary, assets, loading, error, blocked, onRetry, s
       </p>
     </> : loading || error ? null : <p className="ov-folder-empty">这个文件夹还没有视频。</p>}
     <footer className="ov-folder-actions">
-      <Button size="sm" variant="secondary" onPress={onEnter}>进入文件夹</Button>
+      <Button size="sm" variant="secondary" isDisabled={folderDisabled} onPress={onEnter}>进入文件夹</Button>
       <Button size="sm" variant="secondary" isDisabled={!assets.length} onPress={() => onAddAll(assets)}>整包加入</Button>
     </footer>
   </article>;
@@ -155,9 +189,11 @@ interface FolderDetailProps {
   title: string;
   summary: string;
   assets: Asset[];
+  allAssets: Asset[];
   loading: boolean;
   error?: string;
   blocked?: boolean;
+  hideEmpty?: boolean;
   onRetry: () => void;
   sequence: string[];
   onToggleAsset: (asset: Asset) => void;
@@ -167,7 +203,7 @@ interface FolderDetailProps {
   children?: ReactNode;
 }
 
-function FolderDetail({ title, summary, assets, loading, error, blocked, onRetry, sequence, onToggleAsset, onAddAll, onPlay, onBack, children }: FolderDetailProps) {
+function FolderDetail({ title, summary, assets, allAssets, loading, error, blocked, hideEmpty, onRetry, sequence, onToggleAsset, onAddAll, onPlay, onBack, children }: FolderDetailProps) {
   const [index, setIndex] = useState(0);
   const strip = useRef<HTMLUListElement>(null);
   const total = assets.length;
@@ -184,15 +220,29 @@ function FolderDetail({ title, summary, assets, loading, error, blocked, onRetry
     if (total < 2) return;
     setIndex((value) => ((Math.min(value, total - 1) + delta + total) % total));
   }
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      if (isEditableTarget(event.target)) return;
+      if (document.querySelector('dialog[open]')) return;
+      if (total < 2) return;
+      event.preventDefault();
+      step(event.key === 'ArrowLeft' ? -1 : 1);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [total]);
   return <div className="ov-folder-view">
     <ReadToast loading={loading} title={`正在读取 ${title}`} />
     <ReadToast title={`${title} 读取失败`} error={error} retry={onRetry} blocked={blocked} />
     <div className="ov-card-header">
       <div className="ov-folder-title">
-        <Button size="sm" variant="ghost" onPress={onBack}>← 返回文件夹</Button>
+        <Button size="sm" variant="ghost" onPress={onBack}>← 返回文件夹列表</Button>
         <h3>{title} <small className="ov-muted">{summary}</small></h3>
       </div>
-      <Button size="sm" variant="secondary" isDisabled={!assets.length} onPress={() => onAddAll(assets)}>整包加入</Button>
+      <Button size="sm" variant="secondary" isDisabled={!allAssets.length} onPress={() => onAddAll(allAssets)}>整包加入</Button>
     </div>
     {children}
     {current ? <>
@@ -221,23 +271,24 @@ function FolderDetail({ title, summary, assets, loading, error, blocked, onRetry
             <VideoPoster url={asset.url} filename={asset.filename} />
             {sequence.includes(asset.assetId) && <span className="ov-thumb-selected" aria-hidden="true">✓</span>}
           </button>
-          <label className="ov-thumb-check">
+          <label className="ov-thumb-check" title={asset.filename}>
             <input type="checkbox" aria-label={`选择 ${asset.filename}`} checked={sequence.includes(asset.assetId)}
               onChange={() => onToggleAsset(asset)} />
-            <span>{asset.filename}</span>
+            <span title={asset.filename}>{asset.filename}</span>
           </label>
         </li>)}
       </ul>
-    </> : loading || error ? null : <p className="ov-folder-empty">这个文件夹还没有视频。</p>}
+    </> : loading || error || hideEmpty ? null : <p className="ov-folder-empty">这个文件夹还没有视频。</p>}
   </div>;
 }
 
-function AllFolderView({ videos, videosLoading, videosError, videosBlocked, videosRetry, ...shared }: {
+function AllFolderView({ videos, videosLoading, videosError, videosBlocked, videosRetry, videosTotal, ...shared }: {
   videos: Asset[];
   videosLoading: boolean;
   videosError?: string;
   videosBlocked?: boolean;
   videosRetry: () => void;
+  videosTotal: number;
   sequence: string[];
   onToggleAsset: (asset: Asset) => void;
   onAddAll: (assets: Asset[]) => void;
@@ -249,8 +300,13 @@ function AllFolderView({ videos, videosLoading, videosError, videosBlocked, vide
   const keyword = applied.trim().toLowerCase();
   const filtered = videos.filter((item) => !keyword
     || `${item.filename} ${item.tags.join(' ')}`.toLowerCase().includes(keyword));
-  return <FolderDetail {...shared} title="全部参考视频" summary={`${filtered.length} 段视频`}
-    assets={filtered} loading={videosLoading} error={videosError} blocked={videosBlocked} onRetry={videosRetry}>
+  const truncated = !videosLoading && videos.length > 0 && videosTotal > videos.length;
+  const summary = !keyword && truncated
+    ? `${filtered.length} 段视频 · 仅显示前 ${videos.length} 段`
+    : `${filtered.length} 段视频`;
+  return <FolderDetail {...shared} title="全部参考视频" summary={summary}
+    assets={filtered} allAssets={videos} loading={videosLoading} error={videosError} blocked={videosBlocked}
+    onRetry={videosRetry} hideEmpty={Boolean(applied && !filtered.length)}>
     <div className="ov-filter-bar">
       <TextField value={draft} onChange={setDraft}>
         <Label>搜索参考视频</Label><Input placeholder="名称或标签" />
@@ -258,6 +314,7 @@ function AllFolderView({ videos, videosLoading, videosError, videosBlocked, vide
       <Button size="sm" variant="secondary" onPress={() => setApplied(draft)}>查询</Button>
       {applied && <Button size="sm" variant="ghost" onPress={() => { setDraft(''); setApplied(''); }}>清除搜索</Button>}
     </div>
+    {truncated && <p className="ov-muted ov-small">公共视频共 {videosTotal} 段，仅显示前 {videos.length} 段；搜索和整包加入只作用于这 {videos.length} 段。</p>}
     {applied && !filtered.length && <p className="ov-muted">没有匹配「{applied}」的参考视频。</p>}
   </FolderDetail>;
 }
@@ -273,8 +330,24 @@ function PackFolderView({ root, pack, ...shared }: {
 }) {
   const read = useRead(root, `/v2/media/packs/${encodeURIComponent(pack.packId)}/videos`, 0, decodePackVideos, 0);
   const assets = read.data?.items.map((item) => item.asset) ?? [];
-  return <FolderDetail {...shared} title={pack.name} summary={read.data ? `${assets.length} 段视频` : `${pack.videoCount} 段视频`}
-    assets={assets} loading={read.loading} error={read.error} blocked={read.blocked} onRetry={read.retry} />;
+  const [draft, setDraft] = useState('');
+  const [applied, setApplied] = useState('');
+  const keyword = applied.trim().toLowerCase();
+  const filtered = assets.filter((item) => !keyword
+    || `${item.filename} ${item.tags.join(' ')}`.toLowerCase().includes(keyword));
+  const summary = read.data ? `${filtered.length} 段视频` : `${pack.videoCount} 段视频`;
+  return <FolderDetail {...shared} title={pack.name} summary={summary}
+    assets={filtered} allAssets={assets} loading={read.loading} error={read.error} blocked={read.blocked}
+    onRetry={read.retry} hideEmpty={Boolean(applied && !filtered.length)}>
+    <div className="ov-filter-bar">
+      <TextField value={draft} onChange={setDraft}>
+        <Label>搜索参考视频</Label><Input placeholder="名称或标签" />
+      </TextField>
+      <Button size="sm" variant="secondary" onPress={() => setApplied(draft)}>查询</Button>
+      {applied && <Button size="sm" variant="ghost" onPress={() => { setDraft(''); setApplied(''); }}>清除搜索</Button>}
+    </div>
+    {applied && !filtered.length && <p className="ov-muted">没有匹配「{applied}」的参考视频。</p>}
+  </FolderDetail>;
 }
 
 function VideoDialog({ asset, selected, onToggle, onClose }: {
@@ -315,37 +388,99 @@ function VideoDialog({ asset, selected, onToggle, onClose }: {
   </dialog>;
 }
 
+function ConfirmDialog({ title, confirmLabel, onCancel, onConfirm, children }: {
+  title: string;
+  confirmLabel: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+  children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    if (!element.open) {
+      if (typeof element.showModal === 'function') element.showModal();
+      else element.setAttribute('open', '');
+    }
+    return () => {
+      if (element.open) {
+        if (typeof element.close === 'function') element.close();
+        else element.removeAttribute('open');
+      }
+    };
+  }, []);
+  return <dialog ref={dialog} className="ov-native-dialog ov-confirm-dialog" aria-labelledby="ov-confirm-dialog-title"
+    onCancel={(event) => { event.preventDefault(); onCancel(); }}>
+    <h1 id="ov-confirm-dialog-title">{title}</h1>
+    {children}
+    <div className="ov-dialog-footer">
+      <Button variant="secondary" onPress={onCancel}>取消</Button>
+      <Button onPress={onConfirm}>{confirmLabel}</Button>
+    </div>
+  </dialog>;
+}
+
+function FolderAddConfirm({ name, assets, sequence, imageCount, onCancel, onConfirm }: {
+  name: string;
+  assets: Asset[];
+  sequence: string[];
+  imageCount: number;
+  onCancel: () => void;
+  onConfirm: (assets: Asset[]) => void;
+}) {
+  const unique = uniqueAssets(assets);
+  const selected = new Set(sequence);
+  const existing = unique.filter((asset) => selected.has(asset.assetId)).length;
+  const total = unique.length;
+  return <ConfirmDialog title={`整包加入「${name}」？`} confirmLabel="确认加入"
+    onCancel={onCancel} onConfirm={() => onConfirm(unique)}>
+    <p>{imageCount > 0
+      ? `将加入 ${total} 段（其中 ${existing} 段已在本批）· 按 ${imageCount} 张图将生成 ${imageCount * total} 个任务`
+      : `将加入 ${total} 段（其中 ${existing} 段已在本批）· 当前未选择服装图`}</p>
+    <p>确认后会移除该文件夹已在本批的视频，再按文件夹内顺序追加到本批序列末尾。</p>
+  </ConfirmDialog>;
+}
+
 export default function ReferenceVideos({ root, videos, videosLoading, videosError, videosBlocked, videosRetry, videosTotal,
-  sequence, onAddVideos, onRemoveVideo, onMoveVideo, onBack, onNext }: ReferenceVideosProps) {
+  imageCount, knownAssets, sequence, onAddVideos, onAddFolderVideos, onClearVideos, onRemoveVideo, onMoveVideo,
+  onBack, onNext }: ReferenceVideosProps) {
   const notify = useOperationToast();
   const packFeed = usePackFeed(root);
-  const [extraVideos, setExtraVideos] = useState<Map<string, Asset>>(new Map());
   const [openFolder, setOpenFolder] = useState<OpenFolder | null>(null);
   const [playing, setPlaying] = useState<Asset>();
-  const videoById = new Map([...videos, ...extraVideos.values()].map((item) => [item.assetId, item]));
+  const [confirm, setConfirm] = useState<ConfirmState | null>(null);
+  const videoById = new Map<string, Asset>();
+  knownAssets.forEach((asset) => { if (asset.kind === 'video') videoById.set(asset.assetId, asset); });
+  videos.forEach((asset) => videoById.set(asset.assetId, asset));
   const openPack = openFolder?.kind === 'pack' ? openFolder.pack : null;
   const openPackName = openPack?.name ?? '';
+  const videosTruncated = !videosLoading && videos.length > 0 && videosTotal > videos.length;
+  const allVideosSummary = videosTruncated
+    ? `${videosTotal} 段视频 · 仅显示前 ${videos.length} 段`
+    : `${videosTotal} 段视频`;
 
-  function remember(assets: Asset[]) {
-    setExtraVideos((current) => {
-      if (assets.every((asset) => current.get(asset.assetId) === asset)) return current;
-      const next = new Map(current);
-      assets.forEach((asset) => next.set(asset.assetId, asset));
-      return next;
-    });
-  }
-
-  function addAssets(assets: Asset[], description?: string) {
+  function openFolderConfirm(name: string, assets: Asset[]) {
     if (!assets.length) return;
-    remember(assets);
-    onAddVideos(assets);
-    if (description) notify.success('已加入素材包', description);
+    setConfirm({ kind: 'add-folder', name, assets });
   }
 
   function toggleAsset(asset: Asset) {
-    remember([asset]);
     if (sequence.includes(asset.assetId)) onRemoveVideo(asset.assetId);
     else onAddVideos([asset]);
+  }
+
+  function confirmFolderAdd(name: string, assets: Asset[]) {
+    onAddFolderVideos(assets);
+    notify.success(`已整包加入「${name}」`, imageCount > 0
+      ? `共 ${assets.length} 段 · 按 ${imageCount} 张图将生成 ${imageCount * assets.length} 个任务`
+      : `共 ${assets.length} 段`);
+    setConfirm(null);
+  }
+
+  function confirmClear() {
+    onClearVideos();
+    setConfirm(null);
   }
 
   return <section className="ov-card ov-stage" aria-labelledby="ov-videos-title">
@@ -353,33 +488,31 @@ export default function ReferenceVideos({ root, videos, videosLoading, videosErr
     <ReadToast title="视频素材读取失败" error={videosError} retry={videosRetry} blocked={videosBlocked} />
     <div className="ov-card-header">
       <h2 id="ov-videos-title">选择参考视频 <Chip size="sm">已选 {sequence.length} 段</Chip></h2>
-      {!openFolder && <span className="ov-muted ov-small">点击文件夹进入，或用卡片左右箭头切换预览缩略图；点击视频放大播放</span>}
+      {!openFolder && <span className="ov-muted ov-small">点击文件夹进入，或用卡片左右箭头切换预览（键盘 ← → 也可切换）；点击视频放大播放</span>}
     </div>
 
     {openFolder?.kind === 'all'
       ? <AllFolderView videos={videos} videosLoading={videosLoading} videosError={videosError}
-          videosBlocked={videosBlocked} videosRetry={videosRetry} sequence={sequence} onToggleAsset={toggleAsset}
-          onAddAll={(assets) => addAssets(assets, '全部参考视频：重复视频已按资产 ID 去重')}
+          videosBlocked={videosBlocked} videosRetry={videosRetry} videosTotal={videosTotal} sequence={sequence}
+          onToggleAsset={toggleAsset} onAddAll={(assets) => openFolderConfirm('全部参考视频', assets)}
           onPlay={setPlaying} onBack={() => setOpenFolder(null)} />
       : openPack
         ? <PackFolderView key={openPack.packId} root={root} pack={openPack} sequence={sequence}
-            onToggleAsset={toggleAsset}
-            onAddAll={(assets) => addAssets(assets, `${openPackName}：重复视频已按资产 ID 去重`)}
+            onToggleAsset={toggleAsset} onAddAll={(assets) => openFolderConfirm(openPackName, assets)}
             onPlay={setPlaying} onBack={() => setOpenFolder(null)} />
         : <>
           <ReadToast loading={packFeed.loading} title="正在读取参考视频文件夹" />
           <ReadToast title="参考视频文件夹读取失败" error={packFeed.error} retry={packFeed.retry} />
           <ul className="ov-folder-grid" aria-label="参考视频文件夹">
             <li>
-              <FolderCard name="全部参考视频" summary={`${videosTotal} 段视频`} assets={videos}
+              <FolderCard name="全部参考视频" summary={allVideosSummary} assets={videos}
                 loading={videosLoading} error={videosError} blocked={videosBlocked} onRetry={videosRetry}
-                sequence={sequence}
-                onAddAll={(assets) => addAssets(assets, '全部参考视频：重复视频已按资产 ID 去重')}
+                sequence={sequence} onAddAll={(assets) => openFolderConfirm('全部参考视频', assets)}
                 onPlay={setPlaying} onEnter={() => setOpenFolder({ kind: 'all' })} />
             </li>
             {packFeed.items.map((pack) => <li key={pack.packId}>
               <PackFolderCard root={root} pack={pack} sequence={sequence}
-                onAddAll={(assets) => addAssets(assets, `${pack.name}：重复视频已按资产 ID 去重`)}
+                onAddAll={(assets) => openFolderConfirm(pack.name, assets)}
                 onPlay={setPlaying} onEnter={() => setOpenFolder({ kind: 'pack', pack })} />
             </li>)}
           </ul>
@@ -394,7 +527,7 @@ export default function ReferenceVideos({ root, videos, videosLoading, videosErr
     <section className="ov-sequence-panel" aria-label="已选参考视频">
       <div className="ov-card-header">
         <h3>本批视频序列 <small className="ov-muted">顺序仅保存到当前批次</small></h3>
-        {sequence.length > 0 && <Button size="sm" variant="ghost" onPress={() => sequence.forEach((id) => onRemoveVideo(id))}>清空已选</Button>}
+        {sequence.length > 0 && <Button size="sm" variant="ghost" onPress={() => setConfirm({ kind: 'clear' })}>清空已选</Button>}
       </div>
       {sequence.length
         ? <ol className="ov-sequence" aria-label="本批视频序列">
@@ -412,10 +545,18 @@ export default function ReferenceVideos({ root, videos, videosLoading, videosErr
     </section>
 
     <div className="ov-step-actions">
+      <span className="ov-muted ov-small">{sequence.length ? `已选 ${sequence.length} 段参考视频` : '请至少选择 1 段参考视频'}</span>
       <Button variant="secondary" onPress={onBack}>上一步</Button>
       <Button onPress={onNext} isDisabled={!sequence.length}>下一步：生成视频</Button>
     </div>
     {playing && <VideoDialog asset={playing} selected={sequence.includes(playing.assetId)}
       onToggle={() => toggleAsset(playing)} onClose={() => setPlaying(undefined)} />}
+    {confirm?.kind === 'add-folder' && <FolderAddConfirm name={confirm.name} assets={confirm.assets}
+      sequence={sequence} imageCount={imageCount} onCancel={() => setConfirm(null)}
+      onConfirm={(assets) => confirmFolderAdd(confirm.name, assets)} />}
+    {confirm?.kind === 'clear' && <ConfirmDialog title="清空已选参考视频？" confirmLabel="确认清空"
+      onCancel={() => setConfirm(null)} onConfirm={confirmClear}>
+      <p>将移除本批已选的 {sequence.length} 段参考视频，不会删除公共素材。</p>
+    </ConfirmDialog>}
   </section>;
 }

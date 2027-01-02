@@ -8,7 +8,7 @@ import { mediaError } from '../media-assets/media-ui';
 import DispatchDialog from './DispatchDialog';
 import FlowSteps, { type FlowStepItem } from './FlowSteps';
 import ReferenceVideos from './ReferenceVideos';
-import { decodeBatch, decodeProviders, decodeWorkflows, type Batch } from './contracts';
+import { batchStatusLabels, decodeBatch, decodeProviders, decodeWorkflows, type Batch } from './contracts';
 import { command, errorText, useRead } from './requests';
 
 const PAGE_SIZE = 24;
@@ -16,14 +16,29 @@ const acceptedImageTypes = imageTypes.split(',');
 const wizardSteps: readonly FlowStepItem[] = [
   { id: 'images', label: '上传服装图片', description: '批量上传或从素材库选择' },
   { id: 'videos', label: '选择参考视频', description: '按文件夹浏览，左右切换预览' },
-  { id: 'generate', label: '生成视频', description: 'GPU 调度计划与付费确认' },
+  { id: 'generate', label: '生成视频', description: '核对素材并确认派发' },
 ];
+
+function outputSpecLabels(spec: Record<string, unknown>): string[] {
+  const labels: string[] = [];
+  const present = (value: unknown) => value !== undefined && value !== null && value !== '';
+  if (present(spec.width) && present(spec.height)) labels.push(`分辨率 ${String(spec.width)}×${String(spec.height)}`);
+  else if (present(spec.width)) labels.push(`宽度 ${String(spec.width)}`);
+  else if (present(spec.height)) labels.push(`高度 ${String(spec.height)}`);
+  if (present(spec.fps)) labels.push(`帧率 ${String(spec.fps)} fps`);
+  const duration = spec.seconds ?? spec.durationSeconds;
+  if (present(duration)) labels.push(`时长 ${String(duration)} 秒`);
+  if (present(spec.codec)) labels.push(`编码 ${spec.codec === 'h264' ? 'H.264' : String(spec.codec).toUpperCase()}`);
+  if (spec.audio === 'silent') labels.push('无音频');
+  return labels;
+}
 
 interface DragState {
   pointerId: number;
   startX: number;
   startY: number;
   base: Set<string>;
+  mode: 'add' | 'remove';
   active: boolean;
 }
 
@@ -48,19 +63,26 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [imagesRevision, setImagesRevision] = useState(0);
   const [imageOffset, setImageOffset] = useState(0);
-  const images = useRead(root, `/v2/media/assets?kind=image&status=ready&limit=${PAGE_SIZE}&offset=${imageOffset}`, imagesRevision, decodeAssetList);
+  const [queryDraft, setQueryDraft] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
+  const imageParams = new URLSearchParams({
+    kind: 'image', status: 'ready', limit: String(PAGE_SIZE), offset: String(imageOffset),
+  });
+  if (appliedQuery) imageParams.set('keyword', appliedQuery);
+  const images = useRead(root, `/v2/media/assets?${imageParams.toString()}`, imagesRevision, decodeAssetList);
   const videos = useRead(root, '/v2/media/assets?kind=video&status=ready&limit=200&offset=0', 0, decodeAssetList);
   const workflows = useRead(root, '/v2/video-generation/workflows', 0, decodeWorkflows, 0);
   const providers = useRead(root, '/v2/video-generation/providers', 0, decodeProviders, 0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [sequence, setSequence] = useState<string[]>([]);
+  const [knownAssets, setKnownAssets] = useState<Map<string, Asset>>(new Map());
   const [uploadedImages, setUploadedImages] = useState<Map<string, Asset>>(new Map());
   const [uploads, setUploads] = useState<UploadItem[]>([]);
-  const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [batch, setBatch] = useState<Batch>();
-  const initializedImages = useRef(false);
-  const initializedVideos = useRef(false);
+  const [dispatchOpen, setDispatchOpen] = useState(false);
+  const [supersededBatch, setSupersededBatch] = useState<Batch>();
+  const batchRef = useRef<Batch | undefined>(undefined);
   const requestId = useRef(crypto.randomUUID());
   const saving = useRef(false);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -76,15 +98,11 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
   const uploadSequence = useRef(0);
 
   useEffect(() => {
-    if (initializedImages.current || !images.data?.items.length) return;
-    initializedImages.current = true;
-    setSelected(new Set(images.data.items.slice(0, 2).map((item) => item.assetId)));
+    if (images.data?.items.length) rememberAssets(images.data.items);
   }, [images.data]);
 
   useEffect(() => {
-    if (initializedVideos.current || !videos.data?.items.length) return;
-    initializedVideos.current = true;
-    setSequence(videos.data.items.slice(0, 2).map((item) => item.assetId));
+    if (videos.data?.items.length) rememberAssets(videos.data.items);
   }, [videos.data]);
 
   useEffect(() => {
@@ -95,9 +113,28 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
     };
   }, []);
 
+  function rememberAssets(assets: Asset[]) {
+    if (!assets.length) return;
+    setKnownAssets((current) => {
+      let changed = false;
+      const next = new Map(current);
+      assets.forEach((asset) => {
+        if (!asset.assetId || next.has(asset.assetId)) return;
+        next.set(asset.assetId, asset);
+        changed = true;
+      });
+      return changed ? next : current;
+    });
+  }
+
   function invalidate() {
     requestId.current = crypto.randomUUID();
-    setBatch(undefined);
+    if (batchRef.current) {
+      setSupersededBatch(batchRef.current);
+      batchRef.current = undefined;
+      setBatch(undefined);
+      setDispatchOpen(false);
+    }
   }
 
   function toggle(id: string) {
@@ -111,11 +148,26 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
 
   function addVideos(assets: Asset[]) {
     if (!assets.length) return;
+    rememberAssets(assets);
     setSequence((current) => {
       const next = [...current];
       assets.forEach((asset) => { if (!next.includes(asset.assetId)) next.push(asset.assetId); });
       return next;
     });
+    invalidate();
+  }
+
+  function addFolderVideos(assets: Asset[]) {
+    if (!assets.length) return;
+    rememberAssets(assets);
+    const folderIds: string[] = [];
+    assets.forEach((asset) => { if (!folderIds.includes(asset.assetId)) folderIds.push(asset.assetId); });
+    setSequence((current) => [...current.filter((id) => !folderIds.includes(id)), ...folderIds]);
+    invalidate();
+  }
+
+  function clearVideos() {
+    setSequence([]);
     invalidate();
   }
 
@@ -162,13 +214,15 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
       }
       if (!uploadMounted.current) return false;
       setSelected((current) => new Set(current).add(ticket.assetId));
-      if (asset) setUploadedImages((current) => {
-        const next = new Map(current);
-        next.set(asset.assetId, asset);
-        return next;
-      });
-      setImagesRevision((value) => value + 1);
-      setImageOffset(0);
+      if (asset) {
+        const uploaded = asset;
+        rememberAssets([uploaded]);
+        setUploadedImages((current) => {
+          const next = new Map(current);
+          next.set(uploaded.assetId, uploaded);
+          return next;
+        });
+      }
       invalidate();
       updateUpload(key, { status: 'done', progress: 100, assetId: ticket.assetId });
       return true;
@@ -183,16 +237,22 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
     uploadPumping.current = true;
     let uploaded = 0;
     let failed = 0;
+    const names: string[] = [];
     try {
       while (uploadQueue.current.length && uploadMounted.current) {
         const key = uploadQueue.current.shift()!;
-        if (await uploadOne(key)) uploaded += 1; else failed += 1;
+        const name = uploadFiles.current.get(key)?.name ?? '未命名图片';
+        if (await uploadOne(key)) { uploaded += 1; names.push(name); } else failed += 1;
       }
     } finally {
       uploadPumping.current = false;
     }
     if (!uploadMounted.current) return;
-    if (uploaded) notify.success(`已上传 ${uploaded} 张服装图片`, '已自动加入并选入本批服装图片');
+    if (uploaded) {
+      setImagesRevision((value) => value + 1);
+      const summaryNames = names.length > 3 ? `${names.slice(0, 3).join('、')} 等 ${names.length} 张` : names.join('、');
+      notify.success(`已上传 ${uploaded} 张服装图片：${summaryNames}`, '已自动加入并选入本批服装图片');
+    }
     if (failed) notify.failure(`有 ${failed} 张图片上传失败`, '可在上传列表重试或重新选择文件');
   }
 
@@ -252,9 +312,11 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
 
   function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    const startElement = (event.target as Element | null)?.closest?.('[data-image]') ?? null;
+    const startId = startElement?.getAttribute('data-image') ?? undefined;
     drag.current = {
       pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
-      base: new Set(selected), active: false,
+      base: new Set(selected), mode: startId && selected.has(startId) ? 'remove' : 'add', active: false,
     };
   }
 
@@ -278,7 +340,8 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
     grid.querySelectorAll<HTMLElement>('[data-image]').forEach((card) => {
       const rect = card.getBoundingClientRect();
       if (rect.left < right && rect.right > left && rect.top < bottom && rect.bottom > top) {
-        next.add(card.dataset.image!);
+        const id = card.dataset.image!;
+        if (current.mode === 'remove') next.delete(id); else next.add(id);
       }
     });
     setSelected(next);
@@ -318,7 +381,11 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
       const created = await command<unknown>(root, '/v2/video-generation/batches', 'POST', {
         requestId: requestId.current, workflowId: 'motion-sol16', workflowVersion: 1, mode: 'live', items,
       });
-      setBatch(decodeBatch(created));
+      const createdBatch = decodeBatch(created);
+      batchRef.current = createdBatch;
+      setBatch(createdBatch);
+      setDispatchOpen(true);
+      setSupersededBatch(undefined);
       notify.success('生成计划已保存', '素材已冻结，确认派发后才会启动计费。');
     } catch (error) {
       notify.failure('保存生成计划失败', errorText(error));
@@ -331,14 +398,16 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
 
   const libraryItems = images.data?.items ?? [];
   const mergedImages = [
-    ...[...uploadedImages.values()].filter((item) => !libraryItems.some((row) => row.assetId === item.assetId)),
+    ...(imageOffset === 0 && !appliedQuery
+      ? [...uploadedImages.values()].filter((item) => !libraryItems.some((row) => row.assetId === item.assetId))
+      : []),
     ...libraryItems,
   ];
-  const rows = mergedImages.filter((item) => !query
-    || `${item.filename} ${item.tags.join(' ')}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const rows = mergedImages;
   const imageTotal = Math.max(Number(images.data?.total ?? 0), mergedImages.length);
   const workflow = workflows.data?.items.find((item) => item.key === 'motion-sol16@1');
   const aigate = providers.data?.items.find((item) => item.provider === 'aigate' && item.enabled);
+  const outputSpecs = workflow ? outputSpecLabels(workflow.outputSpec) : [];
   const uploading = uploads.some((item) => item.status === 'queued' || item.status === 'uploading');
   const canNextToVideos = selected.size > 0;
   const canNextToGenerate = canNextToVideos && sequence.length > 0;
@@ -377,14 +446,22 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
           <Button size="sm" variant="ghost" isDisabled={!selected.size} onPress={() => { setSelected(new Set()); invalidate(); }}>清空全部</Button>
         </div>
       </div>
-      <div className="ov-upload-zone" onDragOver={(event) => { event.preventDefault(); }} onDrop={onDropImages}>
+      {!canWrite && <p role="status">当前账号为只读权限，不能上传服装图片。</p>}
+      <div className="ov-upload-zone"
+        onClick={(event) => {
+          if (!canWrite) return;
+          const target = event.target as Element | null;
+          if (target?.closest('button, input, a')) return;
+          fileInput.current?.click();
+        }}
+        onDragOver={(event) => { event.preventDefault(); }} onDrop={onDropImages}>
         <div className="ov-upload-copy">
           <strong>批量上传服装图片</strong>
           <span className="ov-muted ov-small">支持 JPG、PNG、WebP、GIF，可一次选择多张；上传完成后自动入库并选入本批。</span>
         </div>
         <input ref={fileInput} className="ov-upload-input" type="file" multiple hidden
           aria-label="选择要上传的服装图片" accept={imageTypes} disabled={!canWrite} onChange={onPickImages} />
-        <Button size="sm" variant="secondary" isDisabled={!canWrite} onPress={() => fileInput.current?.click()}>上传服装图片</Button>
+        <Button size="sm" variant="secondary" isDisabled={!canWrite} onPress={() => fileInput.current?.click()}>选择图片上传</Button>
       </div>
       {uploads.length > 0 && <div className="ov-upload-panel">
         <div className="ov-upload-head">
@@ -405,10 +482,14 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
           </li>)}
         </ul>
       </div>}
-      <p className="ov-muted ov-small">点击单张切换；按住鼠标左键拖过图片，可连续追加选中。翻页后保留已选图片。</p>
-      <TextField value={query} onChange={setQuery}>
-        <Label>筛选当前页</Label><Input placeholder="名称或标签" />
-      </TextField>
+      <p className="ov-muted ov-small">点击单张切换选中；按住鼠标左键拖动可批量选中或取消（从已选图片上开始拖动为取消，从未选图片上开始为选中）；翻页后保留已选。</p>
+      <div className="ov-filter-bar">
+        <TextField value={queryDraft} onChange={setQueryDraft}>
+          <Label>搜索全部服装图片</Label><Input placeholder="名称或标签" />
+        </TextField>
+        <Button size="sm" variant="secondary" onPress={() => { setAppliedQuery(queryDraft.trim()); setImageOffset(0); }}>查询</Button>
+        {appliedQuery && <Button size="sm" variant="ghost" onPress={() => { setQueryDraft(''); setAppliedQuery(''); setImageOffset(0); }}>清除搜索</Button>}
+      </div>
       <div className="ov-asset-grid" id="image-grid" ref={gridRef}
         onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
         onClickCapture={(event) => {
@@ -430,54 +511,80 @@ export default function CreateGeneration({ root, canWrite }: { root: string; can
           {asset.url
             ? <img className="ov-garment" src={asset.url} alt="" loading="lazy" />
             : <span className="ov-garment ov-image-placeholder" aria-hidden="true">图片</span>}
-          <span className="ov-asset-meta"><span className="ov-asset-name">{asset.filename}</span><span className="ov-asset-sub">公共图片 · 就绪</span></span>
+          <span className="ov-asset-meta"><span className="ov-asset-name">{asset.filename}</span></span>
         </label>)}
       </div>
-      {images.data && !rows.length && <p className="ov-muted">当前页没有匹配图片。</p>}
+      {images.data && !rows.length && !images.loading && <p className="ov-muted">{appliedQuery ? `没有匹配「${appliedQuery}」的服装图片。` : '当前页没有图片。'}</p>}
       <div className="ov-pagination">
-        <span>共 {imageTotal} 张 · 第 {Math.floor(imageOffset / PAGE_SIZE) + 1} 页</span>
+        <span>{appliedQuery ? `搜索「${appliedQuery}」共 ${imageTotal} 张 · 第 ${Math.floor(imageOffset / PAGE_SIZE) + 1} 页` : `共 ${imageTotal} 张 · 第 ${Math.floor(imageOffset / PAGE_SIZE) + 1} 页`}</span>
         <Button size="sm" variant="ghost" isDisabled={!imageOffset || images.loading}
           onPress={() => setImageOffset((value) => Math.max(0, value - PAGE_SIZE))}>上一页</Button>
         <Button size="sm" variant="ghost" isDisabled={imageOffset + PAGE_SIZE >= imageTotal || images.loading}
           onPress={() => setImageOffset((value) => value + PAGE_SIZE)}>下一页</Button>
       </div>
       <div className="ov-step-actions">
-        <span className="ov-muted ov-small">已选 {selected.size} 张服装图</span>
+        <span className="ov-muted ov-small">{selected.size ? `已选 ${selected.size} 张服装图` : '请至少选择 1 张服装图'}</span>
         <Button onPress={() => { if (canNextToVideos) setStep(2); }} isDisabled={!canNextToVideos}>下一步：选择参考视频</Button>
       </div>
     </section>}
 
     {step === 2 && <ReferenceVideos root={root} videos={videos.data?.items ?? []} videosLoading={videos.loading}
       videosError={videos.error} videosBlocked={videos.blocked} videosRetry={videos.retry}
-      videosTotal={Number(videos.data?.total ?? 0)} sequence={sequence}
-      onAddVideos={addVideos} onRemoveVideo={removeVideo} onMoveVideo={moveVideo}
+      videosTotal={Number(videos.data?.total ?? 0)} imageCount={selected.size} knownAssets={knownAssets}
+      sequence={sequence}
+      onAddVideos={addVideos} onAddFolderVideos={addFolderVideos} onClearVideos={clearVideos}
+      onRemoveVideo={removeVideo} onMoveVideo={moveVideo}
       onBack={() => setStep(1)} onNext={() => { if (canNextToGenerate) setStep(3); }} />}
 
     {step === 3 && <section className="ov-card ov-stage" aria-labelledby="ov-plan-title">
-      <div className="ov-card-header"><h2 id="ov-plan-title">生成视频 <Chip size="sm">GPU 调度计划</Chip></h2></div>
-      <div className="ov-summary-total"><strong>{batch?.total ?? '—'}</strong><span>{batch ? '服务端返回的任务数' : '保存后由服务端返回任务数'}</span></div>
-      <p className="ov-muted">{selected.size} 张服装图 · {sequence.length} 段参考视频</p>
+      <div className="ov-card-header"><h2 id="ov-plan-title">确认生成计划 <Chip size="sm">{batch ? '已保存' : '待保存'}</Chip></h2></div>
+      <div className="ov-summary-total"><strong>{batch?.total ?? selected.size * sequence.length}</strong><span>{batch ? '已保存的任务数' : '按当前选择将生成的任务数'}</span></div>
+      <p className="ov-muted">{selected.size} 张服装图 × {sequence.length} 段参考视频</p>
       <dl className="ov-summary-list">
-        <div><dt>供应商</dt><dd>{aigate ? `智算云扉 · ${aigate.id}` : providers.data ? '未配置智算云扉' : '读取中…'}</dd></div>
-        <div><dt>工作流</dt><dd>{workflow?.key ?? (workflows.data ? 'motion-sol16@1 未注册' : '读取中…')}</dd></div>
-        <div><dt>下游流程</dt><dd>边缘机器质检后上传 Google Drive</dd></div>
-        <div><dt>计划状态</dt><dd>{batch?.status ?? '尚未保存'}</dd></div>
+        <div><dt>供应商</dt><dd>{aigate ? '智算云扉' : providers.data ? '未配置智算云扉' : '读取中…'}</dd></div>
+        <div><dt>工作流</dt><dd>{workflow ? `换装视频生成（第 ${workflow.workflowVersion} 版）` : workflows.data ? '未注册换装视频生成工作流' : '读取中…'}</dd></div>
+        <div><dt>下游流程</dt><dd>生成后自动质检，通过后上传到 Google Drive</dd></div>
+        <div><dt>计划状态</dt><dd>{batch ? (batchStatusLabels[batch.status] ?? batch.status) : '尚未保存'}</dd></div>
       </dl>
-      {workflow && <div className="ov-specs">{Object.entries(workflow.outputSpec).map(([key, value]) =>
-        <Chip size="sm" key={key}>{key}: {typeof value === 'object' ? JSON.stringify(value) : String(value)}</Chip>)}</div>}
+      {workflow && outputSpecs.length > 0 && <div className="ov-specs">{outputSpecs.map((label) =>
+        <Chip size="sm" key={label}>{label}</Chip>)}</div>}
+      {batch && <div className="ov-saved-state" role="status">
+        <strong>{`${batchStatusLabels[batch.status] ?? batch.status} · ${batch.total} 个任务`}</strong>
+        <span>关闭窗口不会取消这条计划；可在“生成管理”或这里继续派发。</span>
+      </div>}
+      {!batch && supersededBatch && <p className="ov-plan-notice" role="status">已修改所选素材，需要重新保存生成计划。上一条待派发批次保留在“生成管理”，下次保存会创建新批次。</p>}
+      <section className="ov-picked-groups" aria-label="已选素材清单">
+        <div className="ov-picked-group">
+          <h3>服装图片（{selected.size} 张）</h3>
+          <ol className="ov-picked-list" aria-label="已选服装图片">
+            {[...selected].map((id, index) => <li key={id}><span>{String(index + 1).padStart(2, '0')}</span><strong>{knownAssets.get(id)?.filename ?? `图片资产 ${id}`}</strong></li>)}
+          </ol>
+        </div>
+        <div className="ov-picked-group">
+          <h3>参考视频（{sequence.length} 段）</h3>
+          <ol className="ov-picked-list" aria-label="已选参考视频">
+            {sequence.map((id, index) => <li key={id}><span>{String(index + 1).padStart(2, '0')}</span><strong>{knownAssets.get(id)?.filename ?? `视频资产 ${id}`}</strong></li>)}
+          </ol>
+        </div>
+      </section>
       {providers.data && !aigate && <p className="ov-danger" role="status">未配置智算云扉，无法保存生成计划</p>}
-      {!canWrite && <p role="status">当前为只读权限。</p>}
-      <p className="ov-summary-note">保存只冻结素材与计划，不启动计费；确认 GPU 调度计划并勾选付费确认后才会开始生成。</p>
+      {!canWrite && <p role="status">当前账号为只读权限，不能保存生成计划或启动批次。</p>}
+      <p className="ov-summary-note">保存只冻结图片、视频和任务数量，不会启动计费；在派发窗口确认供应商、GPU 规格并勾选付费确认后才会开始生成。</p>
       <div className="ov-step-actions">
         <Button variant="secondary" onPress={() => setStep(2)}>上一步</Button>
-        <Button isDisabled={!canWrite || !aigate || providers.loading || Boolean(providers.error) || busy || !selected.size || !sequence.length}
-          isPending={busy} onPress={() => void save()}>保存生成计划</Button>
+        {batch
+          ? <Button onPress={() => setDispatchOpen(true)}>继续派发</Button>
+          : <Button isDisabled={!canWrite || !aigate || providers.loading || Boolean(providers.error) || busy || !selected.size || !sequence.length}
+              isPending={busy} onPress={() => void save()}>保存生成计划</Button>}
       </div>
     </section>}
 
-    {batch && <DispatchDialog batch={batch} root={root} canWrite={canWrite} onClose={() => setBatch(undefined)}
+    {batch && dispatchOpen && <DispatchDialog batch={batch} root={root} canWrite={canWrite}
+      onClose={() => setDispatchOpen(false)}
       onStarted={() => {
+        batchRef.current = undefined;
         setBatch(undefined);
+        setDispatchOpen(false);
         requestId.current = crypto.randomUUID();
         notify.success('批次已启动');
         window.location.hash = 'generation';
