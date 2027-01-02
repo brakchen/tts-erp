@@ -234,7 +234,6 @@ export default function DispatchDialog({ batch, root, canWrite, onClose, onStart
     </div>
     {selectedSku && <p className="ov-muted">规格 {selectedSku.vmSize ?? '—'} · 价格 {selectedSku.price ?? '—'}</p>}
     {!skus.loading && skus.data?.note && <p className="ov-muted ov-small">{skus.data.note}</p>}
-    {busy === 'estimate' && <p className="ov-muted" role="status">正在计算预计时间…</p>}
     {!estimate && !busy && canEstimate && <Button variant="secondary" isDisabled={!canWrite}
       onPress={() => void runEstimate()}>重新计算预计时间</Button>}
 

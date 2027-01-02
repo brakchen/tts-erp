@@ -636,6 +636,7 @@ jobs:
       # PG_DOCKER 置空:使用宿主机 psql 直连 service 容器,不经 Docker 包装。
       # 模板库默认由 alembic/base_schema.sql + 迁移链构建,无需生产库。
       - name: "基线门禁(PR 自动范围 / master 完整 fast)"
+        id: baseline
         env:
           PG_DOCKER: ''
         # base 用分叉点:分支落后于 master 时,origin/master 不是 HEAD 祖先,
@@ -643,6 +644,9 @@ jobs:
         # --refresh-template:runner 是全新环境,模板每次都用
         # alembic/base_schema.sql + 迁移链从零构建(基线驱动对迁移变更加此要求)。
         run: |
+          # 默认按有阶段处理;门禁判出零阶段时由脚本改成 false,避免基线失败
+          # 早退时下游 schema 检查被静默跳过。
+          echo 'has_phases=true' >> "$GITHUB_OUTPUT"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             BASE="$(git merge-base "origin/${{ github.base_ref }}" HEAD)"
             bash scripts/test_baseline.sh --refresh-template --scope auto --base "$BASE"
@@ -654,9 +658,11 @@ jobs:
           fi
 
       # 隔离模板已在当前 head 完成迁移;只读生成 schema 快照并检查漂移。
+      # 基线门禁判出零阶段(例如仅页面改动、vitest 由 frontend job 承担)时不会
+      # 建模板库,跳过本检查,由基线步骤打印原因。
       # artifact 同时供无本地 Linux 环境的开发流程取回标准生成物。
       - name: Schema 快照一致性检查
-        if: matrix.shard == '0' && always()
+        if: matrix.shard == '0' && always() && steps.baseline.outputs.has_phases == 'true'
         run: |
           set -a
           . ./.env.test
