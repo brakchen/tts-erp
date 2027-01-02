@@ -3,10 +3,14 @@
 
 from __future__ import annotations
 
+import base64
+import json
+from datetime import UTC, datetime
+
 import pytest
 from sqlalchemy import text
 
-from tests.api._media_harness import _upload_one
+from tests.api._media_harness import _upload_one, wait_for_covers
 
 # ---------------------------------------------------------------------------
 # GET /v2/media/assets
@@ -355,3 +359,245 @@ def test_referenced_asset_cannot_be_deleted_until_the_last_reference_is_removed(
     assert api_client_focused.delete(asset_path, headers=headers).status_code == 204
     assert stored_bytes == {}
     assert fake_store.remove.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# GET /v2/media/assets — sort order and keyset cursors
+# ---------------------------------------------------------------------------
+
+_SORT_FILENAMES = ("TEST_sort_b.jpg", "TEST_sort_a.jpg", "TEST_sort_c.jpg")
+_SORT_CREATED = {
+    "TEST_sort_b.jpg": datetime(2026, 1, 1, tzinfo=UTC),
+    "TEST_sort_a.jpg": datetime(2026, 1, 2, tzinfo=UTC),
+    "TEST_sort_c.jpg": datetime(2026, 1, 3, tzinfo=UTC),
+}
+
+
+def _seed_sortable_assets(client, key: str, db_engine) -> dict[str, int]:
+    """Create three assets whose creation order differs from their filenames."""
+    ids = {
+        name: _upload_one(client, key, filename=name) for name in _SORT_FILENAMES
+    }
+    with db_engine.begin() as conn:
+        for name, stamp in _SORT_CREATED.items():
+            conn.execute(
+                text("UPDATE media.media_assets SET created_at = :stamp WHERE id = :id"),
+                {"stamp": stamp, "id": ids[name]},
+            )
+    return ids
+
+
+def _cursor_payload(payload: object) -> str:
+    encoded = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode()
+    return encoded.rstrip("=")
+
+
+def test_asset_list_sorts_by_created_and_filename(
+    api_client_focused, readwrite_key, db_engine
+):
+    client = api_client_focused
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    ids = _seed_sortable_assets(client, readwrite_key, db_engine)
+    created_desc = [ids["TEST_sort_c.jpg"], ids["TEST_sort_a.jpg"], ids["TEST_sort_b.jpg"]]
+    created_asc = [ids["TEST_sort_b.jpg"], ids["TEST_sort_a.jpg"], ids["TEST_sort_c.jpg"]]
+    filename_asc = [ids["TEST_sort_a.jpg"], ids["TEST_sort_b.jpg"], ids["TEST_sort_c.jpg"]]
+    filename_desc = [ids["TEST_sort_c.jpg"], ids["TEST_sort_b.jpg"], ids["TEST_sort_a.jpg"]]
+
+    def listed(**params):
+        response = client.get(
+            "/v2/media/assets",
+            headers=headers,
+            params={"keyword": "TEST_sort_", **params},
+        )
+        assert response.status_code == 200, response.text
+        return [row["asset_id"] for row in response.json()["items"]]
+
+    assert listed() == created_desc
+    assert listed(sort="created_desc") == created_desc
+    assert listed(sort="created_asc") == created_asc
+    assert listed(sort="filename_asc") == filename_asc
+    assert listed(sort="filename_desc") == filename_desc
+
+    rejected = client.get(
+        "/v2/media/assets", headers=headers, params={"sort": "updated_desc"}
+    )
+    assert rejected.status_code == 400, rejected.text
+    assert rejected.json()["detail"] == "INVALID_SORT"
+
+
+@pytest.mark.parametrize(
+    ("sort", "expected_names"),
+    [
+        ("created_desc", ["TEST_sort_c.jpg", "TEST_sort_a.jpg", "TEST_sort_b.jpg"]),
+        ("created_asc", ["TEST_sort_b.jpg", "TEST_sort_a.jpg", "TEST_sort_c.jpg"]),
+        ("filename_asc", ["TEST_sort_a.jpg", "TEST_sort_b.jpg", "TEST_sort_c.jpg"]),
+        ("filename_desc", ["TEST_sort_c.jpg", "TEST_sort_b.jpg", "TEST_sort_a.jpg"]),
+    ],
+)
+def test_asset_cursor_paging_follows_the_requested_sort(
+    api_client_focused, readwrite_key, db_engine, sort, expected_names
+):
+    client = api_client_focused
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    ids = _seed_sortable_assets(client, readwrite_key, db_engine)
+    expected = [ids[name] for name in expected_names]
+
+    # An empty cursor starts the keyset path, which is what hands back nextCursor.
+    params = {"keyword": "TEST_sort_", "sort": sort, "limit": 1, "cursor": ""}
+    paged: list[int] = []
+    for _ in expected:
+        response = client.get("/v2/media/assets", headers=headers, params=params)
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert page["total"] == len(expected)
+        paged.extend(row["asset_id"] for row in page["items"])
+        params["cursor"] = page["nextCursor"]
+    assert paged == expected
+    assert params["cursor"] is None
+
+    offset_order = []
+    for index in range(len(expected)):
+        response = client.get(
+            "/v2/media/assets",
+            headers=headers,
+            params={"keyword": "TEST_sort_", "sort": sort, "limit": 1, "offset": index},
+        )
+        assert response.status_code == 200, response.text
+        offset_order.append(response.json()["items"][0]["asset_id"])
+    assert offset_order == expected
+
+
+def test_asset_cursor_rejects_sort_mismatch_and_legacy_payloads(
+    api_client_focused, readwrite_key, db_engine
+):
+    client = api_client_focused
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    _seed_sortable_assets(client, readwrite_key, db_engine)
+    first = client.get(
+        "/v2/media/assets",
+        headers=headers,
+        params={"keyword": "TEST_sort_", "sort": "filename_asc", "limit": 1, "cursor": ""},
+    )
+    cursor = first.json()["nextCursor"]
+    assert cursor
+
+    def rejected(params):
+        response = client.get("/v2/media/assets", headers=headers, params=params)
+        assert response.status_code == 400, response.text
+        return response.json()["detail"]
+
+    assert rejected({"sort": "created_desc", "cursor": cursor}) == "INVALID_CURSOR"
+    assert rejected({"sort": "created_asc", "cursor": cursor}) == "INVALID_CURSOR"
+    assert rejected({"sort": "filename_desc", "cursor": cursor}) == "INVALID_CURSOR"
+    # Cursor produced before the payload carried a sort discriminator.
+    legacy = _cursor_payload({"updatedAt": datetime.now(UTC).isoformat(), "id": 1})
+    assert rejected({"cursor": legacy}) == "INVALID_CURSOR"
+    # Key types must match the requested sort.
+    assert (
+        rejected(
+            {
+                "sort": "created_desc",
+                "cursor": _cursor_payload(
+                    {"sort": "created_desc", "key": "TEST_sort_a.jpg", "id": 1}
+                ),
+            }
+        )
+        == "INVALID_CURSOR"
+    )
+    assert (
+        rejected(
+            {
+                "sort": "filename_asc",
+                "cursor": _cursor_payload({"sort": "filename_asc", "key": 5, "id": 1}),
+            }
+        )
+        == "INVALID_CURSOR"
+    )
+    assert (
+        rejected(
+            {
+                "sort": "created_desc",
+                "cursor": _cursor_payload(
+                    {"sort": "created_desc", "key": _SORT_CREATED["TEST_sort_a.jpg"].isoformat(), "id": 0}
+                ),
+            }
+        )
+        == "INVALID_CURSOR"
+    )
+    assert rejected({"sort": "filename_asc", "cursor": cursor, "offset": 1}) == "OFFSET_WITH_CURSOR"
+
+
+def test_asset_list_used_by_packs_matches_detail(
+    api_client_focused, readwrite_key, fake_cover_generator
+):
+    from uuid import uuid4
+
+    client = api_client_focused
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    asset_id = _upload_one(
+        client,
+        readwrite_key,
+        filename="TEST_list_pack.mp4",
+        contentType="video/mp4",
+    )
+    assert (
+        client.post(f"/v2/media/assets/{asset_id}/confirm", headers=headers).status_code
+        == 200
+    )
+    created = client.post(
+        "/v2/media/packs",
+        headers=headers,
+        json={
+            "name": "TEST_list_pack_reference",
+            "creationToken": str(uuid4()),
+            "assetIds": [asset_id],
+        },
+    )
+    assert created.status_code == 201, created.text
+    expected = [
+        {"packId": created.json()["packId"], "name": "TEST_list_pack_reference", "position": 1}
+    ]
+
+    detail = client.get(f"/v2/media/assets/{asset_id}", headers=headers).json()
+    assert detail["usedByPacks"] == expected
+    listing = client.get(
+        "/v2/media/assets", headers=headers, params={"keyword": "TEST_list_pack.mp4"}
+    )
+    assert listing.status_code == 200, listing.text
+    row = next(item for item in listing.json()["items"] if item["asset_id"] == asset_id)
+    assert row["usedByPacks"] == expected
+    wait_for_covers()
+
+
+def test_delete_asset_removes_generated_cover_object(
+    api_client_focused, readwrite_key, fake_store, fake_cover_generator
+):
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    fake_store.get_bytes.return_value = b"TEST video payload"
+    asset_id = _upload_one(
+        api_client_focused,
+        readwrite_key,
+        filename="TEST_cover_delete.mp4",
+        contentType="video/mp4",
+    )
+    confirmed = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/confirm", headers=headers
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    wait_for_covers()
+    object_key = confirmed.json()["object_key"]
+    cover_object_key = f"{object_key}.cover.jpg"
+    detail = api_client_focused.get(
+        f"/v2/media/assets/{asset_id}", headers=headers
+    ).json()
+    assert detail["cover_url"]
+
+    fake_store.remove.reset_mock()
+    deleted = api_client_focused.delete(
+        f"/v2/media/assets/{asset_id}", headers=headers
+    )
+    assert deleted.status_code == 204, deleted.text
+    removed = [call.args[0] for call in fake_store.remove.call_args_list]
+    assert cover_object_key in removed
+    assert object_key in removed
+

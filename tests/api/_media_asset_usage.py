@@ -49,7 +49,10 @@ def test_metadata_is_available_without_configured_object_storage(
     assert upload.status_code == 503
 
 
-def test_card_cursors_follow_edit_order(api_client_focused, readwrite_key):
+def test_card_cursors_follow_created_order_not_edit_order(
+    api_client_focused, readwrite_key
+):
+    """Cursors page the requested sort; editing metadata no longer reorders them."""
     client = api_client_focused
     headers = {"Authorization": f"Bearer {readwrite_key}"}
     assets = [
@@ -68,7 +71,7 @@ def test_card_cursors_follow_edit_order(api_client_focused, readwrite_key):
         page = response.json()
         result.extend(row["asset_id"] for row in page["items"])
         params["cursor"] = page["nextCursor"]
-    assert result == [assets[0], assets[2], assets[1]]
+    assert result == [assets[2], assets[1], assets[0]]
     assert params["cursor"] is None
     assert client.get(
         "/v2/media/assets", headers=headers, params={"cursor": "invalid"}

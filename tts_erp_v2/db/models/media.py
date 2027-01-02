@@ -9,6 +9,7 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Identity,
     Index,
@@ -56,6 +57,10 @@ class MediaAsset(Base):
     object_key: Mapped[str] = mapped_column(Text, nullable=False)
     caption_object_key: Mapped[str | None] = mapped_column(Text)
     caption_language: Mapped[str | None] = mapped_column(Text)
+    cover_object_key: Mapped[str | None] = mapped_column(Text)
+    duration_seconds: Mapped[float | None] = mapped_column(Float)
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(
         Text, nullable=False, server_default=text("'awaiting_upload'")
     )

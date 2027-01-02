@@ -28,6 +28,7 @@ dependencies = [
     "google-auth>=2.63,<3",  # Official Google API auth, Apache-2.0, https://github.com/googleapis/google-auth-library-python
     "requests>=2.32,<3",  # Google AuthorizedSession transport, Apache-2.0, https://github.com/psf/requests
     "paramiko>=3.5,<5",  # SSH/SFTP transport, LGPL-2.1, https://github.com/paramiko/paramiko
+    "av>=16.1,<17",  # PyAV (bundled FFmpeg): 服务端抽帧封面；上界锁 16.x，CI 与生产装同一条版本线
 ]
 
 [project.scripts]

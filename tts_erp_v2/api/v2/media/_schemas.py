@@ -65,6 +65,11 @@ class AssetOut(BaseModel):
     caption_url: str | None = Field(default=None, serialization_alias="captionUrl")
     caption_language: str | None = Field(default=None, serialization_alias="captionLanguage")
     used_by_packs: list[PackReferenceOut] | None = Field(default=None, serialization_alias="usedByPacks")
+    cover_url: str | None = None
+    cover_url_expires_at: datetime | None = None
+    duration_seconds: float | None = None
+    width: int | None = None
+    height: int | None = None
 
 
 class PackReferenceOut(BaseModel):

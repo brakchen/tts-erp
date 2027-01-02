@@ -29,6 +29,28 @@ _TAG_SPACES = " " * len(_TAG_WHITESPACE)
 _TAG_WHITESPACE_TRANSLATION = str.maketrans(_TAG_WHITESPACE, _TAG_SPACES)
 
 
+class AssetSort(Enum):
+    """Orderings accepted by the asset list endpoint."""
+
+    CREATED_DESC = "created_desc"
+    CREATED_ASC = "created_asc"
+    FILENAME_ASC = "filename_asc"
+    FILENAME_DESC = "filename_desc"
+
+
+_ASCENDING_SORTS = frozenset({AssetSort.CREATED_ASC, AssetSort.FILENAME_ASC})
+_FILENAME_SORTS = frozenset({AssetSort.FILENAME_ASC, AssetSort.FILENAME_DESC})
+
+
+@dataclass(frozen=True, slots=True)
+class AssetCursor:
+    """Keyset position of the last row handed to the caller."""
+
+    sort: AssetSort
+    key: datetime | str
+    id: int
+
+
 @dataclass(frozen=True, slots=True)
 class AssetFilter:
     """Filters for the asset list endpoint."""
@@ -39,8 +61,8 @@ class AssetFilter:
     limit: int = 50
     offset: int = 0
     status: AssetStatus | None = None
-    recent: bool = False
-    after: tuple[datetime, int] | None = None
+    sort: AssetSort = AssetSort.CREATED_DESC
+    after: AssetCursor | None = None
     pack_id: int | None = None
     exclude_pack_id: int | None = None
 
@@ -190,6 +212,35 @@ def update_asset_metadata(
     return get_asset(session, asset_id)
 
 
+def record_asset_cover(
+    session: Session,
+    asset_id: int,
+    *,
+    cover_object_key: str,
+    width: int,
+    height: int,
+    duration_seconds: float | None,
+) -> bool:
+    """Record cover metadata once; a concurrent or deleted asset keeps it unset."""
+    result = session.execute(
+        update(MediaAsset)
+        .where(
+            MediaAsset.id == asset_id,
+            MediaAsset.deleted_at.is_(None),
+            MediaAsset.status == AssetStatus.READY.value,
+            MediaAsset.cover_object_key.is_(None),
+        )
+        .values(
+            cover_object_key=cover_object_key,
+            duration_seconds=duration_seconds,
+            width=width,
+            height=height,
+        )
+    )
+    session.commit()
+    return bool(result.rowcount)
+
+
 def soft_delete_asset(
     session: Session, asset_id: int
 ) -> MediaAsset | DeleteAssetError | None:
@@ -266,17 +317,33 @@ def list_assets(session: Session, filters: AssetFilter) -> AssetPage:
         select(func.count()).select_from(MediaAsset).where(and_(*conditions))
     )
     query = select(MediaAsset).where(and_(*conditions))
+    key_column = _sort_key_column(filters.sort)
+    ascending = filters.sort in _ASCENDING_SORTS
     if filters.after is not None:
-        query = query.where(
-            tuple_(MediaAsset.updated_at, MediaAsset.id) < tuple_(*filters.after)
-        )
-    order_time = MediaAsset.updated_at if filters.recent else MediaAsset.created_at
+        position = tuple_(key_column, MediaAsset.id)
+        boundary = tuple_(filters.after.key, filters.after.id)
+        query = query.where(position > boundary if ascending else position < boundary)
     rows = session.scalars(
-        query.order_by(order_time.desc(), MediaAsset.id.desc())
+        query.order_by(
+            key_column.asc() if ascending else key_column.desc(),
+            MediaAsset.id.asc() if ascending else MediaAsset.id.desc(),
+        )
         .limit(filters.limit)
         .offset(filters.offset)
     ).all()
     return AssetPage(items=list(rows), total=total or 0)
+
+
+def sort_uses_filename(sort: AssetSort) -> bool:
+    """Whether one sort option orders by filename instead of creation time."""
+    return sort in _FILENAME_SORTS
+
+
+def _sort_key_column(sort: AssetSort) -> ColumnElement:
+    """Return the leading ORDER BY column of one sort option."""
+    if sort_uses_filename(sort):
+        return MediaAsset.filename
+    return MediaAsset.created_at
 
 
 def list_asset_tags(session: Session) -> list[str]:
@@ -294,15 +361,19 @@ def list_asset_tags(session: Session) -> list[str]:
 
 
 __all__ = [
+    "AssetCursor",
     "AssetFilter",
     "AssetPage",
+    "AssetSort",
     "DeleteAssetError",
     "create_asset",
     "get_asset",
     "list_asset_tags",
     "list_assets",
     "normalize_tags",
+    "record_asset_cover",
     "record_upload_verification",
     "soft_delete_asset",
+    "sort_uses_filename",
     "update_asset_metadata",
 ]
