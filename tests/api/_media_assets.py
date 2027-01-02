@@ -600,4 +600,3 @@ def test_delete_asset_removes_generated_cover_object(
     removed = [call.args[0] for call in fake_store.remove.call_args_list]
     assert cover_object_key in removed
     assert object_key in removed
-

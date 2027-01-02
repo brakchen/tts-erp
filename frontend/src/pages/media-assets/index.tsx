@@ -278,9 +278,10 @@ export default function MediaAssets({ bootstrap }: PageProps) {
     {tab === 'packs' ? <PackCatalog bootstrap={bootstrap} canWrite={canWrite} revision={revision} onOpen={openPack}
       applied={location.packFilters} onApply={applyPackFilters} cache={packCache} /> : <>
     <div className="media-library-toolbar">
+      {/* 计数前的空格必须留在 span 外，否则可访问名会读成「视频· 1 个」。 */}
       <h2 className="media-list-heading">
         {pageTitle[tab]}
-        {feed.total !== undefined && <span className="text-muted"> · {feed.total} 个</span>}
+        {feed.total !== undefined && <>{' '}<span className="text-muted">· {feed.total} 个</span></>}
       </h2>
       <form className="media-filters" onSubmit={(event) => {
         event.preventDefault();
