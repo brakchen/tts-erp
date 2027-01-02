@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { AlertDialog, Button } from '@heroui/react';
-import { ActionError } from './media-ui';
+import { ActionError, MediaAria, useRestoreFocus } from './media-ui';
 
 /** The caller owns the write lock and result. */
 export default function OperationConfirmation({ title, description, children, pending = false, error = '',
@@ -10,9 +10,11 @@ export default function OperationConfirmation({ title, description, children, pe
   confirmLabel?: string; danger?: boolean; confirmDisabled?: boolean;
   onConfirm: () => void | Promise<void>; onCancel: () => void;
 }) {
+  useRestoreFocus();
   return <AlertDialog.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={pending}
     onOpenChange={(open) => { if (!open && !pending) onCancel(); }}>
     <AlertDialog.Container><AlertDialog.Dialog className="media-dialog">
+      <MediaAria />
       <AlertDialog.Header><AlertDialog.Heading>{title}</AlertDialog.Heading></AlertDialog.Header>
       <AlertDialog.Body className="media-stack">
         <p>{description}</p>

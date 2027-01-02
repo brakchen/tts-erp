@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from tts_erp_v2.api.deps import get_session, require_role_at_least
 from tts_erp_v2.db.models.media import MediaAsset
-from tts_erp_v2.media import packs, repository
+from tts_erp_v2.media import covers, packs, repository
 from tts_erp_v2.media.domain import (
     AssetKind,
     AssetStatus,
@@ -30,6 +30,7 @@ from ._helpers import (
     _csrf,
     _next_cursor,
     _required_store,
+    get_cover_generator,
     get_store,
     logger,
 )
@@ -111,6 +112,21 @@ def create_upload_url(
 # --- POST /assets/{id}/confirm ----------------------------------------------
 
 
+def _schedule_cover_extraction(asset: MediaAsset) -> None:
+    """Queue background cover extraction; covers are optional and never fail confirm."""
+    if asset.kind != AssetKind.VIDEO.value or asset.status != AssetStatus.READY.value:
+        return
+    try:
+        covers.schedule_cover_extraction(
+            asset.id, store=get_store(), generator=get_cover_generator()
+        )
+    except Exception as error:  # noqa: BLE001 — a confirmed upload stays confirmed
+        logger.warning(
+            "media cover extraction was not scheduled",
+            extra={"asset_id": asset.id, "error_type": type(error).__name__},
+        )
+
+
 @router.post("/assets/{asset_id}/confirm", response_model=ConfirmOut)
 def confirm_upload(
     asset_id: int,
@@ -150,6 +166,7 @@ def confirm_upload(
             raise HTTPException(status.HTTP_409_CONFLICT, failure_code)
 
     url, expires_at = _asset_preview(asset)
+    _schedule_cover_extraction(asset)
     return ConfirmOut(
         asset_id=asset.id,
         status=asset.status,
@@ -176,7 +193,8 @@ def list_assets(
     exclude_pack_id: int | None = Query(default=None, ge=1, alias="excludePackId"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    cursor: str | None = Query(default=None, max_length=256),
+    cursor: str | None = Query(default=None, max_length=1024),
+    sort: str | None = Query(default=None),
 ) -> AssetListOut:
     """List live assets with optional filters and a total count."""
     require_role_at_least(request, "readonly")
@@ -191,6 +209,15 @@ def list_assets(
                 f"kind must be one of {[k.value for k in AssetKind]}",
             ) from e
 
+    parsed_sort = repository.AssetSort.CREATED_DESC
+    if sort is not None:
+        try:
+            parsed_sort = repository.AssetSort(sort)
+        except ValueError as e:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "INVALID_SORT"
+            ) from e
+
     page = repository.list_assets(
         sess,
         repository.AssetFilter(
@@ -202,8 +229,8 @@ def list_assets(
             status=asset_status,
             limit=limit + (cursor is not None),
             offset=offset,
-            recent=cursor is not None,
-            after=_after(cursor, offset),
+            sort=parsed_sort,
+            after=_after(cursor, offset, parsed_sort),
         ),
     )
     rows = page.items[:limit]
@@ -217,7 +244,7 @@ def list_assets(
         total=page.total,
         limit=limit,
         offset=offset,
-        next_cursor=_next_cursor(page.items, limit),
+        next_cursor=_next_cursor(page.items, limit, parsed_sort),
     )
 
 
@@ -364,7 +391,11 @@ def delete_asset(
     if asset is repository.DeleteAssetError.ASSET_IN_USE:
         raise HTTPException(status.HTTP_409_CONFLICT, "ASSET_IN_USE")
     if asset is not None:
-        for object_key in [asset.object_key, asset.caption_object_key]:
+        for object_key in [
+            asset.object_key,
+            asset.caption_object_key,
+            asset.cover_object_key,
+        ]:
             if object_key is None:
                 continue
             try:

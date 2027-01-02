@@ -4,7 +4,7 @@ import { useProgressToast } from '../../shared/read-toast';
 import { collectTemplateGroups } from './template-import';
 import { decodeMediaPack } from './contracts';
 import { uploadVideo, videoTypes, type UploadQueueItem } from './media-upload';
-import { ActionError, DiscardDialog, mediaWrite, useLeaveGuard, useMediaAction } from './media-ui';
+import { ActionError, DiscardDialog, MediaAria, mediaWrite, useLeaveGuard, useMediaAction, useRestoreFocus } from './media-ui';
 
 type DraftClip = UploadQueueItem & { id: string };
 type DraftGroup = {
@@ -39,6 +39,7 @@ export default function TemplateImport({ root, onClose }: {
   const locked = action.pending || started;
   useProgressToast(action.pending ? transferStatus : '');
   useLeaveGuard((groups.length > 0 && !finished) || action.pending);
+  useRestoreFocus();
   useEffect(() => () => {
     cancelled.current = true;
     transfer.current?.abort();
@@ -146,6 +147,7 @@ export default function TemplateImport({ root, onClose }: {
     <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={action.pending || discard}
       onOpenChange={(open) => { if (!open) close(); }}>
       <Modal.Container size="lg" scroll="inside"><Modal.Dialog className="media-dialog">
+        <MediaAria />
         <Modal.Header>
           <Modal.Heading>导入模板文件夹</Modal.Heading>
           <p>只识别“分类 / 模板N”内的直接视频，分类根目录的散落素材会被忽略。</p>

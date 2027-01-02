@@ -3877,7 +3877,8 @@ Return the business guide and a table directory for the current caller.
 | excludePackId | query | 否 | integer nullable | min=1 |
 | limit | query | 否 | integer | default=50, min=1, max=200 |
 | offset | query | 否 | integer | default=0, min=0 |
-| cursor | query | 否 | string nullable | maxLength=256 |
+| cursor | query | 否 | string nullable | maxLength=1024 |
+| sort | query | 否 | string nullable | — |
 
 响应：
 
@@ -6156,6 +6157,11 @@ Live read-through to TikTok Shop Partner API's
 | captionUrl | string nullable | 否 | — |
 | captionLanguage | string nullable | 否 | — |
 | usedByPacks | array<`PackReferenceOut`> | 是 | — |
+| cover_url | string nullable | 否 | — |
+| cover_url_expires_at | string(date-time) nullable | 否 | — |
+| duration_seconds | number nullable | 否 | — |
+| width | integer nullable | 否 | — |
+| height | integer nullable | 否 | — |
 
 ### `AssetListOut`
 
@@ -6188,6 +6194,11 @@ Live read-through to TikTok Shop Partner API's
 | captionUrl | string nullable | 否 | — |
 | captionLanguage | string nullable | 否 | — |
 | usedByPacks | array<`PackReferenceOut`> nullable | 否 | — |
+| cover_url | string nullable | 否 | — |
+| cover_url_expires_at | string(date-time) nullable | 否 | — |
+| duration_seconds | number nullable | 否 | — |
+| width | integer nullable | 否 | — |
+| height | integer nullable | 否 | — |
 
 ### `AssetStatus`
 

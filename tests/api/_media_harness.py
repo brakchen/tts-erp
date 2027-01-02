@@ -101,6 +101,67 @@ def api_client_focused(fake_store) -> Iterator[TestClient]:
 
 
 # ---------------------------------------------------------------------------
+# Cover frame extraction helpers
+# ---------------------------------------------------------------------------
+
+#: Bytes the fake cover generator writes; the prefix is a real JPEG start marker.
+FAKE_COVER_JPEG = b"\xff\xd8\xff\xe0TEST cover frame"
+
+
+class FakeCoverGenerator:
+    """Deterministic stand-in for PyAV cover extraction.
+
+    Mirrors the production contract: the cover object is written through the
+    store, so assertions still see the object key and content type.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+        self.fail = False
+        self.width = 1080
+        self.height = 1920
+        self.duration_seconds: float | None = 12.5
+
+    def __call__(self, store, *, object_key, data):
+        from tts_erp_v2.media.covers import CoverResult, cover_key
+
+        self.calls.append({"object_key": object_key, "data": data})
+        if self.fail:
+            return None
+        key = cover_key(object_key)
+        store.put_bytes(key, FAKE_COVER_JPEG, "image/jpeg")
+        return CoverResult(
+            object_key=key,
+            width=self.width,
+            height=self.height,
+            duration_seconds=self.duration_seconds,
+        )
+
+
+@pytest.fixture()
+def fake_cover_generator(monkeypatch):
+    """Replace cover extraction in both patch points the router may resolve."""
+    from tts_erp_v2.api.v2.media import _asset_routes, _helpers
+
+    generator = FakeCoverGenerator()
+
+    def _get_cover_generator():
+        return generator
+
+    # 同 get_store：门面重导出不保 monkeypatch，两处都要替。
+    monkeypatch.setattr(_helpers, "get_cover_generator", _get_cover_generator)
+    monkeypatch.setattr(_asset_routes, "get_cover_generator", _get_cover_generator)
+    return generator
+
+
+def wait_for_covers(timeout: float = 10.0) -> None:
+    """Drain the background cover queue instead of sleeping a fixed time."""
+    from tts_erp_v2.media.covers import wait_for_idle
+
+    assert wait_for_idle(timeout), "TEST cover jobs did not finish in time"
+
+
+# ---------------------------------------------------------------------------
 # POST /v2/media/assets/{id}/confirm
 # ---------------------------------------------------------------------------
 

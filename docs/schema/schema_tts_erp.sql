@@ -1713,6 +1713,10 @@ CREATE TABLE IF NOT EXISTS media.media_assets (
     is_portrait boolean DEFAULT false NOT NULL,
     caption_object_key text,
     caption_language text,
+    cover_object_key text,
+    duration_seconds double precision,
+    width integer,
+    height integer,
     CONSTRAINT media_asset_kind_check CHECK ((kind = ANY (ARRAY['image'::text, 'video'::text]))),
     CONSTRAINT media_asset_size_check CHECK ((size_bytes > 0)),
     CONSTRAINT media_asset_status_check CHECK ((status = ANY (ARRAY['awaiting_upload'::text, 'ready'::text, 'failed'::text])))

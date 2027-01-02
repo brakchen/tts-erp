@@ -7,6 +7,9 @@ import {
   decodePackVideos,
   decodeMediaPack,
   displayBytes,
+  displayDimensions,
+  displayDuration,
+  displayUploadedAt,
 } from './contracts';
 
 function asset(overrides: Record<string, unknown> = {}) {
@@ -75,6 +78,37 @@ describe('media asset wire contracts', () => {
     expect(decodeAsset(asset({ usedByPacks: null })).usedByPacks).toBeNull();
   });
 
+  it('decodes cover and media metadata leniently when the fields are missing', () => {
+    const legacy = decodeAsset(asset());
+    expect(legacy.coverUrl).toBeNull();
+    expect(legacy.coverUrlExpiresAt).toBeNull();
+    expect(legacy.durationSeconds).toBeNull();
+    expect(legacy.width).toBeNull();
+    expect(legacy.height).toBeNull();
+    const covered = decodeAsset(asset({
+      cover_url: 'http://127.0.0.1:9000/bucket/shot.jpg.cover.jpg?sig=2',
+      cover_url_expires_at: '2026-11-03T10:15:00Z',
+      duration_seconds: 12.5,
+      width: 1080,
+      height: 1920,
+    }));
+    expect(covered).toMatchObject({
+      coverUrl: 'http://127.0.0.1:9000/bucket/shot.jpg.cover.jpg?sig=2',
+      coverUrlExpiresAt: '2026-11-03T10:15:00Z',
+      durationSeconds: 12.5,
+      width: 1080,
+      height: 1920,
+    });
+  });
+
+  it('treats unusable cover and frame values as unknown', () => {
+    const row = decodeAsset(asset({ cover_url: '', duration_seconds: -1, width: 0, height: 'tall' }));
+    expect(row.coverUrl).toBeNull();
+    expect(row.durationSeconds).toBeNull();
+    expect(row.width).toBeNull();
+    expect(row.height).toBeNull();
+  });
+
   it('rejects a non-object payload', () => {
     expect(() => decodeAsset('nope')).toThrow('媒体资产响应格式错误');
     expect(() => decodeAsset(null)).toThrow('媒体资产响应格式错误');
@@ -133,5 +167,23 @@ describe('display-only byte formatting', () => {
 
   it('returns a placeholder for unusable input', () => {
     expect(displayBytes('abc')).toBe('—');
+  });
+});
+
+describe('display-only media metadata', () => {
+  it('formats durations and frame sizes with placeholders', () => {
+    expect(displayDuration(0)).toBe('0:00');
+    expect(displayDuration(65)).toBe('1:05');
+    expect(displayDuration(null)).toBe('—');
+    expect(displayDuration(undefined)).toBe('—');
+    expect(displayDimensions({ width: 1080, height: 1920 })).toBe('1080 × 1920');
+    expect(displayDimensions({})).toBe('—');
+    expect(displayDimensions({ width: 0, height: 720 })).toBe('—');
+  });
+
+  it('formats uploaded time with a placeholder', () => {
+    expect(displayUploadedAt(null)).toBe('—');
+    expect(displayUploadedAt('not a date')).toBe('—');
+    expect(displayUploadedAt('2026-11-04T00:00:00Z')).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
   });
 });

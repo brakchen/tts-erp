@@ -4,13 +4,16 @@ import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
 import { Button, Input, Label, Modal, ProgressBar, TextField } from '@heroui/react';
 import { ApiError } from '../../shared/api/client';
 import type { FrontendBootstrap } from '../../shared/contracts';
-import type { UploadTicket } from './contracts';
+import { decodeAssetList, displayBytes, type UploadTicket } from './contracts';
 import { UploadTags } from './TagEditor';
-import { DiscardDialog, mediaError, uncertainResult, useLeaveGuard } from './media-ui';
-import { confirmUpload, imageTypes, requestUpload, transferMediaFile, videoTypes } from './media-upload';
+import { DiscardDialog, MediaAria, mediaError, mediaRequest, uncertainResult, useLeaveGuard, useRestoreFocus } from './media-ui';
+import { confirmUpload, imageTypes, maximumImageBytes, maximumVideoBytes, requestUpload, transferMediaFile, videoTypes } from './media-upload';
 
 const acceptedTypes = (imageTypes + ',' + videoTypes).split(',');
+const keywordLimit = 120;
+const uploadLimits = `支持 JPEG、PNG、WebP、GIF 图片（单个不超过 ${displayBytes(maximumImageBytes)}）与 MP4、WebM、MOV 视频（单个不超过 ${displayBytes(maximumVideoBytes)}），可一次选择多个文件。`;
 type Phase = 'draft' | 'preparing' | 'sending' | 'confirming' | 'prepare-error' | 'send-error' | 'confirm-error' | 'restart';
+type Step = 'done' | 'stop';
 
 function LocalFilePreview({ file }: { file: File }) {
   const [preview, setPreview] = useState<{ file: File; url: string | null; failed: boolean }>();
@@ -41,6 +44,8 @@ export default function UploadAsset({ bootstrap, onClose, onComplete }: {
 }) {
   const formId = useId();
   const [file, setFile] = useState<File>();
+  const [pending, setPending] = useState<File[]>([]);
+  const pendingRef = useRef<File[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const [customFilename, setCustomFilename] = useState<string>();
   const filename = customFilename ?? file?.name.slice(0, 255) ?? '';
@@ -51,19 +56,30 @@ export default function UploadAsset({ bootstrap, onClose, onComplete }: {
   const [error, setError] = useState('');
   const [prepareUncertain, setPrepareUncertain] = useState(false);
   const [discard, setDiscard] = useState(false);
+  const [duplicates, setDuplicates] = useState<string[]>([]);
   const busy = useRef(false);
   const putUncertain = useRef(false);
   const transfer = useRef<AbortController | undefined>(undefined);
-  const pending = phase === 'preparing' || phase === 'sending' || phase === 'confirming';
+  const duplicateCheck = useRef(0);
+  const pendingUpload = phase === 'preparing' || phase === 'sending' || phase === 'confirming';
+  const root = bootstrap.rootPath;
+  useRestoreFocus();
   useProgressToast(
     phase === 'preparing' ? '正在准备上传…'
       : phase === 'sending' ? (progress === 100 ? '文件已发送，等待存储响应…' : '正在传输文件')
       : phase === 'confirming' ? '传输完成，正在确认入库' : ''
   );
-  const root = bootstrap.rootPath;
 
-  useLeaveGuard(Boolean(file || filename.trim() || tags.length) || pending);
-  useEffect(() => () => transfer.current?.abort(), []);
+  useLeaveGuard(Boolean(file || filename.trim() || tags.length) || pendingUpload);
+  useEffect(() => () => {
+    duplicateCheck.current += 1;
+    transfer.current?.abort();
+  }, []);
+
+  function updatePending(next: File[]) {
+    pendingRef.current = next;
+    setPending(next);
+  }
 
   function close() {
     if (busy.current) return;
@@ -71,27 +87,54 @@ export default function UploadAsset({ bootstrap, onClose, onComplete }: {
     else onClose();
   }
 
+  // Duplicate names are a hint only: a failed lookup never blocks the upload.
+  async function checkDuplicates(files: File[]) {
+    const token = ++duplicateCheck.current;
+    setDuplicates([]);
+    const names = [...new Set(files
+      .map((item) => item.name.slice(0, 255))
+      .filter((name) => name.length <= keywordLimit))];
+    if (!names.length) return;
+    const found: string[] = [];
+    for (const name of names) {
+      try {
+        const list = await mediaRequest(root, '/assets?keyword=' + encodeURIComponent(name) + '&limit=50', decodeAssetList);
+        if (token !== duplicateCheck.current) return;
+        if (list.items.some((item) => item.filename === name)) found.push(name);
+      } catch { /* ignore: the hint is optional */ }
+    }
+    if (token === duplicateCheck.current) setDuplicates(found);
+  }
+
   function selectFile(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget;
-    const next = input.files?.[0];
-    if (!next) return;
+    const chosen = Array.from(input.files ?? []);
+    if (!chosen.length) return;
     setTicket(undefined);
     setPrepareUncertain(false);
     setPhase('draft');
-    if (!next.size || !acceptedTypes.includes(next.type)) {
+    const unsupported = chosen.find((item) => !item.size || !acceptedTypes.includes(item.type));
+    if (unsupported) {
       input.value = '';
       setFile(undefined);
-      setError(next.size
+      updatePending([]);
+      setDuplicates([]);
+      duplicateCheck.current += 1;
+      setError(unsupported.size
         ? '不支持此文件格式。请选择 JPEG、PNG、WebP、GIF、MP4、WebM 或 MOV 文件。'
         : '请选择非空的文件。');
       return;
     }
-    setFile(next);
+    const [first, ...rest] = chosen;
+    setFile(first);
+    updatePending(rest);
     setCustomFilename((current) => current?.trim() ? current : undefined);
     setError('');
+    input.value = '';
+    void checkDuplicates(chosen);
   }
 
-  async function confirm(current: UploadTicket) {
+  async function confirmStep(current: UploadTicket, name: string): Promise<Step> {
     setPhase('confirming');
     try {
       await confirmUpload(root, current);
@@ -104,13 +147,27 @@ export default function UploadAsset({ bootstrap, onClose, onComplete }: {
         setError(mediaError(failure, true));
         setPhase('confirm-error');
       }
-      return;
+      return 'stop';
     }
     putUncertain.current = false;
-    onComplete(current.assetId, filename);
+    const rest = pendingRef.current;
+    if (rest.length) {
+      const [next, ...tail] = rest;
+      updatePending(tail);
+      setFile(next);
+      setCustomFilename(undefined);
+      setTicket(undefined);
+      setPrepareUncertain(false);
+      setPhase('draft');
+      setProgress(0);
+      setError('');
+      return uploadFile(next, next.name.slice(0, 255));
+    }
+    onComplete(current.assetId, name);
+    return 'done';
   }
 
-  async function send(current: UploadTicket, source: File) {
+  async function transferAndConfirm(current: UploadTicket, source: File, name: string): Promise<Step> {
     setPhase('sending');
     setProgress(0);
     try {
@@ -121,31 +178,30 @@ export default function UploadAsset({ bootstrap, onClose, onComplete }: {
       putUncertain.current = true;
       setError(mediaError(failure, true));
       setPhase('send-error');
-      return;
+      return 'stop';
     } finally {
       transfer.current = undefined;
     }
     putUncertain.current = false;
-    await confirm(current);
+    return confirmStep(current, name);
   }
 
-  async function start() {
-    if (!file || !filename.trim()) return;
+  async function uploadFile(source: File, name: string): Promise<Step> {
     setPhase('preparing');
     let next: UploadTicket;
     try {
-      next = await requestUpload(root, file, filename.trim(), tags);
+      next = await requestUpload(root, source, name, tags);
     } catch (failure) {
       setPrepareUncertain(uncertainResult(failure));
       setError(mediaError(failure, true));
       setPhase('prepare-error');
-      return;
+      return 'stop';
     }
     setTicket(next);
-    await send(next, file);
+    return transferAndConfirm(next, source, name);
   }
 
-  async function run(operation: () => Promise<void>) {
+  async function run(operation: () => Promise<unknown>) {
     if (busy.current) return;
     busy.current = true;
     setError('');
@@ -161,33 +217,40 @@ export default function UploadAsset({ bootstrap, onClose, onComplete }: {
   const noticeDescription = [phaseDescription, phaseTitle && error,
     phase === 'prepare-error' && prepareUncertain ? '上传准备结果未确认。再次开始前请在资产库核对同名记录。' : '',
   ].filter(Boolean).join('；');
+  const duplicateTitle = duplicates.length === 0 ? ''
+    : duplicates.length === 1 ? `「${duplicates[0]}」与库内已有素材同名，仍可继续上传。`
+    : `${duplicates.length} 个文件与库内已有素材同名：${duplicates.join('、')}，仍可继续上传。`;
   return <>
-    <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={pending || discard}
+    <Modal.Backdrop isOpen isDismissable={false} isKeyboardDismissDisabled={pendingUpload || discard}
       onOpenChange={(open) => { if (!open) close(); }}>
       <Modal.Container size="lg" scroll="inside">
         <Modal.Dialog className="media-dialog">
+          <MediaAria />
           <Modal.Header>
             <Modal.Heading>上传素材</Modal.Heading>
             <p className="text-sm text-muted">上传后添加到全局素材库。</p>
+            <p className="text-sm text-muted">{uploadLimits}</p>
           </Modal.Header>
           <Modal.Body>
             <form id={formId} className="media-form" onSubmit={(event) => {
               event.preventDefault();
-              if (editable && file?.size) void run(start);
+              if (editable && file?.size) void run(() => uploadFile(file, filename.trim()));
             }}>
               <TextField value={filename} onChange={setCustomFilename} isDisabled={!editable}>
                 <Label>素材名称</Label><Input maxLength={255} autoFocus />
               </TextField>
               <div className="media-upload-file">
                 <span className={file ? undefined : 'text-muted'}>{file?.name ?? '图片或视频'}</span>
-                <input ref={fileInput} type="file" hidden aria-label="素材文件" accept={acceptedTypes.join(',')}
+                <input ref={fileInput} type="file" hidden multiple aria-label="素材文件" accept={acceptedTypes.join(',')}
                   disabled={!editable} onChange={selectFile} />
                 <Button type="button" variant="secondary" isDisabled={!editable} onPress={() => fileInput.current?.click()}>
                   {file ? '更换文件' : '上传文件'}
                 </Button>
               </div>
+              {pending.length > 0 && <p role="status" className="media-upload-pending">另有 {pending.length} 个文件等待上传。</p>}
               {file && <LocalFilePreview file={file} />}
               <UploadTags root={root} selected={tags} onChange={setTags} disabled={!editable} />
+              <NoticeToast source="media-upload-duplicate" title={duplicateTitle} tone="warning" timeout={0} />
               {phase === 'sending' && <>
                 <ProgressBar aria-label="传输进度" maxValue={100} value={progress}>
                   <ProgressBar.Output /><ProgressBar.Track /><ProgressBar.Fill />
@@ -203,11 +266,11 @@ export default function UploadAsset({ bootstrap, onClose, onComplete }: {
             </form>
           </Modal.Body>
           <Modal.Footer className="flex-wrap">
-            {!pending && <Button variant="secondary" onPress={close}>取消</Button>}
+            {!pendingUpload && <Button variant="secondary" onPress={close}>取消</Button>}
             {editable && <Button type="submit" form={formId} isDisabled={!file?.size || !filename.trim()}>
               {phase === 'restart' ? '重新上传文件' : '开始上传'}
             </Button>}
-            {(phase === 'send-error' || phase === 'confirm-error') && ticket && <Button onPress={() => void run(() => confirm(ticket))}>
+            {(phase === 'send-error' || phase === 'confirm-error') && ticket && <Button onPress={() => void run(() => confirmStep(ticket, filename))}>
               {phase === 'send-error' ? '检查并确认入库' : '重试入库'}
             </Button>}
             {phase === 'send-error' && ticket && file && <Button variant="secondary" onPress={() => {
@@ -216,7 +279,7 @@ export default function UploadAsset({ bootstrap, onClose, onComplete }: {
                 setPhase('restart');
                 return;
               }
-              void run(() => send(ticket, file));
+              void run(() => transferAndConfirm(ticket, file, filename));
             }}>重试原文件传输</Button>}
           </Modal.Footer>
         </Modal.Dialog>

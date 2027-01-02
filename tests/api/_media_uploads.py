@@ -4,13 +4,19 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
 
-from tests.api._media_harness import _ready_video, _upload_one
+from tests.api._media_harness import (
+    FAKE_COVER_JPEG,
+    _ready_video,
+    _upload_one,
+    wait_for_covers,
+)
 
 # ---------------------------------------------------------------------------
 # POST /v2/media/assets/upload-url
@@ -532,3 +538,233 @@ def test_confirm_unknown_asset_is_404(api_client_focused, readwrite_key):
         headers={"Authorization": f"Bearer {readwrite_key}"},
     )
     assert r.status_code == 404, r.text
+
+
+# ---------------------------------------------------------------------------
+# POST /v2/media/assets/{id}/confirm — cover frames
+# ---------------------------------------------------------------------------
+
+
+def test_confirm_generates_cover_metadata_in_background(
+    api_client_focused, readwrite_key, fake_store, fake_cover_generator
+):
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    fake_store.get_bytes.return_value = b"TEST video payload"
+    asset_id = _upload_one(
+        api_client_focused,
+        readwrite_key,
+        filename="TEST_cover_clip.mp4",
+        contentType="video/mp4",
+    )
+    confirmed = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/confirm", headers=headers
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    # The cover is written off the request path: wait for the queue instead of
+    # asserting that confirm already returned it.
+    wait_for_covers()
+
+    object_key = confirmed.json()["object_key"]
+    assert fake_cover_generator.calls == [
+        {"object_key": object_key, "data": b"TEST video payload"}
+    ]
+    fake_store.put_bytes.assert_called_once_with(
+        f"{object_key}.cover.jpg", FAKE_COVER_JPEG, "image/jpeg"
+    )
+
+    detail = api_client_focused.get(
+        f"/v2/media/assets/{asset_id}", headers=headers
+    ).json()
+    assert detail["status"] == "ready"
+    assert detail["width"] == 1080
+    assert detail["height"] == 1920
+    assert detail["duration_seconds"] == 12.5
+    assert detail["cover_url"].startswith("http://127.0.0.1:9000/")
+    assert detail["cover_url_expires_at"]
+
+    listing = api_client_focused.get(
+        "/v2/media/assets", headers=headers, params={"keyword": "TEST_cover_clip.mp4"}
+    ).json()
+    row = next(item for item in listing["items"] if item["asset_id"] == asset_id)
+    assert row["cover_url"] == detail["cover_url"]
+    assert row["cover_url_expires_at"] == detail["cover_url_expires_at"]
+    assert row["duration_seconds"] == 12.5
+    assert (row["width"], row["height"]) == (1080, 1920)
+
+
+def test_failed_cover_generation_keeps_asset_ready(
+    api_client_focused, readwrite_key, fake_store, fake_cover_generator
+):
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    fake_store.get_bytes.return_value = b"TEST undecodable payload"
+    fake_cover_generator.fail = True
+    asset_id = _upload_one(
+        api_client_focused,
+        readwrite_key,
+        filename="TEST_cover_failure.mp4",
+        contentType="video/mp4",
+    )
+    confirmed = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/confirm", headers=headers
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    wait_for_covers()
+
+    assert fake_cover_generator.calls
+    fake_store.put_bytes.assert_not_called()
+    detail = api_client_focused.get(
+        f"/v2/media/assets/{asset_id}", headers=headers
+    ).json()
+    assert detail["status"] == "ready"
+    assert detail["cover_url"] is None
+    assert detail["cover_url_expires_at"] is None
+    assert detail["duration_seconds"] is None
+    assert detail["width"] is None and detail["height"] is None
+    assert detail["url"].startswith("http://127.0.0.1:9000/")
+
+
+def test_cover_url_requires_ready_status(
+    api_client_focused, readwrite_key, fake_store, fake_cover_generator, db_engine
+):
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    asset_id = _upload_one(
+        api_client_focused,
+        readwrite_key,
+        filename="TEST_cover_pending.mp4",
+        contentType="video/mp4",
+    )
+    with db_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE media.media_assets "
+                "SET cover_object_key = object_key || '.cover.jpg' "
+                "WHERE id = :id"
+            ),
+            {"id": asset_id},
+        )
+    pending = api_client_focused.get(
+        f"/v2/media/assets/{asset_id}", headers=headers
+    ).json()
+    assert pending["status"] == "awaiting_upload"
+    assert pending["cover_url"] is None
+    assert fake_store.presign_get.call_args_list == []
+
+    confirmed = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/confirm", headers=headers
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    wait_for_covers()
+    ready = api_client_focused.get(
+        f"/v2/media/assets/{asset_id}", headers=headers
+    ).json()
+    assert ready["status"] == "ready"
+    assert ready["cover_url"].startswith("http://127.0.0.1:9000/")
+    # The cover already exists, so the background job must not overwrite it.
+    assert fake_cover_generator.calls == []
+    fake_store.put_bytes.assert_not_called()
+
+
+def test_cover_signing_failure_keeps_asset_metadata(
+    api_client_focused, readwrite_key, fake_store, fake_cover_generator
+):
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    fake_store.get_bytes.return_value = b"TEST video payload"
+    asset_id = _upload_one(
+        api_client_focused,
+        readwrite_key,
+        filename="TEST_cover_unsigned.mp4",
+        contentType="video/mp4",
+    )
+    assert (
+        api_client_focused.post(
+            f"/v2/media/assets/{asset_id}/confirm", headers=headers
+        ).status_code
+        == 200
+    )
+    wait_for_covers()
+
+    fake_store.presign_get.side_effect = RuntimeError(
+        "TEST preview signing unavailable"
+    )
+    detail = api_client_focused.get(
+        f"/v2/media/assets/{asset_id}", headers=headers
+    ).json()
+    assert detail["status"] == "ready"
+    assert detail["cover_url"] is None
+    assert detail["cover_url_expires_at"] is None
+    assert detail["url"] is None
+    assert detail["filename"] == "TEST_cover_unsigned.mp4"
+    assert detail["width"] == 1080
+    assert detail["height"] == 1920
+    assert detail["duration_seconds"] == 12.5
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int]:
+    """Read ``(width, height)`` from the JPEG frame header."""
+    index = 2  # skip the start-of-image marker
+    while index + 9 <= len(data):
+        if data[index] != 0xFF:
+            index += 1
+            continue
+        marker = data[index + 1]
+        if marker in (0xC0, 0xC1, 0xC2):
+            height = int.from_bytes(data[index + 5 : index + 7], "big")
+            width = int.from_bytes(data[index + 7 : index + 9], "big")
+            return width, height
+        if marker == 0x01 or 0xD0 <= marker <= 0xD8:
+            index += 2
+            continue
+        index += 2 + int.from_bytes(data[index + 2 : index + 4], "big")
+    raise AssertionError("TEST cover is not a JPEG with a frame header")
+
+
+def test_real_cover_extraction_writes_a_jpeg_matching_the_source(
+    api_client_focused, readwrite_key, fake_store
+):
+    """Run the real PyAV generator: the fake one cannot catch encode breakage."""
+    # A declared dependency; without it covers disable themselves and this
+    # test would pass for the wrong reason.
+    import av  # noqa: F401
+
+    headers = {"Authorization": f"Bearer {readwrite_key}"}
+    source = (
+        Path(__file__).resolve().parents[1] / "fixtures" / "media" / "TEST_preview.webm"
+    ).read_bytes()
+    fake_store.get_bytes.return_value = source
+    fake_store.stat.return_value = {
+        "size": len(source),
+        "content_type": "video/webm",
+        "etag": "abc",
+    }
+    wait_for_covers()  # no earlier job may write into this asset
+
+    asset_id = _upload_one(
+        api_client_focused,
+        readwrite_key,
+        filename="TEST_real_cover.webm",
+        contentType="video/webm",
+        sizeBytes=len(source),
+    )
+    confirmed = api_client_focused.post(
+        f"/v2/media/assets/{asset_id}/confirm", headers=headers
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    wait_for_covers()
+
+    object_key = confirmed.json()["object_key"]
+    fake_store.put_bytes.assert_called_once()
+    cover_key, cover_bytes, cover_type = fake_store.put_bytes.call_args.args
+    assert cover_key == f"{object_key}.cover.jpg"
+    assert cover_type == "image/jpeg"
+    assert cover_bytes.startswith(b"\xff\xd8")
+    assert cover_bytes.endswith(b"\xff\xd9")
+    assert _jpeg_size(cover_bytes) == (320, 180)
+
+    detail = api_client_focused.get(
+        f"/v2/media/assets/{asset_id}", headers=headers
+    ).json()
+    assert detail["status"] == "ready"
+    assert (detail["width"], detail["height"]) == (320, 180)
+    assert detail["duration_seconds"] is not None
+    assert 0.5 <= detail["duration_seconds"] <= 1.5
+    assert detail["cover_url"].startswith("http://127.0.0.1:9000/")

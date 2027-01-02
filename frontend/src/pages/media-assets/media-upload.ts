@@ -5,6 +5,7 @@ import { mediaWrite } from './media-ui';
 
 export const imageTypes = 'image/jpeg,image/png,image/webp,image/gif';
 export const videoTypes = 'video/mp4,video/webm,video/quicktime';
+export const maximumImageBytes = 20 * 1024 * 1024;
 export const maximumVideoBytes = 200 * 1024 * 1024;
 
 export interface UploadQueueItem {

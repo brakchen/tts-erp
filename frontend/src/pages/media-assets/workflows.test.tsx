@@ -121,7 +121,7 @@ it('requires explicit upload, separates 100% transfer from confirmation, and ret
   vi.stubGlobal('fetch', fetcher);
   render(<><MediaAssets bootstrap={bootstrap} /><Toast.Provider /></>);
   await user.type(screen.getByLabelText('搜索素材'), 'TEST_filter');
-  await user.click(button('搜索'));
+  await user.click(button('查询'));
   await user.click(await findButton('加载更多'));
   expect(await screen.findByRole('heading', { name: 'TEST_续载.png' })).toBeVisible();
   await user.click(button('上传素材'));

@@ -69,7 +69,7 @@ it('keeps newly filtered cards when an older cursor request finishes late', asyn
   await user.click(await screen.findByRole('button', { name: '加载更多' }));
   await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.includes('TEST_next'))).toBe(true));
   await user.type(screen.getByLabelText('搜索素材'), 'TEST_filtered');
-  await user.click(button('搜索'));
+  await user.click(button('查询'));
   expect(await screen.findByRole('heading', { name: second.filename })).toBeVisible();
   await act(async () => release(json(page([asset]))));
   expect(screen.queryByRole('heading', { name: asset.filename })).not.toBeInTheDocument();

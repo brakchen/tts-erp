@@ -2,11 +2,9 @@ import { useEffect, useState } from 'react';
 import { Button, Input, Label, TextField } from '@heroui/react';
 import { decodeTags } from './contracts';
 import { MediaSelect, ReadStatus, useMediaRead } from './media-ui';
+import type { PackFilterValues } from './media-location';
 
-export interface PackFilterValues {
-  keyword: string;
-  category: string;
-}
+export type { PackFilterValues };
 
 export default function PackFilters({ root, values, onChange, revision = 0 }: {
   root: string;
@@ -31,7 +29,7 @@ export default function PackFilters({ root, values, onChange, revision = 0 }: {
       </TextField>
       <MediaSelect label="分类" value={draft.category} options={options}
         onChange={(category) => setDraft((current) => ({ ...current, category }))} />
-      <Button type="submit" variant="secondary">筛选</Button>
+      <Button type="submit" variant="secondary">查询</Button>
     </form>
     <ReadStatus title="分类列表" loading={categories.loading} error={categories.error} onRetry={categories.retry} />
   </>;
