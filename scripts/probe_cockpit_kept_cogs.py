@@ -187,7 +187,7 @@ def main() -> None:
             gap = daily_kept.get(spu_pk, 0) - window_kept
             if gap:
                 diff_spus += 1
-                unit_cost = cost_map.get(spu_pk, (impl.K1_DEFAULT_CNY, "DEFAULT_K1"))[0]
+                unit_cost = cost_map.get(spu_pk, impl.DEFAULT_UNIT_COST).amount
                 diff_money += Decimal(gap) * Decimal(unit_cost)
         print(f"kept_cogs_gap_spus={diff_spus} kept_cogs_gap_cny={diff_money}")
     finally:

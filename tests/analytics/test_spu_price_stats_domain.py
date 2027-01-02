@@ -30,8 +30,10 @@ from tts_erp_v2.analytics.spu_profitability._price_stats import (
     summarize_price_metric,
 )
 from tts_erp_v2.analytics.spu_profitability._types import (
+    CostSource,
     FxBasis,
     PriceFxUnavailable,
+    UnitCost,
 )
 
 D = Decimal
@@ -203,20 +205,26 @@ def test_line_counts_cannot_exceed_the_eligible_line_count() -> None:
         )
 
 
-def test_default_cost_purchase_metric_is_estimated_and_manual_is_not() -> None:
+def test_default_cost_purchase_metric_is_estimated_and_purchase_price_is_not() -> None:
     coverage = PriceCoverage(eligible_line_count=2, eligible_quantity=9)
-    default = _purchase_metric(coverage, D(40), "DEFAULT_K1")
-    manual = _purchase_metric(coverage, D(25), "MANUAL")
+    default = _purchase_metric(
+        coverage, UnitCost(D(40), CostSource.DEFAULT_K1)
+    )
+    purchase = _purchase_metric(
+        coverage, UnitCost(D(25), CostSource.PURCHASE_PRICE)
+    )
 
     assert default.mean_cny == D(40)
     assert default.median_cny == D(40)
     assert default.observed_quantity == 9
     assert default.source is PriceSource.ROI_UNIT_COST
     assert default.estimated is True
-    assert manual.mean_cny == D(25)
-    assert manual.estimated is False
+    assert purchase.mean_cny == D(25)
+    assert purchase.estimated is False
 
-    empty = _purchase_metric(PriceCoverage(), D(40), "DEFAULT_K1")
+    empty = _purchase_metric(
+        PriceCoverage(), UnitCost(D(40), CostSource.DEFAULT_K1)
+    )
     assert empty.status is PriceCoverageStatus.NO_SAMPLES
     assert empty.mean_cny is None
     assert empty.estimated is False
@@ -281,7 +289,9 @@ def test_price_sort_identifiers_map_to_the_six_metrics() -> None:
 
     stats = SpuPriceStats(
         spu_pk=12,
-        purchase=_purchase_metric(coverage, D("10"), "MANUAL"),
+        purchase=_purchase_metric(
+            coverage, UnitCost(D("10"), CostSource.PURCHASE_PRICE)
+        ),
         original_sale=_metric(
             observed_buckets={D("20"): 1},
             source=PriceSource.TIKTOK_LINE_ITEM_ORIGINAL_PRICE,

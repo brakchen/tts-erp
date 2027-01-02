@@ -30,8 +30,15 @@ class PriceFxUnavailable(ProfitabilityError):
     """Raised when an observed line price has no verifiable rate to CNY."""
 
 
+class CostSource(StrEnum):
+    """解析出的单位成本来自哪一层；取值与 wire / SQL 里的原字面量一致。"""
+
+    PURCHASE_PRICE = "PURCHASE_PRICE"
+    DEFAULT_K1 = "DEFAULT_K1"
+
+
 # The ROI cost resolver falls back to the K1 estimate with this source label.
-DEFAULT_COST_SOURCE = "DEFAULT_K1"
+DEFAULT_COST_SOURCE = CostSource.DEFAULT_K1
 
 
 class ReportingTimezoneUnavailable(ProfitabilityError):
@@ -263,6 +270,23 @@ class ShopFeeRateEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class UnitCost:
+    """一个 SPU 的单位成本：金额 + 来源。
+
+    旧实现把它拆成平行元组 ``(amount, "DEFAULT_K1")`` 和裸字符串标签；
+    现在只有这一个形状，缺成本只能由 :attr:`is_default` 派生出兜底事实。
+    """
+
+    amount: Decimal
+    source: CostSource
+
+    @property
+    def is_default(self) -> bool:
+        """是否走了 K1 默认估算（无统一采购价命中）。"""
+        return self.source is CostSource.DEFAULT_K1
+
+
+@dataclass(frozen=True, slots=True)
 class ProjectionBasis:
     status: ProjectionStatus
     warnings: tuple[str, ...]
@@ -346,7 +370,7 @@ class SpuProfitability:
     roi_breakeven: Decimal | None
     cpa: Decimal | None
     unit_cost_used: Decimal
-    cost_source: str
+    cost_source: CostSource
     net_revenue: Decimal
     settled_net: Decimal
     unsettled_net: Decimal
@@ -433,7 +457,7 @@ class SpuProfitability:
 
     @property
     def uses_default_unit_cost(self) -> bool:
-        return self.cost_source == DEFAULT_COST_SOURCE
+        return self.cost_source is CostSource.DEFAULT_K1
 
     @property
     def refund_rate_alert(self) -> bool:
@@ -670,7 +694,7 @@ class SpuFormulaConstants:
     spu_pk: int
     shop_pk: int
     unit_cost_cny: Decimal
-    cost_source: str
+    cost_source: CostSource
     unsettled_fee_rate: Decimal
     fee_source: str
 

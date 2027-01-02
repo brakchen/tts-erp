@@ -16,6 +16,7 @@ from decimal import Decimal
 import pytest
 
 from tts_erp_v2.analytics.spu_profitability import (
+    CostSource,
     FxBasis,
     SpuDailyFacts,
     SpuDailySums,
@@ -52,7 +53,7 @@ CONSTANTS = SpuFormulaConstants(
     spu_pk=SPU_PK,
     shop_pk=SHOP_PK,
     unit_cost_cny=UNIT_COST,
-    cost_source="PURCHASE_PRICE",
+    cost_source=CostSource.PURCHASE_PRICE,
     unsettled_fee_rate=FEE_RATE,
     fee_source="shop_estimate",
 )

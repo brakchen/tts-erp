@@ -12,7 +12,9 @@ from decimal import (
 from enum import StrEnum
 
 from tts_erp_v2.analytics.spu_profitability._types import (
+    CostSource,
     FxBasis,
+    UnitCost,
 )
 
 
@@ -109,8 +111,14 @@ class PriceStatsBasis:
 
     calculated_at: datetime
     fx: FxBasis
-    unit_costs_cny: Mapping[int, tuple[Decimal, str]]
+    unit_costs_cny: Mapping[int, UnitCost]
     default_k1_cny: Decimal
+
+    def unit_cost(self, spu_pk: int) -> UnitCost:
+        """One SPU's resolved cost, falling back to the K1 default estimate."""
+        return self.unit_costs_cny.get(
+            spu_pk, UnitCost(self.default_k1_cny, CostSource.DEFAULT_K1)
+        )
 
 
 @dataclass(frozen=True, slots=True)
