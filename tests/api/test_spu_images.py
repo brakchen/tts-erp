@@ -215,7 +215,7 @@ def test_upload_url_happy_path_returns_201_and_presigned(
     body = r.json()
     assert isinstance(body["image_id"], int)
     assert body["object_key"].startswith(
-        f"shops/{acct_id}/spus/{cp_id}/2026-"
+        f"shops/{acct_id}/spus/{cp_id}/{datetime.now(UTC).year}-"
     )
     assert body["object_key"].endswith("-packing-slip-front.jpg")
     assert body["upload_url"].startswith("http://127.0.0.1:9000/")
