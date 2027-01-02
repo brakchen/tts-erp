@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess as sp
+import threading
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -9,6 +10,7 @@ import numpy as np
 from agent import DEFAULT, Worker, recover, scan, update
 from core import BIN, FAIL, FLAGS, PASS, REPAIR, dump, probe, read, render, sha
 from decision import cleared, evaluate
+from sync import Link
 from temporal import continuity
 
 
@@ -66,6 +68,46 @@ def check():
         dump(base / "config.json", cfg)
         w = Worker(base)
         c = w.c
+        with (
+            patch("sync.subprocess.check_output", return_value="TEST_GPU"),
+            patch("sync.gpu", return_value=[123, 0]),
+        ):
+            api = Mock()
+            link = Link(
+                c,
+                {"id": "TEST_node", "url": "https://example.com", "name": "test"},
+                api,
+                base,
+                "TEST",
+            )
+            beat = threading.Event()
+
+            def acknowledge(path, body):
+                if (
+                    path == "heartbeat"
+                    and body["nodeId"] == "TEST_node"
+                    and body["jobId"] == "TEST_job"
+                    and body["lease"] == "TEST_lease"
+                ):
+                    beat.set()
+                return {"enabled": True, "renewed": body["status"] == "download"}
+
+            api.post.side_effect = acknowledge
+            with link.transfer_heartbeat(
+                "TEST_job", "TEST_lease", "download", interval=0.01
+            ):
+                assert beat.wait(2)
+            beat.clear()
+            try:
+                with link.transfer_heartbeat(
+                    "TEST_job", "TEST_lease", "upload", interval=0.01
+                ):
+                    assert beat.wait(2)
+            except RuntimeError as e:
+                assert "租约失效" in str(e)
+            else:
+                raise AssertionError("Lost lease should stop publication")
+            print("transfer heartbeat and stale lease OK")
         x = root / "old.mp4"
         x.write_bytes(b"old")
         scan(c, cfg, True)

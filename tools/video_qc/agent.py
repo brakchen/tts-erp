@@ -55,7 +55,7 @@ DEFAULT = {
     "paused": False,
     "exclude": [],
 }
-VERSION = "v2.2"
+VERSION = "v2.2.1"
 
 
 def config(base=HOME):

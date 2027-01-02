@@ -9,6 +9,8 @@ import subprocess
 import threading
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.error import HTTPError
 
@@ -219,17 +221,61 @@ class Link:
             if job:
                 self.accept(job)
 
+    @contextmanager
+    def transfer_heartbeat(
+        self, job: str, lease: str, status: str, *, interval: float = 15
+    ) -> Iterator[None]:
+        """Renew while blocking media I/O runs. Only the polling thread may access SQLite."""
+        pending = self.c.execute(
+            "select count(*) from jobs where state not in ('done','error')"
+        ).fetchone()[0]
+        stop = threading.Event()
+        lost = threading.Event()
+
+        def renew() -> None:
+            while not stop.wait(interval):
+                try:
+                    ack = self.post(
+                        "heartbeat",
+                        jobId=job,
+                        lease=lease,
+                        name=self.conf["name"],
+                        gpu=self.gpu_name,
+                        freeMiB=gpu()[0],
+                        pending=pending,
+                        status=status,
+                        version=self.version,
+                    )
+                    if not ack["enabled"] or not ack["renewed"]:
+                        lost.set()
+                        return
+                except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                    # A transient network error does not prove the lease is lost.
+                    # The server will also check ownership before accepting results.
+                    continue
+
+        thread = threading.Thread(target=renew, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join()
+        if lost.is_set():
+            raise RuntimeError("传输期间租约失效，等待重新领取")
+
     def accept(self, j: dict) -> None:
         if not re.fullmatch("[a-f0-9]{32}", j["jobId"]):
             raise ValueError("非法任务号")
         folder = self.base / "inbox" / j["jobId"]
         folder.mkdir(parents=True, exist_ok=True)
         video = folder / "source.mp4"
-        self.api.download(j["videoUrl"], video, 200 * 1024 * 1024)
-        if j.get("referenceUrl"):
-            self.api.download(
-                j["referenceUrl"], folder / "source.ref.png", 20 * 1024 * 1024
-            )
+        with self.transfer_heartbeat(j["jobId"], j["lease"], "下载质检素材"):
+            self.api.download(j["videoUrl"], video, 200 * 1024 * 1024)
+            if j.get("referenceUrl"):
+                self.api.download(
+                    j["referenceUrl"], folder / "source.ref.png", 20 * 1024 * 1024
+                )
         c = self.c
         t = time.time()
         x = c.execute(
@@ -288,11 +334,14 @@ class Link:
         elif not done:
             report, preview, video = result_body(r, self.version)
             urls = self.post(url + "upload", lease=lease, result=report)
-            self.api.upload(urls["proof"], preview, "image/jpeg")
-            if "video" in urls:
-                if not report["rechecked"] and sha(video) != report["sha256"]:
-                    raise ValueError("源片已变更")
-                self.api.upload(urls["video"], mp4(video, preview.parent), "video/mp4")
+            with self.transfer_heartbeat(r["job"], lease, "回传质检结果"):
+                self.api.upload(urls["proof"], preview, "image/jpeg")
+                if "video" in urls:
+                    if not report["rechecked"] and sha(video) != report["sha256"]:
+                        raise ValueError("源片已变更")
+                    self.api.upload(
+                        urls["video"], mp4(video, preview.parent), "video/mp4"
+                    )
             self.post(url + "finish", lease=lease, result=report)
         with self.c:
             self.c.execute(
