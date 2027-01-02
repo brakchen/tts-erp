@@ -38,6 +38,7 @@ htmlcov/
 coverage.xml
 .tox/
 .nox/
+/artifacts/
 
 # ─── IDE / editor ──────────────────────────────────
 .vscode/
