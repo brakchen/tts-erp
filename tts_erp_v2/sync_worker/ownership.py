@@ -12,6 +12,8 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
+from .run_status import RunStatus
+
 log = logging.getLogger(__name__)
 INSTANCE = f"{socket.gethostname()}:{os.getpid()}:{uuid4()}"
 HEARTBEAT_SECONDS = 15
@@ -22,10 +24,16 @@ def claim(factory, name: str) -> tuple[int, str] | None:
     with factory() as s, s.begin():
         rid = s.scalar(
             text("""UPDATE integration.sync_runs
-            SET status='running', started_at=now(), worker_instance=:worker,claim_id=:token,
+            SET status=:running, started_at=now(), worker_instance=:worker,claim_id=:token,
                 progress='claimed',progress_at=now()
-            WHERE job_name=:name AND status='queued' AND claim_id IS NULL RETURNING id"""),
-            {"worker": INSTANCE, "token": token, "name": name},
+            WHERE job_name=:name AND status=:queued AND claim_id IS NULL RETURNING id"""),
+            {
+                "worker": INSTANCE,
+                "token": token,
+                "name": name,
+                "running": RunStatus.RUNNING,
+                "queued": RunStatus.QUEUED,
+            },
         )
     return (rid, token) if rid is not None else None
 
@@ -37,8 +45,14 @@ def progress(factory, rid: int, token: str, stage: str | None = None) -> bool:
                 text("""UPDATE integration.sync_runs
             SET heartbeat_at=clock_timestamp(),progress=coalesce(:stage,progress),
                 progress_at=CASE WHEN CAST(:stage AS text) IS NULL THEN progress_at ELSE clock_timestamp() END
-            WHERE id=:rid AND status='running' AND claim_id=:token AND child_pid=:pid RETURNING id"""),
-                {"rid": rid, "token": token, "stage": stage, "pid": os.getpid()},
+            WHERE id=:rid AND status=:running AND claim_id=:token AND child_pid=:pid RETURNING id"""),
+                {
+                    "rid": rid,
+                    "token": token,
+                    "stage": stage,
+                    "pid": os.getpid(),
+                    "running": RunStatus.RUNNING,
+                },
             )
             is not None
         )
@@ -75,9 +89,14 @@ def execution_guard(factory, rid: int, token: str):
                 row = s.execute(
                     text("""UPDATE integration.sync_runs
                     SET child_pid=:pid,heartbeat_at=now(),progress='started',progress_at=now()
-                    WHERE id=:id AND status='running' AND claim_id=:token AND child_pid IS NULL
+                    WHERE id=:id AND status=:running AND claim_id=:token AND child_pid IS NULL
                     RETURNING job_name,targets"""),
-                    {"id": rid, "pid": os.getpid(), "token": token},
+                    {
+                        "id": rid,
+                        "pid": os.getpid(),
+                        "token": token,
+                        "running": RunStatus.RUNNING,
+                    },
                 ).one_or_none()
             if row is None:
                 raise RuntimeError("Expired or already started claim")

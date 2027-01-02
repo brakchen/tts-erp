@@ -170,10 +170,7 @@ def _run_system_job(
             log.info("[%s] ok result=%s", spec.job_name, result)
             return
         except Exception as exc:
-            if run_id is not None and spec.job_name in (
-                "token.refresh",
-                "after_sales.reason_alert",
-            ):
+            if run_id is not None and spec.outcome_uncertain:
                 log.error(
                     "[%s] outcome uncertain (%s)", spec.job_name, type(exc).__name__
                 )

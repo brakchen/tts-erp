@@ -10,8 +10,10 @@ from datetime import datetime
 
 from sqlalchemy import text
 
+from .job_policies import classify_unrecognized
 from .ownership import claim, execution_guard, progress
 from .registry import JOBS, JobSpec
+from .run_status import RunStatus
 from .shops import _enumerate_tiktok_shops
 
 log = logging.getLogger(__name__)
@@ -34,8 +36,10 @@ def submit(
     forecast_tick: datetime | None = None,
 ) -> int:
     # Freeze the instant used by due(), even if its queries span an hour.
+    spec = JOBS.get(name)
     if forecast_tick is not None and (
-        name != "analytics.profit_forecast"
+        spec is None
+        or not spec.submit_forecast_tick
         or source != "scheduled"
         or forecast_tick.utcoffset() is None
     ):
@@ -64,7 +68,7 @@ def submit(
                 "name": name,
                 "source": source,
                 "targets": targets,
-                "status": "queued" if targets else "skipped",
+                "status": RunStatus.QUEUED if targets else RunStatus.SKIPPED,
                 "empty": not targets,
                 "forecast_tick": forecast_tick,
             },
@@ -82,9 +86,9 @@ def wait_for_run(factory, run_id: int, timeout: int = 3600) -> None:
                 text("SELECT status FROM integration.sync_runs WHERE id=:id"),
                 {"id": run_id},
             )
-        if status in ("succeeded", "skipped"):
+        if status in (RunStatus.SUCCEEDED, RunStatus.SKIPPED):
             return
-        if status not in ("queued", "running"):
+        if status not in (RunStatus.QUEUED, RunStatus.RUNNING):
             raise RuntimeError(f"run {run_id}: {status}")
         time.sleep(2)
     raise TimeoutError(f"run {run_id} still pending; check sync worker before retrying")
@@ -118,106 +122,28 @@ def dispatch(factory, name: str, stopping=None) -> None:
             ):
                 unresolved = session.scalar(
                     text("""
-                    UPDATE integration.sync_runs SET status='needs_review'
-                    WHERE id=:id AND status='running' AND claim_id=:token RETURNING id
+                    UPDATE integration.sync_runs SET status=:needs_review
+                    WHERE id=:id AND status=:running AND claim_id=:token RETURNING id
                 """),
-                    {"id": run_id, "token": token},
+                    {
+                        "id": run_id,
+                        "token": token,
+                        "needs_review": RunStatus.NEEDS_REVIEW,
+                        "running": RunStatus.RUNNING,
+                    },
                 )
                 if unresolved:
                     log.error("run %s needs review; further dispatch blocked", run_id)
 
 
-def _system_status(name: str, result: object) -> str:
-    if not isinstance(result, dict):
-        return "needs_review"
-    if name == "token.refresh":
-        counts = [
-            result.get(key)
-            for key in ("scanned", "refreshed", "skipped", "failed", "uncertain")
-        ]
-        if not all(type(n) is int and n >= 0 for n in counts):
-            return "needs_review"
-        scanned, refreshed, skipped, failed, uncertain = counts
-        if uncertain or scanned != refreshed + skipped + failed:
-            return "needs_review"
-        return "failed" if failed else "succeeded"
-    status = result.get("status")
-    if status == "failed":
-        return "failed"
-    if name == "after_sales.reason_alert":
-        if status == "skipped" and result.get("reason") in (
-            "disabled",
-            "config_missing",
-            "channel_missing",
-            "preview",
-            "no_delivery",
-            "no_hits",
-            "busy",
-        ):
-            return "skipped"
-        sent = result.get("sent")
-        if (
-            status == "succeeded"
-            and type(sent) is int
-            and sent > 0
-            and result.get("failed") == 0
-        ):
-            return "succeeded"
-        return "needs_review"
-    if name == "analytics.profit_forecast":
-        from .forecast_schedule import result_status
-
-        return result_status(result)
-    if name == "analytics.profit_parallel":
-        return status if status in ("succeeded", "skipped") else "needs_review"
-    if name == "fx.sync":
-        if status in ("fetched", "upstream_unchanged"):
-            return "succeeded"
-        if status == "skipped":
-            return "skipped"
-    if name == "buy_assistant.supplier_retention" and "status" not in result:
-        # The job reports only rows soft-deleted in its single transaction.
-        total = result.get("rows_total")
-        updated = result.get("rows_updated")
-        inserted = result.get("rows_inserted")
-        failed = result.get("rows_failed")
-        if (
-            all(type(n) is int for n in (total, updated, inserted, failed))
-            and total == updated >= 0
-            and inserted == failed == 0
-        ):
-            return "succeeded"
-        return "needs_review"
-    if name in {"spu.image_mirror", "raw.cold_archive"} and "status" not in result:
-        total = result.get("rows_total")
-        inserted = result.get("rows_inserted")
-        failed = result.get("rows_failed")
-        if not all(type(n) is int and n >= 0 for n in (total, inserted, failed)):
-            return "needs_review"
-        if inserted + failed > total:
-            return "needs_review"
-        if not failed:
-            return "succeeded"
-        # Rows skipped after scanning have no new archive pointer.
-        if name == "raw.cold_archive":
-            return "partial" if inserted else "failed"
-        # A partial system target contributes neither a full success nor a full failure.
-        return "failed" if failed == total else "partial"
-    if name == "analytics.shop_fee_rate" and "status" not in result:
-        seen = result.get("shops_seen")
-        written = result.get("shops_upserted")
-        skipped = result.get("shops_skipped")
-        if (
-            all(type(n) is int and n >= 0 for n in (seen, written, skipped))
-            and seen == written + skipped
-        ):
-            if not written:
-                log.warning("shop fee rate produced no rows (seen=%s)", seen)
-            return "succeeded"
-    return "needs_review"
+def _system_status(name: str, result: object) -> RunStatus:
+    """Classify a system job result with the verdict that job declares."""
+    spec = JOBS.get(name)
+    classify = spec.classify_result if spec is not None else None
+    return (classify or classify_unrecognized)(result)
 
 
-def _execute_system(spec: JobSpec, factory, run_id: int, targets: list[str]) -> str:
+def _execute_system(spec: JobSpec, factory, run_id: int, targets: list[str]) -> RunStatus:
     from tts_erp_v2.jobs.exchangerate.sync import MissingAPIKeyError
     from tts_erp_v2.proxy.exchangerate import ExchangeRateAPIError
 
@@ -225,43 +151,37 @@ def _execute_system(spec: JobSpec, factory, run_id: int, targets: list[str]) -> 
 
     if targets != ["system"]:
         log.error("run %s invalid system targets", run_id)
-        return "needs_review"
+        return RunStatus.NEEDS_REVIEW
     try:
         result = _run_system_job(spec, factory, run_id=run_id)
     except Exception as exc:  # noqa: BLE001 - unknown outcomes must block replay
-        if spec.job_name in ("token.refresh", "after_sales.reason_alert"):
-            return "needs_review"
-        if spec.job_name == "analytics.profit_forecast":
-            from tts_erp_v2.jobs.profit_forecast import ForecastStageError
-
-            if isinstance(exc, ForecastStageError):
-                return "failed"
-        if spec.job_name == "analytics.profit_parallel":
-            from tts_erp_v2.jobs.profit_parallel import ParallelError
-
-            if isinstance(exc, ParallelError):
-                return "failed"
+        if spec.outcome_uncertain:
+            return RunStatus.NEEDS_REVIEW
+        map_exception = spec.map_exception
+        verdict = map_exception(exc) if map_exception is not None else None
+        if verdict is not None:
+            return verdict
         if isinstance(
             exc, (ValueError, ExchangeRateAPIError, MissingAPIKeyError)
         ) or _is_retryable_system_error(exc):
-            return "failed"
+            return RunStatus.FAILED
         log.error("run %s uncertain outcome (%s)", run_id, type(exc).__name__)
-        return "needs_review"
+        return RunStatus.NEEDS_REVIEW
     status = _system_status(spec.job_name, result)
-    if status == "needs_review":
+    if status == RunStatus.NEEDS_REVIEW:
         log.error("run %s unrecognized system result", run_id)
     return status
 
 
 def _execute_shops(
     spec: JobSpec, factory, run_id: int, targets: list[str], token: str
-) -> tuple[str, int, int]:
+) -> tuple[RunStatus, int, int]:
     from tts_erp_v2.proxy.tts_shop.tracking_pacing import Gate, round_gate
 
     from .execution import _run_tiktok_job_for_shop
 
     gate = Gate()
-    if spec.job_name == "tiktok.logistics":
+    if spec.pacing_gate:
 
         def check(session, shop, *, publishing=False):
             if not progress(factory, run_id, token):
@@ -271,9 +191,9 @@ def _execute_shops(
             if publishing and not session.scalar(
                 text("""
                 SELECT id FROM integration.sync_runs
-                WHERE id=:rid AND status='running' AND claim_id=:claim FOR UPDATE
+                WHERE id=:rid AND status=:running AND claim_id=:claim FOR UPDATE
             """),
-                {"rid": run_id, "claim": token},
+                {"rid": run_id, "claim": token, "running": RunStatus.RUNNING},
             ):
                 raise RuntimeError("Lost run ownership")
 
@@ -284,8 +204,9 @@ def _execute_shops(
                 SELECT extract(epoch FROM max((extra->'logisticsV2'->>'cooldownUntil')::timestamptz)
                        - clock_timestamp())
                 FROM integration.sync_jobs
-                WHERE job_name='tiktok.logistics' AND extra->'logisticsV2'->>'cooldownUntil' IS NOT NULL
-            """)
+                WHERE job_name=:job AND extra->'logisticsV2'->>'cooldownUntil' IS NOT NULL
+            """),
+                {"job": spec.job_name},
             )
             if remaining and remaining > 0:
                 gate.stopped = True
@@ -298,7 +219,7 @@ def _execute_shops(
             eligible = _enumerate_tiktok_shops(session, strict=True)
         if shop not in eligible:
             continue
-        marker = round_gate.set(gate if spec.job_name == "tiktok.logistics" else None)
+        marker = round_gate.set(gate if spec.pacing_gate else None)
         try:
             result = _run_tiktok_job_for_shop(
                 spec, factory, shop_id=shop, run_id=run_id
@@ -310,7 +231,11 @@ def _execute_shops(
         finally:
             round_gate.reset(marker)
     failures = len(targets) - successes
-    status = "succeeded" if not failures else ("partial" if successes else "failed")
+    status = (
+        RunStatus.SUCCEEDED
+        if not failures
+        else (RunStatus.PARTIAL if successes else RunStatus.FAILED)
+    )
     return status, successes, failures
 
 
@@ -327,8 +252,8 @@ def execute(factory, run_id: int, token: str) -> None:
             if not progress(factory, run_id, token, "system"):
                 raise RuntimeError("Lost run ownership")
             status = _execute_system(spec, factory, run_id, targets)
-            successes = int(status == "succeeded")
-            failures = int(status == "failed")
+            successes = int(status == RunStatus.SUCCEEDED)
+            failures = int(status == RunStatus.FAILED)
         finish(factory, run_id, token, status, successes, failures)
 
 
@@ -339,15 +264,17 @@ def finish(
         updated = session.scalar(
             text("""
             UPDATE integration.sync_runs SET status=:status,
-                finished_at=CASE WHEN :status='needs_review' THEN NULL ELSE now() END,
-                successes=:ok, failures=:bad WHERE id=:id AND status='running' AND claim_id=:token RETURNING id
+                finished_at=CASE WHEN :unfinished THEN NULL ELSE now() END,
+                successes=:ok, failures=:bad WHERE id=:id AND status=:running AND claim_id=:token RETURNING id
         """),
             {
                 "status": status,
+                "unfinished": status == RunStatus.NEEDS_REVIEW,
                 "ok": successes,
                 "bad": failures,
                 "token": token,
                 "id": run_id,
+                "running": RunStatus.RUNNING,
             },
         )
     if updated is None:
